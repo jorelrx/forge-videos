@@ -60,7 +60,7 @@ _SENTENCE = re.compile(r"[^.!?]+[.!?]?(?=\s|$)", re.UNICODE)
 # Os primeiros segundos decidem a retenção: saudação e anúncio do tema são o
 # ponto em que o espectador sai. Só olha a abertura — "hoje" no meio do Gancho
 # é narração normal.
-_PREAMBULO = re.compile(
+PREAMBULO = re.compile(
     r"^\W*(?:ol[áa]\b|oi\b|bem[- ]vind|sejam? bem|neste v[íi]deo|"
     r"hoje (?:vamos|eu vou|a gente vai|n[óo]s vamos)|antes de come[çc]ar|"
     r"fala,? (?:galera|pessoal))",
@@ -76,7 +76,7 @@ _CTA_AGRESSIVO = re.compile(
 
 # Short do zero é autocontido: remeter ao vídeo longo é promessa que ele não
 # cumpre. O derivado de um longo pode fazê-lo, mas só no Fecho.
-_REFERENCIA_LONGO = re.compile(
+REFERENCIA_LONGO = re.compile(
     r"v[íi]deo completo|v[íi]deo longo|no canal tem um v[íi]deo|"
     r"assista ao v[íi]deo|link na descri[çc][ãa]o",
     re.IGNORECASE,
@@ -233,7 +233,7 @@ def conferir_secao(
                     findings.append(_finding(
                         "sem_citacao", "Seção factual sem âncora de autor ou título", section=nome,
                     ))
-        if nome == "Gancho" and _PREAMBULO.search(texto):
+        if nome == "Gancho" and PREAMBULO.search(texto):
             findings.append(_finding(
                 "gancho_com_preambulo",
                 "Gancho abre com saudação ou anúncio do tema em vez de tensão",
@@ -322,7 +322,7 @@ def avaliar_roteiro(
         for section in model.secoes:
             if permite_referencia_longo_no_fecho and section.nome in fechos:
                 continue
-            achado = _REFERENCIA_LONGO.search(section.conteudo)
+            achado = REFERENCIA_LONGO.search(section.conteudo)
             if achado:
                 findings.append(_finding(
                     "referencia_longo", "Short menciona o vídeo longo fora do permitido",

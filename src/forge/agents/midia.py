@@ -67,6 +67,7 @@ def planejar_midia(
     alvo_segundos: int = 15,
     run_dir: Path | None = None,
     direcao_editorial: str = "",
+    prompt_beats: str = "beats",
 ) -> PlanoMidia:
     # O alvo do operador está em segundos; o fatiador só entende palavras. Sem
     # esta conversão `fatiar` ficava no default de 35 palavras qualquer que
@@ -125,7 +126,7 @@ def planejar_midia(
             )
         propostos = propor_beats(
             model, nome, rubrica, da_secao, alvo_segundos=alvo_segundos,
-            run_dir=run_dir,
+            run_dir=run_dir, prompt_beats=prompt_beats,
         )
         if direcao_editorial and propostos:
             # A montagem começa a narrar no primeiro beat de cada seção.
@@ -318,6 +319,7 @@ def propor_beats(
     *,
     alvo_segundos: int,
     run_dir: Path | None = None,
+    prompt_beats: str = "beats",
 ) -> list[BeatProposto]:
     """Os beats que o modelo propõe para uma seção, filtrados — sem id.
 
@@ -332,7 +334,7 @@ def propor_beats(
     palavras = sum(len(b.texto.split()) for b in blocos)
     quantidade = max(1, round(palavras / PALAVRAS_POR_SEGUNDO / alvo_segundos))
 
-    prompt = load_prompt("beats").format(
+    prompt = load_prompt(prompt_beats).format(
         secao=secao,
         rubrica=rubrica or "(nenhuma)",
         blocos="\n".join(f"{b.id}: {b.texto}" for b in blocos),

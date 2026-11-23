@@ -184,3 +184,120 @@ def test_aviso_ia_entra_no_hash_de_entrada(tmp_path, scripted):
     sem = _executor(scripted(), aviso_ia=False).prepare(snapshot).input_hash
 
     assert com != sem
+
+
+# --- run Short ---
+
+_FRASES_SHORT = {
+    "Gancho": " ".join(["Você segue a regra à risca e ninguém questiona se ela serve a alguém."] * 2),
+    "Nucleo": " ".join(
+        ["Nietzsche pergunta que tipo de vida uma regra favorece antes de aceitá-la."] * 8
+    ),
+    "Fecho": " ".join(["Agora a pergunta sobre o que a regra promove é inteiramente sua."] * 2),
+}
+
+
+def _snapshot_short(tmp_path: Path) -> RunSnapshot:
+    root = tmp_path / "runs"
+    snapshot = RunSnapshot(
+        run_id="run-1", video_id="video-1", tema="Tema", tese="Tese",
+        stage=StageName.PLANO_MIDIA, attempt=1, output_root=root,
+        run_dir=root / "run-1", config_snapshot={"formato": "short"},
+        artifacts=[], work_items=[],
+    )
+    gravar_modelo(snapshot.run_dir / "video" / "roteiro.json", Roteiro(
+        tema="Tema", tese="Tese", secoes=[
+            Secao(nome=nome, conteudo=frase, blocos=[BlocoRoteiro(
+                texto=frase, referencias=[CAMINHO] if nome == "Nucleo" else [],
+            )])
+            for nome, frase in _FRASES_SHORT.items()
+        ],
+    ))
+    gravar_citacoes(snapshot.run_dir, [Citacao(
+        secao="Nucleo", bloco=0, tipo="parafrase", texto="fala",
+        autor="Nietzsche, Friedrich Wilhelm", obra="Beyond Good and Evil",
+        path=CAMINHO, book_id=4363, url="https://www.gutenberg.org/ebooks/4363",
+    )])
+    return snapshot
+
+
+def _proposta_short():
+    from forge.domain.embalagem import EmbalagemShortProposta
+
+    return EmbalagemShortProposta(
+        titulos=[
+            TituloProposto(texto="Por que o aplauso não prova que você está certo", angulo="pergunta"),
+            TituloProposto(texto="O erro de quem sempre segue a regra", angulo="contraintuitivo"),
+            TituloProposto(texto="Como saber se uma regra merece obediência", angulo="benefício"),
+        ],
+        abertura="Todos aprovam. E se ainda assim estiver errado?",
+        resumo="Um exame do que justifica uma regra.",
+        tags=["filosofia"], hashtags=["#filosofia", "#shorts"],
+    )
+
+
+def test_etapa_em_run_short_grava_embalagem_short_e_usa_alvo_de_7s(tmp_path, scripted):
+    snapshot = _snapshot_short(tmp_path)
+    model = scripted(structured=[
+        _proposta_short(),
+        *(BeatsDaSecao(beats=[BeatProposto(bloco_id=f"b00{n}", prompt=f"scene {n}")])
+          for n in (1, 2, 3)),
+    ])
+    # Settings do operador com alvo 15 s: o perfil short manda 7 s.
+    executor = _executor(model, midia_alvo_segundos=15)
+
+    result = executor.run(snapshot, lambda **event: None)
+
+    assert result.gate.approved, result.gate
+    embalagem = carregar_modelo(snapshot.run_dir / "video" / "embalagem.json", Embalagem)
+    assert embalagem.formato == "short"
+    assert embalagem.thumbnail is None and embalagem.capitulos == []
+    assert executor.settings.midia_alvo_segundos == 15  # o original não é mutado
+
+
+def test_run_short_repassa_perfil_e_alvo_aos_agentes(tmp_path, scripted, monkeypatch):
+    from forge.domain.formato import PERFIL_SHORT
+    from forge.domain.midia import PlanoMidia
+
+    snapshot = _snapshot_short(tmp_path)
+    vistos = {}
+
+    def embalar_falso(*args, **kwargs):
+        vistos["embalar"] = kwargs
+        raise RuntimeError("parar aqui")
+
+    monkeypatch.setattr("forge.executors.plano_midia.embalar", embalar_falso)
+    try:
+        _executor(scripted(), midia_alvo_segundos=15).run(snapshot, lambda **event: None)
+    except RuntimeError:
+        pass
+    assert vistos["embalar"]["perfil"] is PERFIL_SHORT
+
+    chamadas = {}
+
+    def planejar_falso(model, roteiro, **kwargs):
+        chamadas.update(kwargs)
+        return PlanoMidia(blocos=[], beats=[])
+
+    monkeypatch.setattr(
+        "forge.executors.plano_midia.embalar", lambda *a, **k: Embalagem(
+            formato="short", titulos=[], descricao="d",
+        ),
+    )
+    monkeypatch.setattr("forge.executors.plano_midia.planejar_midia", planejar_falso)
+    _executor(scripted(), midia_alvo_segundos=15).run(snapshot, lambda **event: None)
+    assert chamadas["alvo_segundos"] == 7
+    assert chamadas["prompt_beats"] == "beats_short"
+
+
+def test_roteiro_md_de_run_short_le_secoes_do_perfil(tmp_path):
+    snapshot = _snapshot_short(tmp_path)
+    (snapshot.run_dir / "video" / "roteiro.json").unlink()
+    corpo = "\n\n".join(f"## {nome}\n\n{frase}" for nome, frase in _FRASES_SHORT.items())
+    (snapshot.run_dir / "roteiro.md").write_text(
+        f"---\ntese: Tese\n---\n\n{corpo}\n", encoding="utf-8",
+    )
+
+    roteiro = MediaPlanExecutor._load_roteiro(snapshot)
+
+    assert [s.nome for s in roteiro.secoes] == ["Gancho", "Nucleo", "Fecho"]

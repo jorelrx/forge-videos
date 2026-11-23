@@ -507,3 +507,88 @@ def test_bloco_autorado_curto_passa_intacto(scripted):
     plano = _planejar(scripted, _roteiro_com_bloco(texto, referencias=["12/ch1/p2"]))
 
     assert [b.texto for b in plano.blocos] == [texto]
+
+
+# --- plano vertical do Short ---
+
+def _frases(n: int, palavras: int, prefixo: str) -> str:
+    return " ".join(
+        f"{prefixo} " + " ".join(f"p{prefixo}{i}x{j}" for j in range(palavras - 1)) + "."
+        for i in range(n)
+    )
+
+
+@pytest.fixture
+def roteiro_short_valido():
+    from forge.domain.models import Roteiro, Secao
+
+    # 20 + 90 + 24 palavras: ~134, dentro dos 100-175 do Short.
+    return Roteiro(tema="Tema", tese="Tese", secoes=[
+        Secao(nome="Gancho", conteudo=_frases(2, 10, "Gancho")),
+        Secao(nome="Nucleo", conteudo=_frases(9, 10, "Nucleo")),
+        Secao(nome="Fecho", conteudo=_frases(2, 12, "Fecho")),
+    ])
+
+
+class _ModeloQueGravaPrompts:
+    """Responde a cada seção com tantos beats quantos o prompt pede."""
+
+    def __init__(self):
+        self.prompts: list[str] = []
+
+    def with_structured_output(self, schema):
+        modelo = self
+
+        class _Structured:
+            def invoke(self, messages):
+                import re
+
+                prompt = messages[0].content
+                modelo.prompts.append(prompt)
+                pedidos = int(re.search(r"cerca de (\d+) imagens", prompt).group(1))
+                ids = re.findall(r"^(b\d+):", prompt, re.MULTILINE)
+                return BeatsDaSecao(beats=[
+                    BeatProposto(bloco_id=bloco_id, prompt=f"scene {bloco_id}")
+                    for bloco_id in ids[:pedidos]
+                ])
+
+        return _Structured()
+
+
+def test_plano_short_usa_prompt_vertical_e_alvo_7s(roteiro_short_valido):
+    from forge.agents.midia import planejar_midia
+
+    model = _ModeloQueGravaPrompts()
+
+    plano = planejar_midia(
+        model, roteiro_short_valido, alvo_segundos=7, prompt_beats="beats_short",
+    )
+
+    assert all("9:16" in prompt for prompt in model.prompts)
+    assert all("16:9" not in prompt for prompt in model.prompts)
+    # 20, 90 e 24 palavras a 2,5 palavras/s e 7 s: 1 + 5 + 1 beats.
+    assert 5 <= len(plano.beats) <= 8
+
+
+def test_prompt_beats_padrao_continua_horizontal(roteiro_short_valido):
+    from forge.agents.midia import planejar_midia
+
+    model = _ModeloQueGravaPrompts()
+
+    planejar_midia(model, roteiro_short_valido, alvo_segundos=7)
+
+    assert all("16:9" in prompt for prompt in model.prompts)
+
+
+def test_prompt_beats_short_tem_placeholders_do_longo():
+    import string
+
+    from forge.prompts.loader import load_prompt
+
+    def campos(texto):
+        return {nome for _, nome, _, _ in string.Formatter().parse(texto) if nome}
+
+    assert campos(load_prompt("beats_short")) == campos(load_prompt("beats"))
+    assert campos(load_prompt("beats")) == {
+        "secao", "rubrica", "blocos", "quantidade", "alvo_segundos",
+    }

@@ -37,7 +37,6 @@ from forge.domain.execucao import (
 from forge.domain.embalagem import Embalagem
 from forge.domain.midia import PlanoMidia
 from forge.domain.models import Roteiro, Secao
-from forge.domain.roteiro import SECOES_NOMES
 from forge.domain.operacao import StageName
 from forge.executors.base import StageImplementation
 from forge.executors.abertura import aplicar_direcao_visual, renderizar_abertura
@@ -148,14 +147,15 @@ class MediaPlanExecutor(StageImplementation):
     def prepare(self, context: RunSnapshot) -> StagePlan:
         if context.stage is not StageName.PLANO_MIDIA:
             raise ValueError("context stage does not match media-plan executor")
+        settings = context.perfil.aplicar(self.settings)
         payload = {
             "script": _script_artifacts(context),
-            "model": self.settings.resolved_model,
+            "model": settings.resolved_model,
             "media_settings": {
-                "midia_alvo_segundos": self.settings.midia_alvo_segundos,
+                "midia_alvo_segundos": settings.midia_alvo_segundos,
                 # O aviso muda o texto da descrição: trocar a opção tem de
                 # invalidar a embalagem já gravada.
-                "aviso_ia": self.settings.aviso_ia,
+                "aviso_ia": settings.aviso_ia,
                 # Visual/image knobs live in the immutable preset snapshot;
                 # keeping it in ``preset`` above makes any future knob hash
                 # visible without depending on a Settings field that does not
@@ -169,18 +169,19 @@ class MediaPlanExecutor(StageImplementation):
             items=[],
         )
 
-    def _runtime(self):
-        model = self.model if self.model is not None else build_chat_model(self.settings)
+    def _runtime(self, settings: Settings):
+        model = self.model if self.model is not None else build_chat_model(settings)
         if self.broker is not None:
             broker = self.broker
         elif self.model is not None:
             broker = _NoopBroker()
         else:
-            broker = montar_broker(self.settings)
+            broker = montar_broker(settings)
         return model, broker
 
     @staticmethod
     def _load_roteiro(context: RunSnapshot) -> Roteiro:
+        nomes = context.perfil.nomes
         structured = context.run_dir / "video" / "roteiro.json"
         if structured.is_file():
             return carregar_modelo(structured, Roteiro)
@@ -200,7 +201,7 @@ class MediaPlanExecutor(StageImplementation):
         match = re.search(r"^tese:\s*(.*?)\s*$", frontmatter, re.MULTILINE)
         if match:
             tese = match.group(1)
-        secoes = _parse_blocos(body, set(SECOES_NOMES))
+        secoes = _parse_blocos(body, set(nomes))
         if not secoes:
             raise ValueError("roteiro.md não contém seções reconhecíveis")
         return Roteiro(
@@ -215,6 +216,9 @@ class MediaPlanExecutor(StageImplementation):
         self._plano = None
         self._work_item_plans = []
         self._pre_gate = None
+        # Tudo daqui em diante lê as settings do perfil da run: no Short, o alvo
+        # de mídia e as dimensões da imagem mudam; no longo, ficam como estão.
+        settings = context.perfil.aplicar(self.settings)
         proposta_editorial = context.proposta_editorial
         revisao_editorial = bool(context.config_snapshot.get("revisao_editorial"))
         reaproveitar = bool(context.config_snapshot.get("reusar_plano_abertura"))
@@ -224,10 +228,10 @@ class MediaPlanExecutor(StageImplementation):
                 plano = carregar_modelo(plano_base_path, PlanoMidia)
                 embalagem = carregar_modelo(context.run_dir / "video" / "embalagem.json", Embalagem)
             else:
-                model, broker = self._runtime()
+                model, broker = self._runtime(settings)
                 roteiro = self._load_roteiro(context)
                 with broker.exclusivo("llm"):
-                    embalagem, plano = self._planejar(context, model, roteiro, proposta_editorial)
+                    embalagem, plano = self._planejar(context, model, roteiro, proposta_editorial, settings)
         except EmbalagemReprovada as error:
             self._pre_gate = GateResult(
                 approved=False, code="packaging_gate_failed",
@@ -275,7 +279,7 @@ class MediaPlanExecutor(StageImplementation):
             if not reaproveitar:
                 gravar_modelo(plano_base_path, plano_base)
             try:
-                previa_outputs = renderizar_abertura(context, plano, embalagem, self.settings, emit)
+                previa_outputs = renderizar_abertura(context, plano, embalagem, settings, emit)
             except (OSError, RuntimeError, ValueError) as error:
                 return StageExecutionResult(
                     current_items=0, total_items=1, failure=FailureDetail(
@@ -345,20 +349,21 @@ class MediaPlanExecutor(StageImplementation):
             artifacts=[*embalagem_outputs, *previa_outputs, output],
         )
 
-    def _planejar(self, context, model, roteiro, proposta_editorial):
-        if self.settings.provider == "lm-studio":
-            (self.lm_manager or LMStudioManager(self.settings)).ensure_loaded()
+    def _planejar(self, context, model, roteiro, proposta_editorial, settings):
+        perfil = context.perfil
+        if settings.provider == "lm-studio":
+            (self.lm_manager or LMStudioManager(settings)).ensure_loaded()
         # Uma embalagem reprovada não deve custar as chamadas dos beats.
         diretrizes = (
             {"diretrizes_editoriais": proposta_editorial.diretrizes()} if proposta_editorial else {}
         )
         embalagem = embalar(
             model, roteiro, citacoes_da_run(context.run_dir, roteiro),
-            aviso_ia=self.settings.aviso_ia, run_dir=context.run_dir, **diretrizes,
+            aviso_ia=settings.aviso_ia, run_dir=context.run_dir, perfil=perfil, **diretrizes,
         )
         plano = planejar_midia(
-            model, roteiro, alvo_segundos=self.settings.midia_alvo_segundos,
-            run_dir=context.run_dir,
+            model, roteiro, alvo_segundos=settings.midia_alvo_segundos,
+            run_dir=context.run_dir, prompt_beats=perfil.prompt_beats,
             **({"direcao_editorial": proposta_editorial.diretrizes()} if proposta_editorial else {}),
         )
         return embalagem, plano

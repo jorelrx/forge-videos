@@ -134,3 +134,78 @@ def test_descartar_e_limites(client, longo):
     assert r.json()["lotes"][0]["propostas"][0]["status"] == "descartada"
     assert client.post(f"/api/runs/{longo}/shorts/propostas/aprovar",
                        json={"proposta_ids": []}).status_code == 422
+
+
+def _contagem(services):
+    return len(_runs(services))
+
+
+def test_lote_misto_com_id_inexistente_nao_cria_run(client, services, longo):
+    lote = _gerar(client, longo)
+    valido = lote["propostas"][0]["id"]
+    antes = _contagem(services)
+    r = client.post(f"/api/runs/{longo}/shorts/propostas/aprovar",
+                    json={"proposta_ids": [valido, "nao-existe"]})
+    assert r.status_code == 422
+    assert _contagem(services) == antes
+    atual = client.get(f"/api/runs/{longo}/shorts").json()["lotes"][0]["propostas"][0]
+    assert atual["status"] == "proposta" and atual["short_run_id"] is None
+
+
+def test_lote_misto_com_proposta_de_outra_run_nao_cria_run(
+    client, services, settings, longo, create_video
+):
+    lote = _gerar(client, longo)
+    outra = create_video(tema="Outro")["run"]["id"]
+    _concluir(services, outra)
+    _escrever_roteiro(settings, outra)
+    estranha = _gerar(client, outra)["propostas"][0]["id"]
+    valido = lote["propostas"][0]["id"]
+    antes = _contagem(services)
+    r = client.post(f"/api/runs/{longo}/shorts/propostas/aprovar",
+                    json={"proposta_ids": [valido, estranha]})
+    assert r.status_code == 422
+    assert _contagem(services) == antes
+    atual = client.get(f"/api/runs/{longo}/shorts").json()["lotes"][0]["propostas"][0]
+    assert atual["status"] == "proposta"
+
+
+def _rotas(rid, pid="x"):
+    corpo = {"proposta_ids": [pid]}
+    return [
+        ("get", f"/api/runs/{rid}/shorts", None),
+        ("post", f"/api/runs/{rid}/shorts/lotes", None),
+        ("post", f"/api/runs/{rid}/shorts/propostas/aprovar", corpo),
+        ("post", f"/api/runs/{rid}/shorts/propostas/descartar", corpo),
+    ]
+
+
+def _chamar(cliente, metodo, url, corpo):
+    return getattr(cliente, metodo)(url, **({"json": corpo} if corpo else {}))
+
+
+def test_sessao_sem_acesso_ao_canal_e_recusada(client, services, longo):
+    from fastapi.testclient import TestClient
+    from .conftest import autenticar
+
+    pid = _gerar(client, longo)["propostas"][0]["id"]
+    intruso = autenticar(TestClient(client.app), services, conta="intruso", canais=("UC2",))
+    antes = _contagem(services)
+    for metodo, url, corpo in _rotas(longo, pid):
+        r = _chamar(intruso, metodo, url, corpo)
+        assert r.status_code == 404, (url, r.status_code)
+    assert _contagem(services) == antes
+    with services.commands.db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM shorts_lotes").fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT status FROM shorts_propostas WHERE id=?", (pid,)).fetchone()[0] == "proposta"
+
+
+def test_sem_sessao_e_recusada(client, services, longo):
+    from fastapi.testclient import TestClient
+
+    anonimo = TestClient(client.app)
+    anonimo.headers["Origin"] = services.settings.studio_public_origin
+    for metodo, url, corpo in _rotas(longo):
+        r = _chamar(anonimo, metodo, url, corpo)
+        assert r.status_code == 401, (url, r.status_code)

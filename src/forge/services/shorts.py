@@ -50,7 +50,11 @@ def gerar_lote(
         log.warning("lote_shorts_falhou", lote=lote_id, erro=type(erro).__name__)
         repo.falhar_lote(lote_id, "geracao_indisponivel")
         return
-    repo.concluir_lote(lote_id, resultado.propostas, resultado.descartes)
+    try:
+        repo.concluir_lote(lote_id, resultado.propostas, resultado.descartes)
+    except Exception as erro:
+        log.warning("lote_shorts_gravacao_falhou", lote=lote_id, erro=type(erro).__name__)
+        repo.falhar_lote(lote_id, "geracao_indisponivel")
 
 
 def snapshot_do_short(run_longo: Run, video_longo: Video, proposta: PropostaShort) -> dict:

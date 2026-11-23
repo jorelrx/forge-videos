@@ -99,24 +99,23 @@ ARQUITETURA_SHORT: tuple[NarrativeSection, ...] = (
     NarrativeSection(
         nome="Gancho", papel="tensão imediata",
         instrucao=(
-            "Abra com uma tensão concreta dirigida a \"você\", em uma ou duas frases "
-            "curtas, sem saudação. Deixe uma pergunta aberta."
+            "Ponha a tensão já na primeira frase. Sem saudação e sem \"neste "
+            "vídeo\": não mencione vídeo algum."
         ),
         alvo_palavras=(12, 30), abre_loop=True,
     ),
     NarrativeSection(
         nome="Nucleo", papel="ideia única",
         instrucao=(
-            "Desenvolva uma única ideia ancorada no acervo, com um caso ou imagem "
-            "concreta, sem dispersar em outros temas."
+            "Desenvolva a ideia, sustentada por uma passagem do acervo. No "
+            "máximo uma citação."
         ),
         alvo_palavras=(70, 110),
     ),
     NarrativeSection(
         nome="Fecho", papel="retorno transformado",
         instrucao=(
-            "Feche o loop do Gancho transformando a pergunta inicial, em poucas "
-            "frases, e termine sem pedir nada."
+            "Resolva o gancho, em voz calma (segunda pessoa, sem hype)."
         ),
         alvo_palavras=(20, 35), fecha_loop=True,
     ),
@@ -152,4 +151,4 @@ def canonizar_nome(nome: str, arquitetura: Sequence[NarrativeSection] = ARQUITET
     return por_chave.get(_chave_de_nome(nome), nome.strip())
 
 
-__all__ = ["ARQUITETURA", "ARQUITETURA_SHORT","SECOES_NOMES", "NarrativeSection", "canonizar_nome"]
+__all__ = ["ARQUITETURA", "ARQUITETURA_SHORT", "SECOES_NOMES", "NarrativeSection", "canonizar_nome"]

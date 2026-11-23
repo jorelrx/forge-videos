@@ -771,3 +771,33 @@ def test_montagem_short_citacao_literal_vira_rodape(tmp_path):
     _rodar_short(tmp_path, snapshot)
     ass = (snapshot.run_dir / "video" / "cartoes.ass").read_text(encoding="utf-8")
     assert ",Rodape," in ass and ",Citacao," not in ass
+
+
+def test_montagem_short_queima_legenda(tmp_path):
+    snapshot = _snapshot_short(tmp_path, blocos=1)
+    _, _, _, runner = _rodar_short(tmp_path, snapshot)
+    ass = (snapshot.run_dir / "video" / "legenda-short.ass").read_text(encoding="utf-8")
+    assert "Style: Short," in ass and ",Short,," in ass
+    grafo = (snapshot.run_dir / "video" / "silent.filtergraph.txt").read_text(encoding="utf-8")
+    assert "legenda-short.ass" in grafo
+    assert grafo.index("cartoes.ass") < grafo.index("legenda-short.ass")
+
+
+def test_montagem_longa_nao_queima_legenda(tmp_path):
+    snapshot = _snapshot(tmp_path, blocos=2)
+    _rodar(tmp_path, snapshot)
+    assert not (snapshot.run_dir / "video" / "legenda-short.ass").exists()
+
+
+def test_legenda_short_que_falha_reprova_a_montagem(tmp_path, monkeypatch):
+    from forge.executors import montagem
+
+    def quebra(*args, **kwargs):
+        raise RuntimeError("fonte invalida")
+
+    monkeypatch.setattr(montagem, "gerar_ass_short", quebra)
+    snapshot = _snapshot_short(tmp_path, blocos=1)
+    executor, plan, result, _ = _rodar_short(tmp_path, snapshot)
+    gate = executor.validate(snapshot, plan, result)
+    assert not gate.approved
+    assert "legenda_short_falhou" in [f.code for f in gate.findings]

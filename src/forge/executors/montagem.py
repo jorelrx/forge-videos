@@ -53,6 +53,7 @@ from forge.services.artefatos import ler_eixo
 from forge.services.cartoes import gerar_ass, planejar_cartoes
 from forge.services.citacoes import ARQUIVO as CITACOES_ARQUIVO
 from forge.services.citacoes import carregar_citacoes
+from forge.services.legenda_short import gerar_ass_short, gerar_deixas_short
 from forge.services.legendas import conferir_deixas, formatar_srt, gerar_deixas
 from forge.services.linha_tempo import TrechoTempo, linha_do_tempo
 from forge.services.persistencia import carregar_modelo, gravar_modelo
@@ -387,6 +388,7 @@ class ComposeExecutor(StageImplementation):
         if legendas["artifact"] is not None:
             artifacts.append(legendas["artifact"])
         cartoes_ass, cartoes = self._cartoes(context, narrados, tempos)
+        legenda_short_ass, legenda_short_erro = self._legenda_short(context, narrados, tempos)
         trilha = self._trilha(context)
 
         if trilha is not None:
@@ -412,7 +414,8 @@ class ComposeExecutor(StageImplementation):
             )
         crossfade_videos(
             clipes, duracoes, mudo,
-            crossfade=crossfade, legendas_ass=cartoes_ass,
+            crossfade=crossfade,
+            legendas_ass=[a for a in (cartoes_ass, legenda_short_ass) if a is not None],
             largura=context.perfil.video_largura, altura=context.perfil.video_altura,
             runner=self.runner,
         )
@@ -431,6 +434,7 @@ class ComposeExecutor(StageImplementation):
                 "cartoes": cartoes,
                 "legendas": legendas["deixas"],
                 "legendas_problemas": legendas["problemas"],
+                "legenda_short_erro": legenda_short_erro,
                 "capitulos_reais": capitulos_reais,
                 "blocos_sem_narracao": sem_narracao,
             },
@@ -476,6 +480,35 @@ class ComposeExecutor(StageImplementation):
             "deixas": len(deixas),
             "problemas": problemas,
         }
+
+    def _legenda_short(
+        self, context: RunSnapshot, narrados: list[BlocoNarracao], tempos: list[TrechoTempo]
+    ) -> tuple[Path | None, str | None]:
+        """`.ass` da legenda queimada; (None, None) quando o perfil não queima.
+
+        Perfil que também envia o `.srt` (o longo) leva a legenda como faixa do
+        YouTube, não gravada na imagem. Aqui o erro não é engolido: no Short é a
+        única legenda do vídeo, então a falha volta como texto e o gate reprova.
+        """
+        perfil = context.perfil
+        if not perfil.legenda_queimada or perfil.enviar_srt:
+            return None, None
+        try:
+            deixas = gerar_deixas_short(narrados, tempos)
+            if not deixas:
+                raise ValueError("nenhuma deixa a partir dos blocos narrados")
+            destino = context.run_dir / "video" / "legenda-short.ass"
+            destino.write_text(
+                gerar_ass_short(
+                    deixas, fonte=self.settings.fonte_video,
+                    largura=perfil.video_largura, altura=perfil.video_altura,
+                ),
+                encoding="utf-8",
+            )
+            return destino, None
+        except Exception as error:  # noqa: BLE001 - vira achado do gate
+            logger.warning("Legenda do Short não gerada", error=str(error))
+            return None, str(error)
 
     def _cartoes(
         self, context: RunSnapshot, narrados: list[BlocoNarracao], tempos: list[TrechoTempo]
@@ -710,6 +743,15 @@ class ComposeExecutor(StageImplementation):
                         details={"problemas": acabamento["legendas_problemas"]},
                     )
                 )
+
+        if acabamento.get("legenda_short_erro"):
+            findings.append(
+                GateFinding(
+                    code="legenda_short_falhou",
+                    message="Legenda queimada do Short não gerada",
+                    details={"erro": acabamento["legenda_short_erro"]},
+                )
+            )
 
         if findings:
             return GateResult(

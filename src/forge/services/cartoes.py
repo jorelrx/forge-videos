@@ -234,7 +234,7 @@ def gerar_ass(
         _FORMATO_EVENTO,
     ]
     for cartao in cartoes:
-        inicio, fim = _tempo(cartao.inicio), _tempo(cartao.fim)
+        inicio, fim = tempo_ass(cartao.inicio), tempo_ass(cartao.fim)
         if cartao.tipo == "citacao":
             linhas.append(
                 f"Dialogue: 0,{inicio},{fim},Fundo,,0,0,0,,"
@@ -274,7 +274,7 @@ def _texto_rodape(cartao: Cartao, largura: int, altura: int) -> str:
 
 def _linhas_escapadas(texto: str, largura: int) -> str:
     """Quebra por palavra e só então escapa: o escape não conta na largura."""
-    return "\\N".join(_escapar(linha) for linha in _quebrar(texto, largura))
+    return "\\N".join(escapar_ass(linha) for linha in _quebrar(texto, largura))
 
 
 def _quebrar(texto: str, largura: int) -> list[str]:
@@ -298,7 +298,7 @@ def _quebrar(texto: str, largura: int) -> list[str]:
     return linhas
 
 
-def _escapar(texto: str) -> str:
+def escapar_ass(texto: str) -> str:
     """Neutraliza o que o libass leria como comando.
 
     A barra vem primeiro: separada do caractere seguinte por um espaço de
@@ -310,7 +310,7 @@ def _escapar(texto: str) -> str:
     return texto.replace("{", "\\{").replace("}", "\\}")
 
 
-def _tempo(segundos: float) -> str:
+def tempo_ass(segundos: float) -> str:
     """`H:MM:SS.cc`, em centésimos — a precisão do formato ASS."""
     centesimos = max(0, round(segundos * 100))
     horas, resto = divmod(centesimos, 360_000)

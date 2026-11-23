@@ -17,6 +17,7 @@ import type {
   StageName,
   PublicacaoRequest,
   PublicacaoView,
+  ShortDerivado,
   ShortsView,
 } from "./contracts";
 
@@ -274,6 +275,15 @@ export function publishRun(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+  });
+}
+
+/** Informa à mão o vídeo longo do Short derivado (`PUT /api/runs/{run_id}/shorts/longo`). */
+export function vincularLongo(runId: string, link: string, baseUrl = DEFAULT_API_BASE): Promise<ShortDerivado> {
+  return request<ShortDerivado>(baseUrl, `/api/runs/${encodeURIComponent(runId)}/shorts/longo`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ link }),
   });
 }
 

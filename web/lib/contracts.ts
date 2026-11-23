@@ -362,10 +362,34 @@ export interface PublicacaoEstado {
   canal_titulo?: string | null;
 }
 
+export interface LongoDoShort {
+  video_id: string;
+  fonte: string;
+  titulo: string | null;
+  publicar_em: string | null;
+}
+
+export interface ItemChecklistShort {
+  id: string;
+  texto: string;
+  titulo_longo: string | null;
+  url_studio: string | null;
+}
+
+/** Bloco do Short derivado de um vídeo longo (`short` da publicação; null nos demais). */
+export interface ShortDerivado {
+  origem_run_id: string;
+  origem_tema: string;
+  longo: LongoDoShort | null;
+  sugestao_publicar_em: string | null;
+  checklist: ItemChecklistShort[];
+}
+
 export interface PublicacaoView {
   estado: PublicacaoEstado | null;
   em_andamento: boolean;
   conectado: boolean;
+  short?: ShortDerivado | null;
 }
 
 export interface Medicao {

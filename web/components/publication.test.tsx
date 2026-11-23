@@ -494,3 +494,134 @@ describe("Publication de Short", () => {
     expect(within(lista).getAllByRole("checkbox")).toHaveLength(5);
   });
 });
+
+const LONGO = { video_id: "LONG1234567", fonte: "forge", titulo: "O tédio como alarme", publicar_em: null };
+
+function blocoShort(overrides: Record<string, unknown> = {}) {
+  return {
+    origem_run_id: "run-longa", origem_tema: "O tédio como alarme", longo: LONGO,
+    sugestao_publicar_em: "2026-11-25T21:30:00Z",
+    checklist: [{
+      id: "video_relacionado", texto: "Vincular vídeo relacionado no YouTube Studio",
+      titulo_longo: "O tédio como alarme", url_studio: null,
+    }],
+    ...overrides,
+  };
+}
+
+function viewShort(short: unknown, extra: Record<string, unknown> = {}) {
+  return res(200, { estado: null, em_andamento: false, conectado: true, short, ...extra });
+}
+
+describe("Publicação do Short derivado", () => {
+  it("sem longo bloqueia envio e oferece link manual", async () => {
+    stubPublication([viewShort(blocoShort({ longo: null, sugestao_publicar_em: null }))]);
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    expect(await screen.findByText("Publique o vídeo longo antes, ou informe o link dele")).not.toBeNull();
+    expect(screen.getByLabelText("Link do vídeo longo")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Salvar link" })).not.toBeNull();
+    expect((screen.getByRole("button", { name: "Enviar ao YouTube" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("salvar link chama o PUT e mostra erro 422", async () => {
+    const mock = stubPublication([viewShort(blocoShort({ longo: null, sugestao_publicar_em: null }))]);
+    const base = mock.getMockImplementation()!;
+    mock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/shorts/longo")) {
+        return res(422, { detail: { error: { code: "validation_error", message: "Link sem ID de vídeo" } } });
+      }
+      return base(url, init);
+    });
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    fireEvent.change(await screen.findByLabelText("Link do vídeo longo"), { target: { value: "lixo" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar link" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Link sem ID de vídeo");
+    const put = mock.mock.calls.find(([url]) => String(url).includes("/shorts/longo"))!;
+    expect((put[1] as RequestInit).method).toBe("PUT");
+    expect(JSON.parse((put[1] as RequestInit).body as string)).toEqual({ link: "lixo" });
+  });
+
+  it("salvar link com sucesso mostra o longo e libera o envio", async () => {
+    const mock = stubPublication([viewShort(blocoShort({ longo: null, sugestao_publicar_em: null }))]);
+    const base = mock.getMockImplementation()!;
+    mock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes("/shorts/longo")) return res(200, blocoShort());
+      return base(url, init);
+    });
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    fireEvent.change(await screen.findByLabelText("Link do vídeo longo"), { target: { value: "https://youtu.be/LONG1234567" } });
+    fireEvent.click(screen.getByRole("button", { name: "Salvar link" }));
+    expect(await screen.findByText("https://youtu.be/LONG1234567")).not.toBeNull();
+    await waitFor(() =>
+      expect((screen.getByRole("button", { name: "Enviar ao YouTube" }) as HTMLButtonElement).disabled).toBe(false));
+  });
+
+  it("mostra título, link e data do longo", async () => {
+    stubPublication([viewShort(blocoShort({ longo: { ...LONGO, publicar_em: "2026-11-23T21:00:00Z" } }))]);
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    const bloco = await screen.findByRole("region", { name: "Vídeo longo" });
+    expect(within(bloco).getByText("O tédio como alarme")).not.toBeNull();
+    expect(within(bloco).getByRole("link").getAttribute("href")).toBe("https://youtu.be/LONG1234567");
+    expect(within(bloco).getByText(/Agendado para/)).not.toBeNull();
+  });
+
+  it("agendar vem preenchido com a sugestão", async () => {
+    const mock = stubPublication(
+      [viewShort(blocoShort())],
+      [res(202, { estado: estado(), em_andamento: true, conectado: true })],
+    );
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    await screen.findByRole("radio", { name: "Por que o tédio é um alarme" });
+    fireEvent.click(screen.getByRole("radio", { name: "Agendar" }));
+    const campo = screen.getByLabelText("Data e hora") as HTMLInputElement;
+    const d = new Date("2026-11-25T21:30:00Z");
+    const dois = (n: number) => String(n).padStart(2, "0");
+    expect(campo.value).toBe(`${d.getFullYear()}-${dois(d.getMonth() + 1)}-${dois(d.getDate())}T${dois(d.getHours())}:${dois(d.getMinutes())}`);
+    fireEvent.click(screen.getByRole("button", { name: "Enviar ao YouTube" }));
+    await waitFor(() => expect(postCalls(mock)).toHaveLength(1));
+    expect(postBody(mock).publicar_em).toBe(new Date(campo.value).toISOString());
+  });
+
+  it("sem sugestão desabilita agendar com o motivo", async () => {
+    stubPublication([viewShort(blocoShort({ sugestao_publicar_em: null }))]);
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    await screen.findByRole("radio", { name: "Por que o tédio é um alarme" });
+    expect((screen.getByRole("radio", { name: "Agendar" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText("O vídeo longo ainda é privado e sem data; o Short só pode subir como privado")).not.toBeNull();
+  });
+
+  it("recusa 422 do POST aparece como alerta", async () => {
+    stubPublication(
+      [viewShort(blocoShort())],
+      [res(422, { detail: { error: { code: "publication_refused", message: "O Short precisa ser depois do longo" } } })],
+    );
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Enviar ao YouTube" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("O Short precisa ser depois do longo");
+  });
+
+  it("após concluir mostra o checklist do vídeo relacionado", async () => {
+    stubPublication([viewShort(
+      blocoShort({ checklist: [{
+        id: "video_relacionado", texto: "Vincular vídeo relacionado no YouTube Studio",
+        titulo_longo: "O tédio como alarme", url_studio: "https://studio.youtube.com/video/SHORT123/edit",
+      }] }),
+      { estado: estado({ etapa: "concluida", video_id: "SHORT123", url: "https://studio.youtube.com/video/SHORT123/edit" }) },
+    )]);
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    const item = await screen.findByRole("region", { name: "Vínculo com o vídeo longo" });
+    expect(within(item).getByText("Vincular vídeo relacionado no YouTube Studio")).not.toBeNull();
+    expect(item.textContent).toContain("O tédio como alarme");
+    expect(within(item).getByRole("link").getAttribute("href")).toBe("https://studio.youtube.com/video/SHORT123/edit");
+    expect(within(item).queryByRole("checkbox")).toBeNull();
+  });
+
+  it("run longa não mostra bloco de vídeo longo", async () => {
+    stubPublication([viewShort(null)]);
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    await screen.findByRole("radio", { name: "Por que o tédio é um alarme" });
+    expect(screen.queryByRole("region", { name: "Vídeo longo" })).toBeNull();
+    expect(screen.queryByText("Link do vídeo longo")).toBeNull();
+    expect((screen.getByRole("radio", { name: "Agendar" }) as HTMLInputElement).disabled).toBe(false);
+  });
+});

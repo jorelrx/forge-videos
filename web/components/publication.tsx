@@ -4,9 +4,9 @@ import { DesempenhoPublicacao } from "./desempenho";
 
 import React from "react";
 import {
-  artifactContentUrl, artifactDownloadUrl, canalDaAba, getPublication, listRunArtifacts, publishRun, studioFetch,
+  artifactContentUrl, artifactDownloadUrl, canalDaAba, getPublication, listRunArtifacts, publishRun, studioFetch, vincularLongo,
 } from "../lib/api";
-import type { Artifact, PublicacaoView, RunSummary } from "../lib/contracts";
+import type { Artifact, PublicacaoView, RunSummary, ShortDerivado } from "../lib/contracts";
 import { serviceStatusLabel } from "../lib/stage-map";
 import { VinculoCanal } from "./vinculo-canal";
 import { PageHeader } from "./screens";
@@ -180,7 +180,49 @@ function parseView(value: unknown): PublicacaoView | null {
   if (typeof value !== "object" || value === null) return null;
   const v = value as Partial<PublicacaoView>;
   if (typeof v.conectado !== "boolean") return null;
-  return { estado: v.estado ?? null, em_andamento: v.em_andamento === true, conectado: v.conectado };
+  return {
+    estado: v.estado ?? null, em_andamento: v.em_andamento === true, conectado: v.conectado, short: v.short ?? null,
+  };
+}
+
+/** ISO (UTC) -> valor de `datetime-local` no fuso local; o inverso de `new Date(quando).toISOString()`. */
+function paraCampoLocal(iso: string): string {
+  const data = new Date(iso);
+  if (Number.isNaN(data.getTime())) return "";
+  const dois = (n: number) => String(n).padStart(2, "0");
+  return `${data.getFullYear()}-${dois(data.getMonth() + 1)}-${dois(data.getDate())}T${dois(data.getHours())}:${dois(data.getMinutes())}`;
+}
+
+function VideoLongo({ short, busy, onSalvar }: {
+  short: ShortDerivado; busy: boolean; onSalvar: (link: string) => void;
+}) {
+  const [link, setLink] = React.useState("");
+  const { longo } = short;
+  return (
+    <section className="pub-longo" aria-labelledby="pub-longo-h">
+      <h4 id="pub-longo-h">Vídeo longo</h4>
+      {longo ? (
+        <>
+          <p><b>{longo.titulo ?? short.origem_tema}</b></p>
+          <a href={`https://youtu.be/${longo.video_id}`} target="_blank" rel="noopener noreferrer">
+            {`https://youtu.be/${longo.video_id}`}
+          </a>
+          {longo.publicar_em && <p className="pub-muted">Agendado para {new Date(longo.publicar_em).toLocaleString("pt-BR")}</p>}
+        </>
+      ) : (
+        <>
+          <p className="pub-warning" role="note">Publique o vídeo longo antes, ou informe o link dele</p>
+          <label>
+            Link do vídeo longo
+            <input type="text" value={link} onChange={(event) => setLink(event.target.value)} />
+          </label>
+          <button className="btn" type="button" disabled={busy || link.trim() === ""} onClick={() => onSalvar(link.trim())}>
+            Salvar link
+          </button>
+        </>
+      )}
+    </section>
+  );
 }
 
 const POLL_MS = 3000;
@@ -228,10 +270,31 @@ function PublishPanel({ runId, titulos, short = false }: { runId: string; titulo
     }
   }
 
+  async function salvarLink(link: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      const short = await vincularLongo(runId, link);
+      setView((atual) => (atual ? { ...atual, short } : atual));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível salvar o link.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const estado = view?.estado ?? null;
+  const derivado = view?.short ?? null;
+  const semLongo = derivado !== null && derivado.longo === null;
+  const sugestaoLocal = derivado?.sugestao_publicar_em ? paraCampoLocal(derivado.sugestao_publicar_em) : "";
+  const semSugestao = derivado !== null && sugestaoLocal === "";
+  function escolherAgendar() {
+    setAgendar(true);
+    if (sugestaoLocal && !quando) setQuando(sugestaoLocal);
+  }
   const titulo = chosen && titulos.includes(chosen) ? chosen : titulos[0] ?? "";
   const quandoIso = agendar && quando && !Number.isNaN(new Date(quando).getTime()) ? new Date(quando).toISOString() : null;
-  const podeEnviar = view?.conectado && canalId !== null && !busy && titulo !== "" && (!agendar || quandoIso !== null);
+  const podeEnviar = view?.conectado && canalId !== null && !busy && titulo !== "" && !semLongo && (!agendar || quandoIso !== null);
   const alerta = error && <p className="pub-warning" role="alert">{error}</p>;
 
   const accountBlock = !view?.conectado && canalId && <VinculoCanal canalId={canalId} />;
@@ -261,7 +324,10 @@ function PublishPanel({ runId, titulos, short = false }: { runId: string; titulo
         <fieldset className="pub-publish-form">
           <legend className="pub-muted">Visibilidade</legend>
           <label><input type="radio" name="pub-quando" checked={!agendar} onChange={() => setAgendar(false)} />Privado</label>
-          <label><input type="radio" name="pub-quando" checked={agendar} onChange={() => setAgendar(true)} />Agendar</label>
+          <label><input type="radio" name="pub-quando" checked={agendar} disabled={semSugestao} onChange={escolherAgendar} />Agendar</label>
+          {semSugestao && derivado?.longo && (
+            <small className="pub-muted">O vídeo longo ainda é privado e sem data; o Short só pode subir como privado</small>
+          )}
           {agendar && (
             <label>
               Data e hora
@@ -290,6 +356,17 @@ function PublishPanel({ runId, titulos, short = false }: { runId: string; titulo
           {estado.publicar_em ? `Agendado para ${new Date(estado.publicar_em).toLocaleString("pt-BR")}` : "Privado"}
         </p>
         {estado.avisos.length > 0 && <ul className="pub-avisos">{estado.avisos.map((aviso, i) => <li key={`${i}-${aviso}`}>{aviso}</li>)}</ul>}
+        {derivado && derivado.checklist.map((item) => (
+          <section key={item.id} className="pub-field pub-checklist" aria-label="Vínculo com o vídeo longo">
+            <p>
+              <b>{item.texto}</b>
+              {item.titulo_longo && <> — {item.titulo_longo}</>}
+            </p>
+            {item.url_studio && (
+              <a href={item.url_studio} target="_blank" rel="noopener noreferrer">Abrir o Short no Studio</a>
+            )}
+          </section>
+        ))}
         {!short && <p className="pub-muted">Fixe o comentário manualmente — a API do YouTube não fixa.</p>}
       </>
     );
@@ -329,6 +406,7 @@ function PublishPanel({ runId, titulos, short = false }: { runId: string; titulo
 
   return (
     <Field title="Publicar no YouTube" headingId="pub-youtube">
+      {derivado && loaded && <VideoLongo short={derivado} busy={busy} onSalvar={salvarLink} />}
       <div className="pub-publish">{body}</div>
       {estado?.etapa === "concluida" && estado.video_id && <DesempenhoPublicacao runId={runId} />}
     </Field>

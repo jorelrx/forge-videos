@@ -108,7 +108,7 @@ def revisar(
 ) -> ReviewResult:
     logger.debug("Starting review phase", tema=roteiro.tema[:50] + "..." if len(roteiro.tema) > 50 else roteiro.tema)
     prompt = load_prompt(perfil.prompt_review).format(
-        roteiro=_render(roteiro), skills=load_skills(SKILLS, "review"),
+        roteiro=_render(roteiro), skills=load_skills(perfil.skills_de(SKILLS), "review"),
         research_notes=research_notes or "Síntese não fornecida.",
         eixo_referencia=carregar_eixo(eixo),
         fluxo_geracao=(

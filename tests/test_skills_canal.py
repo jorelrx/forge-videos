@@ -57,3 +57,70 @@ def test_agentes_de_roteiro_carregam_a_skill_do_canal(agente, modulo):
     import importlib
 
     assert "canal" in importlib.import_module(modulo).SKILLS
+
+
+def test_perfil_short_troca_as_skills_do_longo_pelas_curtas():
+    from forge.domain.formato import PERFIL_LONGO, PERFIL_SHORT
+
+    nomes = ["writing", "story", "retention", "fact_check", "canal"]
+    assert PERFIL_LONGO.skills_de(nomes) == nomes
+    assert PERFIL_SHORT.skills_de(nomes) == [
+        "writing", "story_short", "retention_short", "fact_check", "canal_short",
+    ]
+
+
+@pytest.mark.parametrize("nome, dono", [
+    ("story_short", "plan"), ("retention_short", "write"), ("canal_short", "write"),
+])
+def test_skills_curtas_seguem_o_formato_das_originais(nome, dono):
+    from forge.skills.loader import carregar
+
+    skill = carregar(nome)
+    assert skill.dono == dono
+    assert list(skill.secoes) == ["Critérios", "Anti-padrões", "Procedimento"]
+
+
+def test_load_skills_com_o_mapa_curto_devolve_os_arquivos_curtos():
+    from forge.domain.formato import PERFIL_SHORT
+
+    texto = load_skills(PERFIL_SHORT.skills_de(["story", "retention", "canal"]), "write")
+    assert "Gancho, Nucleo, Fecho" in texto or "45 a 60" in texto
+    assert "11 a 16" not in texto and "nove" not in texto
+
+
+@pytest.mark.parametrize("modulo, chamada", [
+    ("write", "escrever"), ("plan", "planejar"), ("review", "revisar"),
+])
+def test_prompt_short_nao_traz_o_formato_longo(monkeypatch, modulo, chamada):
+    import importlib
+
+    from forge.domain.formato import PERFIL_LONGO, PERFIL_SHORT
+    from forge.domain.models import (
+        BlocoRoteiro, Plano, ReviewResult, Roteiro, Secao, SecaoDraft,
+    )
+
+    mod = importlib.import_module(f"forge.agents.{modulo}")
+
+    def rodar(perfil):
+        prompts = []
+
+        def invoke(model, schema, messages, **kwargs):
+            prompts.append(messages[0].content)
+            if schema is SecaoDraft:
+                return SecaoDraft(conteudo="x.", blocos=[BlocoRoteiro(texto="x.")])
+            return Plano(tese="t", esboco="e") if schema is Plano else ReviewResult(aprovado=True)
+
+        monkeypatch.setattr(mod, "invoke_structured", invoke)
+        if modulo == "write":
+            mod.escrever(object(), "t", "t", "e", "n", [], perfil=perfil)
+        elif modulo == "plan":
+            mod.planejar(object(), "t", "n", perfil=perfil)
+        else:
+            roteiro = Roteiro(tema="t", tese="te", secoes=[Secao(nome="Gancho", conteudo="c")])
+            mod.revisar(object(), roteiro, perfil=perfil)
+        return prompts
+
+    for prompt in rodar(PERFIL_SHORT):
+        assert "45" in prompt
+        assert "11 a 16" not in prompt and "nove" not in prompt
+    assert any("11 a 16" in p for p in rodar(PERFIL_LONGO))

@@ -19,7 +19,7 @@ def planejar(
 ) -> Plano:
     logger.debug("Starting planning phase", tema=tema[:50] + "..." if len(tema) > 50 else tema)
     prompt = load_prompt(perfil.prompt_plan).format(
-        tema=tema, research=research, skills=load_skills(SKILLS, "plan"),
+        tema=tema, research=research, skills=load_skills(perfil.skills_de(SKILLS), "plan"),
         eixos=resumo_eixos(),
         fluxo_geracao=(
             "\n\n## Fluxo de geração\n\nIncorpore estas diretrizes no esboço, "

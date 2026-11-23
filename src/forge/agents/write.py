@@ -61,7 +61,7 @@ def escrever(
         "fontes": _fmt_fontes(fontes),
         "passagens": _fmt_passagens(research_passages or []),
         "eixo_referencia": carregar_eixo(eixo),
-        "skills": load_skills(SKILLS, "write"),
+        "skills": load_skills(perfil.skills_de(SKILLS), "write"),
         "fluxo_geracao": (
             "\n\n## Fluxo de geração\n\nAplique nesta seção as diretrizes que cabem ao "
             "papel dela. Preserve as regras de conteúdo, blocos e referências.\n\n"

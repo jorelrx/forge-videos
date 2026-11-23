@@ -52,10 +52,17 @@ class PerfilFormato(BaseModel):
     proibe_referencia_longo: bool
     duracao_maxima_segundos: float | None
     duracao_aviso_segundos: float | None
+    # Pares (skill do longo, skill do formato): troca de nome antes de `load_skills`.
+    skills: tuple[tuple[str, str], ...] = ()
 
     @property
     def nomes(self) -> list[str]:
         return [secao.nome for secao in self.arquitetura]
+
+    def skills_de(self, nomes: list[str]) -> list[str]:
+        """Nomes de skill do formato: o que o perfil substitui, o resto igual."""
+        trocas = dict(self.skills)
+        return [trocas.get(nome, nome) for nome in nomes]
 
     def canonizar(self, nome: str) -> str:
         return canonizar_nome(nome, self.arquitetura)
@@ -99,6 +106,7 @@ PERFIL_SHORT = PerfilFormato(
     cartoes_tela_cheia=False, legenda_queimada=True, enviar_srt=False,
     proibe_referencia_longo=True,
     duracao_maxima_segundos=180, duracao_aviso_segundos=75,
+    skills=(("story", "story_short"), ("retention", "retention_short"), ("canal", "canal_short")),
 )
 
 _PERFIS: dict[str, PerfilFormato] = {"longo": PERFIL_LONGO, "short": PERFIL_SHORT}

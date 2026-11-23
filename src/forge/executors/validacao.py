@@ -23,6 +23,9 @@ from forge.services.worker import EventSink
 
 logger = get_logger(__name__)
 
+# Único achado de aviso deste gate: não reprova, só aparece no relatório.
+CODIGO_DURACAO_LONGA = "video_duration_long"
+
 
 class ValidationExecutor(StageImplementation):
     """Gate final cruzado: checa mídia, gates anteriores, WAV, imagens, ffprobe,
@@ -129,6 +132,7 @@ class ValidationExecutor(StageImplementation):
         self, context: RunSnapshot, plan: StagePlan, result: StageExecutionResult
     ) -> GateResult:
         findings: list[GateFinding] = []
+        perfil = context.perfil
 
         # 1. Cross-check media-plan block/beat counts vs SQLite items/artifacts
         artifacts = [
@@ -235,11 +239,11 @@ class ValidationExecutor(StageImplementation):
                 if Image is not None:
                     try:
                         with Image.open(path) as img:
-                            if img.width != 1024 or img.height != 576:
+                            if (img.width, img.height) != (perfil.imagem_largura, perfil.imagem_altura):
                                 findings.append(
                                     GateFinding(
                                         code="image_resolution_invalid",
-                                        message=f"Imagem {art.relative_path} resolução {img.width}x{img.height} (esperado 1024x576).",
+                                        message=f"Imagem {art.relative_path} resolução {img.width}x{img.height} (esperado {perfil.imagem_largura}x{perfil.imagem_altura}).",
                                         details={
                                             "path": art.relative_path,
                                             "width": img.width,
@@ -284,11 +288,11 @@ class ValidationExecutor(StageImplementation):
                         details={"audio_codec": probe.audio_codec},
                     )
                 )
-            if probe.width != 1920 or probe.height != 1080:
+            if (probe.width, probe.height) != (perfil.video_largura, perfil.video_altura):
                 findings.append(
                     GateFinding(
                         code="video_resolution_invalid",
-                        message=f"Resolução não é 1920x1080: {probe.width}x{probe.height}",
+                        message=f"Resolução não é {perfil.video_largura}x{perfil.video_altura}: {probe.width}x{probe.height}",
                         details={"width": probe.width, "height": probe.height},
                     )
                 )
@@ -300,6 +304,26 @@ class ValidationExecutor(StageImplementation):
                         details={"duration": probe.duration},
                     )
                 )
+            if probe.duration and probe.duration > 0:
+                maxima = perfil.duracao_maxima_segundos
+                aviso = perfil.duracao_aviso_segundos
+                if maxima is not None and probe.duration > maxima:
+                    findings.append(
+                        GateFinding(
+                            code="video_duration_too_long",
+                            message=f"Vídeo de {probe.duration:.1f}s passa do limite de {maxima:g}s do formato.",
+                            details={"duration": probe.duration, "max": maxima},
+                        )
+                    )
+                elif aviso is not None and probe.duration > aviso:
+                    # Aviso: achado num gate aprovado (não entra em nenhum `check`).
+                    findings.append(
+                        GateFinding(
+                            code=CODIGO_DURACAO_LONGA,
+                            message=f"Vídeo de {probe.duration:.1f}s passa de {aviso:g}s; retenção cai em Short longo.",
+                            details={"duration": probe.duration, "warn": aviso},
+                        )
+                    )
             # Duration coherence
             narration_path = context.run_dir / "video" / "narration.wav"
             narration_duration = None
@@ -423,11 +447,16 @@ class ValidationExecutor(StageImplementation):
             "expected": "valid_images",
             "actual": "valid" if len([f for f in findings if f.code.startswith("image_")]) == 0 else "invalid",
         })
+        graves_ffprobe = [
+            f for f in findings
+            if f.code != CODIGO_DURACAO_LONGA
+            and (f.code.startswith(("video_", "audio_codec_", "audio_stream_")))
+        ]
         checks.append({
             "code": "ffprobe_final_video",
-            "approved": len([f for f in findings if f.code.startswith("video_") or f.code.startswith("audio_codec_") or f.code.startswith("audio_stream_")]) == 0,
-            "expected": "h264_aac_1920x1080_positive_duration",
-            "actual": "passed" if len([f for f in findings if f.code.startswith("video_") or f.code.startswith("audio_codec_")]) == 0 else "failed",
+            "approved": len(graves_ffprobe) == 0,
+            "expected": f"h264_aac_{perfil.video_largura}x{perfil.video_altura}_positive_duration",
+            "actual": "passed" if len(graves_ffprobe) == 0 else "failed",
         })
         checks.append({
             "code": "duration_positive",

@@ -166,3 +166,73 @@ def test_gate_approved_for_complete_run(tmp_path):
     assert not any(f.code == "audio_count_mismatch" for f in result.gate.findings)
     assert not any(f.code == "image_artifact_missing" for f in result.gate.findings)
     assert (snapshot.run_dir / "video" / "validation.json").is_file()
+
+
+# --- validação por perfil de formato --------------------------------------
+
+def _sonda(largura, altura, duracao):
+    from forge.executors.ffmpeg import MediaProbe
+
+    return MediaProbe(
+        codec="h264", audio_codec="aac", width=largura, height=altura,
+        duration=duracao, has_video_stream=True, has_audio_stream=True,
+    )
+
+
+def _validar(tmp_path, monkeypatch, formato, largura, altura, duracao):
+    """Roda só o gate (`validate`) sobre um vídeo final sondado como pedido."""
+    from forge.domain.execucao import StageExecutionResult
+
+    snapshot = _snapshot(tmp_path)
+    snapshot = snapshot.model_copy(update={"config_snapshot": {"formato": formato}})
+    (snapshot.run_dir / "video" / "final.mp4").write_bytes(b"fake")
+    quadros = []
+    for frac in (0.10, 0.50, 0.90):
+        rel = f"video/validation/frame-{int(frac * 100)}.jpg"
+        (snapshot.run_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+        (snapshot.run_dir / rel).write_bytes(b"jpg")
+        quadros.append(ArtifactOutput(
+            item_key=None, kind="validation.frame", relative_path=rel,
+            mime_type="image/jpeg", metadata={"fraction": frac},
+        ))
+    monkeypatch.setattr(
+        "forge.executors.validacao.probe_media",
+        lambda path: _sonda(largura, altura, duracao),
+    )
+    executor = ValidationExecutor(runner=_runner_sem_silencio)
+    resultado = StageExecutionResult(current_items=0, total_items=0, artifacts=quadros)
+    return executor.validate(snapshot, executor.prepare(snapshot), resultado)
+
+
+def test_short_1080x1920_aprova(tmp_path, monkeypatch):
+    gate = _validar(tmp_path, monkeypatch, "short", 1080, 1920, 40.0)
+    assert gate.approved, [f.code for f in gate.findings]
+
+
+def test_short_com_200s_reprova(tmp_path, monkeypatch):
+    gate = _validar(tmp_path, monkeypatch, "short", 1080, 1920, 200.0)
+    assert not gate.approved
+    assert "video_duration_too_long" in [f.code for f in gate.findings]
+
+
+def test_short_com_80s_avisa_mas_aprova(tmp_path, monkeypatch):
+    gate = _validar(tmp_path, monkeypatch, "short", 1080, 1920, 80.0)
+    assert gate.approved
+    assert "video_duration_long" in [f.code for f in gate.findings]
+
+
+def test_longo_1080x1920_reprova(tmp_path, monkeypatch):
+    gate = _validar(tmp_path, monkeypatch, "longo", 1080, 1920, 600.0)
+    assert not gate.approved
+    assert "video_resolution_invalid" in [f.code for f in gate.findings]
+
+
+def test_short_1920x1080_reprova_e_cita_o_esperado(tmp_path, monkeypatch):
+    gate = _validar(tmp_path, monkeypatch, "short", 1920, 1080, 40.0)
+    achado = next(f for f in gate.findings if f.code == "video_resolution_invalid")
+    assert "1080x1920" in achado.message
+
+
+def test_longo_nao_tem_limite_de_duracao(tmp_path, monkeypatch):
+    gate = _validar(tmp_path, monkeypatch, "longo", 1920, 1080, 4000.0)
+    assert gate.approved, [f.code for f in gate.findings]

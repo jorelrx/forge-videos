@@ -190,7 +190,8 @@ def _cmd_publicar(args) -> int:
 
         estado = publicacao.publicar(run_dir, cliente=cliente, settings=settings,
                                      titulo=titulo, publicar_em=quando, ao_progredir=progresso,
-                                     canal_id=canal, canal_titulo=canais.titulo(canal))
+                                     canal_id=canal, canal_titulo=canais.titulo(canal),
+                                     runs_root=settings.studio_runs_dir)
     except YouTubeError as erro:
         print(str(erro), file=sys.stderr)
         return 1

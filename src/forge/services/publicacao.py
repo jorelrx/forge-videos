@@ -44,6 +44,10 @@ class PublicacaoRecusada(YouTubeError):
     codigo = "publication_refused"
 
 
+class OrdemDoShortRecusada(PublicacaoRecusada):
+    """Short derivado fora da ordem do longo; a API responde 422."""
+
+
 class JaPublicado(YouTubeError):
     codigo = "already_published"
 
@@ -148,7 +152,44 @@ def _validar_agenda(quando: datetime | None, agora: datetime) -> str | None:
     return quando.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def montar_metadados(embalagem: Embalagem, estado: EstadoPublicacao, settings) -> dict:
+def _como_utc(texto: str) -> datetime:
+    quando = datetime.fromisoformat(texto.replace("Z", "+00:00"))
+    return quando if quando.tzinfo else quando.replace(tzinfo=timezone.utc)
+
+
+def conferir_ordem_do_short(run_dir: Path, runs_root: Path, cliente,
+                            publicar_em: str | None) -> dict | None:
+    """Regra de ordem do Short derivado; `None` quando a run não é derivada.
+
+    A situação do longo vem da API agora: a data que o forge gravou pode ter
+    mudado no Studio. `privacidade` vazia ou desconhecida vale como privado sem
+    data — na dúvida o Short só sobe privado.
+    """
+    from forge.services.origem_short import ler_origem, resolver_longo
+
+    if ler_origem(run_dir) is None:
+        return None
+    longo = resolver_longo(run_dir, runs_root)
+    if longo is None:
+        raise OrdemDoShortRecusada("Publique o vídeo longo antes, ou informe o link dele")
+    situacao = cliente.situacao_video(longo.video_id)
+    privacidade = situacao.get("privacidade")
+    data_longo = situacao.get("publicar_em")
+    if privacidade == "public":
+        pass
+    elif privacidade == "private" and data_longo:
+        if publicar_em is None or _como_utc(publicar_em) < _como_utc(data_longo):
+            raise OrdemDoShortRecusada(
+                f"O vídeo longo está agendado para {data_longo}; "
+                "agende o Short para essa data ou depois")
+    elif publicar_em is not None:
+        raise OrdemDoShortRecusada(
+            "O vídeo longo ainda é privado e sem data; o Short só pode subir como privado")
+    return {"video_id": longo.video_id, "titulo": situacao.get("titulo") or longo.titulo or ""}
+
+
+def montar_metadados(embalagem: Embalagem, estado: EstadoPublicacao, settings, *,
+                     longo: dict | None = None) -> dict:
     status = {
         "privacyStatus": "private",
         "selfDeclaredMadeForKids": False,
@@ -158,10 +199,13 @@ def montar_metadados(embalagem: Embalagem, estado: EstadoPublicacao, settings) -
     }
     if estado.publicar_em:
         status["publishAt"] = estado.publicar_em
+    descricao = embalagem.descricao
+    if longo:
+        descricao += f"\n\nVídeo completo: {longo['titulo']} — https://youtu.be/{longo['video_id']}"
     return {
         "snippet": {
             "title": estado.titulo,
-            "description": embalagem.descricao,
+            "description": descricao,
             "tags": list(embalagem.tags),
             "categoryId": settings.youtube_categoria,
             "defaultLanguage": IDIOMA,
@@ -175,7 +219,8 @@ def publicar(run_dir: Path, *, cliente, settings, titulo: str | None,
              publicar_em: datetime | None,
              agora: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
              ao_progredir: Callable[[EstadoPublicacao], None] | None = None,
-             canal_id: str | None = None, canal_titulo: str | None = None) -> EstadoPublicacao:
+             canal_id: str | None = None, canal_titulo: str | None = None,
+             runs_root: Path | None = None) -> EstadoPublicacao:
     run_dir = Path(run_dir)
     trava = FileLock(str(_caminho(run_dir)) + ".lock", timeout=0)
     try:
@@ -184,7 +229,7 @@ def publicar(run_dir: Path, *, cliente, settings, titulo: str | None,
         raise PublicacaoEmAndamento("Publicação desta run já está em andamento") from None
     try:
         return _publicar(run_dir, cliente, settings, titulo, publicar_em, agora(), ao_progredir,
-                         canal_id, canal_titulo)
+                         canal_id, canal_titulo, runs_root)
     finally:
         trava.release()
 
@@ -219,7 +264,7 @@ def verificar_pedido(run_dir: Path, *, titulo: str | None, publicar_em: datetime
 
 
 def _publicar(run_dir, cliente, settings, titulo, publicar_em, agora, ao_progredir,
-              canal_id=None, canal_titulo=None):
+              canal_id=None, canal_titulo=None, runs_root=None):
     embalagem, estado = verificar_pedido(run_dir, titulo=titulo, publicar_em=publicar_em,
                                          agora=agora, canal_id=canal_id,
                                          canal_titulo=canal_titulo)
@@ -232,11 +277,18 @@ def _publicar(run_dir, cliente, settings, titulo, publicar_em, agora, ao_progred
             ao_progredir(estado)
 
     try:
+        longo = None
+        if estado.video_id is None and estado.upload_uri is None:
+            # Só antes de qualquer envio: o vídeo que já existe não se reconfere.
+            longo = conferir_ordem_do_short(
+                run_dir, Path(runs_root) if runs_root else run_dir.parent, cliente,
+                estado.publicar_em)
         if estado.video_id is None:
             estado.etapa = "enviando"
             _registrar_versao_editorial(video, estado)
             salvar()
-            _enviar_video(cliente, settings, embalagem, estado, video / "final.mp4", salvar)
+            _enviar_video(cliente, settings, embalagem, estado, video / "final.mp4", salvar,
+                          longo=longo)
         estado.etapa = "thumbnail"
         salvar()
         # Short: sem thumbnail, e a legenda já vai queimada no vídeo; enviar o
@@ -311,7 +363,7 @@ def _registrar_versao_editorial(video: Path, estado: EstadoPublicacao) -> None:
             estado.abertura_sha256 = None
 
 
-def _enviar_video(cliente, settings, embalagem, estado, arquivo, salvar):
+def _enviar_video(cliente, settings, embalagem, estado, arquivo, salvar, *, longo=None):
     def avancar(offset: int):
         estado.bytes_enviados = offset
         salvar()
@@ -319,7 +371,7 @@ def _enviar_video(cliente, settings, embalagem, estado, arquivo, salvar):
     for tentativa in range(2):
         if estado.upload_uri is None:
             estado.upload_uri = cliente.iniciar_upload(
-                montar_metadados(embalagem, estado, settings), estado.total_bytes)
+                montar_metadados(embalagem, estado, settings, longo=longo), estado.total_bytes)
             estado.bytes_enviados = 0
             salvar()
         try:
@@ -399,6 +451,21 @@ class Publicador:
         with self._trava:
             return str(Path(run_dir).resolve()) in self._ativos
 
+    def _conferir_ordem(self, run_dir: Path, credenciais, titulo, publicar_em) -> None:
+        """Short derivado: recusa na hora, antes da thread, para a API poder responder."""
+        _, estado = verificar_pedido(run_dir, titulo=titulo, publicar_em=publicar_em,
+                                     agora=datetime.now(timezone.utc))
+        if estado.video_id is not None or estado.upload_uri is not None:
+            return
+        try:
+            conferir_ordem_do_short(
+                run_dir, Path(self.settings.studio_runs_dir),
+                self._cliente_factory(credenciais), estado.publicar_em)
+        except BaseException:
+            if fechar := getattr(credenciais, "liberar", None):
+                fechar()
+            raise
+
     def iniciar(self, run_dir: Path, *, titulo: str | None, publicar_em: datetime | None,
                 canal_id: str | None = None, canais=None) -> None:
         canais = self.canais if canais is None else canais
@@ -421,6 +488,7 @@ class Publicador:
                 raise CanalDesconhecido(
                     f"Canal {canal} não está conectado; conecte-o de novo") from None
             canal_titulo = canais.titulo(canal)
+            self._conferir_ordem(run_dir, credenciais, titulo, publicar_em)
             self._ativos.add(chave)
 
         def liberar():
@@ -433,7 +501,8 @@ class Publicador:
             try:
                 publicar(run_dir, cliente=self._cliente_factory(credenciais),
                          settings=self.settings, titulo=titulo, publicar_em=publicar_em,
-                         canal_id=canal, canal_titulo=canal_titulo)
+                         canal_id=canal, canal_titulo=canal_titulo,
+                         runs_root=Path(self.settings.studio_runs_dir))
             except YouTubeError:
                 pass  # já gravado no estado
             except Exception as erro:  # noqa: BLE001 — a thread não tem quem a ouça
@@ -450,6 +519,6 @@ class Publicador:
 
 
 __all__ = [
-    "CanalDesconhecido", "EstadoPublicacao", "JaPublicado", "canal_da_retomada", "PublicacaoEmAndamento", "PublicacaoRecusada",
+    "CanalDesconhecido", "EstadoPublicacao", "OrdemDoShortRecusada", "conferir_ordem_do_short", "JaPublicado", "canal_da_retomada", "PublicacaoEmAndamento", "PublicacaoRecusada",
     "Publicador", "ler_estado", "montar_metadados", "publicar", "verificar_pedido",
 ]

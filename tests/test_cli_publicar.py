@@ -106,3 +106,23 @@ def test_publicar_canal_inexistente(ambiente, tmp_path, capsys):
     conectar(ambiente)
     assert main(["publicar", str(tmp_path), "--canal", "UC9"]) == 1
     assert "UC9" in capsys.readouterr().err
+
+
+def test_publicar_passa_runs_root_das_settings(ambiente, tmp_path, monkeypatch):
+    from forge.cli import main
+    from forge.services.publicacao import EstadoPublicacao
+    run = tmp_path / "run"
+    (run / "video").mkdir(parents=True)
+    (run / "video" / "embalagem.json").write_text(json.dumps({
+        "titulos": [{"texto": "A"}], "thumbnail": {"texto": "x", "prompt": "y"}, "descricao": "d",
+    }), encoding="utf-8")
+    pedidos = {}
+
+    def falso(run_dir, *, titulo, runs_root=None, **_):
+        pedidos["runs_root"] = runs_root
+        return EstadoPublicacao(etapa="concluida", titulo=titulo or "A", video_id="vid")
+
+    conectar(ambiente)
+    monkeypatch.setattr("forge.services.publicacao.publicar", falso)
+    assert main(["publicar", str(run)]) == 0
+    assert pedidos["runs_root"] == ambiente.studio_runs_dir

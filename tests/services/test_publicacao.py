@@ -243,3 +243,126 @@ def test_retomada_de_short_nao_sobe_segundo_video(tmp_path):
     assert estado.etapa == "concluida"
     assert [c[0] for c in cliente.chamadas].count("iniciar") == 1
     assert "thumbnail" not in [c[0] for c in cliente.chamadas]
+
+
+# --- Short derivado: ordem do longo ---------------------------------------
+
+class FakeClienteComLongo(FakeCliente):
+    def __init__(self, privacidade="public", publicar_em=None, erro_situacao=None, **kw):
+        super().__init__(**kw)
+        self.situacao = {"titulo": "Título do longo", "privacidade": privacidade,
+                         "publicar_em": publicar_em}
+        self.erro_situacao = erro_situacao
+
+    def situacao_video(self, video_id):
+        self.chamadas.append(("situacao", video_id))
+        if self.erro_situacao:
+            raise self.erro_situacao
+        return self.situacao
+
+    @property
+    def uploads(self):
+        return [c for c in self.chamadas if c[0] == "iniciar"]
+
+
+def run_short_derivado(tmp_path, com_longo=True):
+    run = run_short_aprovada(tmp_path)
+    (run / "video" / "origem.json").write_text(json.dumps(
+        {"origem_run_id": "longo-1", "origem_tema": "Tema"}), encoding="utf-8")
+    if com_longo:
+        (tmp_path / "longo-1" / "video").mkdir(parents=True)
+        (tmp_path / "longo-1" / "video" / "publicacao.json").write_text(json.dumps({
+            "etapa": "concluida", "titulo": "Longo", "video_id": "LONGOvid123"}), encoding="utf-8")
+    return run
+
+
+def publicar_derivado(run, cliente, **kwargs):
+    return publicar(run, cliente, runs_root=run.parent, **kwargs)
+
+
+def test_derivado_sem_longo_recusa(tmp_path):
+    from forge.services.publicacao import PublicacaoRecusada, ler_estado
+    run = run_short_derivado(tmp_path, com_longo=False)
+    cliente = FakeClienteComLongo()
+    with pytest.raises(PublicacaoRecusada, match="Publique o vídeo longo antes"):
+        publicar_derivado(run, cliente)
+    assert cliente.uploads == []
+    assert ler_estado(run).etapa == "falhou"
+
+
+def test_longo_publico_aceita_privado_e_agendado(tmp_path):
+    run = run_short_derivado(tmp_path)
+    assert publicar_derivado(run, FakeClienteComLongo("public")).etapa == "concluida"
+    (run / "video" / "publicacao.json").unlink()
+    estado = publicar_derivado(
+        run, FakeClienteComLongo("public"), publicar_em=AGORA + timedelta(days=1))
+    assert estado.publicar_em == "2026-11-21T12:00:00Z"
+
+
+def test_longo_agendado_exige_data_igual_ou_posterior(tmp_path):
+    from forge.services.publicacao import PublicacaoRecusada
+    run = run_short_derivado(tmp_path)
+    data_longo = "2026-11-25T18:00:00Z"
+    depois = datetime(2026, 11, 25, 18, 0, tzinfo=timezone.utc)
+    for quando in (None, depois - timedelta(hours=1)):
+        cliente = FakeClienteComLongo("private", data_longo)
+        with pytest.raises(PublicacaoRecusada, match="agendado para 2026-11-25T18:00:00Z"):
+            publicar_derivado(run, cliente, publicar_em=quando)
+        assert cliente.uploads == []
+    estado = publicar_derivado(run, FakeClienteComLongo("private", data_longo), publicar_em=depois)
+    assert estado.etapa == "concluida"
+
+
+@pytest.mark.parametrize("privacidade", ["private", "unlisted", "", "estranho"])
+def test_longo_privado_sem_data_so_privado(tmp_path, privacidade):
+    from forge.services.publicacao import PublicacaoRecusada
+    run = run_short_derivado(tmp_path)
+    cliente = FakeClienteComLongo(privacidade)
+    with pytest.raises(PublicacaoRecusada, match="privado e sem data"):
+        publicar_derivado(run, cliente, publicar_em=AGORA + timedelta(days=1))
+    assert cliente.uploads == []
+    assert publicar_derivado(run, FakeClienteComLongo(privacidade)).etapa == "concluida"
+
+
+def test_descricao_ganha_link_do_longo(tmp_path):
+    run = run_short_derivado(tmp_path)
+    cliente = FakeClienteComLongo()
+    publicar_derivado(run, cliente)
+    meta = cliente.uploads[0][1]
+    assert meta["snippet"]["description"].endswith(
+        "\n\nVídeo completo: Título do longo — https://youtu.be/LONGOvid123")
+
+
+def test_retomada_nao_reconfere(tmp_path):
+    from forge.services.publicacao import YouTubeError
+    run = run_short_derivado(tmp_path)
+    cliente = FakeClienteComLongo(falhar_em="enviar", erro=YouTubeError("caiu"))
+    with pytest.raises(YouTubeError):
+        publicar_derivado(run, cliente)
+    cliente.erro_situacao = YouTubeError("API fora")
+    estado = publicar_derivado(run, cliente)
+    assert estado.etapa == "concluida"
+    assert [c[0] for c in cliente.chamadas].count("situacao") == 1
+
+
+def test_api_youtube_fora_na_conferencia_falha_sem_subir(tmp_path):
+    from forge.services.publicacao import YouTubeError, ler_estado
+    run = run_short_derivado(tmp_path)
+    cliente = FakeClienteComLongo(erro_situacao=YouTubeError("API fora"))
+    with pytest.raises(YouTubeError):
+        publicar_derivado(run, cliente)
+    assert cliente.uploads == []
+    estado = ler_estado(run)
+    assert estado.etapa == "falhou" and estado.erro == "API fora"
+    assert publicar_derivado(run, FakeClienteComLongo()).etapa == "concluida"
+
+
+def test_short_do_zero_e_longo_inalterados(tmp_path):
+    for fabrica in (run_short_aprovada, run_aprovada):
+        pasta = tmp_path / fabrica.__name__
+        pasta.mkdir()
+        cliente = FakeClienteComLongo()
+        estado = publicar(fabrica(pasta), cliente)
+        assert estado.etapa == "concluida"
+        assert [c[0] for c in cliente.chamadas].count("situacao") == 0
+        assert cliente.uploads[0][1]["snippet"]["description"] == "Descrição completa"

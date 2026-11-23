@@ -194,3 +194,15 @@ def test_retomada_usa_o_canal_gravado_e_nao_o_pedido(services, settings):
     api.post("/api/runs/run-1/publication", json={"titulo": "Título A", "canal_id": "UC2"})
     assert canais.pedidos == ["UC2"]
     assert api.get("/api/runs/run-1/publication").json()["estado"]["canal_id"] == "UC2"
+
+
+def test_rota_devolve_422_quando_recusa_ordem_do_short(services, settings):
+    run = run_pronta(settings)
+    (run / "video" / "origem.json").write_text(json.dumps(
+        {"origem_run_id": "longo-1", "origem_tema": "Tema"}), encoding="utf-8")
+    resposta = cliente_api(services, settings).post(
+        "/api/runs/run-1/publication", json={"titulo": "Título A"})
+    assert resposta.status_code == 422
+    corpo = resposta.json()["error"]
+    assert corpo["code"] == "publication_refused"
+    assert "Publique o vídeo longo antes" in corpo["message"]

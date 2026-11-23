@@ -17,7 +17,7 @@ from pydantic import BaseModel
 from forge.api.errors import not_found, transition_error
 from forge.domain.operacao import RunStatus
 from forge.services.desempenho import Medicao, ler_desempenho, salvar_medicao
-from forge.services.publicacao import Publicador, ler_estado
+from forge.services.publicacao import OrdemDoShortRecusada, Publicador, ler_estado
 from forge.services.youtube import YouTubeAuthError, YouTubeError
 
 publication_router = APIRouter(dependencies=[Depends(autorizar_producao)])
@@ -96,6 +96,9 @@ async def publish(run_id: str, payload: PublishRequest, request: Request):
     try:
         publicador.iniciar(run_dir, titulo=payload.titulo, publicar_em=payload.publicar_em,
                            canal_id=canal, canais=_canais(request))
+    except OrdemDoShortRecusada as erro:
+        return JSONResponse(status_code=422, content={
+            "error": {"code": erro.codigo, "message": str(erro)}})
     except YouTubeError as erro:
         # Envelope no topo, como os handlers de app.py; o painel decide pelo código.
         codigo = "youtube_auth_missing" if isinstance(erro, YouTubeAuthError) else erro.codigo

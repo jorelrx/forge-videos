@@ -153,7 +153,7 @@ FECHO = (
 )
 CAMINHOS = ("55/ch1/p1", "55/ch1/p2", "55/ch2/p4")
 PONTE = "A conversa inteira está no vídeo completo do canal."
-FRASES_DO_LONGO = [f"Frase {i} do gancho do vídeo longo." for i in range(1, 6)]
+FRASES_DO_LONGO = [f"Frase {i} do gancho do vídeo longo com palavras suficientes." for i in range(1, 6)]
 
 
 def _passagem(caminho: str):

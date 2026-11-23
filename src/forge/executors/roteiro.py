@@ -39,6 +39,25 @@ class _NoopBroker:
         return nullcontext()
 
 
+def carregar_pesquisa(run_dir: Path) -> ResearchBundle:
+    """Pesquisa tipada da run: o brief e, quando há, as passagens com evidência."""
+    bundle = carregar_modelo(run_dir / "video" / "research.json", ResearchBundle)
+    evidencia_path = run_dir / "video" / "research-evidence.json"
+    if evidencia_path.is_file():
+        passages = carregar_modelo(evidencia_path, _ResearchEvidence).passages
+        fontes = [
+            Fonte(titulo=p.title, autor=", ".join(p.authors) or None,
+                  frase=p.text, path=p.path, book_id=p.book_id)
+            for p in passages if p.path
+        ]
+        bundle = bundle.model_copy(update={
+            "passages": passages, "fontes": fontes,
+            "passage_count": len(passages),
+            "canonical_paths": [p.path for p in passages if p.path],
+        })
+    return bundle
+
+
 class ScriptExecutor(StageImplementation):
     def __init__(
         self,
@@ -147,24 +166,6 @@ class ScriptExecutor(StageImplementation):
         return model, broker
 
     @staticmethod
-    def _load_bundle(run_dir: Path) -> ResearchBundle:
-        bundle = carregar_modelo(run_dir / "video" / "research.json", ResearchBundle)
-        evidencia_path = run_dir / "video" / "research-evidence.json"
-        if evidencia_path.is_file():
-            passages = carregar_modelo(evidencia_path, _ResearchEvidence).passages
-            fontes = [
-                Fonte(titulo=p.title, autor=", ".join(p.authors) or None,
-                      frase=p.text, path=p.path, book_id=p.book_id)
-                for p in passages if p.path
-            ]
-            bundle = bundle.model_copy(update={
-                "passages": passages, "fontes": fontes,
-                "passage_count": len(passages),
-                "canonical_paths": [p.path for p in passages if p.path],
-            })
-        return bundle
-
-    @staticmethod
     def _write_artifacts(
         run_dir: Path, roteiro: Roteiro, settings: Settings, emit: EventSink,
         evidencias: list[PassageEvidence] | None = None,
@@ -227,7 +228,7 @@ class ScriptExecutor(StageImplementation):
         if context.pauta_episodio is not None:
             contexto_editorial["pauta_episodio"] = context.pauta_episodio
         model, broker = self._runtime()
-        bundle = self._load_bundle(context.run_dir)
+        bundle = carregar_pesquisa(context.run_dir)
         resumed = self._resume_content(context, bundle)
         with broker.exclusivo("llm"):
             if self.settings.provider == "lm-studio":

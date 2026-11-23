@@ -416,3 +416,36 @@ export interface YouTubeView {
   canais: YouTubeCanal[];
   login: YouTubeLogin;
 }
+
+/** Propostas de Short derivadas de uma run longa (`/api/runs/{id}/shorts`). */
+export interface PropostaShortView {
+  id: string;
+  indice: number;
+  status: "proposta" | "aprovada" | "descartada";
+  short_run_id: string | null;
+  proposta: {
+    gancho: string;
+    ideia: string;
+    trecho_base: { secao: string; trecho: string };
+    fontes: string[];
+  };
+}
+
+export interface LoteShortView {
+  id: string;
+  run_id: string;
+  status: "gerando" | "pronto" | "falhou";
+  roteiro_sha256: string;
+  descartes: { indice: number; codigo: string; motivo: string }[];
+  erro: string | null;
+  criado_em: string;
+  concluido_em: string | null;
+  propostas: PropostaShortView[];
+  desatualizado: boolean;
+}
+
+export interface ShortsView {
+  elegivel: boolean;
+  roteiro_sha256: string | null;
+  lotes: LoteShortView[];
+}

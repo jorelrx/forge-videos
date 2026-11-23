@@ -5,6 +5,7 @@
 import React from "react";
 import { studioFetch,  artifactContentUrl } from "../lib/api";
 import { ehShort } from "./marca-short";
+import { ShortsRun } from "./shorts-run";
 import type { Artifact, RunView, StageName, WorkItem } from "../lib/contracts";
 
 type OutputTab = "roteiro" | "audios" | "imagens" | "video";
@@ -285,7 +286,7 @@ function VideoOutputs({ run, artifact }: { run: RunView; artifact?: Artifact }) 
     : <div className="video-output" data-formato={ehShort(run.run) ? "short" : undefined}><video key={artifact.id} aria-label="Vídeo final; roteiro e trechos de áudio disponíveis nas outras abas" controls preload="metadata" src={artifactContentUrl(artifact.id)} onError={() => setFailed(true)} /><p>{artifact.relative_path.split("/").pop()} · {Math.round(artifact.size_bytes / 1024 / 1024 * 10) / 10} MB. Roteiro e trechos de fala disponíveis nas outras abas.</p></div>;
 }
 
-export function RunOutputs({ run }: { run: RunView }) {
+export function RunOutputs({ run, onOpenRun }: { run: RunView; onOpenRun?: (runId: string) => void }) {
   const [tab, setTab] = React.useState<OutputTab>("roteiro");
   const artifacts = React.useMemo(
     () => (run.artifacts ?? []).filter((artifact) => artifact.run_id === run.run.id && artifact.is_current),
@@ -305,6 +306,7 @@ export function RunOutputs({ run }: { run: RunView }) {
   const finalVideo = grouped.video.find((item) => item.relative_path === "video/final.mp4") ?? grouped.video[0];
 
   return (
+    <>
     <section className="run-outputs" aria-label="Saídas da execução">
       <header className="run-outputs-head"><h2>Saídas</h2><small>{artifacts.length} {artifacts.length === 1 ? "arquivo" : "arquivos"}</small></header>
       <div className="output-tabs" role="tablist" aria-label="Tipos de saída">
@@ -320,5 +322,7 @@ export function RunOutputs({ run }: { run: RunView }) {
         {tab === "video" && <VideoOutputs run={run} artifact={finalVideo} />}
       </div>
     </section>
+    {run.run.status === "completed" && !ehShort(run.run) && <ShortsRun runId={run.run.id} onOpenRun={onOpenRun} />}
+    </>
   );
 }

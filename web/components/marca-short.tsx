@@ -7,5 +7,11 @@ export function ehShort(run?: { config_snapshot?: Record<string, unknown> | null
 
 export function MarcaShort({ run }: { run?: { config_snapshot?: Record<string, unknown> | null } | null }) {
   if (!ehShort(run)) return null;
-  return <span className="badge badge-neutral marca-short">Short</span>;
+  const origem = run?.config_snapshot?.origem_tema;
+  return (
+    <>
+      <span className="badge badge-neutral marca-short">Short</span>
+      {typeof origem === "string" && origem && <small className="marca-short-origem"> do vídeo: {origem}</small>}
+    </>
+  );
 }

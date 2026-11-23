@@ -17,6 +17,7 @@ import type {
   StageName,
   PublicacaoRequest,
   PublicacaoView,
+  ShortsView,
 } from "./contracts";
 
 const DEFAULT_API_BASE = "";
@@ -279,4 +280,31 @@ export function publishRun(
 export function studioEventsUrl(runId: string | null, baseUrl = DEFAULT_API_BASE): string {
   const query = runId ? `?run_id=${encodeURIComponent(runId)}` : "";
   return endpoint(baseUrl, `/api/events/stream${query}`);
+}
+
+const shortsPath = (runId: string) => `/api/runs/${encodeURIComponent(runId)}/shorts`;
+const jsonPost = (body?: unknown): RequestInit => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+});
+
+export function getShorts(runId: string, baseUrl = DEFAULT_API_BASE): Promise<ShortsView> {
+  return request<ShortsView>(baseUrl, shortsPath(runId));
+}
+
+export function gerarPropostasShort(runId: string, baseUrl = DEFAULT_API_BASE): Promise<ShortsView> {
+  return request<ShortsView>(baseUrl, `${shortsPath(runId)}/lotes`, jsonPost());
+}
+
+export function aprovarPropostasShort(
+  runId: string, propostaIds: string[], baseUrl = DEFAULT_API_BASE,
+): Promise<{ aprovadas: Record<string, string> }> {
+  return request(baseUrl, `${shortsPath(runId)}/propostas/aprovar`, jsonPost({ proposta_ids: propostaIds }));
+}
+
+export function descartarPropostasShort(
+  runId: string, propostaIds: string[], baseUrl = DEFAULT_API_BASE,
+): Promise<ShortsView> {
+  return request<ShortsView>(baseUrl, `${shortsPath(runId)}/propostas/descartar`, jsonPost({ proposta_ids: propostaIds }));
 }

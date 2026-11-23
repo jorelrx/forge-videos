@@ -1,0 +1,158 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ShortsRun } from "./shorts-run";
+import { Queue } from "./queue";
+import type { RunSummary } from "../lib/contracts";
+
+function proposta(id: string, status = "proposta", short_run_id: string | null = null) {
+  return {
+    id, indice: 0, status, short_run_id,
+    proposta: {
+      gancho: `Gancho ${id}`, ideia: `Ideia ${id}`,
+      trecho_base: { secao: "Prova", trecho: `Trecho ${id}` },
+      fontes: [`livro/${id}`],
+    },
+  };
+}
+
+function lote(over: Record<string, unknown> = {}) {
+  return {
+    id: "l1", run_id: "run-1", status: "pronto", roteiro_sha256: "x", descartes: [],
+    erro: null, criado_em: "2026-11-23T10:00:00+00:00", concluido_em: null,
+    propostas: [proposta("p1"), proposta("p2")], desatualizado: false, ...over,
+  };
+}
+
+function corpo(lotes: unknown[], elegivel = true) {
+  return { elegivel, roteiro_sha256: "x", lotes };
+}
+
+type Resposta = { status?: number; body: unknown };
+
+function stubApi(respostas: Record<string, Resposta | Resposta[]>) {
+  const mock = vi.fn(async (url: string, init?: RequestInit) => {
+    const chave = `${init?.method ?? "GET"} ${String(url).split("?")[0]}`;
+    const r = respostas[chave];
+    const atual = Array.isArray(r) ? (r.length > 1 ? r.shift()! : r[0]) : r;
+    if (!atual) throw new Error(`sem stub para ${chave}`);
+    const status = atual.status ?? 200;
+    return { ok: status < 400, status, json: async () => atual.body };
+  });
+  vi.stubGlobal("fetch", mock);
+  return mock;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const GET = "GET /api/runs/run-1/shorts";
+const POST_LOTES = "POST /api/runs/run-1/shorts/lotes";
+const APROVAR = "POST /api/runs/run-1/shorts/propostas/aprovar";
+const DESCARTAR = "POST /api/runs/run-1/shorts/propostas/descartar";
+
+describe("ShortsRun", () => {
+  it("mostra a seção só para run elegível", async () => {
+    stubApi({ [GET]: { body: corpo([], false) } });
+    const { container } = render(<ShortsRun runId="run-1" />);
+    await waitFor(() => expect(fetch).toHaveBeenCalled());
+    await act(async () => {});
+    expect(container.textContent).toBe("");
+  });
+
+  it("mostra a seção para run elegível", async () => {
+    stubApi({ [GET]: { body: corpo([]) } });
+    render(<ShortsRun runId="run-1" />);
+    expect(await screen.findByRole("button", { name: "Gerar propostas" })).not.toBeNull();
+  });
+
+  it("gerar desabilita enquanto há lote gerando e recarrega a cada 5 s", async () => {
+    const mock = stubApi({ [GET]: [{ body: corpo([lote({ status: "gerando", propostas: [] })]) }] });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    render(<ShortsRun runId="run-1" />);
+    const botao = await screen.findByRole("button", { name: "Gerando propostas…" });
+    expect((botao as HTMLButtonElement).disabled).toBe(true);
+    const antes = mock.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(mock.mock.calls.length).toBeGreaterThan(antes);
+  });
+
+  it("com lotes existentes o rótulo vira Gerar outras propostas", async () => {
+    stubApi({ [GET]: { body: corpo([lote()]) } });
+    render(<ShortsRun runId="run-1" />);
+    expect(await screen.findByRole("button", { name: "Gerar outras propostas" })).not.toBeNull();
+  });
+
+  it("produzir selecionados envia os ids marcados e recarrega", async () => {
+    const mock = stubApi({
+      [GET]: [{ body: corpo([lote()]) }, { body: corpo([lote({ propostas: [proposta("p1", "aprovada", "short-9"), proposta("p2")] })]) }],
+      [APROVAR]: { body: { aprovadas: { p2: "short-9" } } },
+    });
+    render(<ShortsRun runId="run-1" />);
+    fireEvent.click(await screen.findByLabelText("Selecionar Gancho p2"));
+    fireEvent.click(screen.getByRole("button", { name: "Produzir selecionados" }));
+    await waitFor(() => {
+      const chamada = mock.mock.calls.find(([, init]) => init?.method === "POST");
+      expect(JSON.parse(String(chamada![1]!.body))).toEqual({ proposta_ids: ["p2"] });
+    });
+    expect(await screen.findByRole("link", { name: /Abrir Short/ })).not.toBeNull();
+  });
+
+  it("lote desatualizado não tem checkbox e mostra a marca", async () => {
+    stubApi({ [GET]: { body: corpo([lote({
+      desatualizado: true,
+      descartes: [{ indice: 3, codigo: "fonte_inexistente", motivo: "fonte fora da pesquisa: x" }],
+    })]) } });
+    render(<ShortsRun runId="run-1" />);
+    expect(await screen.findByText("Desatualizado")).not.toBeNull();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.getByText(/fonte fora da pesquisa: x/)).not.toBeNull();
+  });
+
+  it("proposta aprovada mostra link da run e abre pelo callback", async () => {
+    stubApi({ [GET]: { body: corpo([lote({ propostas: [proposta("p1", "aprovada", "short-1")] })]) } });
+    const abrir = vi.fn();
+    render(<ShortsRun runId="run-1" onOpenRun={abrir} />);
+    fireEvent.click(await screen.findByRole("link", { name: /Abrir Short/ }));
+    expect(abrir).toHaveBeenCalledWith("short-1");
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
+  it("descartar envia só a proposta e recarrega", async () => {
+    const mock = stubApi({
+      [GET]: { body: corpo([lote()]) },
+      [DESCARTAR]: { body: corpo([lote({ propostas: [proposta("p1", "descartada"), proposta("p2")] })]) },
+    });
+    render(<ShortsRun runId="run-1" />);
+    fireEvent.click((await screen.findAllByRole("button", { name: /Descartar/ }))[0]);
+    await waitFor(() => {
+      const chamada = mock.mock.calls.find(([url]) => String(url).includes("descartar"));
+      expect(JSON.parse(String(chamada![1]!.body))).toEqual({ proposta_ids: ["p1"] });
+    });
+  });
+
+  it("erro da API aparece sem apagar a seção", async () => {
+    stubApi({
+      [GET]: { body: corpo([lote()]) },
+      [POST_LOTES]: { status: 409, body: { detail: { error: { code: "lote_em_andamento", message: "Já existe um lote em geração." } } } },
+    });
+    render(<ShortsRun runId="run-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar outras propostas" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Já existe um lote em geração.");
+    expect(screen.getByText("Gancho p1")).not.toBeNull();
+  });
+});
+
+describe("origem do derivado", () => {
+  it("fila mostra origem do derivado", () => {
+    const derivado = {
+      video: { tema: "Short A" },
+      run: { id: "r1", status: "queued", config_snapshot: { formato: "short", origem_tema: "O tédio" } },
+      progress: 0,
+    } as unknown as RunSummary;
+    render(<Queue runs={[derivado]} />);
+    expect(screen.getByText("Short")).not.toBeNull();
+    expect(screen.getByText("do vídeo: O tédio")).not.toBeNull();
+  });
+});

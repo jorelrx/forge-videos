@@ -421,7 +421,7 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
                 decidir={state.decidirConflitoPauta} />
               <EditorialReview key={focusRun.run.id + "-editorial"} run={focusRun}
                 escolher={state.escolherProposta} decidir={state.decidirAbertura} />
-              <RunOutputs key={focusRun.run.id} run={focusRun} />
+              <RunOutputs key={focusRun.run.id} run={focusRun} onOpenRun={openRun} />
             </>
           ) : (
             <section className="panel empty-hero" aria-label="Execução em foco">

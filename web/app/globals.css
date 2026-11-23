@@ -1719,3 +1719,13 @@ a { color: inherit; }
   .board-card-grid { grid-template-columns: minmax(0, 1fr); }
   .board-review dl > div { grid-template-columns: minmax(0, 1fr); }
 }
+
+.marca-short-origem { margin-inline-start: var(--s-1); color: var(--muted); }
+.shorts-run { display: grid; gap: var(--s-3); }
+.shorts-lote { display: grid; gap: var(--s-2); }
+.shorts-lote > header { display: flex; gap: var(--s-2); align-items: center; }
+.shorts-propostas { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.shorts-propostas li { display: flex; gap: var(--s-3); align-items: flex-start; padding: var(--s-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.shorts-propostas li > div { flex: 1; display: grid; gap: 2px; min-width: 0; }
+.shorts-propostas li[data-status="descartada"] { opacity: 0.55; }
+.shorts-propostas p { margin: 0; }

@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 9
+LATEST_SCHEMA_VERSION = 10
 
 SCHEMA_SQL = (
     """
@@ -298,6 +298,26 @@ def _upgrade_v8_to_v9(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX idx_aprovacoes_pauta_run ON aprovacoes_pauta(run_id)")
 
 
+def _upgrade_v9_to_v10(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE shorts_lotes (
+        id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES runs(id),
+        status TEXT NOT NULL CHECK(status IN ('gerando','pronto','falhou')),
+        roteiro_sha256 TEXT NOT NULL, descartes_json TEXT NOT NULL DEFAULT '[]',
+        erro TEXT, criado_em TEXT NOT NULL, concluido_em TEXT)""")
+    conn.execute("""CREATE TABLE shorts_propostas (
+        id TEXT PRIMARY KEY, lote_id TEXT NOT NULL REFERENCES shorts_lotes(id),
+        indice INTEGER NOT NULL, proposta_json TEXT NOT NULL,
+        status TEXT NOT NULL CHECK(status IN ('proposta','aprovada','descartada')),
+        short_run_id TEXT REFERENCES runs(id),
+        UNIQUE(lote_id, indice))""")
+    conn.execute("CREATE INDEX idx_shorts_lotes_run ON shorts_lotes(run_id)")
+    # Um lote por vez por run longa: o índice parcial fecha a corrida de dois cliques.
+    conn.execute(
+        "CREATE UNIQUE INDEX idx_shorts_lotes_gerando ON shorts_lotes(run_id) "
+        "WHERE status = 'gerando'"
+    )
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -307,6 +327,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     6: _upgrade_v6_to_v7,
     7: _upgrade_v7_to_v8,
     8: _upgrade_v8_to_v9,
+    9: _upgrade_v9_to_v10,
 }
 
 

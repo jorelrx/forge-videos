@@ -169,3 +169,64 @@ def test_execute_grava_citacoes_derivadas_do_roteiro(tmp_path, monkeypatch):
     assert artefato.relative_path == "video/citacoes.json"
     assert artefato.metadata == {"citations": 1}
     assert any(e["payload"]["kind"] == "citacoes" for e in eventos)
+
+
+def _snapshot_short(tmp_path: Path, **update) -> RunSnapshot:
+    return _snapshot(tmp_path).model_copy(update={
+        "config_snapshot": {"formato": "short"}, **update,
+    })
+
+
+def test_execute_de_run_short_passa_perfil_curto_ao_grafo(tmp_path, monkeypatch):
+    from forge.domain.formato import PERFIL_SHORT
+
+    context = _snapshot_short(tmp_path)
+    context.run_dir.mkdir(parents=True)
+    bundle = ResearchBundle(brief="b", fontes=[], raw_markdown="r", passages=[], passage_count=0, canonical_paths=[])
+    gravar_modelo(context.run_dir / "video/research.json", bundle)
+    roteiro = Roteiro(tema="Tema", tese="Tese", secoes=[
+        Secao(nome=n, conteudo="Texto.") for n in ["Gancho", "Nucleo", "Fecho"]
+    ])
+    captured = {}
+
+    class Graph:
+        def invoke(self, state):
+            return {"roteiro": roteiro}
+
+    def build(*args, **kwargs):
+        captured["perfil"] = kwargs.get("perfil")
+        return Graph()
+
+    monkeypatch.setattr("forge.executors.roteiro.build_graph", build)
+    executor = ScriptExecutor(settings=Settings(_env_file=None), model=object())
+    executor.execute(context, executor.prepare(context), lambda **event: None)
+    assert captured["perfil"] == PERFIL_SHORT
+    assert [s.nome for s in executor._roteiro.secoes] == ["Gancho", "Nucleo", "Fecho"]
+
+
+def test_retomada_de_short_reaproveita_rascunho(tmp_path):
+    from forge.services.artefatos import gravar_artefato
+
+    context = _snapshot_short(tmp_path, attempt=2)
+    context.run_dir.mkdir(parents=True)
+    bundle = ResearchBundle(brief="brief", fontes=[], raw_markdown="raw", passages=[], passage_count=0, canonical_paths=[])
+    gravar_modelo(context.run_dir / "video/research.json", bundle)
+    gravar_artefato(context.run_dir, "plan", {"tese": "Tese salva", "esboco": "Esboço salvo"})
+    roteiro = Roteiro(tema=context.tema, tese="Tese salva", secoes=[
+        Secao(nome=n, conteudo="Texto salvo.") for n in ["Gancho", "Nucleo", "Fecho"]
+    ])
+    gravar_artefato(context.run_dir, "write", {"roteiro": roteiro})
+    resumed = ScriptExecutor._resume_content(context, bundle)
+    assert resumed["roteiro"].secoes[1].nome == "Nucleo"
+
+
+def test_validate_de_run_short_usa_perfil_curto(tmp_path):
+    executor = ScriptExecutor(settings=Settings(_env_file=None))
+    executor._roteiro = Roteiro(tema="Tema", tese="Tese", secoes=[
+        Secao(nome=n, conteudo="curto") for n in ["Gancho", "Nucleo", "Fecho"]
+    ])
+    context = _snapshot_short(tmp_path)
+    result = StageExecutionResult(current_items=1, total_items=1)
+    gate = executor.validate(context, executor.prepare(context), result)
+    codes = {f.code for f in gate.findings}
+    assert "script_sections_invalid" not in codes

@@ -14,7 +14,6 @@ from forge.domain.execucao import (
     StagePlan,
 )
 from forge.domain.models import Fonte, Roteiro, Secao
-from forge.domain.roteiro import SECOES_NOMES
 from forge.domain.operacao import StageName
 from forge.executors.base import StageImplementation
 from forge.executors.lm_studio import LMStudioManager
@@ -78,10 +77,11 @@ class ScriptExecutor(StageImplementation):
         # Um plano novo já gerado após essa pesquisa pode ser retomado.
         if min(draft.stat().st_mtime_ns, plan.stat().st_mtime_ns) < research_time:
             return {}
-        sections = _parse_blocos(_corpo(draft.read_text(encoding="utf-8")), set(SECOES_NOMES))
+        nomes = set(context.perfil.nomes)
+        sections = _parse_blocos(_corpo(draft.read_text(encoding="utf-8")), nomes)
         plan_text = plan.read_text(encoding="utf-8")
         planning = _parse_blocos(_corpo(plan_text), {"Tese", "Esboço"})
-        if set(sections) != set(SECOES_NOMES) or not all(sections.values()) or not all(planning.get(k) for k in ("Tese", "Esboço")):
+        if set(sections) != nomes or not all(sections.values()) or not all(planning.get(k) for k in ("Tese", "Esboço")):
             return {}
         draft_json = draft.with_suffix(".json")
         if draft_json.is_file():
@@ -236,6 +236,7 @@ class ScriptExecutor(StageImplementation):
                 model, self.settings, inicio="review" if resumed else "plan",
                 revisor=build_review_model(self.settings),
                 fluxo_geracao=fluxo,
+                perfil=context.perfil,
                 **contexto_editorial,
             )
             state = graph.invoke({
@@ -297,7 +298,9 @@ class ScriptExecutor(StageImplementation):
                 approved=False, code="script_gate_failed",
                 findings=[GateFinding(code="script_missing", message="Roteiro não produzido")],
             )
-        report = conferir_roteiro(self._roteiro, self._passages_by_section)
+        report = conferir_roteiro(
+            self._roteiro, self._passages_by_section, perfil=context.perfil,
+        )
         findings = [
             GateFinding(
                 code=finding.code,

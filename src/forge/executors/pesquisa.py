@@ -30,6 +30,7 @@ from forge.infrastructure.logging import get_logger
 from forge.llms.model import build_chat_model
 from forge.services.acervo import Acervo, AcervoIndisponivel
 from forge.services.artefatos import _render
+from forge.services.origem_short import OrigemShort, gravar_origem
 from forge.services.persistencia import gravar_modelo
 from forge.services.worker import EventSink
 
@@ -165,6 +166,17 @@ class ResearchExecutor(StageImplementation):
         })
         self._bundle = bundle
         paths = self._write_artifacts(context.run_dir, bundle, emit)
+        # O vínculo com o longo: a publicação lê daqui de onde o Short nasceu.
+        gravar_origem(context.run_dir, OrigemShort(
+            origem_run_id=str(context.config_snapshot.get("origem_run_id", "")),
+            origem_tema=str(context.config_snapshot.get("origem_tema", "")),
+        ))
+        paths.append(ArtifactOutput(
+            item_key="",
+            kind="origem_short",
+            relative_path="video/origem.json",
+            mime_type="application/json",
+        ))
         return StageExecutionResult(current_items=1, total_items=1, artifacts=paths)
 
     @staticmethod

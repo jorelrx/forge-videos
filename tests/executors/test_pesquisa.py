@@ -436,3 +436,16 @@ def test_short_do_zero_ainda_pesquisa(tmp_path):
     assert result.gate.approved
     assert snapshot.proposta_short is None
     assert snapshot.origem_run_dir is None
+
+
+def test_pesquisa_derivada_grava_origem(tmp_path):
+    from forge.services.origem_short import ler_origem
+
+    snapshot = _snapshot_derivado(tmp_path, _proposta(["2/b"]))
+
+    result = _executor_derivado().run(snapshot, lambda **event: None)
+
+    origem = ler_origem(snapshot.run_dir)
+    assert origem.origem_run_id == "origem-1"
+    assert origem.origem_tema == "A consciência"
+    assert "origem_short" in [a.kind for a in result.artifacts]

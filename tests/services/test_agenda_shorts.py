@@ -23,8 +23,18 @@ def test_sugestao_depois_do_ultimo_irmao():
     assert sugestao[:10] not in {i[:10] for i in irmaos}
 
 
-def test_sugestao_none_para_longo_privado_sem_data():
-    assert sugerir_data(_longo(None), [], AGORA) is None
+def test_sugestao_longo_privado_sem_data_parte_de_agora():
+    assert sugerir_data(_longo(None), [], AGORA) == "2026-11-22T12:00:00Z"
+
+
+def test_sugestao_nao_fica_a_menos_de_dois_dias_do_longo():
+    longo = _longo("2026-12-05T23:00:00Z")
+    irmaos = ["2026-12-05T23:00:00Z"]
+    assert sugerir_data(longo, [], AGORA) == "2026-12-07T23:00:00Z"
+    longo = _longo("2026-12-05T08:00:00Z")
+    # horário do longo (08:00) cairia antes de base+2d só se a base tivesse hora maior
+    assert sugerir_data(longo, ["2026-12-05T20:00:00Z"], AGORA) == "2026-12-07T20:00:00Z"
+    assert irmaos
 
 
 def test_sugestao_longo_manual_sem_data_parte_de_agora():

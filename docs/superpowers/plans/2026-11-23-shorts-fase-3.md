@@ -174,10 +174,10 @@ def test_rota_devolve_422_quando_recusa(client, ...)
 **Interfaces:**
 - Consumes: Task 1; `ShortsRepository.listar` (Fase 2) para achar os irmãos
 - Produces:
-  - `sugerir_data(longo: LongoVinculado, irmaos: list[str], agora: datetime) -> str | None`. Entradas e saída em ISO UTC.
+  - `sugerir_data(longo: LongoVinculado, irmaos: list[str], agora: datetime) -> str`. Entradas e saída em ISO UTC.
     - `irmaos` são os `publicar_em` já gravados dos outros Shorts da mesma origem.
-    - Devolve `None` quando o longo não tem `publicar_em` e é de fonte `forge` com estado privado sem data. Nesse caso o Short só sobe privado.
-    - Caso contrário, a base é o maior valor entre a data do longo (ou `agora` quando o longo é manual sem data), os irmãos e `agora`. A sugestão é a base + 2 dias, no mesmo horário da data do longo quando ela existe.
+    - Sempre devolve uma sugestão: o dono costuma liberar o longo à mão e o forge não fica sabendo; a conferência real no YouTube, no envio, é a autoridade.
+    - A base é o maior valor entre a data do longo (quando há), os irmãos (só os com `video_id` e `publicar_em`) e `agora`. A sugestão é a base + 2 dias; mantém o horário do longo só quando isso não fica a menos de 2 dias da base, senão usa base + 2 dias exato.
   - O GET `/runs/{run_id}/publication` ganha `"short"`, que é `null` quando a run não é derivada. Num derivado:
     - `{"origem_run_id", "origem_tema", "longo": LongoVinculado | null, "sugestao_publicar_em": str | null}`
     - `"checklist": [{"id": "video_relacionado", "texto": "Vincular vídeo relacionado no YouTube Studio", "titulo_longo": ..., "url_studio": "https://studio.youtube.com/video/{short_video_id}/edit" | null}]`
@@ -189,7 +189,7 @@ def test_rota_devolve_422_quando_recusa(client, ...)
 ```python
 def test_sugestao_dois_dias_depois_do_longo(): ...
 def test_sugestao_depois_do_ultimo_irmao(): ...  # Review Focus 5
-def test_sugestao_none_para_longo_privado_sem_data(): ...
+def test_sugestao_longo_privado_sem_data_parte_de_agora(): ...
 def test_get_publication_expoe_short_e_checklist(client, run_derivada): ...
 def test_get_publication_short_null_em_run_longa(client, run_longa): ...
 def test_put_longo_manual(client, run_derivada): ...
@@ -217,7 +217,7 @@ Comportamento, quando `view.short` não é `null`:
   - com `longo`, mostra o título (ou `origem_tema`), o link `https://youtu.be/{id}` e a data, quando há;
   - sem `longo`, mostra o texto "Publique o vídeo longo antes, ou informe o link dele" e um campo **Link do vídeo longo** com o botão **Salvar link**, que chama o PUT e mostra o erro 422 no padrão de erro da aba;
   - sem `longo`, o botão de envio fica desabilitado.
-- Ao escolher **Agendar**, o campo de data vem preenchido com `sugestao_publicar_em` convertida para o fuso local. Sem sugestão, a opção **Agendar** fica desabilitada, com o texto "O vídeo longo ainda é privado e sem data; o Short só pode subir como privado".
+- Ao escolher **Agendar**, o campo de data vem preenchido com `sugestao_publicar_em` convertida para o fuso local. **Agendar** nunca é desabilitado pelo estado local; quando o longo não tem data conhecida, uma nota informa "Se o vídeo longo ainda for privado sem data, o envio agendado será recusado".
 - Depois do envio concluído, o checklist mostra **Vincular vídeo relacionado no YouTube Studio**, com o título do longo e o link para o Studio. É um lembrete: não há checkbox persistente.
 - Uma recusa 422 do POST aparece na aba, como os outros erros.
 - O painel do longo e do Short do zero não muda.

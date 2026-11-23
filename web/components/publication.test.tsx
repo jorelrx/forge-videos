@@ -582,12 +582,12 @@ describe("Publicação do Short derivado", () => {
     expect(postBody(mock).publicar_em).toBe(new Date(campo.value).toISOString());
   });
 
-  it("sem sugestão desabilita agendar com o motivo", async () => {
-    stubPublication([viewShort(blocoShort({ sugestao_publicar_em: null }))]);
+  it("longo sem data mantém agendar habilitado e avisa", async () => {
+    stubPublication([viewShort(blocoShort({ longo: { video_id: "abcdefghijk", fonte: "forge", titulo: "Longo", publicar_em: null } }))]);
     render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
     await screen.findByRole("radio", { name: "Por que o tédio é um alarme" });
-    expect((screen.getByRole("radio", { name: "Agendar" }) as HTMLInputElement).disabled).toBe(true);
-    expect(screen.getByText("O vídeo longo ainda é privado e sem data; o Short só pode subir como privado")).not.toBeNull();
+    expect((screen.getByRole("radio", { name: "Agendar" }) as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByText("Se o vídeo longo ainda for privado sem data, o envio agendado será recusado")).not.toBeNull();
   });
 
   it("recusa 422 do POST aparece como alerta", async () => {

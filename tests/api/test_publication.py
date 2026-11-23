@@ -267,7 +267,7 @@ def test_sugestao_considera_irmaos_aprovados(services, settings):
         titulo="Longo", video_id="longoID1234", publicar_em="2026-12-01T18:00:00Z"))
     irma = settings.studio_runs_dir / "irma-1"
     (irma / "video").mkdir(parents=True)
-    _gravar(irma, EstadoPublicacao(etapa="concluida", titulo="I", publicar_em="2026-12-10T18:00:00Z"))
+    _gravar(irma, EstadoPublicacao(etapa="concluida", titulo="I", video_id="irmaID12345", publicar_em="2026-12-10T18:00:00Z"))
     api = cliente_api(services, settings)
     from forge.repositories.operacao import OperacaoRepository
     with services.commands.db.transaction() as conn:
@@ -283,6 +283,56 @@ def test_sugestao_considera_irmaos_aprovados(services, settings):
                          (pid, indice, _PROPOSTA_JSON, status, run_id))
     short = api.get("/api/runs/run-1/publication").json()["short"]
     assert short["sugestao_publicar_em"] == "2026-12-12T18:00:00Z"
+
+
+def test_sugestao_ignora_irmao_sem_video_id(services, settings):
+    from forge.services.publicacao import EstadoPublicacao, _gravar
+    _derivada(settings, services, longo_estado=dict(
+        titulo="Longo", video_id="longoID1234", publicar_em="2026-12-01T18:00:00Z"))
+    irma = settings.studio_runs_dir / "irma-1"
+    (irma / "video").mkdir(parents=True)
+    _gravar(irma, EstadoPublicacao(etapa="falhou", titulo="I", publicar_em="2026-12-10T18:00:00Z"))
+    api = cliente_api(services, settings)
+    from forge.repositories.operacao import OperacaoRepository
+    with services.commands.db.transaction() as conn:
+        for rid in ("longo-1", "irma-1"):
+            OperacaoRepository(conn).create_imported_video_and_run(
+                tema=rid, tese=None, config_snapshot={}, git_commit="teste",
+                run_id=rid, canal_id="UC1")
+        conn.execute("INSERT INTO shorts_lotes (id, run_id, status, roteiro_sha256, descartes_json, criado_em)"
+                     " VALUES ('l1','longo-1','pronto','x','[]','2026-11-01T00:00:00Z')")
+        conn.execute("INSERT INTO shorts_propostas (id, lote_id, indice, proposta_json, status, short_run_id)"
+                     " VALUES ('p1', 'l1', 0, ?, 'aprovada', 'irma-1')", (_PROPOSTA_JSON,))
+    short = api.get("/api/runs/run-1/publication").json()["short"]
+    assert short["sugestao_publicar_em"] != "2026-12-12T18:00:00Z"
+
+
+def test_rota_publicar_nao_e_corrotina():
+    import inspect
+    from forge.api.routes.publication import publish
+    assert not inspect.iscoroutinefunction(publish)
+
+
+def test_post_derivado_youtube_fora_na_conferencia_e_409_e_run_reenviavel(services, settings):
+    from forge.services.youtube import YouTubeError
+
+    class Fora(FakeCliente):
+        def situacao_video(self, video_id):
+            raise YouTubeError("YouTube fora do ar")
+
+    longo = run_pronta(settings, "longo-1")
+    from forge.services.publicacao import EstadoPublicacao, _gravar
+    _gravar(longo, EstadoPublicacao(etapa="concluida", titulo="L", video_id="longoID1234"))
+    run = run_pronta(settings, "run-1")
+    (run / "video" / "origem.json").write_text(json.dumps(
+        {"origem_run_id": "longo-1", "origem_tema": "Tema"}), encoding="utf-8")
+    api = cliente_api(services, settings, cliente=Fora())
+    r = api.post("/api/runs/run-1/publication", json={"titulo": "Título A"})
+    assert r.status_code == 409
+    assert r.json()["error"]["code"] == YouTubeError.codigo
+    again = api.post("/api/runs/run-1/publication", json={"titulo": "Título A"})
+    assert again.status_code == 409
+    assert again.json()["error"]["code"] != "publication_in_progress"
 
 
 def test_put_longo_manual(services, settings):

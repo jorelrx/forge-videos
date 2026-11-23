@@ -287,7 +287,7 @@ function PublishPanel({ runId, titulos, short = false }: { runId: string; titulo
   const derivado = view?.short ?? null;
   const semLongo = derivado !== null && derivado.longo === null;
   const sugestaoLocal = derivado?.sugestao_publicar_em ? paraCampoLocal(derivado.sugestao_publicar_em) : "";
-  const semSugestao = derivado !== null && sugestaoLocal === "";
+  const longoSemData = derivado?.longo != null && !derivado.longo.publicar_em;
   function escolherAgendar() {
     setAgendar(true);
     if (sugestaoLocal && !quando) setQuando(sugestaoLocal);
@@ -324,9 +324,9 @@ function PublishPanel({ runId, titulos, short = false }: { runId: string; titulo
         <fieldset className="pub-publish-form">
           <legend className="pub-muted">Visibilidade</legend>
           <label><input type="radio" name="pub-quando" checked={!agendar} onChange={() => setAgendar(false)} />Privado</label>
-          <label><input type="radio" name="pub-quando" checked={agendar} disabled={semSugestao} onChange={escolherAgendar} />Agendar</label>
-          {semSugestao && derivado?.longo && (
-            <small className="pub-muted">O vídeo longo ainda é privado e sem data; o Short só pode subir como privado</small>
+          <label><input type="radio" name="pub-quando" checked={agendar} onChange={escolherAgendar} />Agendar</label>
+          {longoSemData && (
+            <small className="pub-muted">Se o vídeo longo ainda for privado sem data, o envio agendado será recusado</small>
           )}
           {agendar && (
             <label>

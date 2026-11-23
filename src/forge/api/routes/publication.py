@@ -76,7 +76,7 @@ def _irmaos(request: Request, run_dir: Path, origem_run_id: str) -> list[str]:
             if proposta.short_run_id == run_dir.name:
                 continue
             irmao = ler_estado(raiz / proposta.short_run_id)
-            if irmao is not None and irmao.publicar_em:
+            if irmao is not None and irmao.video_id and irmao.publicar_em:
                 datas.append(irmao.publicar_em)
     return datas
 
@@ -141,8 +141,10 @@ def vincular_longo(run_id: str, payload: LongoManual, request: Request) -> dict:
     return _visao(request, _publicador(request), run_dir)["short"]
 
 
+# `def`, não `async def`: `iniciar` confere o longo no YouTube (bloqueante) e
+# roda no pool de threads, sem travar o laço de eventos da API.
 @publication_router.post("/runs/{run_id}/publication", status_code=202)
-async def publish(run_id: str, payload: PublishRequest, request: Request):
+def publish(run_id: str, payload: PublishRequest, request: Request):
     run_dir = _run_dir(request, run_id)
     canal = canal_da_run(request, run_id)
     estado = ler_estado(run_dir)

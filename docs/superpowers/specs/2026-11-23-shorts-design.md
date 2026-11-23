@@ -1,6 +1,6 @@
 # Shorts — derivados de um vídeo e do zero
 
-Data: 2026-11-23. Estado: aguardando aprovação.
+Data: 2026-11-23. Estado: aprovada (2026-11-23) e implementada nas Fases 1–3 (branch feat/shorts-fase-1).
 
 ## Intenção
 

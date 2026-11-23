@@ -312,3 +312,59 @@ def test_put_longo_run_inexistente_404(services, settings):
     run_pronta(settings)
     r = cliente_api(services, settings).put("/api/runs/outra/shorts/longo", json={"link": "abcdefghijk"})
     assert r.status_code == 404
+
+
+class ClienteComLongo(FakeCliente):
+    """Cliente falso que também responde a situação do longo e guarda o que subiu."""
+
+    def __init__(self, situacao):
+        self.situacao = situacao
+        self.metadados = None
+
+    def situacao_video(self, video_id):
+        return self.situacao
+
+    def iniciar_upload(self, metadados, tamanho):
+        self.metadados = metadados
+        return super().iniciar_upload(metadados, tamanho)
+
+
+def test_short_derivado_publica_depois_do_longo(services, settings):
+    from datetime import datetime, timedelta, timezone
+
+    from forge.services.publicacao import publicar
+
+    dia = (datetime.now(timezone.utc) + timedelta(days=10)).replace(microsecond=0)
+    # 1. O longo sobe agendado para D, pelo próprio forge.
+    longo = run_pronta(settings, "longo-1")
+    cliente_longo = FakeCliente()
+    cliente_longo.enviar_arquivo = lambda *a, **k: {"id": "longo123456"}
+    publicar(longo, cliente=cliente_longo, settings=settings, titulo="Título A", publicar_em=dia)
+
+    # 2. O Short derivado da run longa.
+    run = run_pronta(settings, "run-1")
+    (run / "video" / "origem.json").write_text(json.dumps(
+        {"origem_run_id": "longo-1", "origem_tema": "Tema"}), encoding="utf-8")
+    cliente = ClienteComLongo({"titulo": "Título A", "privacidade": "private",
+                               "publicar_em": dia.isoformat().replace("+00:00", "Z")})
+    api = cliente_api(services, settings, cliente=cliente)
+
+    # D-1: recusado, nada sobe.
+    recusa = api.post("/api/runs/run-1/publication", json={
+        "titulo": "Título A", "publicar_em": (dia - timedelta(days=1)).isoformat()})
+    assert recusa.status_code == 422
+    assert "agende o Short para essa data ou depois" in recusa.json()["error"]["message"]
+    assert cliente.metadados is None
+
+    # D+2: sobe, com o link do longo no fim da descrição.
+    sobe = api.post("/api/runs/run-1/publication", json={
+        "titulo": "Título A", "publicar_em": (dia + timedelta(days=2)).isoformat()})
+    assert sobe.status_code == 202
+    descricao = cliente.metadados["snippet"]["description"]
+    assert descricao.endswith("Vídeo completo: Título A — https://youtu.be/longo123456")
+
+    # 3. O GET traz o checklist com a URL do Studio do Short.
+    corpo = api.get("/api/runs/run-1/publication").json()
+    assert corpo["estado"]["etapa"] == "concluida"
+    assert corpo["short"]["checklist"][0]["url_studio"] == \
+        "https://studio.youtube.com/video/vid9/edit"

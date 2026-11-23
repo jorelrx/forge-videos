@@ -25,5 +25,6 @@ export function serviceStatusLabel(status: string): string {
     failed: "Falhou",
     interrupted: "Interrompido",
     cancelled: "Cancelado",
+    desconhecido: "Estado indisponível",
   }[status] ?? status);
 }

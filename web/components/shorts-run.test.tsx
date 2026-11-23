@@ -223,23 +223,69 @@ describe("polling dos Shorts produzidos", () => {
     expect(contar(mock)).toBe(1);
   });
 
-  it("resposta que chega depois do unmount não altera o estado", async () => {
+  it("resposta que chega depois do unmount não dispara novas consultas", async () => {
     let liberar!: () => void;
     const porta = new Promise<void>((resolve) => { liberar = resolve; });
-    const erro = vi.spyOn(console, "error").mockImplementation(() => {});
-    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    const mock = vi.fn(async (url: string) => {
       if (String(url).includes("/api/runs/short-1")) {
-        await porta;
         return { ok: true, status: 200, json: async () => ({ run: { id: "short-1", status: "completed" } }) };
       }
+      await porta;
       return { ok: true, status: 200, json: async () => comShort() };
-    }));
+    });
+    vi.stubGlobal("fetch", mock);
     const { unmount } = render(<ShortsRun runId="run-1" />);
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(mock).toHaveBeenCalledTimes(1));
     unmount();
     await act(async () => { liberar(); await porta; });
-    expect(erro).not.toHaveBeenCalled();
-    erro.mockRestore();
+    expect(contar(mock)).toBe(0);
+  });
+
+  it("troca de runId durante a ação não deixa o recarregamento antigo sobrescrever a run nova", async () => {
+    let liberar!: () => void;
+    const porta = new Promise<void>((resolve) => { liberar = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const u = String(url);
+      let corpoResp: unknown;
+      if (init?.method === "POST") {
+        await porta;
+        corpoResp = corpo([]);
+      } else if (u.endsWith("/api/runs/run-1/shorts")) {
+        corpoResp = corpo([lote({ propostas: [proposta("velha")] })]);
+      } else {
+        corpoResp = corpo([lote({ propostas: [proposta("nova")] })]);
+      }
+      return { ok: true, status: 200, json: async () => corpoResp };
+    }));
+    const { rerender } = render(<ShortsRun runId="run-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar outras propostas" }));
+    rerender(<ShortsRun runId="run-2" />);
+    expect(await screen.findByText("Gancho nova")).not.toBeNull();
+    await act(async () => { liberar(); await porta; });
+    await act(async () => {});
+    expect(screen.queryByText("Gancho velha")).toBeNull();
+    expect(screen.getByText("Gancho nova")).not.toBeNull();
+  });
+
+  it("para o polling depois de 3 falhas da consulta dos lotes e deixa tentar de novo", async () => {
+    let falhar = false;
+    const mock = vi.fn(async () => {
+      if (falhar) return { ok: false, status: 500, json: async () => ({ detail: { error: { code: "boom", message: "API caiu" } } }) };
+      return { ok: true, status: 200, json: async () => corpo([lote({ status: "gerando", propostas: [] })]) };
+    });
+    vi.stubGlobal("fetch", mock);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    render(<ShortsRun runId="run-1" />);
+    await screen.findByText("Gerando…");
+    falhar = true;
+    for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(mock).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole("alert").textContent).toBe("API caiu");
+    falhar = false;
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Tentar de novo" })); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(mock.mock.calls.length).toBeGreaterThan(5);
   });
 
   it("troca de runId descarta a resposta da run anterior", async () => {

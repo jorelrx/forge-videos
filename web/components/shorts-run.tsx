@@ -77,23 +77,33 @@ export function ShortsRun({ runId, onOpenRun }: ShortsRunProps) {
   const [marcadas, setMarcadas] = React.useState<Set<string>>(new Set());
   const [estados, setEstados] = React.useState<Record<string, string>>({});
 
-  // Uma "vida" por runId montado: respostas de uma vida encerrada não tocam o estado.
-  const vida = React.useRef({ viva: true });
+  // Run em foco agora (null depois do unmount). Cada operação assíncrona compara
+  // o runId com que começou contra este: o que vem de outra run é descartado.
+  const runAtual = React.useRef<string | null>(runId);
   const falhas = React.useRef<Record<string, number>>({});
+  const falhasLista = React.useRef(0);
+  // O erro na tela veio da consulta (some quando a consulta volta) ou de uma ação (fica).
+  const erroDeCarga = React.useRef(false);
+  const [parado, setParado] = React.useState(false);
   React.useEffect(() => {
-    const propria = { viva: true };
-    vida.current = propria;
+    runAtual.current = runId;
     falhas.current = {};
+    falhasLista.current = 0;
     setView(null);
     setEstados({});
-    return () => { propria.viva = false; };
+    erroDeCarga.current = false;
+    setError(null);
+    setParado(false);
+    return () => { runAtual.current = null; };
   }, [runId]);
 
   const carregar = React.useCallback(async () => {
-    const propria = vida.current;
+    const vivo = () => runAtual.current === runId;
     try {
       const atual = await getShorts(runId);
-      if (!propria.viva) return;
+      if (!vivo()) return;
+      falhasLista.current = 0;
+      if (erroDeCarga.current) { erroDeCarga.current = false; setError(null); }
       setView(atual);
       // Uma consulta por Short produzido; o estado de cada run vem da API de runs.
       const ids = atual.lotes.flatMap((l) => l.propostas)
@@ -108,16 +118,28 @@ export function ShortsRun({ runId, onOpenRun }: ShortsRunProps) {
           return falhas.current[id] >= MAX_FALHAS ? [id, "desconhecido"] as const : null;
         }
       }));
-      if (!propria.viva) return;
+      if (!vivo()) return;
       setEstados((antes) => {
         const proximo = { ...antes };
         for (const item of novos) if (item) proximo[item[0]] = item[1];
         return proximo;
       });
     } catch (cause) {
-      if (propria.viva) setError(mensagem(cause));
+      if (!vivo()) return;
+      falhasLista.current += 1;
+      if (falhasLista.current >= MAX_FALHAS) setParado(true);
+      erroDeCarga.current = true;
+      setError(mensagem(cause));
     }
   }, [runId]);
+
+  const tentarDeNovo = () => {
+    erroDeCarga.current = true;
+    setError(null);
+    setParado(false);
+    falhasLista.current = 0;
+    void carregar();
+  };
 
   React.useEffect(() => { void carregar(); }, [carregar]);
 
@@ -125,7 +147,7 @@ export function ShortsRun({ runId, onOpenRun }: ShortsRunProps) {
   const shortsEmAndamento = view?.lotes.some((lote) => lote.propostas.some((p) => (
     p.status === "aprovada" && p.short_run_id && !ESTADOS_FINAIS.has(estados[p.short_run_id] ?? "")
   ))) ?? false;
-  const recarregar = gerando || shortsEmAndamento;
+  const recarregar = (gerando || shortsEmAndamento) && !parado;
   React.useEffect(() => {
     if (!recarregar) return;
     const timer = setInterval(() => { void carregar(); }, POLL_MS);
@@ -133,14 +155,16 @@ export function ShortsRun({ runId, onOpenRun }: ShortsRunProps) {
   }, [recarregar, carregar]);
 
   async function agir(acao: () => Promise<unknown>) {
+    const vivo = () => runAtual.current === runId;
     setBusy(true);
+    erroDeCarga.current = false;
     setError(null);
     try {
       await acao();
     } catch (cause) {
-      setError(mensagem(cause));
+      if (vivo()) setError(mensagem(cause));
     } finally {
-      setBusy(false);
+      if (vivo()) setBusy(false);
     }
     await carregar();
   }
@@ -150,7 +174,7 @@ export function ShortsRun({ runId, onOpenRun }: ShortsRunProps) {
       <section className="panel shorts-run" aria-label="Shorts">
         <header className="panel-heading">
           <h3>Shorts</h3>
-          <button type="button" className="btn" onClick={() => { setError(null); void carregar(); }}>Tentar de novo</button>
+          <button type="button" className="btn" onClick={tentarDeNovo}>Tentar de novo</button>
         </header>
         <p className="pub-warning" role="alert">{error}</p>
       </section>
@@ -184,6 +208,7 @@ export function ShortsRun({ runId, onOpenRun }: ShortsRunProps) {
         <button type="button" className="btn" onClick={gerar} disabled={gerando || busy}>{rotuloGerar}</button>
       </header>
       {error && <p className="pub-warning" role="alert">{error}</p>}
+      {parado && <button type="button" className="btn" onClick={tentarDeNovo}>Tentar de novo</button>}
       {view.lotes.length === 0 && !gerando && (
         <p className="muted">Gere até 5 propostas de Short a partir deste vídeo e escolha quais produzir.</p>
       )}

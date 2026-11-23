@@ -238,6 +238,8 @@ class ScriptExecutor(StageImplementation):
                 revisor=build_review_model(self.settings),
                 fluxo_geracao=fluxo,
                 perfil=context.perfil,
+                proposta_short=context.proposta_short,
+                origem_tema=context.config_snapshot.get("origem_tema"),
                 **contexto_editorial,
             )
             state = graph.invoke({
@@ -301,6 +303,7 @@ class ScriptExecutor(StageImplementation):
             )
         report = conferir_roteiro(
             self._roteiro, self._passages_by_section, perfil=context.perfil,
+            permite_referencia_longo_no_fecho=context.proposta_short is not None,
         )
         findings = [
             GateFinding(

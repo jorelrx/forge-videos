@@ -419,3 +419,64 @@ def test_diretrizes_do_short_trocam_a_promessa_de_30_segundos():
     assert "30 segundos" not in curto
     assert "Gancho" in curto
     assert "Estake" not in curto
+
+
+def _proposta_short():
+    from forge.domain.shorts import PropostaShort, TrechoBase
+
+    return PropostaShort(
+        gancho="E se o medo fosse um aviso?", ideia="O medo informa, não manda.",
+        trecho_base=TrechoBase(secao="Prova", trecho="O medo informa."),
+        fontes=["4363/ch2/p7", "4363/ch3/p1"],
+    )
+
+
+def test_diretrizes_com_proposta_short_tem_texto_fixo():
+    from forge.domain.formato import PERFIL_SHORT
+    from forge.orchestration.graph import montar_diretrizes
+
+    texto = montar_diretrizes(
+        perfil=PERFIL_SHORT, proposta_short=_proposta_short(), origem_tema="O medo",
+    )
+    esperado = chr(10).join([
+        'Este Short nasce de uma proposta aprovada a partir do vídeo longo "O medo".',
+        "Gancho proposto: E se o medo fosse um aviso?",
+        "Ideia que o Short entrega sozinho: O medo informa, não manda.",
+        "Trecho de origem (Prova): O medo informa.",
+        "Fontes prioritárias: 4363/ch2/p7, 4363/ch3/p1",
+        "Use o gancho proposto como primeira frase, ajustando só o necessário para o ritmo.",
+        "No Fecho, e somente nele, inclua uma frase calma convidando para o vídeo completo no canal. "
+        "Em nenhuma outra seção mencione o vídeo longo.",
+    ])
+    assert texto.endswith(esperado)
+
+
+def test_diretrizes_sem_proposta_inalteradas():
+    from forge.domain.fluxo_geracao import FLUXOS_INICIAIS
+    from forge.domain.formato import PERFIL_SHORT
+    from forge.orchestration.graph import montar_diretrizes
+
+    gancho = next(f for f in FLUXOS_INICIAIS if f.id == "gancho-inicial")
+    assert montar_diretrizes(gancho, perfil=PERFIL_SHORT) == montar_diretrizes(
+        gancho, perfil=PERFIL_SHORT, proposta_short=None, origem_tema=None,
+    )
+    assert "vídeo completo" not in montar_diretrizes(gancho, perfil=PERFIL_SHORT)
+
+
+def test_build_graph_repassa_proposta_short_as_diretrizes(monkeypatch):
+    from forge.orchestration import graph as grafo
+
+    capturado = {}
+    real = grafo.montar_diretrizes
+
+    def espiao(*args, **kwargs):
+        capturado.update(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(grafo, "montar_diretrizes", espiao)
+    proposta = _proposta_short()
+    grafo.build_graph(
+        object(), Settings(_env_file=None), proposta_short=proposta, origem_tema="O medo",
+    )
+    assert capturado["proposta_short"] == proposta
+    assert capturado["origem_tema"] == "O medo"

@@ -21,6 +21,7 @@ from forge.domain.fluxo_geracao import (
 )
 from forge.domain.editorial import PropostaEditorial
 from forge.domain.pauta import PautaEpisodio
+from forge.domain.shorts import PropostaShort
 from forge.domain.models import Fonte
 from forge.services.acervo import Acervo
 from forge.services.artefatos import gravar_artefato, gravar_bruto
@@ -112,12 +113,27 @@ def rotear(state: dict, max_rounds: int, max_passos: int) -> str:
     logger.debug("Continuing to write phase", round=rounds)
     return "write"
 
+def _diretrizes_do_short_derivado(proposta: PropostaShort, origem_tema: str | None) -> str:
+    return chr(10).join([
+        f'Este Short nasce de uma proposta aprovada a partir do vídeo longo "{origem_tema}".',
+        f"Gancho proposto: {proposta.gancho}",
+        f"Ideia que o Short entrega sozinho: {proposta.ideia}",
+        f"Trecho de origem ({proposta.trecho_base.secao}): {proposta.trecho_base.trecho}",
+        f"Fontes prioritárias: {', '.join(proposta.fontes)}",
+        "Use o gancho proposto como primeira frase, ajustando só o necessário para o ritmo.",
+        "No Fecho, e somente nele, inclua uma frase calma convidando para o vídeo completo no canal. "
+        "Em nenhuma outra seção mencione o vídeo longo.",
+    ])
+
+
 def montar_diretrizes(
     fluxo_geracao: FluxoGeracao | None = None,
     proposta_editorial: PropostaEditorial | None = None,
     tese_editorial: str | None = None,
     pauta_episodio: PautaEpisodio | None = None,
     perfil: PerfilFormato = PERFIL_LONGO,
+    proposta_short: PropostaShort | None = None,
+    origem_tema: str | None = None,
 ) -> str:
     """Diretrizes do fluxo, da pauta e da proposta, no vocabulário do perfil."""
     instrucoes = [
@@ -125,6 +141,7 @@ def montar_diretrizes(
         pauta_episodio.diretrizes() if pauta_episodio else None,
         proposta_editorial.diretrizes(com_thumbnail=perfil.thumbnail) if proposta_editorial else None,
         f"Tese fornecida na criação: {tese_editorial}" if tese_editorial else None,
+        _diretrizes_do_short_derivado(proposta_short, origem_tema) if proposta_short else None,
     ]
     if (proposta_editorial or pauta_episodio) and fluxo_geracao and fluxo_geracao.id == "gancho-inicial":
         instrucoes.append(promessa_do_titulo(perfil))
@@ -138,6 +155,8 @@ def build_graph(
     tese_editorial: str | None = None,
     pauta_episodio: PautaEpisodio | None = None,
     perfil: PerfilFormato = PERFIL_LONGO,
+    proposta_short: PropostaShort | None = None,
+    origem_tema: str | None = None,
 ):
     """`revisor`, quando dado, é o modelo do nó `review` — de outro provider."""
     logger.info(
@@ -147,6 +166,7 @@ def build_graph(
     modelo_revisao = revisor if revisor is not None else model
     texto_diretrizes = montar_diretrizes(
         fluxo_geracao, proposta_editorial, tese_editorial, pauta_episodio, perfil=perfil,
+        proposta_short=proposta_short, origem_tema=origem_tema,
     )
     diretrizes = {"diretrizes": texto_diretrizes} if texto_diretrizes else {}
 

@@ -3,7 +3,7 @@ from pathlib import Path
 from forge.domain.execucao import GateResult, RunSnapshot, StageExecutionResult
 from forge.domain.models import Fonte, Roteiro, Secao
 from forge.domain.operacao import StageName
-from forge.agents.research import ResearchBundle
+from forge.agents.research import PassageEvidence, ResearchBundle
 from forge.executors.roteiro import ScriptExecutor
 from forge.infrastructure.config import Settings
 from forge.services.persistencia import gravar_modelo
@@ -230,3 +230,74 @@ def test_validate_de_run_short_usa_perfil_curto(tmp_path):
     gate = executor.validate(context, executor.prepare(context), result)
     codes = {f.code for f in gate.findings}
     assert "script_sections_invalid" not in codes
+
+
+def _proposta_short():
+    from forge.domain.shorts import PropostaShort, TrechoBase
+
+    return PropostaShort(
+        gancho="E se o medo fosse um aviso?", ideia="O medo informa, não manda.",
+        trecho_base=TrechoBase(secao="Prova", trecho="O medo informa."),
+        fontes=["4363/ch2/p7"],
+    )
+
+
+def _gate_do_fecho(tmp_path, proposta, frase):
+    from services.test_qualidade_roteiro import _com_fecho, _roteiro_short
+
+    executor = ScriptExecutor(settings=Settings(_env_file=None))
+    executor._roteiro = _com_fecho(_roteiro_short(), frase)
+    passagem = PassageEvidence(
+        path="4363/ch2/p7", book_id=4363, title="Beyond Good and Evil", text="Texto.",
+    )
+    executor._passages_by_section = {s.nome: [passagem] for s in executor._roteiro.secoes}
+    config = {"formato": "short"}
+    if proposta is not None:
+        config.update(proposta_short=proposta.model_dump(mode="json"), origem_tema="Medo")
+    context = _snapshot(tmp_path).model_copy(update={"config_snapshot": config})
+    result = StageExecutionResult(current_items=1, total_items=1)
+    return executor.validate(context, executor.prepare(context), result)
+
+
+def test_executor_derivado_aceita_ponte_no_fecho(tmp_path):
+    gate = _gate_do_fecho(
+        tmp_path, _proposta_short(), "O raciocínio inteiro está no vídeo completo do canal.",
+    )
+    assert gate.approved, [f.code for f in gate.findings]
+
+
+def test_executor_do_zero_recusa_ponte_no_fecho(tmp_path):
+    gate = _gate_do_fecho(
+        tmp_path, None, "O raciocínio inteiro está no vídeo completo do canal.",
+    )
+    assert not gate.approved
+    assert "referencia_longo" in {f.code for f in gate.findings}
+
+
+def test_execute_do_derivado_repassa_proposta_e_tema_de_origem(tmp_path, monkeypatch):
+    proposta = _proposta_short()
+    context = _snapshot_short(tmp_path).model_copy(update={"config_snapshot": {
+        "formato": "short", "proposta_short": proposta.model_dump(mode="json"),
+        "origem_tema": "Medo",
+    }})
+    context.run_dir.mkdir(parents=True)
+    bundle = ResearchBundle(brief="b", fontes=[], raw_markdown="r", passages=[], passage_count=0, canonical_paths=[])
+    gravar_modelo(context.run_dir / "video/research.json", bundle)
+    roteiro = Roteiro(tema="Tema", tese="Tese", secoes=[
+        Secao(nome=n, conteudo="Texto.") for n in ["Gancho", "Nucleo", "Fecho"]
+    ])
+    captured = {}
+
+    class Graph:
+        def invoke(self, state):
+            return {"roteiro": roteiro}
+
+    def build(*args, **kwargs):
+        captured.update(kwargs)
+        return Graph()
+
+    monkeypatch.setattr("forge.executors.roteiro.build_graph", build)
+    executor = ScriptExecutor(settings=Settings(_env_file=None), model=object())
+    executor.execute(context, executor.prepare(context), lambda **event: None)
+    assert captured["proposta_short"] == proposta
+    assert captured["origem_tema"] == "Medo"

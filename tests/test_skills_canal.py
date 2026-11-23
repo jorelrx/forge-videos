@@ -124,3 +124,13 @@ def test_prompt_short_nao_traz_o_formato_longo(monkeypatch, modulo, chamada):
         assert "45" in prompt
         assert "11 a 16" not in prompt and "nove" not in prompt
     assert any("11 a 16" in p for p in rodar(PERFIL_LONGO))
+
+
+@pytest.mark.parametrize("skill", ["canal_short", "retention_short"])
+def test_skills_short_tem_excecao_do_fecho(skill):
+    from pathlib import Path
+
+    import forge.skills
+
+    texto = " ".join((Path(forge.skills.__file__).parent / f"{skill}.md").read_text(encoding="utf-8").split())
+    assert "exceto a ponte para o vídeo completo no Fecho, quando as diretrizes pedirem" in texto

@@ -9,7 +9,8 @@ Um problema principal por Short. Se há dois, o segundo vira outro Short.
 O Gancho põe a tensão já na primeira frase, sem preâmbulo e sem apresentar o
 tema em terceira pessoa.
 O Gancho promete o que a pessoa leva ao final, sem entregar.
-Sem saudação e sem "neste vídeo": não se menciona vídeo algum.
+Sem saudação e sem "neste vídeo": não se menciona vídeo algum, exceto a ponte para
+o vídeo completo no Fecho, quando as diretrizes pedirem.
 Nenhuma chamada à ação em parte alguma: nem inscrição, nem like, nem convite a
 ver outro conteúdo.
 O Nucleo entrega a ideia numa passagem do acervo, sem alternar abstrações em
@@ -21,7 +22,7 @@ O Fecho devolve o Gancho transformado, não resumido, fechando o loop.
 - "Antes de começar, deixa eu explicar..." — preâmbulo é queda de retenção.
 - Saudação ou apresentação do canal antes da tensão.
 - Pedido de inscrição, like ou sininho.
-- Remissão a outro vídeo ou ao canal.
+- Remissão a outro vídeo ou ao canal, fora da ponte do Fecho que as diretrizes pedirem.
 - Fecho que apenas repete o que já foi dito, sem reposicionar a tese.
 - Frase que poderia ser removida sem o Short perder nada.
 

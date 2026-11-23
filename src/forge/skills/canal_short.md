@@ -19,7 +19,8 @@ saída. Não promete o que a filosofia não entrega.
 Toda atribuição a um filósofo se apoia numa passagem do acervo. Trecho traduzido
 por nós é anunciado na fala como "em tradução livre". No máximo uma citação.
 Sem chamada à ação: nenhum pedido de inscrição, like ou sininho, e nenhuma
-menção a outros vídeos do canal.
+menção a outros vídeos do canal, exceto a ponte para o vídeo completo no Fecho,
+quando as diretrizes pedirem.
 
 ## Anti-padrões
 - Hype: "isso vai mudar a sua vida", "o segredo que ninguém conta".
@@ -28,7 +29,7 @@ menção a outros vídeos do canal.
 - Frase de efeito atribuída a um filósofo sem passagem que a sustente.
 - Pedir inscrição, like ou sininho.
 - Saudação, apresentação do canal ou "neste vídeo vamos falar de".
-- Mencionar ou indicar outro vídeo.
+- Mencionar ou indicar outro vídeo (a única ponte permitida é a do Fecho, quando as diretrizes pedirem).
 - Metáfora de estrelas, universo ou vastidão para enfeitar.
 
 ## Procedimento

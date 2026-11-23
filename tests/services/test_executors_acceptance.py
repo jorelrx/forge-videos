@@ -119,7 +119,8 @@ from types import SimpleNamespace
 
 from forge.domain.embalagem import EmbalagemShortProposta, TituloProposto
 from forge.domain.midia import BeatProposto, BeatsDaSecao
-from forge.domain.models import BlocoRoteiro, Plano, ReviewResult, SecaoDraft
+from forge.domain.models import BlocoRoteiro, Plano, ReviewResult, Roteiro, Secao, SecaoDraft
+from forge.domain.shorts import PropostaShort, PropostasShortDraft, TrechoBase
 from forge.domain.operacao import RunStatus, StageStatus
 from forge.executors.audio import AudioExecutor
 from forge.executors.audio_generate import AudioOutcome
@@ -151,6 +152,8 @@ FECHO = (
     "Escolha uma delas hoje e devolva o peso ao mundo. O resto da manhã fica mais leve."
 )
 CAMINHOS = ("55/ch1/p1", "55/ch1/p2", "55/ch2/p4")
+PONTE = "A conversa inteira está no vídeo completo do canal."
+FRASES_DO_LONGO = [f"Frase {i} do gancho do vídeo longo." for i in range(1, 6)]
 
 
 def _passagem(caminho: str):
@@ -215,6 +218,15 @@ class ModeloShortFalso:
                 tags=["estoicismo", "epicteto", "filosofia"],
                 hashtags=["#estoicismo", "#filosofia"],
             )
+        if schema is PropostasShortDraft:
+            return PropostasShortDraft(propostas=[
+                PropostaShort(
+                    gancho=f"Gancho {i}?", ideia=f"ideia {i}",
+                    trecho_base=TrechoBase(secao="Gancho", trecho=frase),
+                    fontes=[CAMINHOS[2] if i == 0 else CAMINHOS[0]],
+                )
+                for i, frase in enumerate(FRASES_DO_LONGO)
+            ])
         if schema is BeatsDaSecao:
             primeiro = re.search(r"^(b\d{3}):", prompt, re.MULTILINE).group(1)
             return BeatsDaSecao(beats=[BeatProposto(
@@ -432,3 +444,198 @@ def test_run_short_ponta_a_ponta(tmp_path, monkeypatch, acervo_fake):
     assert not (pasta / "video" / "thumbnail.jpg").exists()
     validacao = json.loads((pasta / "video" / "validation.json").read_text(encoding="utf-8"))
     assert validacao["approved"] is True
+
+
+class AcervoProibido:
+    """O Short derivado copia a pesquisa da origem: qualquer busca é defeito."""
+
+    def __init__(self) -> None:
+        self.chamadas: list[str] = []
+
+    def buscar(self, q, **kwargs):
+        self.chamadas.append(q)
+        raise AssertionError(f"acervo chamado no derivado: {q}")
+
+    def livros(self):
+        self.chamadas.append("livros")
+        raise AssertionError("acervo chamado no derivado: livros")
+
+    def descobrir(self, q, **kwargs):
+        self.chamadas.append(q)
+        raise AssertionError(f"acervo chamado no derivado: {q}")
+
+
+def _gravar_longo_no_disco(pasta: Path) -> None:
+    """O que a run longa concluída deixa em `video/` e o derivado consome."""
+    from forge.agents.research import PassageEvidence, ResearchBundle
+    from forge.domain.models import Fonte
+    from forge.services.persistencia import gravar_modelo
+
+    video = pasta / "video"
+    video.mkdir(parents=True, exist_ok=True)
+    passagens = [
+        PassageEvidence(
+            path=c, book_id=55, title="Enchiridion", authors=["Epictetus"],
+            text="Some things are in our control and others are not.",
+            url="https://acervo.test/books/55",
+        )
+        for c in CAMINHOS
+    ]
+    gravar_modelo(video / "roteiro.json", Roteiro(
+        tema="O que depende de você", tese="tese do longo",
+        secoes=[Secao(nome="Gancho", conteudo=" ".join(FRASES_DO_LONGO))],
+    ))
+    gravar_modelo(video / "research.json", ResearchBundle(
+        brief="brief da run longa",
+        fontes=[Fonte(titulo=p.title, path=p.path, book_id=55) for p in passagens],
+        raw_markdown="", passages=passagens, passage_count=len(passagens),
+        canonical_paths=list(CAMINHOS),
+    ))
+    (video / "research-evidence.json").write_text(
+        json.dumps({"passages": [p.model_dump(mode="json") for p in passagens]}),
+        encoding="utf-8",
+    )
+
+
+def test_short_derivado_ponta_a_ponta(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from api.conftest import _fake_probes, autenticar
+    from forge.api.app import ApiServices, create_app
+    from forge.domain.formato import PERFIL_SHORT
+    from forge.repositories.connection import Database
+    from forge.services.control_plane import ControlPlaneService
+    from forge.services.persistencia import carregar_modelo
+    from forge.services.qualidade_roteiro import conferir_roteiro
+    from forge.services.saude import StudioHealthService
+    from forge.services.studio_query import StudioQueryService
+
+    settings = Settings(
+        _env_file=None,
+        studio_db_path=tmp_path / "forge.db",
+        studio_runs_dir=tmp_path / "runs",
+        worker_lease_seconds=60,
+        worker_heartbeat_seconds=5,
+        research_min_sources=2,
+        juiz_relevancia=False,
+        trilhas_dir=tmp_path / "trilhas",
+        audio_generate_dir=tmp_path / "audio-generate",
+    )
+    monkeypatch.setattr("forge.executors.imagens.ComfyClient", ComfyFalso)
+    monkeypatch.setattr("forge.executors.validacao.probe_media", _sonda_falsa)
+    real_run = subprocess.run
+
+    def run_sem_ffmpeg(argv, *args, **kwargs):
+        if argv and argv[0] == "ffmpeg":
+            Path(argv[-1]).write_bytes(b"jpg")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run_sem_ffmpeg)
+
+    modelo = ModeloShortFalso()
+    # O Fecho do derivado é o único lugar que pode apontar para o vídeo completo.
+    modelo.escritas[2] = SecaoDraft(
+        conteudo=f"{FECHO} {PONTE}",
+        blocos=[BlocoRoteiro(texto=f"{FECHO} {PONTE}", referencias=[CAMINHOS[1]])],
+    )
+    acervo = AcervoProibido()
+    implementacoes = {
+        StageName.PREPARACAO: PreparationExecutor(),
+        StageName.PESQUISA: ResearchExecutor(
+            model=modelo, acervo=acervo, settings=settings, minimum_sources=2,
+        ),
+        StageName.ROTEIRO: ScriptExecutor(model=modelo, settings=settings),
+        StageName.PLANO_MIDIA: MediaPlanExecutor(model=modelo, settings=settings),
+        StageName.AUDIO: AudioExecutor(
+            settings=settings, client=TtsFalso(), broker=SlotSemGpu(),
+            servidor_factory=FabricaDeServidor(),
+        ),
+        StageName.IMAGENS: ImageExecutor(settings=settings, broker=SlotSemGpu()),
+        StageName.MONTAGEM: ComposeExecutor(
+            settings=settings, runner=FfmpegFalso(), prober=_sonda_falsa,
+        ),
+        StageName.VALIDACAO: ValidationExecutor(runner=lambda argv, **kw: (0, "", b"")),
+    }
+    executores = {
+        etapa: EtapaEmProcesso(etapa, implementacao, settings.studio_runs_dir)
+        for etapa, implementacao in implementacoes.items()
+    }
+    worker = build_worker(settings, executors=executores, worker_id="aceite-derivado")
+
+    db = Database(settings.studio_db_path)
+    services = ApiServices(
+        settings=settings, commands=ControlPlaneService(db), queries=StudioQueryService(db),
+        health=StudioHealthService(probes=_fake_probes()), git_commit="aceite", workflow_version=1,
+    )
+    app = create_app(services)
+    app.state.modelo_shorts = lambda: modelo
+    client = autenticar(TestClient(app), services)
+
+    # 1. A run longa concluída, com o fluxo de geração escolhido na criação.
+    criada = client.post("/api/videos", json={
+        "tema": "O que depende de você", "preset": "local-recomendado-v1",
+        "fluxo_geracao": "comentarios",
+    })
+    assert criada.status_code == 201, criada.text
+    longo_id = criada.json()["run"]["id"]
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE runs SET status='completed' WHERE id=?", (longo_id,))
+    _gravar_longo_no_disco(settings.studio_runs_dir / longo_id)
+    snapshot_longo = worker.control_plane.get_run(longo_id).run.config_snapshot
+    assert snapshot_longo["fluxo_geracao"]["id"] == "comentarios"
+
+    # 2. O lote sai pela API; a tarefa de fundo roda sincronamente no TestClient.
+    assert client.post(f"/api/runs/{longo_id}/shorts/lotes").status_code == 202
+    lote = client.get(f"/api/runs/{longo_id}/shorts").json()["lotes"][0]
+    assert lote["status"] == "pronto" and lote["desatualizado"] is False
+    proposta = lote["propostas"][0]
+    assert proposta["proposta"]["fontes"] == [CAMINHOS[2]]
+
+    # 3. Aprovar cria a run de Short com o snapshot da origem.
+    aprovada = client.post(
+        f"/api/runs/{longo_id}/shorts/propostas/aprovar", json={"proposta_ids": [proposta["id"]]},
+    )
+    assert aprovada.status_code == 200, aprovada.text
+    short_id = aprovada.json()["aprovadas"][proposta["id"]]
+
+    for _ in range(len(ETAPAS) + 2):
+        worker.run_once()
+        if worker.control_plane.get_run(short_id).run.status is not RunStatus.RUNNING:
+            break
+
+    detalhe = worker.control_plane.get_run(short_id)
+    assert detalhe.run.status is RunStatus.COMPLETED, (
+        detalhe.run.failure_code, detalhe.run.failure_message,
+    )
+    assert [etapa.status for etapa in detalhe.stages] == [StageStatus.SUCCEEDED] * len(ETAPAS)
+
+    snapshot = detalhe.run.config_snapshot
+    assert snapshot["formato"] == "short"
+    assert snapshot["origem_run_id"] == longo_id
+    assert snapshot["proposta_short"]["fontes"] == [CAMINHOS[2]]
+    assert snapshot["fluxo_geracao"] == snapshot_longo["fluxo_geracao"]
+
+    # 4. A pesquisa veio da origem: nenhuma busca, fontes da proposta na frente.
+    assert acervo.chamadas == []
+    pasta = settings.studio_runs_dir / short_id
+    pesquisa = json.loads((pasta / "video" / "research.json").read_text(encoding="utf-8"))
+    caminhos = [p["path"] for p in pesquisa["passages"]]
+    assert caminhos[0] == CAMINHOS[2] and sorted(caminhos) == sorted(CAMINHOS)
+
+    # 5. O Fecho cita o vídeo completo; sem a permissão o gate recusaria.
+    roteiro = carregar_modelo(pasta / "video" / "roteiro.json", Roteiro)
+    assert [secao.nome for secao in roteiro.secoes] == ["Gancho", "Nucleo", "Fecho"]
+    assert "vídeo completo" in roteiro.secoes[-1].conteudo
+    assert not any("vídeo completo" in secao.conteudo for secao in roteiro.secoes[:-1])
+    sem_a_permissao = conferir_roteiro(roteiro, {}, perfil=PERFIL_SHORT)
+    assert "referencia_longo" in {achado.code for achado in sem_a_permissao.findings}
+
+    # 6. Mesmo acabamento do Short do zero; a run longa fica intacta.
+    final = pasta / "video" / "final.mp4"
+    assert final.is_file()
+    sonda = _sonda_falsa(final)
+    assert (sonda.width, sonda.height) == (1080, 1920)
+    validacao = json.loads((pasta / "video" / "validation.json").read_text(encoding="utf-8"))
+    assert validacao["approved"] is True
+    assert worker.control_plane.get_run(longo_id).run.status is RunStatus.COMPLETED

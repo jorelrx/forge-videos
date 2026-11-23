@@ -421,3 +421,51 @@ def test_cartoes_so_rodape_descarta_tela_cheia():
     assert cartoes[0].texto == ""
     assert cartoes[0].atribuicao == "Sêneca — Cartas a Lucílio"
     assert cartoes[0].fim - cartoes[0].inicio <= RODAPE_SEGUNDOS
+
+
+# --- cartão em tela vertical ---------------------------------------------------
+
+_LONGO_CARTOES = [
+    Cartao(
+        tipo="rodape", inicio=0, fim=6,
+        atribuicao="Sêneca — Cartas a Lucílio, uma atribuição bem comprida para quebrar a linha no rodapé da tela",
+    ),
+    Cartao(
+        tipo="citacao", inicio=7, fim=17, traducao=True,
+        atribuicao="William James — The Varieties of Religious Experience",
+        texto="Enquanto adiamos, a vida passa depressa demais para quem espera " * 2,
+    ),
+]
+
+
+def test_ass_horizontal_byte_identico_ao_anterior():
+    import hashlib
+
+    for (largura, altura), sha in {
+        (1920, 1080): "32c078de7f0bdd33c0605c3055808af636f1a9edf02f2784ada940e3bc8f1022",
+        (1280, 720): "4e4ae79a4b81ecd901c6a4b1aefa80c95ff4872472ac7238bc55324b1532dcc2",
+    }.items():
+        ass = gerar_ass(_LONGO_CARTOES, fonte="Georgia", largura=largura, altura=altura)
+        assert hashlib.sha256(ass.encode()).hexdigest() == sha
+
+
+def test_ass_vertical_cartao_no_alto_com_margem_de_10_por_cento():
+    ass = gerar_ass(_LONGO_CARTOES, fonte="Georgia", largura=1080, altura=1920)
+    estilo = next(l for l in ass.splitlines() if l.startswith("Style: Rodape")).split(",")
+    assert estilo[18] == "7"
+    assert estilo[21] == str(round(1920 * 0.10))
+
+
+def test_ass_vertical_atribuicao_de_42_caracteres_cabe_na_largura():
+    atribuicao = "Sêneca — Cartas a Lucílio, livro um, carta 1"[:42]
+    ass = gerar_ass(
+        [Cartao(tipo="rodape", inicio=0, fim=6, atribuicao=atribuicao)],
+        fonte="Georgia", largura=1080, altura=1920,
+    )
+    estilo = next(l for l in ass.splitlines() if l.startswith("Style: Rodape")).split(",")
+    fonte_px, margem = int(estilo[2]), int(estilo[19])
+    evento = _eventos(ass)[0]
+    linhas = _texto_do_evento(evento).replace("{\\fad(500,500)}", "").split("\\N")
+    # Largura média de glyph em Georgia: ~0.67 da fonte, a mesma calibração das constantes.
+    assert max(len(l) for l in linhas) * fonte_px * 0.67 <= 1080 - 2 * margem + 1
+    assert fonte_px == round(1080 * 0.038)

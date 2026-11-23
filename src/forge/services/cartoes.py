@@ -35,6 +35,21 @@ CITACAO_MAXIMO = 220
 _LINHA_CITACAO = 42
 _LINHA_RODAPE = 64
 
+
+
+def _base(largura: int, altura: int) -> int:
+    """Dimensão que dimensiona a fonte: o menor lado da tela (1080 no longo)."""
+    return min(largura, altura)
+
+
+def _linha(caracteres: int, largura: int, altura: int) -> int:
+    """Caracteres por linha para a tela: proporcional à largura, inverso à fonte.
+
+    As constantes `_LINHA_*` valem para 1920x1080; ali devolve o próprio valor.
+    """
+    return max(8, round(caracteres * (largura / 1920) / (_base(largura, altura) / 1080)))
+
+
 # Separa a barra do caractere seguinte sem aparecer na tela: `\N` do texto
 # continua `\N` visível em vez de virar quebra. Conferido no libass do FFmpeg 8.
 _ESPACO_ZERO = "​"
@@ -185,6 +200,11 @@ def gerar_ass(
     # Vírgula no nome da fonte quebraria a linha `Style`, que é separada por vírgula.
     fonte = fonte.replace(",", " ").strip() or "Georgia"
     margem = round(largura / 24)
+    base = _base(largura, altura)
+    vertical = altura > largura
+    # Vertical: cartão no alto da tela; a parte de baixo é da interface do
+    # YouTube e das legendas queimadas. Horizontal: rodapé como sempre.
+    alinhamento, margem_v = (7, round(altura * 0.10)) if vertical else (1, round(altura * 0.055))
     linhas = [
         "[Script Info]",
         "ScriptType: v4.00+",
@@ -197,11 +217,11 @@ def gerar_ass(
         "[V4+ Styles]",
         _FORMATO_ESTILO,
         # Rodapé: canto inferior esquerdo, pequeno, levemente translúcido.
-        f"Style: Rodape,{fonte},{round(altura * 0.038)},&H30EDEDED,&H30EDEDED,"
-        f"&HA0000000,&HB0000000,0,1,0,0,100,100,0,0,1,1,1,1,"
-        f"{margem},{margem},{round(altura * 0.055)},1",
+        f"Style: Rodape,{fonte},{round(base * 0.038)},&H30EDEDED,&H30EDEDED,"
+        f"&HA0000000,&HB0000000,0,1,0,0,100,100,0,0,1,1,1,{alinhamento},"
+        f"{margem},{margem},{margem_v},1",
         # Citação: centro, sombra leve; o escuro vem do estilo Fundo, por baixo.
-        f"Style: Citacao,{fonte},{round(altura * 0.056)},&H00F2F2F2,&H00F2F2F2,"
+        f"Style: Citacao,{fonte},{round(base * 0.056)},&H00F2F2F2,&H00F2F2F2,"
         f"&H80000000,&H90000000,0,0,0,0,100,100,0,0,1,1,1,5,"
         f"{margem * 3},{margem * 3},0,1",
         # Fundo: retângulo da tela inteira, preto translúcido. A caixa por linha
@@ -223,30 +243,33 @@ def gerar_ass(
             )
             linhas.append(
                 f"Dialogue: 1,{inicio},{fim},Citacao,,0,0,0,,"
-                f"{_texto_citacao(cartao, altura)}"
+                f"{_texto_citacao(cartao, largura, altura)}"
             )
         else:
             linhas.append(
-                f"Dialogue: 0,{inicio},{fim},Rodape,,0,0,0,,{_texto_rodape(cartao)}"
+                f"Dialogue: 0,{inicio},{fim},Rodape,,0,0,0,,{_texto_rodape(cartao, largura, altura)}"
             )
     return "\n".join(linhas) + "\n"
 
 
-def _texto_citacao(cartao: Cartao, altura: int) -> str:
-    corpo = _linhas_escapadas(cartao.texto, _LINHA_CITACAO)
+def _texto_citacao(cartao: Cartao, largura: int, altura: int) -> str:
+    base = _base(largura, altura)
+    corpo = _linhas_escapadas(cartao.texto, _linha(_LINHA_CITACAO, largura, altura))
     atribuicao = cartao.atribuicao + (" · tradução livre" if cartao.traducao else "")
-    rodape = _linhas_escapadas(atribuicao, _LINHA_CITACAO + 12)
+    rodape = _linhas_escapadas(atribuicao, _linha(_LINHA_CITACAO + 12, largura, altura))
     # Atribuição em linha própria, menor e em itálico, depois de uma linha em
     # branco: lê-se primeiro a frase, depois quem a disse.
     return (
         "{\\fad(600,600)}" + corpo
-        + "\\N{\\fs" + str(round(altura * 0.016)) + "} \\N"
-        + "{\\fs" + str(round(altura * 0.036)) + "\\i1}" + rodape
+        + "\\N{\\fs" + str(round(base * 0.016)) + "} \\N"
+        + "{\\fs" + str(round(base * 0.036)) + "\\i1}" + rodape
     )
 
 
-def _texto_rodape(cartao: Cartao) -> str:
-    return "{\\fad(500,500)}" + _linhas_escapadas(cartao.atribuicao, _LINHA_RODAPE)
+def _texto_rodape(cartao: Cartao, largura: int, altura: int) -> str:
+    return "{\\fad(500,500)}" + _linhas_escapadas(
+        cartao.atribuicao, _linha(_LINHA_RODAPE, largura, altura)
+    )
 
 
 def _linhas_escapadas(texto: str, largura: int) -> str:

@@ -239,6 +239,11 @@ def _publicar(run_dir, cliente, settings, titulo, publicar_em, agora, ao_progred
             _enviar_video(cliente, settings, embalagem, estado, video / "final.mp4", salvar)
         estado.etapa = "thumbnail"
         salvar()
+        # Short: sem thumbnail, e a legenda já vai queimada no vídeo; enviar o
+        # .srt duplicaria o texto no CC. O dado vem do artefato (embalagem).
+        short = embalagem.formato == "short"
+        if short:
+            estado.thumbnail = "ok"
         if estado.thumbnail == "pendente":
             estado.thumbnail = _passo_opcional(
                 lambda: cliente.definir_thumbnail(estado.video_id, video / "thumbnail.jpg"),
@@ -250,6 +255,8 @@ def _publicar(run_dir, cliente, settings, titulo, publicar_em, agora, ao_progred
                     estado.thumbnail_sha256 = None
         estado.etapa = "legenda"
         salvar()
+        if short:
+            estado.legenda = "ok"
         if estado.legenda == "pendente":
             estado.legenda = _passo_opcional(
                 lambda: cliente.enviar_legenda(estado.video_id, video / "legendas.srt",

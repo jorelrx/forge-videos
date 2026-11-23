@@ -8,6 +8,18 @@ from forge.infrastructure.config import Settings
 AGORA = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
 
 
+def run_short_aprovada(tmp_path):
+    run = run_aprovada(tmp_path)
+    video = run / "video"
+    (video / "thumbnail.jpg").unlink()
+    (video / "legendas.srt").unlink()
+    dados = json.loads((video / "embalagem.json").read_text(encoding="utf-8"))
+    dados["formato"] = "short"
+    dados.pop("thumbnail")
+    (video / "embalagem.json").write_text(json.dumps(dados), encoding="utf-8")
+    return run
+
+
 def run_aprovada(tmp_path, aprovado=True):
     video = tmp_path / "run" / "video"
     video.mkdir(parents=True)
@@ -207,3 +219,27 @@ def test_publicacao_concluida_nao_sobe_de_novo(tmp_path):
 def test_estado_sem_publicacao_e_none(tmp_path):
     from forge.services.publicacao import ler_estado
     assert ler_estado(run_aprovada(tmp_path)) is None
+
+
+def test_short_nao_envia_thumbnail_nem_srt(tmp_path):
+    run = run_short_aprovada(tmp_path)
+    cliente = FakeCliente()
+    estado = publicar(run, cliente)
+    nomes = [c[0] for c in cliente.chamadas]
+    assert "thumbnail" not in nomes and "legenda" not in nomes
+    assert estado.etapa == "concluida"
+    assert (estado.thumbnail, estado.legenda) == ("ok", "ok")
+    assert estado.avisos == []
+    assert estado.thumbnail_sha256 is None
+
+
+def test_retomada_de_short_nao_sobe_segundo_video(tmp_path):
+    from forge.services.publicacao import YouTubeError
+    run = run_short_aprovada(tmp_path)
+    cliente = FakeCliente(falhar_em="enviar", erro=YouTubeError("caiu"))
+    with pytest.raises(YouTubeError):
+        publicar(run, cliente)
+    estado = publicar(run, cliente)
+    assert estado.etapa == "concluida"
+    assert [c[0] for c in cliente.chamadas].count("iniciar") == 1
+    assert "thumbnail" not in [c[0] for c in cliente.chamadas]

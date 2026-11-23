@@ -457,14 +457,9 @@ class Publicador:
                                      agora=datetime.now(timezone.utc))
         if estado.video_id is not None or estado.upload_uri is not None:
             return
-        try:
-            conferir_ordem_do_short(
-                run_dir, Path(self.settings.studio_runs_dir),
-                self._cliente_factory(credenciais), estado.publicar_em)
-        except BaseException:
-            if fechar := getattr(credenciais, "liberar", None):
-                fechar()
-            raise
+        conferir_ordem_do_short(
+            run_dir, Path(self.settings.studio_runs_dir),
+            self._cliente_factory(credenciais), estado.publicar_em)
 
     def iniciar(self, run_dir: Path, *, titulo: str | None, publicar_em: datetime | None,
                 canal_id: str | None = None, canais=None) -> None:
@@ -488,7 +483,6 @@ class Publicador:
                 raise CanalDesconhecido(
                     f"Canal {canal} não está conectado; conecte-o de novo") from None
             canal_titulo = canais.titulo(canal)
-            self._conferir_ordem(run_dir, credenciais, titulo, publicar_em)
             self._ativos.add(chave)
 
         def liberar():
@@ -496,6 +490,13 @@ class Publicador:
                 self._ativos.discard(chave)
             if fechar := getattr(credenciais, "liberar", None):
                 fechar()
+
+        try:
+            # Rede com retentativas: fora da trava, com a run já reservada.
+            self._conferir_ordem(run_dir, credenciais, titulo, publicar_em)
+        except BaseException:
+            liberar()
+            raise
 
         def alvo():
             try:

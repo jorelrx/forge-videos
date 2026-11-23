@@ -366,3 +366,93 @@ def test_short_do_zero_e_longo_inalterados(tmp_path):
         assert estado.etapa == "concluida"
         assert [c[0] for c in cliente.chamadas].count("situacao") == 0
         assert cliente.uploads[0][1]["snippet"]["description"] == "Descrição completa"
+
+
+# --- Publicador: a conferência não segura a trava global -------------------
+
+class _CanaisFake:
+    def listar(self):
+        return ["UC1"]
+
+    def padrao(self):
+        return "UC1"
+
+    def titulo(self, canal_id):
+        return "Canal"
+
+    def credenciais(self, canal_id):
+        return object()
+
+
+def _publicador(cliente):
+    from forge.services.publicacao import Publicador
+    return Publicador(settings(), canais=_CanaisFake(), cliente_factory=lambda c: cliente,
+                      iniciar_thread=lambda alvo: None)
+
+
+def _run_derivado_em(raiz, nome):
+    pasta = raiz / nome
+    pasta.mkdir()
+    run = run_short_derivado(pasta, com_longo=False)
+    return run
+
+
+def test_conferencia_lenta_nao_trava_outras_runs_nem_o_em_andamento(tmp_path, monkeypatch):
+    import threading
+    from forge.services.publicacao import PublicacaoEmAndamento
+    run_a = _run_derivado_em(tmp_path, "a")
+    run_b = run_aprovada(tmp_path / "b") if (tmp_path / "b").mkdir() is None else None
+    entrou, liberar = threading.Event(), threading.Event()
+
+    class Lento(FakeClienteComLongo):
+        def situacao_video(self, video_id):
+            entrou.set()
+            assert liberar.wait(10)
+            return super().situacao_video(video_id)
+
+    pub = _publicador(Lento())
+    monkeypatch.setattr("forge.services.origem_short.resolver_longo",
+                        lambda run, raiz: type("L", (), {"video_id": "LONGOvid123", "titulo": "L"})())
+    erros = []
+
+    def pedir():
+        try:
+            pub.iniciar(run_a, titulo=None, publicar_em=None)
+        except BaseException as erro:  # noqa: BLE001
+            erros.append(erro)
+
+    thread = threading.Thread(target=pedir, daemon=True)
+    thread.start()
+    assert entrou.wait(10)
+    resultado = {}
+
+    def outras():
+        try:
+            resultado["b"] = pub.em_andamento(run_b)
+            pub.iniciar(run_b, titulo=None, publicar_em=None)
+            resultado["a"] = pub.em_andamento(run_a)
+            with pytest.raises(PublicacaoEmAndamento):
+                pub.iniciar(run_a, titulo=None, publicar_em=None)
+            resultado["fim"] = True
+        except BaseException as erro:  # noqa: BLE001
+            resultado["erro"] = repr(erro)
+
+    leitor = threading.Thread(target=outras, daemon=True)
+    leitor.start()
+    leitor.join(5)
+    liberar.set()
+    thread.join(10)
+    assert resultado.get("fim") is True, resultado
+    assert resultado["b"] is False and resultado["a"] is True
+    assert erros == []
+
+
+def test_conferencia_que_falha_deixa_a_run_iniciavel_de_novo(tmp_path):
+    from forge.services.publicacao import OrdemDoShortRecusada
+    run = _run_derivado_em(tmp_path, "a")
+    pub = _publicador(FakeClienteComLongo())
+    with pytest.raises(OrdemDoShortRecusada):
+        pub.iniciar(run, titulo=None, publicar_em=None)
+    assert pub.em_andamento(run) is False
+    with pytest.raises(OrdemDoShortRecusada):
+        pub.iniciar(run, titulo=None, publicar_em=None)

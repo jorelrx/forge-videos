@@ -14,8 +14,15 @@ const POLL_MS = 5000;
 /** Máximo de propostas por pedido de produção; o servidor recusa mais que isso. */
 const MAX_SELECAO = 5;
 
-/** Estados em que a run do Short não muda mais sozinha. */
-const ESTADOS_FINAIS = new Set(["completed", "failed", "cancelled"]);
+/**
+ * Estados em que o painel para de consultar a run do Short. `paused` espera uma
+ * ação do criador e `interrupted` não avança sozinho; a tela recarrega quando a
+ * seção é aberta de novo. `desconhecido` é o marcador local de consulta que falhou.
+ */
+const ESTADOS_FINAIS = new Set(["completed", "failed", "cancelled", "interrupted", "paused", "desconhecido"]);
+
+/** Falhas seguidas de `getRunStatus` até o Short sair do polling. */
+const MAX_FALHAS = 3;
 
 const MENSAGENS_POR_CODIGO: Record<string, string> = {
   run_inelegivel_shorts: "Só um vídeo longo concluído oferece propostas de Short.",
@@ -70,23 +77,45 @@ export function ShortsRun({ runId, onOpenRun }: ShortsRunProps) {
   const [marcadas, setMarcadas] = React.useState<Set<string>>(new Set());
   const [estados, setEstados] = React.useState<Record<string, string>>({});
 
+  // Uma "vida" por runId montado: respostas de uma vida encerrada não tocam o estado.
+  const vida = React.useRef({ viva: true });
+  const falhas = React.useRef<Record<string, number>>({});
+  React.useEffect(() => {
+    const propria = { viva: true };
+    vida.current = propria;
+    falhas.current = {};
+    setView(null);
+    setEstados({});
+    return () => { propria.viva = false; };
+  }, [runId]);
+
   const carregar = React.useCallback(async () => {
+    const propria = vida.current;
     try {
       const atual = await getShorts(runId);
+      if (!propria.viva) return;
       setView(atual);
       // Uma consulta por Short produzido; o estado de cada run vem da API de runs.
       const ids = atual.lotes.flatMap((l) => l.propostas)
         .flatMap((p) => (p.status === "aprovada" && p.short_run_id ? [p.short_run_id] : []));
       const novos = await Promise.all(ids.map(async (id) => {
-        try { return [id, await getRunStatus(id)] as const; } catch { return null; }
+        try {
+          const status = await getRunStatus(id);
+          falhas.current[id] = 0;
+          return [id, status] as const;
+        } catch {
+          falhas.current[id] = (falhas.current[id] ?? 0) + 1;
+          return falhas.current[id] >= MAX_FALHAS ? [id, "desconhecido"] as const : null;
+        }
       }));
+      if (!propria.viva) return;
       setEstados((antes) => {
         const proximo = { ...antes };
         for (const item of novos) if (item) proximo[item[0]] = item[1];
         return proximo;
       });
     } catch (cause) {
-      setError(mensagem(cause));
+      if (propria.viva) setError(mensagem(cause));
     }
   }, [runId]);
 

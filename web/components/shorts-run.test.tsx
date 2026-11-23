@@ -193,6 +193,75 @@ describe("ShortsRun", () => {
   });
 });
 
+describe("polling dos Shorts produzidos", () => {
+  const comShort = () => corpo([lote({ propostas: [proposta("p1", "aprovada", "short-1")] })]);
+  const RUN_SHORT = "GET /api/runs/short-1";
+  const contar = (mock: ReturnType<typeof stubApi>) =>
+    mock.mock.calls.filter(([url]) => String(url).includes("/api/runs/short-1")).length;
+
+  it("para de consultar depois de 3 falhas seguidas", async () => {
+    const mock = stubApi({
+      [GET]: { body: comShort() },
+      [RUN_SHORT]: { status: 404, body: { detail: { error: { code: "run_not_found", message: "sumiu" } } } },
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    render(<ShortsRun runId="run-1" />);
+    await screen.findByText("Gancho p1");
+    for (let i = 0; i < 6; i++) await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(contar(mock)).toBe(3);
+  });
+
+  it.each(["paused", "interrupted"])("Short em %s não entra em polling", async (status) => {
+    const mock = stubApi({
+      [GET]: { body: comShort() },
+      [RUN_SHORT]: { body: { run: { id: "short-1", status } } },
+    });
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    render(<ShortsRun runId="run-1" />);
+    await screen.findByText("Gancho p1");
+    for (let i = 0; i < 3; i++) await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+    expect(contar(mock)).toBe(1);
+  });
+
+  it("resposta que chega depois do unmount não altera o estado", async () => {
+    let liberar!: () => void;
+    const porta = new Promise<void>((resolve) => { liberar = resolve; });
+    const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("/api/runs/short-1")) {
+        await porta;
+        return { ok: true, status: 200, json: async () => ({ run: { id: "short-1", status: "completed" } }) };
+      }
+      return { ok: true, status: 200, json: async () => comShort() };
+    }));
+    const { unmount } = render(<ShortsRun runId="run-1" />);
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    unmount();
+    await act(async () => { liberar(); await porta; });
+    expect(erro).not.toHaveBeenCalled();
+    erro.mockRestore();
+  });
+
+  it("troca de runId descarta a resposta da run anterior", async () => {
+    let liberar!: () => void;
+    const porta = new Promise<void>((resolve) => { liberar = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.endsWith("/api/runs/run-1/shorts")) {
+        await porta;
+        return { ok: true, status: 200, json: async () => corpo([lote({ propostas: [proposta("velha")] })]) };
+      }
+      return { ok: true, status: 200, json: async () => corpo([lote({ propostas: [proposta("nova")] })]) };
+    }));
+    const { rerender } = render(<ShortsRun runId="run-1" />);
+    rerender(<ShortsRun runId="run-2" />);
+    expect(await screen.findByText("Gancho nova")).not.toBeNull();
+    await act(async () => { liberar(); await porta; });
+    expect(screen.queryByText("Gancho velha")).toBeNull();
+    expect(screen.getByText("Gancho nova")).not.toBeNull();
+  });
+});
+
 describe("origem do derivado", () => {
   it("fila mostra origem do derivado", () => {
     const derivado = {

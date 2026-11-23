@@ -12,6 +12,7 @@ from forge.agents import review as review_stage
 from forge.agents import tema as tema_stage
 from forge.agents import write as write_stage
 from forge.agents.research import PassageEvidence
+from forge.domain.formato import PERFIL_LONGO, PerfilFormato
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, FluxoGeracao
 from forge.domain.editorial import PropostaEditorial
 from forge.domain.pauta import PautaEpisodio
@@ -132,6 +133,7 @@ def build_graph(
     proposta_editorial: PropostaEditorial | None = None,
     tese_editorial: str | None = None,
     pauta_episodio: PautaEpisodio | None = None,
+    perfil: PerfilFormato = PERFIL_LONGO,
 ):
     """`revisor`, quando dado, é o modelo do nó `review` — de outro provider."""
     logger.info(
@@ -200,7 +202,7 @@ def build_graph(
         logger.debug("Starting planning phase")
         plano = plan_stage.planejar(
             model, state["tema"], state["research_notes"], run_dir=state.get("run_dir"),
-            **diretrizes,
+            perfil=perfil, **diretrizes,
         )
         result = {"tese": plano.tese, "esboco": plano.esboco, "eixo": plano.eixo}
         logger.info("Planning completed", eixo=plano.eixo)
@@ -222,7 +224,7 @@ def build_graph(
             run_dir=state.get("run_dir"),
             anterior=state.get("roteiro"),
             eixo=state.get("eixo"),
-            **diretrizes,
+            perfil=perfil, **diretrizes,
         )
         if falta:
             logger.info("Handoff to research from write", motivo=falta[:120])
@@ -237,7 +239,7 @@ def build_graph(
             research_notes=state.get("research_notes", ""),
             research_passages=state.get("research_passages", []),
             eixo=state.get("eixo"),
-            **diretrizes,
+            perfil=perfil, **diretrizes,
         )
         rounds = state.get("rounds", 0) + 1
         pedido = "\n".join(result.verificar) if result.verificar else None

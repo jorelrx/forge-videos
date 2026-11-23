@@ -331,3 +331,35 @@ def test_diretrizes_incluem_a_pauta_decidida():
     assert "Abertura: Abre na pia" in texto
     assert "primeiros 30 segundos" in texto
     assert montar_diretrizes() == ""
+
+
+def test_build_graph_repassa_o_perfil_aos_tres_agentes(
+    scripted, tmp_path, grafo_com_acervo, monkeypatch,
+):
+    from forge.domain.formato import PERFIL_SHORT
+    from forge.domain.models import Roteiro, Secao
+
+    vistos = {}
+
+    def planejar(model, tema, research, *, perfil, **kwargs):
+        vistos["plan"] = perfil
+        return Plano(tese="tese", esboco="esboço")
+
+    def escrever(model, *args, perfil, **kwargs):
+        vistos["write"] = perfil
+        roteiro = Roteiro(tema="t", tese="tese", secoes=[Secao(nome="Gancho", conteudo="x")])
+        return roteiro, None
+
+    def revisar(model, roteiro, *, perfil, **kwargs):
+        vistos["review"] = perfil
+        return ReviewResult(aprovado=True)
+
+    monkeypatch.setattr(plan, "planejar", planejar)
+    monkeypatch.setattr(write, "escrever", escrever)
+    monkeypatch.setattr(review, "revisar", revisar)
+    model = scripted(invoke_texts=["busca sobre o tema", "notas de pesquisa"])
+    settings = Settings(_env_file=None, juiz_relevancia=False)
+    graph = build_graph(model, settings, perfil=PERFIL_SHORT)
+    graph.invoke({"tema": "tema dado", "rounds": 0, "run_dir": tmp_path, "passos": 0})
+
+    assert vistos == {"plan": PERFIL_SHORT, "write": PERFIL_SHORT, "review": PERFIL_SHORT}

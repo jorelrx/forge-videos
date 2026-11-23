@@ -1,5 +1,6 @@
 from langchain_core.messages import HumanMessage
 
+from forge.domain.formato import PERFIL_LONGO, PerfilFormato
 from forge.infrastructure.logging import get_logger
 from forge.llms.parsing import MARCADOR_LISTA
 from forge.prompts.loader import load_prompt
@@ -103,9 +104,10 @@ def revisar(
     research_notes: str = "", research_passages: list[PassageEvidence] | None = None,
     eixo: str | None = None,
     diretrizes: str = "",
+    perfil: PerfilFormato = PERFIL_LONGO,
 ) -> ReviewResult:
     logger.debug("Starting review phase", tema=roteiro.tema[:50] + "..." if len(roteiro.tema) > 50 else roteiro.tema)
-    prompt = load_prompt("review").format(
+    prompt = load_prompt(perfil.prompt_review).format(
         roteiro=_render(roteiro), skills=load_skills(SKILLS, "review"),
         research_notes=research_notes or "Síntese não fornecida.",
         eixo_referencia=carregar_eixo(eixo),

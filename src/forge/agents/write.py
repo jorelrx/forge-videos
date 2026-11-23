@@ -3,7 +3,8 @@ from langchain_core.messages import HumanMessage
 from forge.infrastructure.logging import get_logger
 from forge.prompts.loader import load_prompt
 from forge.domain.models import Fonte, Nota, Roteiro, Secao, SecaoDraft
-from forge.domain.roteiro import ARQUITETURA, SECOES_NOMES, NarrativeSection, canonizar_nome
+from forge.domain.formato import PERFIL_LONGO, PerfilFormato
+from forge.domain.roteiro import NarrativeSection
 from forge.llms.model import invoke_structured
 from forge.narracao.fatiar import texto_narravel
 from forge.skills.loader import carregar_eixo, load_skills
@@ -31,6 +32,7 @@ def escrever(
     anterior: Roteiro | None = None,
     eixo: str | None = None,
     diretrizes: str = "",
+    perfil: PerfilFormato = PERFIL_LONGO,
 ) -> tuple[Roteiro, str | None]:
     """Escreve o roteiro uma seção por chamada.
 
@@ -49,7 +51,7 @@ def escrever(
         if getattr(p, "path", None)
     }
     notas = list(notas or [])
-    alvo, notas_por_secao, notas_gerais = _plano_de_revisao(notas, anterior, tese)
+    alvo, notas_por_secao, notas_gerais = _plano_de_revisao(notas, anterior, tese, perfil)
     antigas = {secao.nome: secao for secao in anterior.secoes} if anterior else {}
 
     comuns = {
@@ -68,12 +70,12 @@ def escrever(
     }
     secoes: list[Secao] = []
     falta: str | None = None
-    for spec in ARQUITETURA:
+    for spec in perfil.arquitetura:
         if spec.nome not in alvo:
             secoes.append(antigas[spec.nome])
             continue
         antiga = antigas.get(spec.nome)
-        prompt = load_prompt("write_secao").format(
+        prompt = load_prompt(perfil.prompt_write).format(
             secao=spec.nome,
             papel=spec.papel,
             instrucao=spec.instrucao,
@@ -104,6 +106,7 @@ def escrever(
 
 def _plano_de_revisao(
     notas: list[Nota], anterior: Roteiro | None, tese: str,
+    perfil: PerfilFormato = PERFIL_LONGO,
 ) -> tuple[set[str], dict[str, list[Nota]], list[Nota]]:
     """Quais seções escrever, e com que notas.
 
@@ -116,11 +119,11 @@ def _plano_de_revisao(
     manda reescrever tudo. Descartá-la em silêncio faria o revisor repetir a
     mesma nota para sempre.
     """
-    todas = set(SECOES_NOMES)
+    todas = set(perfil.nomes)
     por_secao: dict[str, list[Nota]] = {}
     gerais: list[Nota] = []
     for nota in notas:
-        nome = canonizar_nome(nota.secao) if nota.secao else ""
+        nome = perfil.canonizar(nota.secao) if nota.secao else ""
         if nome in todas:
             por_secao.setdefault(nome, []).append(nota)
         else:
@@ -129,7 +132,7 @@ def _plano_de_revisao(
     preservavel = (
         anterior is not None
         and anterior.tese == tese
-        and [secao.nome for secao in anterior.secoes] == SECOES_NOMES
+        and [secao.nome for secao in anterior.secoes] == perfil.nomes
     )
     if not notas or gerais or not preservavel:
         return todas, por_secao, gerais

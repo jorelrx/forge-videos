@@ -309,3 +309,59 @@ def test_traducao_tolera_diferenca_de_espacos(scripted, secoes_draft):
     roteiro, _ = _escrever_estake(scripted, secoes_draft, rascunho)
 
     assert roteiro.secoes[1].blocos[0].citacoes_literais
+
+
+# --- perfil short ---------------------------------------------------------
+
+def _drafts_short(referencia=None):
+    nomes = ["Gancho", "Nucleo", "Fecho"]
+    return [
+        _rascunho(f"{n} fala.", referencias=[referencia] if referencia and n != "Gancho" else [])
+        for n in nomes
+    ]
+
+
+def _roteiro_short(tese="Tese"):
+    from forge.domain.models import Roteiro, Secao
+
+    return Roteiro(
+        tema="Tema", tese=tese,
+        secoes=[Secao(nome=n, conteudo=f"{n} velha.") for n in ("Gancho", "Nucleo", "Fecho")],
+    )
+
+
+def test_escrever_short_faz_tres_chamadas_com_o_prompt_curto(monkeypatch):
+    from forge.agents import write
+    from forge.domain.formato import PERFIL_SHORT
+
+    prompts = {}
+    fila = _drafts_short()
+
+    def invoke(model, schema, messages, *, subfase, **kwargs):
+        prompts[subfase] = messages[0].content
+        return fila.pop(0)
+
+    monkeypatch.setattr(write, "invoke_structured", invoke)
+    roteiro, _ = escrever(object(), "tema", "tese", "e", "n", [], perfil=PERFIL_SHORT)
+
+    assert [s.nome for s in roteiro.secoes] == ["Gancho", "Nucleo", "Fecho"]
+    assert list(prompts) == ["Gancho", "Nucleo", "Fecho"]
+    assert all("Short" in p for p in prompts.values())
+    assert "70" in prompts["Nucleo"] and "110" in prompts["Nucleo"]
+
+
+def test_revisao_short_reescreve_so_a_secao_apontada(scripted):
+    from forge.domain.formato import PERFIL_SHORT
+
+    model = scripted(structured=[_rascunho("Nucleo refeito.")])
+    notas = [Nota(dimensao="ritmo", problema="p", sugestao="s", secao="Núcleo")]
+
+    roteiro, _ = escrever(
+        model, "Tema", "Tese", "e", "n", [], notas,
+        anterior=_roteiro_short(), perfil=PERFIL_SHORT,
+    )
+
+    assert model.structured == []
+    por_nome = {s.nome: s for s in roteiro.secoes}
+    assert por_nome["Nucleo"].conteudo == "Nucleo refeito."
+    assert por_nome["Gancho"].conteudo == "Gancho velha."

@@ -196,3 +196,20 @@ def test_revisor_recebe_a_referencia_do_eixo(monkeypatch):
 def test_nota_pode_apontar_a_secao():
     assert Nota(dimensao="story", problema="p", sugestao="s").secao is None
     assert Nota(dimensao="story", problema="p", sugestao="s", secao="Prova").secao == "Prova"
+
+
+def test_revisar_short_usa_o_prompt_curto(monkeypatch):
+    from forge.agents import review
+    from forge.domain.formato import PERFIL_SHORT
+
+    prompts = []
+
+    def invoke(model, schema, messages, **kwargs):
+        prompts.append(messages[0].content)
+        return ReviewResult(aprovado=True)
+
+    monkeypatch.setattr(review, "invoke_structured", invoke)
+    revisar(object(), _roteiro(), perfil=PERFIL_SHORT)
+
+    assert "Se sustenta sem o vídeo longo" in prompts[0]
+    assert "As três seções obrigatórias" in prompts[0]

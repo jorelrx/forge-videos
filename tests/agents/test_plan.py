@@ -29,3 +29,20 @@ def test_prompt_do_plano_lista_os_eixos_do_canal(monkeypatch):
 
     assert "- estoicismo:" in prompts[0]
     assert "- etica-digital-ia:" in prompts[0]
+
+
+def test_planejar_short_usa_o_prompt_curto(monkeypatch):
+    from forge.agents import plan
+    from forge.domain.formato import PERFIL_SHORT
+
+    prompts = []
+
+    def invoke(model, schema, messages, **kwargs):
+        prompts.append(messages[0].content)
+        return Plano(tese="t", esboco="e")
+
+    monkeypatch.setattr(plan, "invoke_structured", invoke)
+    planejar(object(), "tema", "notas", perfil=PERFIL_SHORT)
+
+    assert "Short" in prompts[0] and "Nucleo" in prompts[0]
+    assert "três partes" in prompts[0]

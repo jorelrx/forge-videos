@@ -134,3 +134,12 @@ def test_skills_short_tem_excecao_do_fecho(skill):
 
     texto = " ".join((Path(forge.skills.__file__).parent / f"{skill}.md").read_text(encoding="utf-8").split())
     assert "exceto a ponte para o vídeo completo no Fecho, quando as diretrizes pedirem" in texto
+
+
+def test_prompt_de_revisao_short_tem_excecao_do_fecho_e_o_longo_nao_muda():
+    from forge.prompts.loader import load_prompt
+
+    curto = " ".join(load_prompt("review_short").split())
+    assert "exceto a ponte para o vídeo completo no Fecho, quando as diretrizes pedirem" in curto
+    assert "{skills}" in curto and "{roteiro}" in curto
+    assert "ponte para o vídeo completo" not in load_prompt("review")

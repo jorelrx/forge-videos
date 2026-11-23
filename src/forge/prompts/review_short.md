@@ -10,7 +10,9 @@ Além dos critérios abaixo, confira três coisas próprias do Short:
 
 - Se sustenta sem o vídeo longo: quem assiste só a este Short entende a ideia
   inteira, sem precisar de nenhum outro conteúdo do canal. Qualquer remissão a
-  outro vídeo é um problema.
+  outro vídeo é um problema, exceto a ponte para o vídeo completo no Fecho,
+  quando as diretrizes pedirem. Qualquer outra menção a vídeo, ou a ponte em
+  outra seção, continua sendo um problema.
 - Entrega uma ideia só: o Short desenvolve uma única ideia. Duas ideias
   disputando os 45 a 60 segundos são um problema.
 - O gancho cumpre o que promete: a tensão aberta na primeira frase é a que o

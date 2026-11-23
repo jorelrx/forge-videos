@@ -438,7 +438,7 @@ def test_diretrizes_com_proposta_short_tem_texto_fixo():
     texto = montar_diretrizes(
         perfil=PERFIL_SHORT, proposta_short=_proposta_short(), origem_tema="O medo",
     )
-    esperado = chr(10).join([
+    esperado = "\n".join([
         'Este Short nasce de uma proposta aprovada a partir do vídeo longo "O medo".',
         "Gancho proposto: E se o medo fosse um aviso?",
         "Ideia que o Short entrega sozinho: O medo informa, não manda.",
@@ -480,3 +480,12 @@ def test_build_graph_repassa_proposta_short_as_diretrizes(monkeypatch):
     )
     assert capturado["proposta_short"] == proposta
     assert capturado["origem_tema"] == "O medo"
+
+
+def test_diretrizes_do_derivado_sem_tema_de_origem_nao_imprime_none():
+    from forge.domain.formato import PERFIL_SHORT
+    from forge.orchestration.graph import montar_diretrizes
+
+    texto = montar_diretrizes(perfil=PERFIL_SHORT, proposta_short=_proposta_short())
+    assert "None" not in texto
+    assert "No Fecho, e somente nele" in texto

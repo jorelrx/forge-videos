@@ -12,7 +12,7 @@ O Gancho promete o que a pessoa leva ao final, sem entregar.
 Sem saudação e sem "neste vídeo": não se menciona vídeo algum, exceto a ponte para
 o vídeo completo no Fecho, quando as diretrizes pedirem.
 Nenhuma chamada à ação em parte alguma: nem inscrição, nem like, nem convite a
-ver outro conteúdo.
+ver outro conteúdo (salvo a ponte do Fecho que as diretrizes pedirem).
 O Nucleo entrega a ideia numa passagem do acervo, sem alternar abstrações em
 sequência: se há conceito, vem com exemplo.
 O Fecho devolve o Gancho transformado, não resumido, fechando o loop.

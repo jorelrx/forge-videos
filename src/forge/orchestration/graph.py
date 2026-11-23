@@ -114,8 +114,9 @@ def rotear(state: dict, max_rounds: int, max_passos: int) -> str:
     return "write"
 
 def _diretrizes_do_short_derivado(proposta: PropostaShort, origem_tema: str | None) -> str:
-    return chr(10).join([
-        f'Este Short nasce de uma proposta aprovada a partir do vídeo longo "{origem_tema}".',
+    return "\n".join([
+        f'Este Short nasce de uma proposta aprovada a partir do vídeo longo "{origem_tema}".'
+        if origem_tema else "Este Short nasce de uma proposta aprovada a partir de um vídeo longo.",
         f"Gancho proposto: {proposta.gancho}",
         f"Ideia que o Short entrega sozinho: {proposta.ideia}",
         f"Trecho de origem ({proposta.trecho_base.secao}): {proposta.trecho_base.trecho}",

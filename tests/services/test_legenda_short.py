@@ -1,5 +1,7 @@
-from forge.services.legenda_short import agrupar_palavras, gerar_ass_short
+from forge.domain.midia import BlocoNarracao
+from forge.services.legenda_short import agrupar_palavras, gerar_ass_short, gerar_deixas_short
 from forge.services.legendas import Deixa
+from forge.services.linha_tempo import TrechoTempo
 
 
 def test_agrupa_ate_tres_palavras_cobrindo_o_bloco():
@@ -20,3 +22,20 @@ def test_ass_short_posicao_e_escape():
     )
     assert "1080" in ass and ",2," in ass and str(round(1920 * 0.28)) in ass
     assert "{chave}" not in ass   # marcação ASS escapada
+
+
+def test_gerar_deixas_short_cobre_cada_bloco_e_pula_sem_tempo():
+    blocos = [
+        BlocoNarracao(id="b1", secao="Gancho", texto="Você relê a mesma mensagem pela quinta vez"),
+        BlocoNarracao(id="b2", secao="Nucleo", texto="Sem tempo nenhum aqui"),
+        BlocoNarracao(id="b3", secao="Fecho", texto="Respire e siga em frente"),
+    ]
+    tempos = [
+        TrechoTempo(bloco_id="b1", secao="Gancho", inicio=0.0, fim=3.0),
+        TrechoTempo(bloco_id="b3", secao="Fecho", inicio=3.0, fim=5.0),
+    ]
+    d = gerar_deixas_short(blocos, tempos)
+    assert d[0].inicio == 0.0 and d[-1].fim == 5.0
+    assert all(a.fim == b.inicio for a, b in zip(d, d[1:]))
+    assert all(x.fim > x.inicio for x in d)
+    assert not any("tempo" in x.texto for x in d)

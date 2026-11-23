@@ -10,8 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from forge.services.cartoes import escapar_ass, tempo_ass
 from forge.domain.midia import BlocoNarracao
+from forge.services.cartoes import escapar_ass, tempo_ass
 from forge.services.legendas import Deixa, _falado
 from forge.services.linha_tempo import TrechoTempo
 

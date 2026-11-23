@@ -37,12 +37,13 @@ def test_perfil_longo_reproduz_constantes_atuais():
     assert PERFIL_LONGO.palavras_aviso == 2800
     assert PERFIL_LONGO.midia_alvo_segundos is None
     assert PERFIL_LONGO.proibe_referencia_longo is False
+    assert PERFIL_LONGO.legenda_queimada is False
     assert PERFIL_LONGO.duracao_maxima_segundos is None
     assert PERFIL_LONGO.duracao_aviso_segundos is None
     assert PERFIL_LONGO.prompt_write == "write_secao"
     assert all([
         PERFIL_LONGO.thumbnail, PERFIL_LONGO.capitulos, PERFIL_LONGO.comentario_fixado,
-        PERFIL_LONGO.cartoes_tela_cheia, PERFIL_LONGO.legenda_queimada, PERFIL_LONGO.enviar_srt,
+        PERFIL_LONGO.cartoes_tela_cheia, PERFIL_LONGO.enviar_srt,
     ])
 
 

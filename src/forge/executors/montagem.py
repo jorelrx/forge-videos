@@ -486,12 +486,11 @@ class ComposeExecutor(StageImplementation):
     ) -> tuple[Path | None, str | None]:
         """`.ass` da legenda queimada; (None, None) quando o perfil não queima.
 
-        Perfil que também envia o `.srt` (o longo) leva a legenda como faixa do
-        YouTube, não gravada na imagem. Aqui o erro não é engolido: no Short é a
+        Aqui o erro não é engolido: no Short é a
         única legenda do vídeo, então a falha volta como texto e o gate reprova.
         """
         perfil = context.perfil
-        if not perfil.legenda_queimada or perfil.enviar_srt:
+        if not perfil.legenda_queimada:
             return None, None
         try:
             deixas = gerar_deixas_short(narrados, tempos)

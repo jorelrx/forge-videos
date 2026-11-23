@@ -95,7 +95,7 @@ PERFIL_LONGO = PerfilFormato(
     prompt_plan="plan", prompt_write="write_secao", prompt_review="review",
     prompt_beats="beats", prompt_embalagem="embalagem",
     thumbnail=True, capitulos=True, comentario_fixado=True,
-    cartoes_tela_cheia=True, legenda_queimada=True, enviar_srt=True,
+    cartoes_tela_cheia=True, legenda_queimada=False, enviar_srt=True,
     proibe_referencia_longo=False,
     duracao_maxima_segundos=None, duracao_aviso_segundos=None,
     sobrescreve_settings=False,

@@ -222,6 +222,16 @@ viram aviso. No painel o envio roda numa thread da API (`Publicador`), fora do
 worker e da máquina de estados — a run já terminou. Projeto do Google Cloud sem
 auditoria deixa o vídeo travado em privado: limite do Google, não do código.
 
+### Shorts ([domain/formato.py](src/forge/domain/formato.py))
+
+O mesmo pipeline produz um YouTube Short vertical, de até 3 minutos, escolhido na criação da run (controle Longo/Short do formulário do painel; a CLI `forge roteiro` continua só longa). Tudo que difere entre os formatos mora num `PerfilFormato`, com dois exemplares, `PERFIL_LONGO` e `PERFIL_SHORT`. O formato vem de `config_snapshot["formato"]`; sem o campo a run é longa, e um valor desconhecido falha com `ValueError` em vez de virar longo em silêncio. `RunSnapshot.perfil` resolve o perfil, e `PerfilFormato.aplicar(settings)` é a identidade no longo (`sobrescreve_settings`): um override do operador continua valendo.
+
+A regra que segura o desenho: nenhum executor, agente ou gate testa `formato == "short"`. Todos leem campos do perfil (dimensões, arquitetura, limites de palavras, `thumbnail`, `capitulos`, `legenda_queimada`, `enviar_srt`...). A única exceção é o código que só tem o artefato em mãos: `conferir_embalagem` e `publicacao.py` decidem por `Embalagem.formato`, dado gravado no `embalagem.json`. Um formato novo entra como mais um perfil, sem `if` espalhado.
+
+O roteiro do Short tem três seções, Gancho, Nucleo e Fecho, e o gate bloqueia total fora de 100–175 palavras e menção ao vídeo longo (`referencia_longo`). Tem prompts próprios (`*_short.md`) e skills próprias (`story_short`, `retention_short`, `canal_short`), trocadas por `PerfilFormato.skills`. A imagem é 576x1024 (mesma contagem de pixels de 1024x576, que cabe na VRAM da RX 580), o vídeo é 1080x1920 e a legenda é queimada ([services/legenda_short.py](src/forge/services/legenda_short.py)); o cartão de fonte fica no topo da tela vertical. O Short não tem thumbnail, capítulos, comentário fixado nem `.srt` enviado ao YouTube. A validação final reprova Short acima de 180 s e avisa acima de 75 s. O painel e a API recusam Short combinado com revisão editorial.
+
+O aceite ponta a ponta (`test_run_short_ponta_a_ponta`, em [tests/services/test_executors_acceptance.py](tests/services/test_executors_acceptance.py)) percorre as oito etapas reais sob o worker real, com modelo, acervo, TTS, ComfyUI, ffmpeg e ffprobe falsos. O Short derivado de um vídeo longo (a partir de propostas) é da Fase 2 e ainda não existe.
+
 ## Response style
 
 - **Always keep caveman mode active** in your responses to the user (terse, drop articles/filler/pleasantries/hedging; fragments OK). This holds even while a Superpowers skill (brainstorming, systematic-debugging, TDD, etc.) is driving the workflow — run the skill's process *and* keep the caveman voice; they stack, one does not disable the other.

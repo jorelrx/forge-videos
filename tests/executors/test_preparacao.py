@@ -146,3 +146,24 @@ def test_preparation_accepts_board_brief_and_records_it(tmp_path):
         assert gravado.pauta_episodio.perguntas_pesquisa == ["O que diz Sêneca?"]
         assert gravado.pauta_episodio.recorte == ("Outro recorte" if extra else "A entrega incompleta")
     assert PreparationExecutor().prepare(_snapshot(tmp_path)).input_hash == sem_pauta.input_hash
+
+
+def test_preparation_accepts_short_format_and_keeps_long_hash(tmp_path):
+    """`formato` vive no snapshot ao lado do preset e não pode reprovar a preparação."""
+    longo = PreparationExecutor().prepare(_snapshot(tmp_path))
+    explicito = PreparationExecutor().prepare(_snapshot(tmp_path, config_snapshot={"formato": "longo"}))
+    short_snapshot = _snapshot(tmp_path, config_snapshot={"preset": "local-recomendado-v1", "formato": "short"})
+    short = PreparationExecutor().run(short_snapshot, _events()[1])
+
+    assert short.gate.approved
+    assert carregar_modelo(short_snapshot.run_dir / "video" / "input.json", PreparationInput).formato == "short"
+    assert explicito.input_hash == longo.input_hash
+    assert PreparationExecutor().prepare(short_snapshot).input_hash != longo.input_hash
+
+
+def test_preparation_rejects_unknown_format(tmp_path):
+    result = PreparationExecutor().run(
+        _snapshot(tmp_path, config_snapshot={"formato": "reels"}), lambda **event: None
+    )
+    assert not result.gate.approved
+    assert result.gate.code == "preparation_snapshot_invalid"

@@ -19,6 +19,7 @@ from forge.domain.execucao import (
     StudioPreset,
 )
 from forge.domain.fluxo_geracao import FluxoGeracao
+from forge.domain.formato import Formato, formato_da_run
 from forge.domain.pauta import PautaEpisodio
 from forge.domain.operacao import StageName
 from forge.executors.base import StageImplementation
@@ -42,6 +43,8 @@ class PreparationInput(BaseModel):
     referencias_editoriais: str | None = None
     # Pauta do Board que a execução vai consumir (a decidida após um conflito vence a aprovada).
     pauta_episodio: PautaEpisodio | None = None
+    # Formato da run; ausente no snapshot é longo, como em toda run anterior ao Short.
+    formato: Formato = "longo"
 
 
 # Chaves que o Board grava no snapshot; não pertencem ao preset estrito.
@@ -55,6 +58,8 @@ class PreparationExecutor(StageImplementation):
         # Older snapshots do not carry it, so they use the first version.
         workflow_version = raw.pop("workflow_version", 1)
         raw.pop("fluxo_geracao", None)
+        # Valor desconhecido falha aqui, com a mensagem de `formato_da_run`.
+        formato = formato_da_run({"formato": raw.pop("formato", "longo")})
         revisao_editorial = raw.pop("revisao_editorial", False)
         referencias_editoriais = raw.pop("referencias_editoriais", None)
         for chave in CHAVES_DA_PAUTA:
@@ -70,6 +75,7 @@ class PreparationExecutor(StageImplementation):
             revisao_editorial=revisao_editorial,
             referencias_editoriais=referencias_editoriais,
             pauta_episodio=context.pauta_episodio,
+            formato=formato,
         )
 
     @staticmethod
@@ -79,7 +85,8 @@ class PreparationExecutor(StageImplementation):
                 mode="json",
                 # Campos opcionais ausentes ficam fora do hash: runs antigas mantêm o mesmo.
                 exclude={campo for campo in ("fluxo_geracao", "pauta_episodio")
-                         if getattr(value, campo) is None} or None,
+                         if getattr(value, campo) is None}
+                | ({"formato"} if value.formato == "longo" else set()) or None,
             ),
             ensure_ascii=False,
             sort_keys=True,

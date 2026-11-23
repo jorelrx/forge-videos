@@ -97,3 +97,338 @@ def test_partial_audio_blocks_compose_and_run_completion(tmp_path):
     assert worker.executors[StageName.AUDIO] is audio_executor
     # The fake executor has 0 compose_calls initially.
     assert audio_executor.compose_calls == 0
+
+
+# ---------------------------------------------------------------------------
+# Aceite ponta a ponta do Short do zero.
+#
+# As oito etapas reais, na ordem, sob o worker real e o banco real. Só as
+# bordas são falsas: modelo, acervo, TTS, ComfyUI, ffmpeg e ffprobe. Nenhum
+# executor sabe que a run é um Short: todos leem o perfil do snapshot.
+# ---------------------------------------------------------------------------
+
+import json
+import math
+import re
+import struct
+import subprocess
+import wave
+from contextlib import contextmanager
+from pathlib import Path
+from types import SimpleNamespace
+
+from forge.domain.embalagem import EmbalagemShortProposta, TituloProposto
+from forge.domain.midia import BeatProposto, BeatsDaSecao
+from forge.domain.models import BlocoRoteiro, Plano, ReviewResult, SecaoDraft
+from forge.domain.operacao import RunStatus, StageStatus
+from forge.executors.audio import AudioExecutor
+from forge.executors.audio_generate import AudioOutcome
+from forge.executors.ffmpeg import MediaProbe
+from forge.executors.imagens import ImageExecutor
+from forge.executors.montagem import ComposeExecutor
+from forge.executors.pesquisa import ResearchExecutor
+from forge.executors.plano_midia import MediaPlanExecutor
+from forge.executors.preparacao import PreparationExecutor
+from forge.executors.process import StageProcessExecutor
+from forge.executors.roteiro import ScriptExecutor
+from forge.executors.validacao import ValidationExecutor
+
+GANCHO = (
+    "Você já acordou cansado de decisões que nem foram suas? "
+    "A maior parte do seu dia obedece a regras que você nunca escolheu."
+)
+NUCLEO = (
+    "Epicteto escreveu que algumas coisas dependem de nós e outras não. "
+    "Nossas opiniões, nossos desejos e nossas ações pertencem ao primeiro grupo. "
+    "O corpo, a reputação e os cargos pertencem ao segundo. "
+    "Quando tratamos o que não controlamos como se fosse nosso, sofremos com cada oscilação do mundo. "
+    "Quando separamos as duas coisas, a mente ganha uma calma prática. "
+    "Não é resignação, é precisão: você gasta sua força onde ela pode mudar alguma coisa "
+    "e deixa o resto seguir seu curso."
+)
+FECHO = (
+    "Agora volte à pergunta do começo: qual dessas decisões nunca foi sua? "
+    "Escolha uma delas hoje e devolva o peso ao mundo. O resto da manhã fica mais leve."
+)
+CAMINHOS = ("55/ch1/p1", "55/ch1/p2", "55/ch2/p4")
+
+
+def _passagem(caminho: str):
+    return SimpleNamespace(
+        path=caminho, book_id=55, book_title="Enchiridion", authors=["Epictetus"],
+        breadcrumb="Capítulo 1", text="Some things are in our control and others are not.",
+        url="https://acervo.test/books/55", score=0.9,
+    )
+
+
+class ModeloShortFalso:
+    """Responde pelo schema pedido, como o modelo real faria; nunca toca a rede.
+
+    O texto livre (pesquisa) vai por contagem: primeiro as buscas, depois a síntese.
+    """
+
+    def __init__(self) -> None:
+        self.textos = 0
+        self.escritas = [
+            SecaoDraft(conteudo=GANCHO, blocos=[BlocoRoteiro(texto=GANCHO)]),
+            SecaoDraft(conteudo=NUCLEO, blocos=[BlocoRoteiro(texto=NUCLEO, referencias=[CAMINHOS[0]])]),
+            SecaoDraft(conteudo=FECHO, blocos=[BlocoRoteiro(texto=FECHO, referencias=[CAMINHOS[1]])]),
+        ]
+
+    def invoke(self, messages):
+        from langchain_core.messages import AIMessage
+
+        self.textos += 1
+        if self.textos == 1:
+            return AIMessage(content="things within our control\nopinions and desires belong to us")
+        return AIMessage(content="Epicteto separa o que depende de nós do que não depende.")
+
+    def with_structured_output(self, schema, **_):
+        modelo = self
+
+        class _Estruturado:
+            def invoke(self, messages):
+                return modelo._responder(schema, messages[-1].content)
+
+        return _Estruturado()
+
+    def _responder(self, schema, prompt):
+        if schema is Plano:
+            return Plano(
+                tese="O que depende de você é pouco, e é nisso que a calma se apoia.",
+                esboco="Gancho: a decisão alheia. Núcleo: a divisão de Epicteto. Fecho: devolver o peso.",
+                eixo="estoicismo",
+            )
+        if schema is SecaoDraft:
+            return self.escritas.pop(0)
+        if schema is ReviewResult:
+            return ReviewResult(aprovado=True)
+        if schema is EmbalagemShortProposta:
+            return EmbalagemShortProposta(
+                titulos=[
+                    TituloProposto(texto="A parte do seu dia que nunca foi sua", angulo="pergunta"),
+                    TituloProposto(texto="O que Epicteto separa em duas listas", angulo="benefício"),
+                    TituloProposto(texto="Pare de carregar o que você não controla", angulo="contraintuitivo"),
+                ],
+                abertura="Epicteto separa o que depende de você do que não depende.",
+                resumo="Uma ideia estoica para devolver o peso ao mundo.",
+                tags=["estoicismo", "epicteto", "filosofia"],
+                hashtags=["#estoicismo", "#filosofia"],
+            )
+        if schema is BeatsDaSecao:
+            primeiro = re.search(r"^(b\d{3}):", prompt, re.MULTILINE).group(1)
+            return BeatsDaSecao(beats=[BeatProposto(
+                bloco_id=primeiro, prompt="a lone figure on a hill under stars, vertical composition",
+            )])
+        raise AssertionError(f"schema inesperado: {schema}")
+
+
+class FabricaDeServidor:
+    def __call__(self, backend, pasta):
+        @contextmanager
+        def servidor():
+            yield SimpleNamespace(backend=backend, url=f"falso://{backend}", reiniciar=lambda: None)
+
+        return servidor()
+
+
+class TtsFalso:
+    """Um tom de 200 Hz por bloco, WAV mono de 24 kHz como o real."""
+
+    def synthesize(self, request, servidor, destino):
+        caminho = Path(destino) / f"{request.item_key}.wav"
+        caminho.parent.mkdir(parents=True, exist_ok=True)
+        taxa = 24000
+        tom = [int(9000 * math.sin(2 * math.pi * 200 * i / taxa)) for i in range(taxa)]
+        with wave.open(str(caminho), "wb") as saida:
+            saida.setnchannels(1)
+            saida.setsampwidth(2)
+            saida.setframerate(taxa)
+            saida.writeframes(struct.pack(f"<{len(tom)}h", *tom))
+        return AudioOutcome.succeeded(request.item_key, caminho)
+
+
+class SlotSemGpu:
+    @contextmanager
+    def exclusivo(self, recurso):
+        yield
+
+
+class ComfyFalso:
+    """Desenha uma imagem do tamanho que as settings do cliente pedem."""
+
+    def __init__(self, settings):
+        self.size = (settings.image_width, settings.image_height)
+
+    def generate(self, prompt, seed=42, *, dest, **_):
+        from PIL import Image
+
+        Path(dest).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", self.size, (10, 20, 40)).save(dest)
+        return Path(dest)
+
+    def cache_key(self, prompt, seed, preset, loras, sampler=None):
+        return f"{self.size}|{prompt}|{seed}"
+
+
+class FfmpegFalso:
+    """Cria o arquivo de saída que cada passo declara no último argumento."""
+
+    def __call__(self, argv, *, cwd=None, timeout=300, capture_stderr_limit=4096):
+        destino = Path(argv[-1])
+        if destino.suffix:
+            destino.parent.mkdir(parents=True, exist_ok=True)
+            destino.write_bytes(b"\x00" * 512)
+        return 0, "", b""
+
+
+def _sonda_falsa(caminho) -> MediaProbe:
+    """ffprobe falso: imagem e WAV reais medem o que são; o vídeo sai vertical."""
+    caminho = Path(caminho)
+    if caminho.suffix == ".png":
+        from PIL import Image
+
+        with Image.open(caminho) as imagem:
+            largura, altura = imagem.size
+        return MediaProbe(
+            codec="png", audio_codec=None, width=largura, height=altura,
+            duration=None, has_video_stream=True, has_audio_stream=False,
+        )
+    if caminho.parent.name == "audio":
+        with wave.open(str(caminho), "rb") as wav:
+            duracao = wav.getnframes() / wav.getframerate()
+        return MediaProbe(
+            codec=None, audio_codec="pcm_s16le", width=None, height=None,
+            duration=duracao, has_video_stream=False, has_audio_stream=True,
+        )
+    total = 0.0
+    for wav_path in sorted((caminho.parent / "audio").glob("*.wav")):
+        with wave.open(str(wav_path), "rb") as wav:
+            total += wav.getnframes() / wav.getframerate()
+    return MediaProbe(
+        codec="h264", audio_codec="aac", width=1080, height=1920,
+        duration=total, has_video_stream=True, has_audio_stream=True,
+    )
+
+
+class EtapaEmProcesso:
+    """Roda a etapa real no próprio processo, com o mesmo snapshot do filho.
+
+    `StageProcessExecutor` monta o snapshot e `SubprocessExecutor` traduz o
+    resultado; aqui só se troca o subprocesso por uma chamada direta, para
+    injetar as bordas falsas.
+    """
+
+    def __init__(self, stage, implementacao, runs_dir):
+        self.stage = stage
+        self.implementacao = implementacao
+        self._montador = StageProcessExecutor(stage=stage, output_root=runs_dir, timeout_seconds=60)
+
+    def execute(self, context, emit):
+        snapshot = self._montador._snapshot(context)
+        filho = self.implementacao.run(snapshot, emit)
+        gate = filho.gate
+        falha = filho.failure
+        return StageResult(
+            gate_status=gate.code,
+            current_items=filho.current_items,
+            total_items=filho.total_items,
+            failure_code=falha.code if falha is not None else None if gate.approved else gate.code,
+            failure_message=(
+                falha.message if falha is not None
+                else None if gate.approved else gate.findings[0].message
+            ),
+            outputs=filho.model_dump(mode="json"),
+        )
+
+
+def test_run_short_ponta_a_ponta(tmp_path, monkeypatch, acervo_fake):
+    from PIL import Image
+
+    settings = Settings(
+        _env_file=None,
+        studio_db_path=tmp_path / "forge.db",
+        studio_runs_dir=tmp_path / "runs",
+        worker_lease_seconds=60,
+        worker_heartbeat_seconds=5,
+        research_min_sources=2,
+        juiz_relevancia=False,
+        trilhas_dir=tmp_path / "trilhas",
+        audio_generate_dir=tmp_path / "audio-generate",
+    )
+    # O desenho respeita as dimensões que o executor pede ao cliente: é isso
+    # que prova que o perfil chega às imagens.
+    monkeypatch.setattr("forge.executors.imagens.ComfyClient", ComfyFalso)
+    monkeypatch.setattr("forge.executors.validacao.probe_media", _sonda_falsa)
+    real_run = subprocess.run
+
+    def run_sem_ffmpeg(argv, *args, **kwargs):
+        if argv and argv[0] == "ffmpeg":
+            Path(argv[-1]).write_bytes(b"jpg")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run_sem_ffmpeg)
+
+    modelo = ModeloShortFalso()
+    acervo = acervo_fake(padrao=[_passagem(c) for c in CAMINHOS])
+    implementacoes = {
+        StageName.PREPARACAO: PreparationExecutor(),
+        StageName.PESQUISA: ResearchExecutor(
+            model=modelo, acervo=acervo, settings=settings, minimum_sources=2,
+        ),
+        StageName.ROTEIRO: ScriptExecutor(model=modelo, settings=settings),
+        StageName.PLANO_MIDIA: MediaPlanExecutor(model=modelo, settings=settings),
+        StageName.AUDIO: AudioExecutor(
+            settings=settings, client=TtsFalso(), broker=SlotSemGpu(),
+            servidor_factory=FabricaDeServidor(),
+        ),
+        StageName.IMAGENS: ImageExecutor(settings=settings, broker=SlotSemGpu()),
+        StageName.MONTAGEM: ComposeExecutor(
+            settings=settings, runner=FfmpegFalso(), prober=_sonda_falsa,
+        ),
+        StageName.VALIDACAO: ValidationExecutor(runner=lambda argv, **kw: (0, "", b"")),
+    }
+    executores = {
+        etapa: EtapaEmProcesso(etapa, implementacao, settings.studio_runs_dir)
+        for etapa, implementacao in implementacoes.items()
+    }
+    worker = build_worker(settings, executors=executores, worker_id="aceite-short")
+    _, run = worker.control_plane.enqueue_video(
+        tema="O que depende de você", tese=None, priority=50,
+        config_snapshot={"preset": "local-recomendado-v1", "formato": "short"},
+        workflow_version=1, git_commit="aceite",
+    )
+
+    for _ in range(len(ETAPAS) + 2):
+        worker.run_once()
+        if worker.control_plane.get_run(run.id).run.status is not RunStatus.RUNNING:
+            break
+
+    detalhe = worker.control_plane.get_run(run.id)
+    assert detalhe.run.status is RunStatus.COMPLETED, (
+        detalhe.run.failure_code, detalhe.run.failure_message,
+    )
+    assert [etapa.status for etapa in detalhe.stages] == [StageStatus.SUCCEEDED] * len(ETAPAS)
+
+    pasta = settings.studio_runs_dir / run.id
+    roteiro = json.loads((pasta / "video" / "roteiro.json").read_text(encoding="utf-8"))
+    assert [secao["nome"] for secao in roteiro["secoes"]] == ["Gancho", "Nucleo", "Fecho"]
+
+    embalagem = json.loads((pasta / "video" / "embalagem.json").read_text(encoding="utf-8"))
+    assert embalagem["formato"] == "short"
+
+    imagens = sorted((pasta / "video" / "images").glob("*.png"))
+    assert imagens
+    for imagem in imagens:
+        with Image.open(imagem) as aberta:
+            assert aberta.size == (576, 1024)
+
+    final = pasta / "video" / "final.mp4"
+    assert final.is_file()
+    sonda = _sonda_falsa(final)
+    assert (sonda.width, sonda.height) == (1080, 1920)
+    assert (pasta / "video" / "legenda-short.ass").is_file()
+    assert not (pasta / "video" / "thumbnail.jpg").exists()
+    validacao = json.loads((pasta / "video" / "validation.json").read_text(encoding="utf-8"))
+    assert validacao["approved"] is True

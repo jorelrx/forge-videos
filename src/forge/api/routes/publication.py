@@ -6,7 +6,7 @@ O upload roda em segundo plano (`Publicador`); o painel acompanha pelo GET.
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 from forge.api.acesso import autorizar_producao, canal_da_run
@@ -14,9 +14,12 @@ from fastapi import Depends, APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from forge.api.errors import not_found, transition_error
+from forge.api.errors import not_found, transition_error, validation_error
 from forge.domain.operacao import RunStatus
 from forge.services.desempenho import Medicao, ler_desempenho, salvar_medicao
+from forge.repositories.shorts import ShortsRepository
+from forge.services.agenda_shorts import sugerir_data
+from forge.services.origem_short import extrair_video_id, gravar_longo_manual, ler_origem, resolver_longo
 from forge.services.publicacao import OrdemDoShortRecusada, Publicador, ler_estado
 from forge.services.youtube import YouTubeAuthError, YouTubeError
 
@@ -61,6 +64,47 @@ def _canais(request: Request):
     return canais_da_conta(request)
 
 
+def _irmaos(request: Request, run_dir: Path, origem_run_id: str) -> list[str]:
+    """`publicar_em` já gravado dos outros Shorts aprovados da mesma origem."""
+    raiz = run_dir.parent
+    repo = ShortsRepository(request.app.state.services.commands.db)
+    datas: list[str] = []
+    for lote in repo.listar(origem_run_id):
+        for proposta in lote.propostas:
+            if proposta.status != "aprovada" or not proposta.short_run_id:
+                continue
+            if proposta.short_run_id == run_dir.name:
+                continue
+            irmao = ler_estado(raiz / proposta.short_run_id)
+            if irmao is not None and irmao.publicar_em:
+                datas.append(irmao.publicar_em)
+    return datas
+
+
+def _bloco_short(request: Request, run_dir: Path, estado) -> dict | None:
+    origem = ler_origem(run_dir)
+    if origem is None:
+        return None
+    longo = resolver_longo(run_dir, run_dir.parent)
+    sugestao = None
+    if longo is not None:
+        irmaos = _irmaos(request, run_dir, origem.origem_run_id)
+        sugestao = sugerir_data(longo, irmaos, datetime.now(timezone.utc))
+    video_id = estado.video_id if estado is not None else None
+    return {
+        "origem_run_id": origem.origem_run_id,
+        "origem_tema": origem.origem_tema,
+        "longo": longo.model_dump() if longo is not None else None,
+        "sugestao_publicar_em": sugestao,
+        "checklist": [{
+            "id": "video_relacionado",
+            "texto": "Vincular vídeo relacionado no YouTube Studio",
+            "titulo_longo": longo.titulo if longo is not None else None,
+            "url_studio": f"https://studio.youtube.com/video/{video_id}/edit" if video_id else None,
+        }],
+    }
+
+
 def _visao(request: Request, publicador: Publicador, run_dir: Path) -> dict:
     estado = ler_estado(run_dir)
     canal = canal_da_run(request, run_dir.name)
@@ -71,12 +115,30 @@ def _visao(request: Request, publicador: Publicador, run_dir: Path) -> dict:
         "estado": estado.para_api() if estado is not None else None,
         "em_andamento": publicador.em_andamento(run_dir),
         "conectado": any(getattr(item, "id", item) == canal for item in canais.listar()),
+        "short": _bloco_short(request, run_dir, estado),
     }
 
 
 @publication_router.get("/runs/{run_id}/publication")
 async def get_publication(run_id: str, request: Request) -> dict:
     return _visao(request, _publicador(request), _run_dir(request, run_id))
+
+
+class LongoManual(BaseModel):
+    link: str
+
+
+@publication_router.put("/runs/{run_id}/shorts/longo")
+def vincular_longo(run_id: str, payload: LongoManual, request: Request) -> dict:
+    run_dir = _run_dir(request, run_id)
+    if ler_origem(run_dir) is None:
+        transition_error("Só um Short derivado de um vídeo longo aceita o vínculo")
+    try:
+        extrair_video_id(payload.link)
+    except ValueError as erro:
+        validation_error(str(erro))
+    gravar_longo_manual(run_dir, payload.link)
+    return _visao(request, _publicador(request), run_dir)["short"]
 
 
 @publication_router.post("/runs/{run_id}/publication", status_code=202)

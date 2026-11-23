@@ -82,7 +82,7 @@ def test_get_sem_publicacao(services, settings):
     run_pronta(settings)
     resposta = cliente_api(services, settings, conectado=False).get("/api/runs/run-1/publication")
     assert resposta.status_code == 200
-    assert resposta.json() == {"estado": None, "em_andamento": False, "conectado": False}
+    assert resposta.json() == {"estado": None, "em_andamento": False, "conectado": False, "short": None}
 
 
 def test_run_inexistente_ou_caminho_suspeito_e_404(services, settings):
@@ -206,3 +206,109 @@ def test_rota_devolve_422_quando_recusa_ordem_do_short(services, settings):
     corpo = resposta.json()["error"]
     assert corpo["code"] == "publication_refused"
     assert "Publique o vídeo longo antes" in corpo["message"]
+
+
+_PROPOSTA_JSON = json.dumps({
+    "gancho": "G?", "ideia": "i",
+    "trecho_base": {"secao": "Gancho", "trecho": "t"}, "fontes": ["4363/ch2/p7"]})
+
+
+def _derivada(settings, services, *, longo_estado=None, run_id="run-1"):
+    """Run `run-1` derivada de `longo-1`; `longo_estado` grava a publicação do longo."""
+    from forge.services.publicacao import EstadoPublicacao, _gravar
+    run = run_pronta(settings, run_id)
+    (run / "video" / "origem.json").write_text(json.dumps(
+        {"origem_run_id": "longo-1", "origem_tema": "Tema"}), encoding="utf-8")
+    origem = settings.studio_runs_dir / "longo-1"
+    (origem / "video").mkdir(parents=True, exist_ok=True)
+    if longo_estado:
+        _gravar(origem, EstadoPublicacao(etapa="concluida", **longo_estado))
+    return run
+
+
+def test_get_publication_expoe_short_e_checklist(services, settings):
+    from forge.services.publicacao import EstadoPublicacao, _gravar
+    run = _derivada(settings, services, longo_estado=dict(
+        titulo="Longo", video_id="longoID1234", publicar_em="2026-12-01T18:00:00Z"))
+    _gravar(run, EstadoPublicacao(etapa="concluida", titulo="Short", video_id="shortID5678"))
+    corpo = cliente_api(services, settings).get("/api/runs/run-1/publication").json()
+    short = corpo["short"]
+    assert short["origem_run_id"] == "longo-1"
+    assert short["origem_tema"] == "Tema"
+    assert short["longo"]["video_id"] == "longoID1234"
+    assert short["sugestao_publicar_em"] == "2026-12-03T18:00:00Z"
+    assert short["checklist"] == [{
+        "id": "video_relacionado",
+        "texto": "Vincular vídeo relacionado no YouTube Studio",
+        "titulo_longo": "Longo",
+        "url_studio": "https://studio.youtube.com/video/shortID5678/edit",
+    }]
+
+
+def test_get_publication_short_sem_video_enviado_nao_tem_url_studio(services, settings):
+    _derivada(settings, services)
+    short = cliente_api(services, settings).get("/api/runs/run-1/publication").json()["short"]
+    assert short["longo"] is None
+    assert short["sugestao_publicar_em"] is None
+    assert short["checklist"][0]["url_studio"] is None
+
+
+def test_get_publication_short_null_em_run_longa(services, settings):
+    run_pronta(settings)
+    corpo = cliente_api(services, settings).get("/api/runs/run-1/publication").json()
+    assert corpo["short"] is None
+    assert set(corpo) == {"estado", "em_andamento", "conectado", "short"}
+
+
+def test_sugestao_considera_irmaos_aprovados(services, settings):
+    from forge.services.publicacao import EstadoPublicacao, _gravar
+    from forge.repositories.shorts import ShortsRepository
+    _derivada(settings, services, longo_estado=dict(
+        titulo="Longo", video_id="longoID1234", publicar_em="2026-12-01T18:00:00Z"))
+    irma = settings.studio_runs_dir / "irma-1"
+    (irma / "video").mkdir(parents=True)
+    _gravar(irma, EstadoPublicacao(etapa="concluida", titulo="I", publicar_em="2026-12-10T18:00:00Z"))
+    api = cliente_api(services, settings)
+    from forge.repositories.operacao import OperacaoRepository
+    with services.commands.db.transaction() as conn:
+        for rid in ("longo-1", "irma-1"):
+            OperacaoRepository(conn).create_imported_video_and_run(
+                tema=rid, tese=None, config_snapshot={}, git_commit="teste",
+                run_id=rid, canal_id="UC1")
+        conn.execute("INSERT INTO shorts_lotes (id, run_id, status, roteiro_sha256, descartes_json, criado_em)"
+                     " VALUES ('l1','longo-1','pronto','x','[]','2026-11-01T00:00:00Z')")
+        for indice, (pid, run_id, status) in enumerate((("p1", "irma-1", "aprovada"), ("p2", "run-1", "aprovada"))):
+            conn.execute("INSERT INTO shorts_propostas (id, lote_id, indice, proposta_json, status, short_run_id)"
+                         " VALUES (?, 'l1', ?, ?, ?, ?)",
+                         (pid, indice, _PROPOSTA_JSON, status, run_id))
+    short = api.get("/api/runs/run-1/publication").json()["short"]
+    assert short["sugestao_publicar_em"] == "2026-12-12T18:00:00Z"
+
+
+def test_put_longo_manual(services, settings):
+    _derivada(settings, services)
+    api = cliente_api(services, settings)
+    r = api.put("/api/runs/run-1/shorts/longo", json={"link": "https://youtu.be/abcdefghijk"})
+    assert r.status_code == 200, r.text
+    assert r.json()["longo"]["video_id"] == "abcdefghijk"
+    assert r.json()["longo"]["fonte"] == "manual"
+    assert api.get("/api/runs/run-1/publication").json()["short"]["longo"]["video_id"] == "abcdefghijk"
+
+
+def test_put_longo_texto_invalido_422(services, settings):
+    _derivada(settings, services)
+    r = cliente_api(services, settings).put("/api/runs/run-1/shorts/longo", json={"link": "nada aqui"})
+    assert r.status_code == 422
+    assert "ID" in r.json()["detail"]["error"]["message"]
+
+
+def test_put_longo_em_run_nao_derivada_409(services, settings):
+    run_pronta(settings)
+    r = cliente_api(services, settings).put("/api/runs/run-1/shorts/longo", json={"link": "abcdefghijk"})
+    assert r.status_code == 409
+
+
+def test_put_longo_run_inexistente_404(services, settings):
+    run_pronta(settings)
+    r = cliente_api(services, settings).put("/api/runs/outra/shorts/longo", json={"link": "abcdefghijk"})
+    assert r.status_code == 404

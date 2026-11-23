@@ -686,3 +686,88 @@ def test_hash_da_etapa_e_estavel_depois_de_montar(tmp_path):
     executor.execute(snapshot, plan, lambda **event: None)
 
     assert executor.prepare(snapshot).input_hash == plan.input_hash
+
+
+# --- montagem vertical (Short) ---
+
+def _executor_short(tmp_path: Path, runner):
+    def prober(path) -> MediaProbe:
+        return MediaProbe(
+            codec="h264", audio_codec="aac", width=1080, height=1920, duration=12.0,
+            has_video_stream=True, has_audio_stream=True,
+        )
+
+    return ComposeExecutor(settings=_settings(tmp_path), runner=runner, prober=prober)
+
+
+def _snapshot_short(tmp_path: Path, *, blocos: int = 1) -> RunSnapshot:
+    from forge.domain.embalagem import Embalagem
+
+    snapshot = _snapshot(tmp_path, blocos=blocos)
+    snapshot = snapshot.model_copy(update={"config_snapshot": {"formato": "short"}})
+    _com_citacoes(snapshot)
+    gravar_modelo(
+        snapshot.run_dir / "video" / "embalagem.json",
+        Embalagem(
+            formato="short", descricao="velha", abertura="Abertura.",
+            fontes=["Nietzsche — Beyond Good and Evil"],
+        ),
+    )
+    return snapshot
+
+
+def _rodar_short(tmp_path, snapshot, runner=None):
+    runner = runner or RecordingRunner()
+    executor = _executor_short(tmp_path, runner)
+    plan = executor.prepare(snapshot)
+    result = executor.execute(snapshot, plan, lambda **event: None)
+    return executor, plan, result, runner
+
+
+def test_montagem_short_sai_1080x1920_sem_capitulos(tmp_path):
+    from forge.domain.embalagem import Embalagem
+    from forge.services.persistencia import carregar_modelo
+
+    (tmp_path / "trilhas").mkdir()
+    (tmp_path / "trilhas" / "calma.mp3").write_bytes(b"ID3")
+    (tmp_path / "trilhas" / "calma.txt").write_text("Calma - Fulano (CC BY 4.0)", encoding="utf-8")
+    snapshot = _snapshot_short(tmp_path, blocos=1)  # um único clipe: sem junção
+    executor, plan, result, runner = _rodar_short(tmp_path, snapshot)
+    gate = executor.validate(snapshot, plan, result)
+
+    assert gate.approved
+    assert "capitulos_estimados" not in {f.code for f in gate.findings}
+    assert result.artifacts[0].metadata["resolution"] == "1080x1920"
+    assert all("s=1080x1920" in f for f in runner.filters())
+    grafo = (snapshot.run_dir / "video" / "silent.filtergraph.txt").read_text(encoding="utf-8")
+    assert "scale=1080:1920" in grafo and "xfade" not in grafo
+    ass = (snapshot.run_dir / "video" / "cartoes.ass").read_text(encoding="utf-8")
+    assert "PlayResX: 1080" in ass and "PlayResY: 1920" in ass
+    real = carregar_modelo(snapshot.run_dir / "video" / "embalagem.json", Embalagem)
+    assert real.musica == "Calma - Fulano (CC BY 4.0)"
+    assert "Música: Calma - Fulano (CC BY 4.0)" in real.descricao
+    assert real.capitulos == [] and real.capitulos_estimados is False
+
+
+def test_montagem_short_reprova_resolucao_horizontal(tmp_path):
+    snapshot = _snapshot_short(tmp_path)
+    executor = _executor(tmp_path, RecordingRunner())  # sonda 1920x1080
+    plan = executor.prepare(snapshot)
+    result = executor.execute(snapshot, plan, lambda **event: None)
+    gate = executor.validate(snapshot, plan, result)
+    assert not gate.approved
+    assert "video_resolution_invalid" in [f.code for f in gate.findings]
+
+
+def test_montagem_short_citacao_literal_vira_rodape(tmp_path):
+    from forge.domain.models import CitacaoLiteral
+    from forge.services.persistencia import carregar_modelo
+
+    snapshot = _snapshot_short(tmp_path)
+    caminho = snapshot.run_dir / "video" / "midia.json"
+    plano = carregar_modelo(caminho, PlanoMidia)
+    plano.blocos[0].citacoes_literais = [CitacaoLiteral(path="4363/ch2/p7", trecho="Frase curta.")]
+    gravar_modelo(caminho, plano)
+    _rodar_short(tmp_path, snapshot)
+    ass = (snapshot.run_dir / "video" / "cartoes.ass").read_text(encoding="utf-8")
+    assert ",Rodape," in ass and ",Citacao," not in ass

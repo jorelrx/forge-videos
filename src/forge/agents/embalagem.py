@@ -207,6 +207,24 @@ def aplicar_tempos_reais(
     })
 
 
+def aplicar_musica(embalagem: Embalagem, *, musica: str | None, aviso_ia: bool) -> Embalagem:
+    """Põe o crédito da trilha na embalagem sem tocar nos capítulos.
+
+    Para o formato sem capítulos, onde `aplicar_tempos_reais` não tem o que
+    corrigir. Sem a abertura guardada a descrição não se remonta; só o campo
+    `musica` é atualizado.
+    """
+    if not embalagem.abertura.strip():
+        return embalagem.model_copy(update={"musica": musica})
+    return embalagem.model_copy(update={
+        "musica": musica,
+        "descricao": _descricao(
+            embalagem.abertura, embalagem.resumo, embalagem.capitulos, embalagem.fontes,
+            embalagem.hashtags, aviso_ia=aviso_ia, musica=musica,
+        ),
+    })
+
+
 def _montar(
     proposta: EmbalagemProposta, roteiro: Roteiro, citacoes: list[Citacao], aviso_ia: bool,
 ) -> Embalagem:
@@ -365,6 +383,6 @@ def gravar_embalagem(run_dir: Path, embalagem: Embalagem) -> tuple[Path, Path]:
 
 
 __all__ = [
-    "AVISO_IA", "EmbalagemReprovada", "aplicar_tempos_reais", "comentario_fixado", "embalar",
+    "AVISO_IA", "EmbalagemReprovada", "aplicar_musica", "aplicar_tempos_reais", "comentario_fixado", "embalar",
     "estimar_capitulos", "fontes_da_descricao", "gravar_embalagem", "montar_descricao",
 ]

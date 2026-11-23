@@ -410,3 +410,14 @@ def test_citacao_antiga_sem_lista_de_autores_nao_e_invertida():
     )
 
     assert _atribuicao(antiga) == "Epictetus, Thomas Wentworth Higginson — Obra"
+
+
+def test_cartoes_so_rodape_descarta_tela_cheia():
+    literal = CitacaoLiteral(path=SENECA, trecho="Enquanto adiamos, a vida passa.")
+    blocos = [_bloco("b1", "Gancho", literais=[literal])]
+    cartoes = planejar_cartoes(blocos, _tempos(blocos), CITACOES, so_rodape=True)
+
+    assert [c.tipo for c in cartoes] == ["rodape"]
+    assert cartoes[0].texto == ""
+    assert cartoes[0].atribuicao == "Sêneca — Cartas a Lucílio"
+    assert cartoes[0].fim - cartoes[0].inicio <= RODAPE_SEGUNDOS

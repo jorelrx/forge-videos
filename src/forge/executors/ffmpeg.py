@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -208,12 +209,17 @@ def build_ken_burns_filter(
     fade: float = FADE_PADRAO,
     fade_in: float | None = None,
     fade_out: float | None = None,
+    largura: int = LARGURA,
+    altura: int = ALTURA,
 ) -> str:
     """Cadeia completa de um clipe: overscan, escala, zoompan, fades, yuv420p.
 
     `fade_in`/`fade_out` em None mantêm o comportamento antigo (os dois valem
     `fade`). Com crossfade, só o primeiro clipe abre do preto e só o último
     fecha nele; os do meio passam 0, senão cada transição atravessaria o preto.
+
+    `largura`/`altura` são as da saída. `portrait` descreve a imagem de ENTRADA
+    (overscan e teto de zoom) e nada tem a ver com a orientação do vídeo.
     """
     entrada = fade if fade_in is None else fade_in
     saida = fade if fade_out is None else fade_out
@@ -225,12 +231,16 @@ def build_ken_burns_filter(
         fades += f"fade=t=in:st=0:d={entrada},"
     if saida > 0:
         fades += f"fade=t=out:st={max(0.0, seconds - saida):.2f}:d={saida},"
+    if largura >= altura:
+        fonte_l, fonte_a = FONTE_LARGA, FONTE_LARGA * 9 // 16
+    else:
+        fonte_l, fonte_a = FONTE_LARGA * 9 // 16, FONTE_LARGA
     return (
         f"crop=in_w*{over}:in_h*{over},"
-        f"scale={FONTE_LARGA}:{FONTE_LARGA * 9 // 16}"
+        f"scale={fonte_l}:{fonte_a}"
         f":force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={FONTE_LARGA}:{FONTE_LARGA * 9 // 16},"
-        f"zoompan={movimento}:d={frames}:s={LARGURA}x{ALTURA}:fps={FPS},"
+        f"crop={fonte_l}:{fonte_a},"
+        f"zoompan={movimento}:d={frames}:s={largura}x{altura}:fps={FPS},"
         f"{fades}"
         f"format=yuv420p"
     )
@@ -245,16 +255,19 @@ def clip_from_image(
     portrait: bool,
     fade_in: float | None = None,
     fade_out: float | None = None,
+    largura: int = LARGURA,
+    altura: int = ALTURA,
     runner=run_ffmpeg,
 ) -> None:
-    """Um clipe Ken Burns de `seconds`, 16:9, sem bordas."""
+    """Um clipe Ken Burns de `seconds` em `largura`x`altura`, sem bordas."""
     saida.parent.mkdir(parents=True, exist_ok=True)
     code, stderr, _ = runner(
         [
             "ffmpeg", "-y", "-loglevel", "error",
             "-loop", "1", "-i", str(imagem),
             "-vf", build_ken_burns_filter(
-                seconds, index, portrait, fade_in=fade_in, fade_out=fade_out
+                seconds, index, portrait, fade_in=fade_in, fade_out=fade_out,
+                largura=largura, altura=altura,
             ),
             "-t", f"{seconds:.3f}",
             "-c:v", "libx264", "-preset", "medium", "-crf", "18",
@@ -313,7 +326,8 @@ def _juncoes_com_transicao(duracoes: list[float], crossfade: float) -> list[bool
 
 
 def _grafo_crossfade(
-    duracoes: list[float], crossfade: float, legendas_nome: str | None
+    duracoes: list[float], crossfade: float, legendas_nomes: Sequence[str],
+    largura: int = LARGURA, altura: int = ALTURA,
 ) -> str:
     """Monta o filtergraph de N entradas com xfade/concat encadeados.
 
@@ -331,7 +345,7 @@ def _grafo_crossfade(
     for i, nominal in enumerate(duracoes):
         comprimento = nominal + (crossfade if i < len(transicoes) and transicoes[i] else 0.0)
         linhas.append(
-            f"[{i}:v]scale={LARGURA}:{ALTURA},setsar=1,fps={FPS},format=yuv420p,"
+            f"[{i}:v]scale={largura}:{altura},setsar=1,fps={FPS},format=yuv420p,"
             f"trim=duration={comprimento:.3f},setpts=PTS-STARTPTS,settb=AVTB[c{i}];"
         )
     atual = "c0"
@@ -356,7 +370,7 @@ def _grafo_crossfade(
         atual = saida
         acumulado += duracoes[i + 1]
     final = f"[{atual}]format=yuv420p"
-    if legendas_nome is not None:
+    for legendas_nome in legendas_nomes:
         final += f",ass=filename={_escapar_valor_filtro(legendas_nome)}"
     linhas.append(final + "[vout]")
     return "\n".join(linhas) + "\n"
@@ -368,7 +382,9 @@ def crossfade_videos(
     saida: Path,
     *,
     crossfade: float,
-    legendas_ass: Path | None = None,
+    legendas_ass: Path | Sequence[Path] | None = None,
+    largura: int = LARGURA,
+    altura: int = ALTURA,
     runner=run_ffmpeg,
 ) -> None:
     """Encadeia os clipes com crossfade num único passe, queimando o .ass junto.
@@ -392,13 +408,21 @@ def crossfade_videos(
     saida = Path(saida).resolve()
     saida.parent.mkdir(parents=True, exist_ok=True)
     cwd = None
-    legendas_nome = None
-    if legendas_ass is not None:
-        legendas_ass = Path(legendas_ass).resolve()
-        cwd = legendas_ass.parent
-        legendas_nome = legendas_ass.name
+    if legendas_ass is None:
+        arquivos: list[Path] = []
+    elif isinstance(legendas_ass, (str, Path)):
+        arquivos = [Path(legendas_ass).resolve()]
+    else:
+        arquivos = [Path(a).resolve() for a in legendas_ass]
+    if arquivos:
+        cwd = arquivos[0].parent
+        if any(a.parent != cwd for a in arquivos):
+            raise ValueError("os .ass precisam estar na mesma pasta")
     script = saida.with_name(saida.stem + ".filtergraph.txt")
-    script.write_text(_grafo_crossfade(duracoes, crossfade, legendas_nome), encoding="utf-8")
+    script.write_text(
+        _grafo_crossfade(duracoes, crossfade, [a.name for a in arquivos], largura, altura),
+        encoding="utf-8",
+    )
 
     argv = ["ffmpeg", "-y", "-loglevel", "error"]
     for clipe in clipes:

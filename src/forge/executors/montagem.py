@@ -29,15 +29,13 @@ from forge.domain.execucao import (
     StagePlan,
     WorkItemPlan,
 )
-from forge.agents.embalagem import aplicar_tempos_reais, gravar_embalagem
+from forge.agents.embalagem import aplicar_musica, aplicar_tempos_reais, gravar_embalagem
 from forge.domain.embalagem import Embalagem
 from forge.domain.editorial import AberturaAprovada
 from forge.domain.midia import BlocoNarracao, PlanoMidia
 from forge.domain.operacao import StageName
 from forge.executors.base import StageImplementation
 from forge.executors.ffmpeg import (
-    LARGURA,
-    ALTURA,
     FADE_PADRAO,
     RETRATO_LIMITE,
     MediaProbe,
@@ -272,6 +270,8 @@ class ComposeExecutor(StageImplementation):
                     portrait=self._is_portrait(imagem),
                     fade_in=FADE_PADRAO if indice == 0 else 0.0,
                     fade_out=FADE_PADRAO if indice == ultimo else 0.0,
+                    largura=context.perfil.video_largura,
+                    altura=context.perfil.video_altura,
                     runner=self.runner,
                 )
             except Exception as error:  # noqa: BLE001 - reporta sem mascarar causa
@@ -330,7 +330,7 @@ class ComposeExecutor(StageImplementation):
             metadata={
                 "codec_video": "h264",
                 "codec_audio": "aac",
-                "resolution": f"{LARGURA}x{ALTURA}",
+                "resolution": f"{context.perfil.video_largura}x{context.perfil.video_altura}",
                 "clips": len(clipes),
                 **acabamento["metadata"],
             },
@@ -412,7 +412,9 @@ class ComposeExecutor(StageImplementation):
             )
         crossfade_videos(
             clipes, duracoes, mudo,
-            crossfade=crossfade, legendas_ass=cartoes_ass, runner=self.runner,
+            crossfade=crossfade, legendas_ass=cartoes_ass,
+            largura=context.perfil.video_largura, altura=context.perfil.video_altura,
+            runner=self.runner,
         )
         mux_audio(mudo, mixado, final, runner=self.runner)
 
@@ -479,12 +481,19 @@ class ComposeExecutor(StageImplementation):
         self, context: RunSnapshot, narrados: list[BlocoNarracao], tempos: list[TrechoTempo]
     ) -> tuple[Path | None, int]:
         try:
-            cartoes = planejar_cartoes(narrados, tempos, carregar_citacoes(context.run_dir))
+            perfil = context.perfil
+            cartoes = planejar_cartoes(
+                narrados, tempos, carregar_citacoes(context.run_dir),
+                so_rodape=not perfil.cartoes_tela_cheia,
+            )
             if not cartoes:
                 return None, 0
             destino = context.run_dir / "video" / "cartoes.ass"
             destino.write_text(
-                gerar_ass(cartoes, fonte=self.settings.fonte_video, largura=LARGURA, altura=ALTURA),
+                gerar_ass(
+                    cartoes, fonte=self.settings.fonte_video,
+                    largura=perfil.video_largura, altura=perfil.video_altura,
+                ),
                 encoding="utf-8",
             )
             return destino, len(cartoes)
@@ -504,16 +513,19 @@ class ComposeExecutor(StageImplementation):
         if not caminho.is_file():
             return None, []
         try:
-            real = aplicar_tempos_reais(
-                carregar_modelo(caminho, Embalagem),
-                tempos,
-                musica=trilha.credito if trilha else None,
-                aviso_ia=bool(
-                    context.config_snapshot.get("aviso_ia", self.settings.aviso_ia)
-                ),
-            )
-            if real.capitulos_estimados:
-                return False, []
+            aviso_ia = bool(context.config_snapshot.get("aviso_ia", self.settings.aviso_ia))
+            musica = trilha.credito if trilha else None
+            atual = carregar_modelo(caminho, Embalagem)
+            if context.perfil.capitulos:
+                real = aplicar_tempos_reais(atual, tempos, musica=musica, aviso_ia=aviso_ia)
+                if real.capitulos_estimados:
+                    return False, []
+            else:
+                # Sem capítulos não há o que corrigir: só o crédito da trilha
+                # entra, e `capitulos_estimados` não vira aviso.
+                real = aplicar_musica(atual, musica=musica, aviso_ia=aviso_ia).model_copy(
+                    update={"capitulos_estimados": False}
+                )
             estruturado, legivel = gravar_embalagem(context.run_dir, real)
         except Exception as error:  # noqa: BLE001 - embalagem é acabamento
             logger.warning("Embalagem não atualizada com tempos reais", error=str(error))
@@ -652,11 +664,12 @@ class ComposeExecutor(StageImplementation):
                     details={"audio_codec": probe.audio_codec},
                 )
             )
-        if (probe.width, probe.height) != (LARGURA, ALTURA):
+        largura, altura = context.perfil.video_largura, context.perfil.video_altura
+        if (probe.width, probe.height) != (largura, altura):
             findings.append(
                 GateFinding(
                     code="video_resolution_invalid",
-                    message=f"Resolução não é {LARGURA}x{ALTURA}: {probe.width}x{probe.height}",
+                    message=f"Resolução não é {largura}x{altura}: {probe.width}x{probe.height}",
                     details={"width": probe.width, "height": probe.height},
                 )
             )

@@ -51,6 +51,7 @@ class Cartao(BaseModel):
 
 def planejar_cartoes(
     blocos: list[BlocoNarracao], tempos: list[TrechoTempo], citacoes: list[Citacao],
+    *, so_rodape: bool = False,
 ) -> list[Cartao]:
     """No máximo um cartão por bloco, na ordem da narração.
 
@@ -58,6 +59,9 @@ def planejar_cartoes(
     ouve entre aspas e precisa ver atribuída. Bloco sem tempo na linha do tempo
     é pulado — sem saber quando ele é falado, qualquer cartão sairia fora de
     sincronia.
+
+    `so_rodape` (formato sem cartão de tela cheia): a citação literal também
+    vira rodapé, como a longa demais já vira; a atribuição não se perde.
     """
     fontes = {c.path: c for c in citacoes}
     por_bloco = {t.bloco_id: t for t in tempos}
@@ -74,6 +78,7 @@ def planejar_cartoes(
             bloco, tempo, fontes,
             ultima_obra=ultima_obra,
             secao_nova=bloco.secao not in secoes_com_cartao,
+            so_rodape=so_rodape,
         )
         if cartao is None:
             continue
@@ -89,14 +94,14 @@ def planejar_cartoes(
 
 def _cartao_do_bloco(
     bloco: BlocoNarracao, tempo: TrechoTempo, fontes: dict[str, Citacao], *,
-    ultima_obra: tuple[str, str] | None, secao_nova: bool,
+    ultima_obra: tuple[str, str] | None, secao_nova: bool, so_rodape: bool = False,
 ) -> tuple[Cartao | None, tuple[str, str] | None]:
     for literal in bloco.citacoes_literais:
         fonte = fontes.get(literal.path)
         if fonte is None:
             continue
         texto = literal.traducao or literal.trecho
-        if len(texto) <= CITACAO_MAXIMO:
+        if len(texto) <= CITACAO_MAXIMO and not so_rodape:
             return Cartao(
                 tipo="citacao", inicio=tempo.inicio, fim=tempo.fim,
                 atribuicao=_atribuicao(fonte), texto=texto,

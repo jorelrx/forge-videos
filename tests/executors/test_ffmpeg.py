@@ -362,3 +362,83 @@ def test_mix_erro_do_runner_vira_runtime_error(tmp_path):
             tmp_path / "n.wav", None, tmp_path / "m.wav", duracao=6.0, volume_db=-20,
             runner=RunnerFalso(code=1, stderr="mix ruim"),
         )
+
+
+# --- Montagem vertical -----------------------------------------------------
+
+# Capturada de `build_ken_burns_filter(5.0, 0)` antes de a função aceitar dimensões.
+FILTRO_LONGO_ATUAL = (
+    "crop=in_w*0.94:in_h*0.94,scale=7680:4320:force_original_aspect_ratio=increase:flags=lanczos,"
+    "crop=7680:4320,zoompan=z='min(zoom+0.0005,1.22)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    ":d=120:s=1920x1080:fps=24,fade=t=in:st=0:d=0.5,fade=t=out:st=4.50:d=0.5,format=yuv420p"
+)
+
+
+def test_ken_burns_longo_inalterado():
+    assert build_ken_burns_filter(5.0, 0) == FILTRO_LONGO_ATUAL
+    assert build_ken_burns_filter(5.0, 0, largura=1920, altura=1080) == FILTRO_LONGO_ATUAL
+
+
+def test_ken_burns_vertical():
+    from forge.executors.ffmpeg import FONTE_LARGA
+
+    f = build_ken_burns_filter(5.0, 0, largura=1080, altura=1920)
+    assert "s=1080x1920" in f
+    assert f"scale={FONTE_LARGA * 9 // 16}:{FONTE_LARGA}:" in f
+    assert f"crop={FONTE_LARGA * 9 // 16}:{FONTE_LARGA}," in f
+    assert "s=1920x1080" not in f
+
+
+def test_ken_burns_vertical_com_imagem_retrato_mantem_overscan_de_retrato():
+    f = build_ken_burns_filter(5.0, 0, True, largura=1080, altura=1920)
+    assert f.startswith("crop=in_w*0.86:in_h*0.86,")
+    assert "s=1080x1920" in f
+
+
+def test_clip_from_image_repassa_dimensoes(tmp_path):
+    runner = RunnerFalso()
+    clip_from_image(
+        tmp_path / "a.png", tmp_path / "a.mp4",
+        seconds=5.0, index=0, portrait=False, largura=1080, altura=1920, runner=runner,
+    )
+    assert "s=1080x1920" in _vf(runner.chamadas[0])
+
+
+def test_crossfade_um_clipe_vertical(tmp_path):
+    runner = RunnerFalso()
+    crossfade_videos(
+        _clipes(tmp_path, 1), [5.0], tmp_path / "out.mp4",
+        crossfade=0.6, largura=1080, altura=1920, runner=runner,
+    )
+    grafo = runner.chamadas[0]["grafo"]
+    assert "xfade" not in grafo and "scale=1080:1920" in grafo
+    assert "1920:1080" not in grafo
+
+
+def test_crossfade_dois_ass_encadeados(tmp_path):
+    runner = RunnerFalso()
+    pasta = tmp_path / "video"
+    pasta.mkdir()
+    cartoes, legenda = pasta / "cartoes.ass", pasta / "legenda.ass"
+    for arquivo in (cartoes, legenda):
+        arquivo.write_text("[Script Info]\n", encoding="utf-8")
+    crossfade_videos(
+        _clipes(tmp_path, 2), [4.0, 5.0], tmp_path / "out.mp4",
+        crossfade=0.6, legendas_ass=[cartoes, legenda], runner=runner,
+    )
+    grafo = runner.chamadas[0]["grafo"]
+    assert grafo.index("ass=filename=cartoes.ass") < grafo.index("ass=filename=legenda.ass")
+    assert grafo.rstrip().endswith("[vout]")
+    assert Path(runner.chamadas[0]["cwd"]) == pasta.resolve()
+
+
+def test_crossfade_ass_em_pastas_diferentes_e_recusado(tmp_path):
+    a, b = tmp_path / "x" / "a.ass", tmp_path / "y" / "b.ass"
+    for arquivo in (a, b):
+        arquivo.parent.mkdir()
+        arquivo.write_text("", encoding="utf-8")
+    with pytest.raises(ValueError, match="mesma pasta"):
+        crossfade_videos(
+            _clipes(tmp_path, 2), [4.0, 5.0], tmp_path / "out.mp4",
+            crossfade=0.6, legendas_ass=[a, b], runner=RunnerFalso(),
+        )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unicodedata
+from collections.abc import Sequence
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -93,6 +94,35 @@ ARQUITETURA: tuple[NarrativeSection, ...] = (
 )
 
 
+# Short: três seções, 100 a 175 palavras no total (cerca de 45 a 70 segundos).
+ARQUITETURA_SHORT: tuple[NarrativeSection, ...] = (
+    NarrativeSection(
+        nome="Gancho", papel="tensão imediata",
+        instrucao=(
+            "Abra com uma tensão concreta dirigida a \"você\", em uma ou duas frases "
+            "curtas, sem saudação. Deixe uma pergunta aberta."
+        ),
+        alvo_palavras=(12, 30), abre_loop=True,
+    ),
+    NarrativeSection(
+        nome="Nucleo", papel="ideia única",
+        instrucao=(
+            "Desenvolva uma única ideia ancorada no acervo, com um caso ou imagem "
+            "concreta, sem dispersar em outros temas."
+        ),
+        alvo_palavras=(70, 110),
+    ),
+    NarrativeSection(
+        nome="Fecho", papel="retorno transformado",
+        instrucao=(
+            "Feche o loop do Gancho transformando a pergunta inicial, em poucas "
+            "frases, e termine sem pedir nada."
+        ),
+        alvo_palavras=(20, 35), fecha_loop=True,
+    ),
+)
+
+
 SECOES_NOMES: list[str] = [section.nome for section in ARQUITETURA]
 
 
@@ -105,7 +135,7 @@ def _chave_de_nome(nome: str) -> str:
 _POR_CHAVE: dict[str, str] = {_chave_de_nome(nome): nome for nome in SECOES_NOMES}
 
 
-def canonizar_nome(nome: str) -> str:
+def canonizar_nome(nome: str, arquitetura: Sequence[NarrativeSection] = ARQUITETURA) -> str:
     """Nome canônico da seção, tolerando acento e caixa que o modelo escreve.
 
     O contrato é um conjunto fechado sem acento (`Tensao`, `Filosofo`,
@@ -115,7 +145,11 @@ def canonizar_nome(nome: str) -> str:
     de um acento. Nome fora do contrato volta como veio: descartar ou inventar
     esconderia o desvio.
     """
-    return _POR_CHAVE.get(_chave_de_nome(nome), nome.strip())
+    if arquitetura is ARQUITETURA:
+        por_chave = _POR_CHAVE
+    else:
+        por_chave = {_chave_de_nome(secao.nome): secao.nome for secao in arquitetura}
+    return por_chave.get(_chave_de_nome(nome), nome.strip())
 
 
-__all__ = ["ARQUITETURA", "SECOES_NOMES", "NarrativeSection", "canonizar_nome"]
+__all__ = ["ARQUITETURA", "ARQUITETURA_SHORT","SECOES_NOMES", "NarrativeSection", "canonizar_nome"]

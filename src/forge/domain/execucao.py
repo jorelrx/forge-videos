@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from forge.domain.fluxo_geracao import FluxoGeracao
+from forge.domain.formato import PerfilFormato, formato_da_run, perfil_de
 from forge.domain.pauta import PautaEpisodio
 from forge.domain.editorial import PropostaEditorial
 from forge.domain.operacao import Artifact, JSON_OBJECT, StageName, WorkItem
@@ -143,6 +144,11 @@ class RunSnapshot(BaseModel):
         if "fluxo_geracao" in self.config_snapshot:
             return FluxoGeracao.model_validate(self.config_snapshot["fluxo_geracao"])
         return None
+
+    @property
+    def perfil(self) -> PerfilFormato:
+        """Perfil do formato da run; run sem `formato` no snapshot é longa."""
+        return perfil_de(formato_da_run(self.config_snapshot))
 
     @property
     def pauta_episodio(self) -> PautaEpisodio | None:

@@ -98,19 +98,31 @@ def propor_shorts(
             "Propostas de Short insuficientes", validas=len(aceitas),
             descartes=sorted({d.codigo for d in descartes}),
         )
-        novas = _pedir(
-            model, roteiro, bundle, quantidade=MAX_PROPOSTAS - len(aceitas),
-            descartes=descartes, usados=aceitas, tentativa=2, run_dir=run_dir,
-        )
-        total, descartes2 = validar_propostas(aceitas + novas, roteiro, caminhos)
-        # As já aceitas ocupam os primeiros índices e passam de novo; todo
-        # descarte da segunda rodada é, portanto, de uma proposta nova. O índice
-        # continua a contagem da primeira para ficar único.
-        deslocamento = len(primeira) - len(aceitas)
-        descartes += [
-            d.model_copy(update={"indice": d.indice + deslocamento}) for d in descartes2
-        ]
-        aceitas = total
+        try:
+            novas = _pedir(
+                model, roteiro, bundle, quantidade=MAX_PROPOSTAS - len(aceitas),
+                descartes=descartes, usados=aceitas, tentativa=2, run_dir=run_dir,
+            )
+            total, descartes2 = validar_propostas(aceitas + novas, roteiro, caminhos)
+        except Exception as exc:
+            # Cada tentativa gasta cota: a repetição que falha não pode jogar fora
+            # as propostas já válidas. Só sem nenhuma o erro original sobe.
+            logger.warning(
+                "Repetição de propostas de Short falhou", erro=type(exc).__name__,
+                mantidas=len(aceitas),
+            )
+            if not aceitas:
+                raise
+        else:
+            # As já aceitas ocupam os primeiros índices e passam de novo; todo
+            # descarte da segunda rodada é, portanto, de uma proposta nova. O índice
+            # continua a contagem da primeira para ficar único.
+            deslocamento = len(primeira) - len(aceitas)
+            descartes += [
+                d.model_copy(update={"indice": d.indice + deslocamento})
+                for d in descartes2
+            ]
+            aceitas = total
     if not aceitas:
         raise SemPropostaValida(descartes)
     logger.info("Propostas de Short validadas", validas=len(aceitas), descartes=len(descartes))

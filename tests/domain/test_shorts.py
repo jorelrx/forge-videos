@@ -14,7 +14,8 @@ def roteiro_longo() -> Roteiro:
         tese="tese",
         secoes=[
             Secao(nome="Gancho", conteudo=f"Antes de tudo, {TRECHO}. Depois {OUTRO}."),
-            Secao(nome="Tensao", conteudo="Uma frase\n  com   quebra de linha."),
+            Secao(nome="Tensao", conteudo="Uma frase longa
+  com   quebra de linha no meio."),
         ],
     )
 
@@ -55,7 +56,7 @@ def test_trecho_inexistente_descarta(roteiro_longo, caminhos):
 
 def test_trecho_compara_com_espacos_normalizados(roteiro_longo, caminhos):
     validas, _ = validar_propostas(
-        [_proposta(secao="Tensao", trecho="Uma frase com quebra de linha.")],
+        [_proposta(secao="Tensao", trecho="Uma frase longa com quebra de linha no meio.")],
         roteiro_longo,
         caminhos,
     )
@@ -88,7 +89,7 @@ def test_trecho_repetido_descarta_o_segundo(roteiro_longo, caminhos):
 
 def test_secao_com_acento_canoniza(roteiro_longo, caminhos):
     validas, descartes = validar_propostas(
-        [_proposta(secao="Tensão", trecho="Uma frase")], roteiro_longo, caminhos
+        [_proposta(secao="Tensão", trecho="Uma frase longa com quebra de linha no meio")], roteiro_longo, caminhos
     )
     assert len(validas) == 1 and descartes == []
 
@@ -104,9 +105,9 @@ def test_maximo_cinco(roteiro_longo, caminhos):
     roteiro = Roteiro(
         tema="t",
         tese="x",
-        secoes=[Secao(nome="Gancho", conteudo=" ".join(f"frase{i}." for i in range(7)))],
+        secoes=[Secao(nome="Gancho", conteudo=" ".join(f"frase{i} com palavras suficientes para ancorar bem o trecho." for i in range(7)))],
     )
-    props = [_proposta(trecho=f"frase{i}.") for i in range(7)]
+    props = [_proposta(trecho=f"frase{i} com palavras suficientes para ancorar bem o trecho.") for i in range(7)]
     validas, descartes = validar_propostas(props, roteiro, caminhos)
     assert len(validas) == 5
     assert [d.codigo for d in descartes] == ["excedente", "excedente"]
@@ -116,3 +117,10 @@ def test_maximo_cinco(roteiro_longo, caminhos):
 def test_fontes_exige_ao_menos_uma():
     with pytest.raises(ValueError):
         _proposta(fontes=())
+
+
+def test_trecho_curto_descarta(roteiro_longo, caminhos):
+    validas, descartes = validar_propostas(
+        [_proposta(trecho="Antes de tudo")], roteiro_longo, caminhos
+    )
+    assert validas == [] and descartes[0].codigo == "trecho_curto"

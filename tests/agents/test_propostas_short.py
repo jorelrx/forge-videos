@@ -11,7 +11,7 @@ from forge.domain.shorts import PropostaShort, PropostasShortDraft, TrechoBase
 from forge.prompts.loader import load_prompt
 
 CAMINHO = "4363/ch2/p7"
-FRASES = [f"Frase numero {i} do trecho {i}." for i in range(1, 9)]
+FRASES = [f"Frase numero {i} do trecho {i} com palavras suficientes para ancorar." for i in range(1, 9)]
 
 
 def _roteiro() -> Roteiro:
@@ -125,3 +125,27 @@ def test_prompt_tem_placeholders_preenchidos(fake_model_propostas):
     load_prompt("propostas_short").format(
         roteiro="", brief="", passagens="", pedido="", achados="",
     )
+
+
+def test_retry_que_falha_mantem_as_validas(fake_model_propostas, monkeypatch):
+    fake = fake_model_propostas([_p(0), _p(1), _p(2), _p(3, "9/x/y"), _p(4, "9/x/y")])
+    original = fake.__call__
+
+    def com_falha(model, schema, messages, **kwargs):
+        if fake.chamadas == 1:
+            fake.prompts.append(messages[0].content)
+            raise TimeoutError("estourou")
+        return original(model, schema, messages, **kwargs)
+
+    monkeypatch.setattr(propostas_short, "invoke_structured", com_falha)
+    r = propor_shorts(object(), _roteiro(), _bundle())
+    assert len(r.propostas) == 3 and fake.chamadas == 2
+
+
+def test_retry_que_falha_sem_validas_relanca(fake_model_propostas, monkeypatch):
+    def falha(*a, **k):
+        raise TimeoutError("estourou")
+
+    monkeypatch.setattr(propostas_short, "invoke_structured", falha)
+    with pytest.raises(TimeoutError):
+        propor_shorts(object(), _roteiro(), _bundle())

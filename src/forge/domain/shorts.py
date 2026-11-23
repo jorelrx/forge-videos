@@ -46,6 +46,9 @@ def _normalizar(texto: str) -> str:
     return re.sub(r"\s+", " ", texto).strip()
 
 
+MIN_PALAVRAS_TRECHO = 8
+
+
 def validar_propostas(
     propostas: list[PropostaShort], roteiro: Roteiro, caminhos: set[str]
 ) -> tuple[list[PropostaShort], list[Descarte]]:
@@ -69,6 +72,11 @@ def validar_propostas(
 
         if not trecho or trecho not in conteudos.get(secao, ""):
             descartar("trecho_inexistente", f"trecho não está literal na seção {secao}")
+        elif len(trecho.split()) < MIN_PALAVRAS_TRECHO:
+            descartar(
+                "trecho_curto",
+                f"trecho com menos de {MIN_PALAVRAS_TRECHO} palavras não ancora o Short",
+            )
         elif (ausentes := [f for f in p.fontes if f not in caminhos]):
             descartar("fonte_inexistente", f"fonte fora da pesquisa: {', '.join(ausentes)}")
         elif PREAMBULO.search(p.gancho) or REFERENCIA_LONGO.search(p.gancho):

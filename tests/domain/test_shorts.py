@@ -14,8 +14,7 @@ def roteiro_longo() -> Roteiro:
         tese="tese",
         secoes=[
             Secao(nome="Gancho", conteudo=f"Antes de tudo, {TRECHO}. Depois {OUTRO}."),
-            Secao(nome="Tensao", conteudo="Uma frase longa
-  com   quebra de linha no meio."),
+            Secao(nome="Tensao", conteudo="Uma frase longa\n  com   quebra de linha no meio."),
         ],
     )
 

@@ -39,6 +39,31 @@
 
 ---
 
+### Task 0: Polling dos Shorts produzidos termina
+
+Resíduo da revisão final da Fase 2.
+
+**Files:**
+- Modify: `web/components/shorts-run.tsx`
+- Test: `web/components/shorts-run.test.tsx`
+
+Comportamento:
+- `ESTADOS_FINAIS` passa a incluir `interrupted`. `paused` também deixa de ser consultado em ciclo: ele espera uma ação do criador, e a tela recarrega quando a seção é aberta de novo.
+- Um Short cujo `getRunStatus` falha fica marcado como `desconhecido` e sai do polling depois de 3 falhas seguidas.
+- O polling termina quando nenhum Short está em andamento e nenhum lote está `gerando`.
+- A resposta que chega depois do unmount ou da troca de `runId` não altera o estado. Use uma flag de montagem ou um `AbortController`, no padrão dos outros componentes.
+
+- [ ] **Step 1: Write the failing tests**:
+  - o fetch falha sempre: o polling para depois de 3 tentativas;
+  - Short em `paused` ou `interrupted`: sem polling;
+  - unmount no meio de um fetch: nenhum `setState`, nenhum aviso.
+- [ ] **Step 2: Run** `cd web && npx vitest run shorts-run`. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** `cd web && npm test && npx tsc --noEmit`. Expected: PASS.
+- [ ] **Step 5: Commit** `fix(studio): polling dos Shorts produzidos termina`
+
+---
+
 ### Task 1: Origem e vínculo com o longo
 
 **Files:**

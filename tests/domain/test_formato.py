@@ -78,6 +78,14 @@ def test_aplicar_troca_dimensoes_sem_mutar():
     assert longo.midia_alvo_segundos == base.midia_alvo_segundos
 
 
+def test_aplicar_do_longo_e_identidade():
+    settings = Settings(image_width=1280, image_height=720, midia_alvo_segundos=11)
+    longo = PERFIL_LONGO.aplicar(settings)
+    assert longo is settings
+    assert (longo.image_width, longo.image_height) == (1280, 720)
+    assert longo.midia_alvo_segundos == 11
+
+
 def test_run_snapshot_resolve_perfil(tmp_path):
     assert _snapshot(tmp_path, {"formato": "short"}).perfil is PERFIL_SHORT
     assert _snapshot(tmp_path, {}).perfil is PERFIL_LONGO

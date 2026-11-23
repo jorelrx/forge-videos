@@ -52,6 +52,8 @@ class PerfilFormato(BaseModel):
     proibe_referencia_longo: bool
     duracao_maxima_segundos: float | None
     duracao_aviso_segundos: float | None
+    # Só o perfil que muda as settings da run as sobrescreve; o longo as deixa como o operador pôs.
+    sobrescreve_settings: bool
     # Pares (skill do longo, skill do formato): troca de nome antes de `load_skills`.
     skills: tuple[tuple[str, str], ...] = ()
 
@@ -68,7 +70,12 @@ class PerfilFormato(BaseModel):
         return canonizar_nome(nome, self.arquitetura)
 
     def aplicar(self, settings: Settings) -> Settings:
-        """Cópia das settings com as dimensões de imagem (e alvo de mídia) do perfil."""
+        """Cópia das settings com as dimensões de imagem (e alvo de mídia) do perfil.
+
+        O longo devolve as próprias settings: um override do operador vale.
+        """
+        if not self.sobrescreve_settings:
+            return settings
         mudancas: dict[str, Any] = {
             "image_width": self.imagem_largura,
             "image_height": self.imagem_altura,
@@ -91,6 +98,7 @@ PERFIL_LONGO = PerfilFormato(
     cartoes_tela_cheia=True, legenda_queimada=True, enviar_srt=True,
     proibe_referencia_longo=False,
     duracao_maxima_segundos=None, duracao_aviso_segundos=None,
+    sobrescreve_settings=False,
 )
 
 PERFIL_SHORT = PerfilFormato(
@@ -106,6 +114,7 @@ PERFIL_SHORT = PerfilFormato(
     cartoes_tela_cheia=False, legenda_queimada=True, enviar_srt=False,
     proibe_referencia_longo=True,
     duracao_maxima_segundos=180, duracao_aviso_segundos=75,
+    sobrescreve_settings=True,
     skills=(("story", "story_short"), ("retention", "retention_short"), ("canal", "canal_short")),
 )
 

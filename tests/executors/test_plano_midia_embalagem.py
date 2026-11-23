@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from forge.agents.embalagem import AVISO_IA
 from forge.agents.research import PassageEvidence
 from forge.domain.embalagem import (
@@ -267,10 +269,8 @@ def test_run_short_repassa_perfil_e_alvo_aos_agentes(tmp_path, scripted, monkeyp
         raise RuntimeError("parar aqui")
 
     monkeypatch.setattr("forge.executors.plano_midia.embalar", embalar_falso)
-    try:
+    with pytest.raises(RuntimeError, match="parar aqui"):
         _executor(scripted(), midia_alvo_segundos=15).run(snapshot, lambda **event: None)
-    except RuntimeError:
-        pass
     assert vistos["embalar"]["perfil"] is PERFIL_SHORT
 
     chamadas = {}

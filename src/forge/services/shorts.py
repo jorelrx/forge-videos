@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -15,7 +16,6 @@ from forge.gpu.liberadores import montar_broker
 from forge.infrastructure.logging import get_logger
 from forge.llms.model import build_chat_model
 from forge.repositories.shorts import ShortsRepository
-from forge.services.persistencia import carregar_modelo
 
 log = get_logger(__name__)
 
@@ -30,10 +30,21 @@ def elegivel(run: Run) -> bool:
 
 def gerar_lote(
     repo: ShortsRepository, lote_id: str, run_dir: Path, settings, modelo=None,
+    sha_esperado: str | None = None,
 ) -> None:
-    """Corpo da tarefa de fundo: nenhuma saída escapa, o lote sempre sai de `gerando`."""
+    """Corpo da tarefa de fundo: nenhuma saída escapa, o lote sempre sai de `gerando`.
+
+    `sha_esperado` é o sha com que o lote foi reservado; o roteiro é lido uma
+    vez e, se já mudou no disco, o lote falha em vez de gravar propostas de
+    um texto que não é mais o que a tela mostra.
+    """
     try:
-        roteiro = carregar_modelo(run_dir / "video" / "roteiro.json", Roteiro)
+        bytes_roteiro = (run_dir / "video" / "roteiro.json").read_bytes()
+        if sha_esperado and hashlib.sha256(bytes_roteiro).hexdigest() != sha_esperado:
+            log.warning("lote_shorts_roteiro_mudou", lote=lote_id)
+            repo.falhar_lote(lote_id, "roteiro_mudou")
+            return
+        roteiro = Roteiro(**json.loads(bytes_roteiro.decode("utf-8")))
         bundle = carregar_pesquisa(run_dir)
         slot = (
             montar_broker(settings).exclusivo("llm")

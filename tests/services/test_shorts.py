@@ -14,7 +14,7 @@ from forge.services.persistencia import gravar_modelo
 from forge.services.shorts import elegivel, gerar_lote, sha_roteiro, snapshot_do_short
 
 CAMINHO = "4363/ch2/p7"
-FRASES = [f"Frase numero {i} do trecho {i}." for i in range(1, 9)]
+FRASES = [f"Frase numero {i} do trecho {i} com palavras suficientes para ancorar." for i in range(1, 9)]
 AGORA = "2026-01-01T00:00:00Z"
 
 
@@ -112,3 +112,49 @@ def test_elegivel():
     assert elegivel(_run({"preset": "p"}))
     assert not elegivel(_run({"preset": "p", "formato": "short"}))
     assert not elegivel(_run({"preset": "p"}, status="running"))
+
+
+def test_gerar_lote_com_roteiro_alterado_falha_roteiro_mudou(fake_model, run_longo_no_disco, repo):
+    fake_model([_proposta(i) for i in range(5)])
+    lote = repo.reservar_lote("r1", "sha-de-antes")
+    gerar_lote(
+        repo, lote, run_longo_no_disco, Settings(_env_file=None),
+        modelo=lambda: object(), sha_esperado="sha-de-antes",
+    )
+    view = repo.listar("r1")[0]
+    assert view.status == "falhou" and view.erro == "roteiro_mudou" and view.propostas == []
+
+
+def test_gerar_lote_com_sha_igual_segue(fake_model, run_longo_no_disco, repo):
+    fake_model([_proposta(i) for i in range(5)])
+    sha = sha_roteiro(run_longo_no_disco)
+    lote = repo.reservar_lote("r1", sha)
+    gerar_lote(
+        repo, lote, run_longo_no_disco, Settings(_env_file=None),
+        modelo=lambda: object(), sha_esperado=sha,
+    )
+    assert repo.listar("r1")[0].status == "pronto"
+
+
+@pytest.mark.parametrize("fluxo", [None, "fluxo"])
+def test_snapshot_do_short_passa_pela_preparacao(tmp_path, fluxo):
+    """A lista de chaves do derivado em `_snapshot_input` acompanha `snapshot_do_short`."""
+    from forge.domain.execucao import RunSnapshot
+    from forge.domain.fluxo_geracao import FLUXOS_INICIAIS
+    from forge.domain.operacao import StageName
+    from forge.executors.preparacao import PreparationExecutor
+
+    config = {"preset": "local-recomendado-v1"}
+    if fluxo:
+        config["fluxo_geracao"] = FLUXOS_INICIAIS[0].model_dump(mode="json")
+    longo = _run(config)
+    video = Video(id="v", tema="Tema", created_at=AGORA, updated_at=AGORA)
+    snap = snapshot_do_short(longo, video, _proposta(0))
+    raiz = tmp_path / "runs"
+    contexto = RunSnapshot(
+        run_id="r2", video_id="v", tema="Ideia", tese=None, stage=StageName.PREPARACAO,
+        attempt=1, output_root=raiz, run_dir=raiz / "r2", config_snapshot=snap,
+        artifacts=[], work_items=[],
+    )
+    entrada = PreparationExecutor()._snapshot_input(contexto)
+    assert entrada.formato == "short"

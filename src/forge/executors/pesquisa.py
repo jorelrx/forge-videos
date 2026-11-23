@@ -122,8 +122,12 @@ class ResearchExecutor(StageImplementation):
         proposta = context.proposta_short
         try:
             origem = carregar_pesquisa(context.origem_run_dir)
-        except (OSError, ValueError, TypeError):
-            log.warning("origem_indisponivel", origem_run_id=context.config_snapshot.get("origem_run_id"))
+        except (OSError, ValueError, TypeError) as erro:
+            log.warning(
+                "origem_indisponivel",
+                origem_run_id=context.config_snapshot.get("origem_run_id"),
+                erro=type(erro).__name__,
+            )
             return self._falha_usuario(
                 context,
                 "origem_indisponivel",

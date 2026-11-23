@@ -133,3 +133,16 @@ def test_orfaos_viram_falhou(repo, db):
     view = repo.listar("r1")[0]
     assert view.status == "falhou" and view.erro == "interrompido"
     assert liberar_lotes_orfaos(db) == 0
+
+
+def test_concluir_e_falhar_so_mexem_em_lote_gerando(repo):
+    lote = repo.reservar_lote("r1", "sha")
+    repo.falhar_lote(lote, "geracao_indisponivel")
+    repo.concluir_lote(lote, [_proposta(0)], [])
+    view = repo.listar("r1")[0]
+    assert view.status == "falhou" and view.propostas == []
+
+    pronto = _lote_pronto(repo, n=1, run_id="r2")
+    repo.falhar_lote(pronto.id, "tarde_demais")
+    view = repo.listar("r2")[0]
+    assert view.status == "pronto" and view.erro is None and len(view.propostas) == 1

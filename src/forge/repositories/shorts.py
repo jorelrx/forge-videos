@@ -81,17 +81,21 @@ class ShortsRepository:
         self, lote_id: str, propostas: list[PropostaShort], descartes: list[Descarte]
     ) -> None:
         with self.db.transaction(immediate=True) as conn:
+            # Só o lote ainda em `gerando` é concluído; um lote já resolvido
+            # (liberado como órfão, por exemplo) não ganha propostas tardias.
+            atualizado = conn.execute(
+                "UPDATE shorts_lotes SET status='pronto', descartes_json=?, concluido_em=? "
+                "WHERE id=? AND status='gerando'",
+                (_descartes_json(descartes), _agora(), lote_id),
+            ).rowcount
+            if not atualizado:
+                return
             for indice, proposta in enumerate(propostas):
                 conn.execute(
                     "INSERT INTO shorts_propostas (id, lote_id, indice, proposta_json, status) "
                     "VALUES (?, ?, ?, ?, 'proposta')",
                     (uuid4().hex, lote_id, indice, proposta.model_dump_json()),
                 )
-            conn.execute(
-                "UPDATE shorts_lotes SET status='pronto', descartes_json=?, concluido_em=? "
-                "WHERE id=?",
-                (_descartes_json(descartes), _agora(), lote_id),
-            )
 
     def falhar_lote(
         self, lote_id: str, erro: str, descartes: Sequence[Descarte] = ()
@@ -99,7 +103,7 @@ class ShortsRepository:
         with self.db.transaction(immediate=True) as conn:
             conn.execute(
                 "UPDATE shorts_lotes SET status='falhou', erro=?, descartes_json=?, "
-                "concluido_em=? WHERE id=?",
+                "concluido_em=? WHERE id=? AND status='gerando'",
                 (erro, _descartes_json(descartes), _agora(), lote_id),
             )
 

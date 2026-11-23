@@ -9,7 +9,7 @@ from forge.repositories.shorts import ShortsRepository
 from forge.services.persistencia import gravar_modelo
 
 CAMINHO = "4363/ch2/p7"
-FRASES = [f"Frase numero {i} do trecho {i}." for i in range(1, 9)]
+FRASES = [f"Frase numero {i} do trecho {i} com palavras suficientes para ancorar." for i in range(1, 9)]
 
 
 def _proposta(i: int) -> PropostaShort:

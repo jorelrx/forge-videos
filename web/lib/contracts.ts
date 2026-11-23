@@ -196,6 +196,7 @@ export interface CreateVideoRequest {
   fluxo_geracao?: string;
   revisao_editorial?: boolean;
   referencias_editoriais?: string;
+  formato?: "short";
 }
 
 export interface DecisaoConflitoPauta {

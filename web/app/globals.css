@@ -723,7 +723,7 @@ a { color: inherit; }
 .video-form fieldset:disabled { opacity: 0.6; }
 
 .field { display: grid; gap: 6px; }
-.field label { color: var(--text-2); font-size: var(--text-sm); font-weight: 500; }
+.field label, .field .field-label { color: var(--text-2); font-size: var(--text-sm); font-weight: 500; }
 .field-hint { color: var(--muted); font-size: var(--text-xs); }
 
 .video-form input,
@@ -868,6 +868,8 @@ a { color: inherit; }
 .services-table td .hist-meta { display: block; margin-top: 4px; }
 /* Fora de uso: continua legível (a disponibilidade importa para trocar de provider), mas recua. */
 .services-table tr.svc-off .svc-name { color: var(--text-2); font-weight: 450; }
+
+.marca-short { margin-inline-start: var(--s-1); vertical-align: middle; }
 
 /* Filtro segmentado */
 .segmented {
@@ -1173,6 +1175,7 @@ a { color: inherit; }
 
 .video-output { display: grid; gap: var(--s-2); }
 .video-output video { display: block; width: 100%; max-height: 480px; border-radius: var(--radius-sm); background: oklch(0.1 0 0); }
+.video-output[data-formato="short"] video { inline-size: auto; max-inline-size: 100%; aspect-ratio: 9 / 16; max-height: 480px; margin-inline: auto; object-fit: contain; }
 .video-output p { margin: 0; color: var(--muted); font-size: var(--text-xs); }
 .media-unavailable {
   padding: var(--s-4);

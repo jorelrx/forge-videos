@@ -54,6 +54,39 @@ describe("NewVideoForm", () => {
     }));
   });
 
+  it("envia formato short e esconde revisão editorial", async () => {
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(<NewVideoForm onSubmit={onSubmit} />);
+
+    await user.type(screen.getByLabelText("Tema"), "Liberdade");
+    await user.click(screen.getByRole("checkbox", { name: "Revisar proposta e abertura" }));
+    await user.click(screen.getByRole("button", { name: "Short" }));
+
+    expect(screen.queryByRole("checkbox", { name: "Revisar proposta e abertura" })).toBeNull();
+    expect(screen.queryByLabelText("Referências editoriais opcionais")).toBeNull();
+    expect(screen.getByLabelText("Tese opcional")).not.toBeNull();
+    expect(screen.getByLabelText("Prioridade")).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Enfileirar vídeo" }));
+
+    const payload = onSubmit.mock.calls[0][0];
+    expect(payload.formato).toBe("short");
+    expect(payload).not.toHaveProperty("revisao_editorial");
+    expect(payload).not.toHaveProperty("referencias_editoriais");
+  });
+
+  it("não envia formato no longo", async () => {
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(<NewVideoForm onSubmit={onSubmit} />);
+
+    expect(screen.getByRole("button", { name: "Longo" }).getAttribute("aria-pressed")).toBe("true");
+    await user.type(screen.getByLabelText("Tema"), "Liberdade");
+    await user.click(screen.getByRole("button", { name: "Enfileirar vídeo" }));
+
+    expect(onSubmit.mock.calls[0][0]).not.toHaveProperty("formato");
+  });
+
   it("salva e seleciona um fluxo personalizado sem perder o tema", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();

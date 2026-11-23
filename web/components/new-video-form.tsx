@@ -16,6 +16,7 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
     const [tema, setTema] = useState("");
     const [tese, setTese] = useState("");
     const [priority, setPriority] = useState(50);
+    const [short, setShort] = useState(false);
     const [revisaoEditorial, setRevisaoEditorial] = useState(false);
     const [referenciasEditoriais, setReferenciasEditoriais] = useState("");
     const [fluxos, setFluxos] = useState<FluxoGeracao[]>([]);
@@ -74,8 +75,9 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
         priority,
         preset: "local-recomendado-v1",
         fluxo_geracao: fluxoId,
-        ...(revisaoEditorial ? { revisao_editorial: true } : {}),
-        ...(revisaoEditorial && referenciasEditoriais.trim()
+        ...(short ? { formato: "short" as const } : {}),
+        ...(!short && revisaoEditorial ? { revisao_editorial: true } : {}),
+        ...(!short && revisaoEditorial && referenciasEditoriais.trim()
           ? { referencias_editoriais: referenciasEditoriais.trim() } : {}),
       });
     }
@@ -89,6 +91,13 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
           onSubmit={handleSubmit}
         >
           <fieldset disabled={disabled}>
+            <div className="field">
+              <span id="formato-rotulo" className="field-label">Formato</span>
+              <div className="segmented" role="group" aria-labelledby="formato-rotulo">
+                <button type="button" aria-pressed={!short} onClick={() => setShort(false)}>Longo</button>
+                <button type="button" aria-pressed={short} onClick={() => setShort(true)}>Short</button>
+              </div>
+            </div>
             <div className="field">
               <label htmlFor="tema">Tema</label>
               <input
@@ -150,6 +159,7 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
                 </button>
               )}
             </div>
+            {!short && (
             <div className="editorial-option">
               <input
                 id="revisao-editorial"
@@ -163,7 +173,8 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
                 Escolha o recorte após a pesquisa e aprove a prévia antes de gerar o restante.
               </small>
             </div>
-            {revisaoEditorial && (
+            )}
+            {!short && revisaoEditorial && (
               <div className="field">
                 <label htmlFor="referencias-editoriais">Referências editoriais opcionais</label>
                 <textarea id="referencias-editoriais" rows={3} maxLength={3000}

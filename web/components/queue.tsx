@@ -1,6 +1,7 @@
 import React from "react";
 import { RunSummary } from "../lib/contracts";
 import { formatRelative } from "../lib/format";
+import { MarcaShort } from "./marca-short";
 
 export interface QueueProps {
   runs: RunSummary[];
@@ -26,7 +27,7 @@ export function Queue({ runs, detailed = false }: QueueProps) {
           <li key={r.run?.id ?? i} className="qitem">
             <span className="qpos">#{i + 1}</span>
             <div className="qbody">
-              <b>{r.video?.tema || "Sem tema"}</b>
+              <b>{r.video?.tema || "Sem tema"}</b> <MarcaShort run={r.run} />
               {detailed && r.video?.tese && <p className="qtese">{r.video.tese}</p>}
               <small>
                 {priority != null ? `Prioridade ${priority}` : "Prioridade padrão"}

@@ -2,6 +2,8 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Dashboard, DashboardView } from "./dashboard";
+import { Queue } from "./queue";
+import { History, RecentRuns } from "./history";
 import type { DashboardState } from "../hooks/use-dashboard";
 import type { StudioEvent, RunStatus, StageName } from "../lib/contracts";
 import type { StudioApi } from "../lib/api";
@@ -594,5 +596,20 @@ describe("dashboard — comportamento completo (REAL)", () => {
     expect(screen.getByRole("alert").textContent).toContain("API fora do ar");
     await user.click(screen.getByRole("button", { name: /Recarregar/ }));
     expect(refresh).toHaveBeenCalledOnce();
+  });
+});
+
+describe("marca Short", () => {
+  const curto = { video: { tema: "Vídeo curto" }, run: { id: "r1", status: "queued", config_snapshot: { formato: "short" } }, progress: 0 } as any;
+  const longo = { video: { tema: "Vídeo longo" }, run: { id: "r2", status: "queued", config_snapshot: { preset: "x" } }, progress: 0 } as any;
+
+  it("aparece na fila só para runs short", () => {
+    render(<Queue runs={[curto, longo]} />);
+    expect(screen.getAllByText("Short")).toHaveLength(1);
+  });
+
+  it("aparece no histórico e nas recentes só para runs short", () => {
+    render(<><History runs={[curto, longo]} /><RecentRuns runs={[curto, longo]} /></>);
+    expect(screen.getAllByText("Short")).toHaveLength(2);
   });
 });

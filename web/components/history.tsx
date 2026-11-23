@@ -2,6 +2,7 @@ import React from "react";
 import { RunSummary } from "../lib/contracts";
 import { formatDateTime, formatDuration, shortId } from "../lib/format";
 import { stageStatus } from "../lib/stage-map";
+import { MarcaShort } from "./marca-short";
 import { RunStatusBadge, runTone } from "./status-badge";
 
 export interface HistoryProps {
@@ -77,7 +78,7 @@ export function History({ runs, selectedRunId, onSelectRun }: HistoryProps) {
                     aria-label={`Abrir execução ${r.video?.tema || id || "desconhecida"}`}
                     onClick={() => id && onSelectRun?.(id)}
                   >
-                    <span className="hist-tema">{r.video?.tema || "Sem tema"}</span>
+                    <span className="hist-tema">{r.video?.tema || "Sem tema"} <MarcaShort run={r.run} /></span>
                     <small className="hist-meta mono" title={id}>{shortId(id)}</small>
                   </button>
                 </td>
@@ -128,7 +129,7 @@ export function RecentRuns({
               aria-pressed={selected}
               onClick={() => id && onSelectRun?.(id)}
             >
-              <span className="recent-tema">{r.video?.tema || "Sem tema"}</span>
+              <span className="recent-tema">{r.video?.tema || "Sem tema"} <MarcaShort run={r.run} /></span>
               <span className="recent-meta">
                 <RunStatusBadge status={r.run?.status} />
                 <span className="muted">{r.progress ? `${progressOf(r)}%` : ""}</span>

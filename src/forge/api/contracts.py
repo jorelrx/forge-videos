@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field
 from typing import Literal
 from typing import Any as JSON_OBJECT
 
+from forge.domain.formato import Formato
 from forge.domain.fluxo_geracao import FluxoId
 from forge.domain.operacao import (
     RunStatus,
@@ -29,6 +30,7 @@ class CreateVideoRequest(BaseModel):
     fluxo_geracao: FluxoId | None = None
     revisao_editorial: bool = False
     referencias_editoriais: str | None = Field(default=None, max_length=3000)
+    formato: Formato = "longo"
 
 class CreateVideoResponse(BaseModel):
     video: Video

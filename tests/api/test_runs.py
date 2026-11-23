@@ -142,3 +142,32 @@ def _create_video(client: TestClient, tema: str = "teste", priority: int = 50):
     assert resp.status_code == 201, resp.text
     body = resp.json()
     return body["video"]["id"], body["run"]["id"]
+
+
+def test_criar_short_grava_formato(client: TestClient) -> None:
+    resp = client.post("/api/videos", json={"tema": "t", "formato": "short"})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["run"]["config_snapshot"]["formato"] == "short"
+
+
+def test_criar_longo_nao_grava_formato(client: TestClient) -> None:
+    for corpo in ({"tema": "t"}, {"tema": "t", "formato": "longo"}):
+        resp = client.post("/api/videos", json=corpo)
+        assert resp.status_code == 201, resp.text
+        assert "formato" not in resp.json()["run"]["config_snapshot"]
+
+
+def test_formato_desconhecido_recusa(client: TestClient) -> None:
+    assert client.post("/api/videos", json={"tema": "t", "formato": "reels"}).status_code == 422
+
+
+def test_short_com_revisao_editorial_recusa(client: TestClient) -> None:
+    resp = client.post("/api/videos", json={"tema": "t", "formato": "short", "revisao_editorial": True})
+    assert resp.status_code == 422
+    assert client.get("/api/queue").json() == []
+
+
+def test_short_com_referencias_editoriais_recusa(client: TestClient) -> None:
+    resp = client.post("/api/videos", json={"tema": "t", "formato": "short", "referencias_editoriais": "x"})
+    assert resp.status_code == 422
+    assert client.get("/api/queue").json() == []

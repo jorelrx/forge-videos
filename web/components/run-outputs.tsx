@@ -4,6 +4,7 @@
 
 import React from "react";
 import { studioFetch,  artifactContentUrl } from "../lib/api";
+import { ehShort } from "./marca-short";
 import type { Artifact, RunView, StageName, WorkItem } from "../lib/contracts";
 
 type OutputTab = "roteiro" | "audios" | "imagens" | "video";
@@ -281,7 +282,7 @@ function VideoOutputs({ run, artifact }: { run: RunView; artifact?: Artifact }) 
   if (!artifact) return <OutputEmpty title="Vídeo aguardando" detail={stageHint(run, "montagem")} />;
   return failed
     ? <OutputEmpty title="Vídeo indisponível" detail="O arquivo final não pôde ser aberto." />
-    : <div className="video-output"><video key={artifact.id} aria-label="Vídeo final; roteiro e trechos de áudio disponíveis nas outras abas" controls preload="metadata" src={artifactContentUrl(artifact.id)} onError={() => setFailed(true)} /><p>{artifact.relative_path.split("/").pop()} · {Math.round(artifact.size_bytes / 1024 / 1024 * 10) / 10} MB. Roteiro e trechos de fala disponíveis nas outras abas.</p></div>;
+    : <div className="video-output" data-formato={ehShort(run.run) ? "short" : undefined}><video key={artifact.id} aria-label="Vídeo final; roteiro e trechos de áudio disponíveis nas outras abas" controls preload="metadata" src={artifactContentUrl(artifact.id)} onError={() => setFailed(true)} /><p>{artifact.relative_path.split("/").pop()} · {Math.round(artifact.size_bytes / 1024 / 1024 * 10) / 10} MB. Roteiro e trechos de fala disponíveis nas outras abas.</p></div>;
 }
 
 export function RunOutputs({ run }: { run: RunView }) {

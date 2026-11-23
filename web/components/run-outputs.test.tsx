@@ -91,4 +91,20 @@ describe("RunOutputs", () => {
     fireEvent.error(view.container.querySelector("img")!);
     expect(screen.getByText("Imagem indisponível")).not.toBeNull();
   });
+  it("mostra o vídeo final de um Short em 9:16", () => {
+    const mp4 = artifact({
+      id: "video-1", kind: "video.mp4", relative_path: "video/final.mp4", mime_type: "video/mp4",
+    });
+    const view = render(<RunOutputs run={makeRun({
+      run: { id: "run-1", status: "approved", config_snapshot: { formato: "short" } },
+      artifacts: [mp4],
+    })} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    expect(view.container.querySelector(".video-output")?.getAttribute("data-formato")).toBe("short");
+
+    view.unmount();
+    const longo = render(<RunOutputs run={makeRun({ artifacts: [mp4] })} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    expect(longo.container.querySelector(".video-output")?.getAttribute("data-formato")).toBeNull();
+  });
 });

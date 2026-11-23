@@ -211,6 +211,21 @@ class YouTubeClient:
         return {"id": str(itens[0].get("id") or ""), "titulo": str(snippet.get("title") or ""),
                 "thumbnail": foto}
 
+    def situacao_video(self, video_id: str) -> dict:
+        """Título, privacidade e data agendada de um vídeo, como o YouTube os tem agora."""
+        resposta = self._com_tentativas(lambda: self._pedir(
+            "GET", "https://www.googleapis.com/youtube/v3/videos",
+            params={"part": "snippet,status", "id": video_id},
+            headers=self._cabecalhos()))
+        itens = resposta.json().get("items") or []
+        if not itens:
+            raise YouTubeError(
+                f"Vídeo longo não encontrado no YouTube (id {video_id}); confira o link")
+        status = itens[0].get("status") or {}
+        return {"titulo": str((itens[0].get("snippet") or {}).get("title") or ""),
+                "privacidade": str(status.get("privacyStatus") or ""),
+                "publicar_em": status.get("publishAt") or None}
+
     def comentarios_publicos(self, video_id: str) -> list[dict]:
         """Amostra de perguntas públicas de um vídeo já verificado no catálogo."""
         resposta = self._com_tentativas(lambda: self._pedir(

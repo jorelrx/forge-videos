@@ -185,3 +185,30 @@ def test_conta_sem_canal_e_erro_com_acao():
     from forge.services.youtube import YouTubeError
     with pytest.raises(YouTubeError, match="canal"):
         cliente(lambda r: httpx.Response(200, json={"items": []})).meu_canal()
+
+
+def test_situacao_video_publico():
+    def handler(request):
+        assert request.method == "GET"
+        assert request.url.path == "/youtube/v3/videos"
+        assert request.url.params["id"] == "abc"
+        assert request.url.params["part"] == "snippet,status"
+        return httpx.Response(200, json={"items": [{"snippet": {"title": "O Longo"},
+                                                    "status": {"privacyStatus": "public"}}]})
+
+    assert cliente(handler).situacao_video("abc") == {
+        "titulo": "O Longo", "privacidade": "public", "publicar_em": None}
+
+
+def test_situacao_video_privado_agendado_traz_publish_at():
+    resposta = {"items": [{"snippet": {"title": "O Longo"},
+                           "status": {"privacyStatus": "private",
+                                      "publishAt": "2026-12-01T18:00:00Z"}}]}
+    assert cliente(lambda r: httpx.Response(200, json=resposta)).situacao_video("abc") == {
+        "titulo": "O Longo", "privacidade": "private", "publicar_em": "2026-12-01T18:00:00Z"}
+
+
+def test_situacao_video_inexistente_e_erro_claro():
+    from forge.services.youtube import YouTubeError
+    with pytest.raises(YouTubeError, match=r"Vídeo longo não encontrado no YouTube \(id zzz\); confira o link"):
+        cliente(lambda r: httpx.Response(200, json={"items": []})).situacao_video("zzz")

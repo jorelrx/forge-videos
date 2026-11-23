@@ -13,8 +13,8 @@ from typing import Any, Iterable, Mapping
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from forge.domain.formato import PERFIL_LONGO, PerfilFormato
 from forge.domain.models import Roteiro, Secao
-from forge.domain.roteiro import ARQUITETURA
 
 
 class GateFinding(BaseModel):
@@ -52,11 +52,10 @@ _ROBOT_LABEL = re.compile(
 )
 _SENTENCE = re.compile(r"[^.!?]+[.!?]?(?=\s|$)", re.UNICODE)
 
-# Um vídeo abaixo de ~10 minutos não sustenta o formato do canal nem o anúncio
-# no meio; acima de ~19 a retenção média cai. O piso é grave porque a soma dos
-# pisos por seção (60% de cada mínimo) deixaria passar um roteiro de 960 palavras.
-PALAVRAS_TOTAL_MINIMO = 1500
-PALAVRAS_TOTAL_AVISO = 2800
+# Os limites de palavras do total vêm do `PerfilFormato`. No longo, um vídeo
+# abaixo de ~10 minutos não sustenta o formato do canal nem o anúncio no meio;
+# acima de ~19 a retenção média cai. O piso é grave porque a soma dos pisos por
+# seção (60% de cada mínimo) deixaria passar um roteiro de 960 palavras.
 
 # Os primeiros segundos decidem a retenção: saudação e anúncio do tema são o
 # ponto em que o espectador sai. Só olha a abertura — "hoje" no meio do Gancho
@@ -72,6 +71,14 @@ _PREAMBULO = re.compile(
 _CTA_AGRESSIVO = re.compile(
     r"inscreva-se|se inscrev|deixe (?:o |seu )?like|ative o sininho|"
     r"curta (?:o|este) v[íi]deo|compartilhe (?:o|este) v[íi]deo",
+    re.IGNORECASE,
+)
+
+# Short do zero é autocontido: remeter ao vídeo longo é promessa que ele não
+# cumpre. O derivado de um longo pode fazê-lo, mas só no Fecho.
+_REFERENCIA_LONGO = re.compile(
+    r"v[íi]deo completo|v[íi]deo longo|no canal tem um v[íi]deo|"
+    r"assista ao v[íi]deo|link na descri[çc][ãa]o",
     re.IGNORECASE,
 )
 
@@ -154,6 +161,7 @@ def _finding(
 def conferir_secao(
     nome: str, secao: Secao | Mapping[str, Any] | str,
     passages: Iterable[Any] | None,
+    *, perfil: PerfilFormato = PERFIL_LONGO,
 ) -> ScriptGateReport:
     """Evaluate one section; Gancho intentionally skips source anchoring."""
     if isinstance(secao, str):
@@ -163,7 +171,7 @@ def conferir_secao(
     else:
         texto = secao.conteudo
     findings: list[GateFinding] = []
-    spec = next((item for item in ARQUITETURA if item.nome == nome), None)
+    spec = next((item for item in perfil.arquitetura if item.nome == nome), None)
     if spec is not None:
         words = len(_words(texto))
         minimum, maximum = spec.alvo_palavras
@@ -257,6 +265,8 @@ def conferir_secao(
 def avaliar_roteiro(
     roteiro: Roteiro | Mapping[str, Any],
     passages_by_section: Mapping[str, Any] | None = None,
+    *, perfil: PerfilFormato = PERFIL_LONGO,
+    permite_referencia_longo_no_fecho: bool = False,
 ) -> ScriptGateReport:
     """Run section and cross-section deterministic checks."""
     model, extras = _coerce_roteiro(roteiro)
@@ -264,10 +274,11 @@ def avaliar_roteiro(
     findings: list[GateFinding] = []
     metrics: dict[str, Any] = {"sections_ok": 0, "robot_labels": 0}
     names = [section.nome for section in model.secoes]
-    expected = [section.nome for section in ARQUITETURA]
+    expected = perfil.nomes
     if names != expected:
         findings.append(_finding(
-            "script_sections_invalid", "Roteiro precisa ter exatamente as nove seções na ordem aprovada",
+            "script_sections_invalid",
+            f"Roteiro precisa ter exatamente as {len(expected)} seções na ordem aprovada",
             expected=expected, received=names,
         ))
     else:
@@ -277,7 +288,9 @@ def avaliar_roteiro(
     for section in model.secoes:
         if section.nome not in valid_names:
             continue
-        result = conferir_secao(section.nome, section, _section_sources(section, sources))
+        result = conferir_secao(
+            section.nome, section, _section_sources(section, sources), perfil=perfil,
+        )
         findings.extend(result.findings)
         metrics["robot_labels"] += result.metrics.get("robot_labels", 0)
     total = sum(
@@ -285,19 +298,34 @@ def avaliar_roteiro(
         if section.nome in valid_names
     )
     metrics["palavras_total"] = total
-    # Só com as nove seções presentes: sem elas o achado de estrutura já diz
-    # tudo, e "roteiro curto" em cima seria ruído.
+    # Só com todas as seções do perfil presentes: sem elas o achado de estrutura
+    # já diz tudo, e "roteiro curto" em cima seria ruído.
     if names == expected:
-        if total < PALAVRAS_TOTAL_MINIMO:
+        if total < perfil.palavras_minimo:
             findings.append(_finding(
                 "roteiro_curto", "Roteiro abaixo da duração mínima do canal",
-                palavras=total, minimo=PALAVRAS_TOTAL_MINIMO,
+                palavras=total, minimo=perfil.palavras_minimo,
             ))
-        elif total > PALAVRAS_TOTAL_AVISO:
+        elif perfil.palavras_maximo is not None and total > perfil.palavras_maximo:
+            findings.append(_finding(
+                "palavras_total_acima", "Roteiro acima do máximo de palavras do formato",
+                palavras=total, maximo=perfil.palavras_maximo,
+            ))
+        elif perfil.palavras_aviso is not None and total > perfil.palavras_aviso:
             findings.append(_finding(
                 "roteiro_longo", "Roteiro acima da duração recomendada",
-                severity="aviso", palavras=total, maximo=PALAVRAS_TOTAL_AVISO,
+                severity="aviso", palavras=total, maximo=perfil.palavras_aviso,
             ))
+    if perfil.proibe_referencia_longo:
+        for section in model.secoes:
+            if permite_referencia_longo_no_fecho and section.nome == "Fecho":
+                continue
+            achado = _REFERENCIA_LONGO.search(section.conteudo)
+            if achado:
+                findings.append(_finding(
+                    "referencia_longo", "Short menciona o vídeo longo fora do permitido",
+                    section=section.nome, trecho=achado.group(0),
+                ))
     labels = sum(len(_ROBOT_LABEL.findall(section.conteudo)) for section in model.secoes)
     metrics["robot_labels"] = labels
     openings = [(section.nome, _opening(section.conteudo)) for section in model.secoes if _opening(section.conteudo)]
@@ -330,8 +358,13 @@ def avaliar_roteiro(
 def conferir_roteiro(
     roteiro: Roteiro | Mapping[str, Any],
     passages_by_section: Mapping[str, Any] | None = None,
+    *, perfil: PerfilFormato = PERFIL_LONGO,
+    permite_referencia_longo_no_fecho: bool = False,
 ) -> ScriptGateReport:
-    return avaliar_roteiro(roteiro, passages_by_section)
+    return avaliar_roteiro(
+        roteiro, passages_by_section, perfil=perfil,
+        permite_referencia_longo_no_fecho=permite_referencia_longo_no_fecho,
+    )
 
 
 __all__ = [

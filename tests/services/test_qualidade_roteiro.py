@@ -1,5 +1,6 @@
 import pytest
 
+from forge.domain.formato import PERFIL_SHORT
 from forge.domain.models import Roteiro, Secao
 from forge.services.qualidade_roteiro import avaliar_roteiro, conferir_roteiro, conferir_secao
 
@@ -164,3 +165,145 @@ def test_convite_no_fecho_nao_e_cta_agressivo(roteiro_longo, texto_de):
     )
 
     assert not any(f.code == "cta_agressivo" for f in report.findings)
+
+
+# --- perfil de formato: Short ---
+
+def _roteiro_short(gancho=None, nucleo=None, fecho=None):
+    from forge.domain.models import BlocoRoteiro, Fonte, Roteiro, Secao
+    from forge.narracao.fatiar import texto_narravel
+
+    caminho = "4363/ch2/p7"
+    textos = {
+        "Gancho": gancho or _texto_short(20, "ba"),
+        "Nucleo": nucleo or _texto_short(90, "ce"),
+        "Fecho": fecho or _texto_short(30, "di"),
+    }
+    secoes = [
+        Secao(
+            nome=nome, conteudo=texto,
+            blocos=[BlocoRoteiro(
+                texto=texto_narravel(texto),
+                referencias=[] if nome == "Gancho" else [caminho],
+            )],
+        )
+        for nome, texto in textos.items()
+    ]
+    return Roteiro(
+        tema="Tema", tese="Tese", secoes=secoes,
+        fontes=[Fonte(
+            titulo="Beyond Good and Evil", autor="Nietzsche, Friedrich Wilhelm",
+            path=caminho, book_id=4363, url="https://www.gutenberg.org/ebooks/4363",
+        )],
+    )
+
+
+def _texto_short(quantidade, silaba):
+    palavras = [silaba * (2 + indice % 3) for indice in range(quantidade)]
+    frases = [palavras[i:i + 12] for i in range(0, quantidade, 12)]
+    return " ".join(" ".join(frase).capitalize() + "." for frase in frases)
+
+
+def _trocar(roteiro, nome, conteudo):
+    from forge.domain.models import BlocoRoteiro
+    from forge.narracao.fatiar import texto_narravel
+
+    secoes = []
+    for secao in roteiro.secoes:
+        if secao.nome == nome:
+            bloco = secao.blocos[0]
+            secao = secao.model_copy(update={
+                "conteudo": conteudo,
+                "blocos": [BlocoRoteiro(texto=texto_narravel(conteudo), referencias=bloco.referencias)],
+            })
+        secoes.append(secao)
+    return roteiro.model_copy(update={"secoes": secoes})
+
+
+def _com_fecho(roteiro, frase):
+    atual = next(s.conteudo for s in roteiro.secoes if s.nome == "Fecho")
+    return _trocar(roteiro, "Fecho", f"{atual} {frase}")
+
+
+def _com_gancho(roteiro, frase):
+    atual = next(s.conteudo for s in roteiro.secoes if s.nome == "Gancho")
+    return _trocar(roteiro, "Gancho", f"{frase} {atual}")
+
+
+def _inflar(roteiro, palavras):
+    atual = next(s.conteudo for s in roteiro.secoes if s.nome == "Nucleo")
+    return _trocar(roteiro, "Nucleo", f"{atual} {_texto_short(palavras, 'ce')}")
+
+
+@pytest.fixture
+def roteiro_short_valido():
+    return _roteiro_short()
+
+
+def test_short_valido_aprova(roteiro_short_valido):
+    report = conferir_roteiro(roteiro_short_valido, perfil=PERFIL_SHORT)
+
+    assert report.approved, [(f.code, f.section, f.details) for f in report.findings if f.serious]
+    assert report.metrics["palavras_total"] == 140
+
+
+def test_short_acima_de_175_reprova(roteiro_short_valido):
+    report = conferir_roteiro(_inflar(roteiro_short_valido, 200), perfil=PERFIL_SHORT)
+
+    assert "palavras_total_acima" in report.codes
+
+
+def test_short_abaixo_de_100_reprova():
+    report = conferir_roteiro(
+        _roteiro_short(nucleo=_texto_short(45, "ce")), perfil=PERFIL_SHORT,
+    )
+
+    assert "roteiro_curto" in report.codes
+
+
+def test_short_com_nove_secoes_reprova_por_secao_inesperada(roteiro_longo):
+    report = conferir_roteiro(roteiro_longo(), perfil=PERFIL_SHORT)
+
+    assert not report.approved
+    assert "script_sections_invalid" in report.codes
+
+
+def test_longo_com_tres_secoes_reprova_com_perfil_padrao(roteiro_short_valido):
+    assert "script_sections_invalid" in conferir_roteiro(roteiro_short_valido).codes
+
+
+def test_short_do_zero_nao_cita_video_longo(roteiro_short_valido):
+    report = conferir_roteiro(
+        _com_fecho(roteiro_short_valido, "O raciocínio completo está no vídeo completo."),
+        perfil=PERFIL_SHORT,
+    )
+
+    assert "referencia_longo" in report.codes
+
+
+def test_longo_nao_checa_referencia_longo(roteiro_longo, texto_de):
+    report = avaliar_roteiro(
+        roteiro_longo(Prova=texto_de(200, "hy") + " Veja o vídeo completo no link na descrição.")
+    )
+
+    assert "referencia_longo" not in report.codes
+
+
+def test_derivado_aceita_referencia_so_no_fecho(roteiro_short_valido):
+    fecho = _com_fecho(roteiro_short_valido, "O raciocínio inteiro está no vídeo completo do canal.")
+    assert conferir_roteiro(
+        fecho, perfil=PERFIL_SHORT, permite_referencia_longo_no_fecho=True,
+    ).approved
+    gancho = _com_gancho(roteiro_short_valido, "Assista ao vídeo completo antes.")
+    assert "referencia_longo" in conferir_roteiro(
+        gancho, perfil=PERFIL_SHORT, permite_referencia_longo_no_fecho=True,
+    ).codes
+
+
+def test_gancho_short_com_saudacao_reprova(roteiro_short_valido):
+    report = conferir_roteiro(
+        _com_gancho(roteiro_short_valido, "Olá, pessoal! Hoje vamos..."), perfil=PERFIL_SHORT,
+    )
+
+    assert not report.approved
+    assert "gancho_com_preambulo" in report.codes

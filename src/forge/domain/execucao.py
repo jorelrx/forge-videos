@@ -10,6 +10,7 @@ from forge.domain.fluxo_geracao import FluxoGeracao
 from forge.domain.formato import PerfilFormato, formato_da_run, perfil_de
 from forge.domain.pauta import PautaEpisodio
 from forge.domain.editorial import PropostaEditorial
+from forge.domain.shorts import PropostaShort
 from forge.domain.operacao import Artifact, JSON_OBJECT, StageName, WorkItem
 
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -160,6 +161,17 @@ class RunSnapshot(BaseModel):
     def proposta_editorial(self) -> PropostaEditorial | None:
         proposta = self.config_snapshot.get("proposta_editorial")
         return PropostaEditorial.model_validate(proposta) if proposta is not None else None
+
+    @property
+    def proposta_short(self) -> PropostaShort | None:
+        proposta = self.config_snapshot.get("proposta_short")
+        return PropostaShort.model_validate(proposta) if proposta is not None else None
+
+    @property
+    def origem_run_dir(self) -> Path | None:
+        """Diretório da run longa de que este Short deriva, quando houver."""
+        origem = self.config_snapshot.get("origem_run_id")
+        return self.output_root / origem if origem else None
 
     @model_validator(mode="after")
     def run_dir_is_canonical(self):

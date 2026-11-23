@@ -265,3 +265,174 @@ def test_conferencia_compativel_fica_registrada(tmp_path, monkeypatch):
                                 settings=Settings(_env_file=None, juiz_relevancia=False))
     executor.run(snapshot, lambda **event: events.append(event))
     assert any(e["payload"].get("conferencia_pauta") == "compativel" for e in events)
+
+
+# --- Short derivado: a pesquisa vem da run de origem -------------------------
+
+from forge.domain.shorts import PropostaShort, TrechoBase  # noqa: E402
+from forge.services.persistencia import gravar_modelo  # noqa: E402
+
+
+class AcervoQueExplode:
+    def buscar(self, query, **kwargs):
+        raise AssertionError("o derivado não pode chamar o acervo")
+
+    def descobrir(self, query, **kwargs):
+        raise AssertionError("o derivado não pode chamar o acervo")
+
+
+class ModeloQueExplode:
+    def invoke(self, *args, **kwargs):
+        raise AssertionError("o derivado não pode chamar o modelo")
+
+    def with_structured_output(self, *args, **kwargs):
+        raise AssertionError("o derivado não pode chamar o modelo")
+
+
+class BrokerQueExplode:
+    def exclusivo(self, recurso):
+        raise AssertionError("o derivado não toma o slot da GPU")
+
+
+def _proposta(fontes):
+    return PropostaShort(
+        gancho="Você já decidiu sem pensar?",
+        ideia="Decisões nascem antes da consciência.",
+        trecho_base=TrechoBase(secao="Gancho", trecho="um trecho base"),
+        fontes=fontes,
+    )
+
+
+def _gravar_origem(root: Path, caminhos: list[str]) -> None:
+    passagens = [
+        {"path": c, "title": f"Livro {c}", "text": f"texto de {c}"} for c in caminhos
+    ]
+    bundle = ResearchBundle(
+        brief="brief da origem",
+        fontes=[Fonte(titulo=f"Livro {c}", path=c) for c in caminhos],
+        raw_markdown="raw da origem",
+        passages=passagens,
+        passage_count=len(passagens),
+        canonical_paths=caminhos,
+    )
+    gravar_modelo(root / "origem-1" / "video" / "research.json", bundle)
+
+
+def _snapshot_derivado(tmp_path: Path, proposta, *, com_origem=True, caminhos=None):
+    if com_origem:
+        _gravar_origem(tmp_path / "runs", caminhos or ["1/a", "2/b", "3/c"])
+    base = _snapshot(tmp_path)
+    return base.model_copy(update={"config_snapshot": {
+        "formato": "short",
+        "origem_run_id": "origem-1",
+        "origem_tema": "A consciência",
+        "proposta_short": proposta.model_dump(mode="json"),
+    }})
+
+
+def _executor_derivado(**kwargs):
+    return ResearchExecutor(
+        model=ModeloQueExplode(), acervo=AcervoQueExplode(), broker=BrokerQueExplode(),
+        minimum_sources=2, settings=Settings(_env_file=None, juiz_relevancia=False),
+        **kwargs,
+    )
+
+
+def test_derivado_nao_chama_acervo(tmp_path):
+    snapshot = _snapshot_derivado(tmp_path, _proposta(["2/b"]))
+
+    result = _executor_derivado().run(snapshot, lambda **event: None)
+
+    assert result.gate.approved
+    assert snapshot.origem_run_dir == snapshot.output_root / "origem-1"
+
+
+def test_derivado_poe_fontes_da_proposta_primeiro(tmp_path):
+    snapshot = _snapshot_derivado(tmp_path, _proposta(["3/c", "2/b"]))
+
+    result = _executor_derivado().run(snapshot, lambda **event: None)
+
+    assert result.gate.approved
+    bundle = ResearchBundle.model_validate_json(
+        (snapshot.run_dir / "video" / "research.json").read_bytes()
+    )
+    assert [p.path for p in bundle.passages] == ["3/c", "2/b", "1/a"]
+    assert bundle.canonical_paths == ["3/c", "2/b", "1/a"]
+    assert [f.path for f in bundle.fontes] == ["3/c", "2/b", "1/a"]
+    assert (snapshot.run_dir / "01-research.md").is_file()
+    assert (snapshot.run_dir / "01-research.raw.md").is_file()
+
+
+def test_derivado_brief_tem_proposta(tmp_path):
+    proposta = _proposta(["2/b"])
+    snapshot = _snapshot_derivado(tmp_path, proposta)
+
+    _executor_derivado().run(snapshot, lambda **event: None)
+
+    bundle = ResearchBundle.model_validate_json(
+        (snapshot.run_dir / "video" / "research.json").read_bytes()
+    )
+    assert bundle.brief.startswith("## Proposta deste Short")
+    assert proposta.gancho in bundle.brief
+    assert proposta.ideia in bundle.brief
+    assert proposta.trecho_base.trecho in bundle.brief
+    assert "2/b" in bundle.brief
+    assert bundle.brief.endswith("brief da origem")
+
+
+def test_origem_ausente_falha_sem_retry(tmp_path):
+    snapshot = _snapshot_derivado(tmp_path, _proposta(["2/b"]), com_origem=False)
+
+    result = _executor_derivado().run(snapshot, lambda **event: None)
+
+    assert not result.gate.approved
+    assert result.failure.code == "origem_indisponivel"
+    assert result.failure.failure_class is FailureClass.USER
+    assert not result.failure.retriable
+    assert result.failure.recommended_action == (
+        "A run de origem não está mais no disco; gere o Short a partir de outra run"
+    )
+
+
+def test_origem_ilegivel_falha_sem_retry(tmp_path):
+    snapshot = _snapshot_derivado(tmp_path, _proposta(["2/b"]))
+    (snapshot.origem_run_dir / "video" / "research.json").write_text("{quebrado", encoding="utf-8")
+
+    result = _executor_derivado().run(snapshot, lambda **event: None)
+
+    assert result.failure.code == "origem_indisponivel"
+
+
+def test_fonte_ausente_na_origem_falha(tmp_path):
+    snapshot = _snapshot_derivado(tmp_path, _proposta(["9/zz"]))
+
+    result = _executor_derivado().run(snapshot, lambda **event: None)
+
+    assert not result.gate.approved
+    assert result.failure.code == "fonte_da_proposta_ausente"
+    assert result.failure.failure_class is FailureClass.USER
+    assert not result.failure.retriable
+
+
+def test_derivado_mantem_gate_de_minimo_de_fontes(tmp_path):
+    snapshot = _snapshot_derivado(tmp_path, _proposta(["1/a"]), caminhos=["1/a"])
+
+    result = _executor_derivado().run(snapshot, lambda **event: None)
+
+    assert not result.gate.approved
+    assert result.gate.findings[0].code == "research_minimum_not_met"
+
+
+def test_short_do_zero_ainda_pesquisa(tmp_path):
+    acervo = FakeAcervo([passage("12/ch1/p1")])
+    executor = ResearchExecutor(
+        model=FakeModel(), acervo=acervo, minimum_sources=1,
+        settings=Settings(_env_file=None, juiz_relevancia=False),
+    )
+    snapshot = _snapshot(tmp_path).model_copy(update={"config_snapshot": {"formato": "short"}})
+
+    result = executor.run(snapshot, lambda **event: None)
+
+    assert result.gate.approved
+    assert snapshot.proposta_short is None
+    assert snapshot.origem_run_dir is None

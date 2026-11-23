@@ -26,11 +26,14 @@ from forge.domain.operacao import StageName
 from forge.executors.base import StageImplementation
 from forge.gpu.liberadores import montar_broker
 from forge.infrastructure.config import Settings
+from forge.infrastructure.logging import get_logger
 from forge.llms.model import build_chat_model
 from forge.services.acervo import Acervo, AcervoIndisponivel
 from forge.services.artefatos import _render
 from forge.services.persistencia import gravar_modelo
 from forge.services.worker import EventSink
+
+log = get_logger(__name__)
 
 
 class _NoopBroker:
@@ -110,9 +113,81 @@ class ResearchExecutor(StageImplementation):
             broker = montar_broker(self.settings)
         return model, acervo, broker
 
+    def _executar_derivado(
+        self, context: RunSnapshot, emit: EventSink
+    ) -> StageExecutionResult:
+        """Short derivado: copia a pesquisa da run longa, sem acervo nem modelo."""
+        from forge.executors.roteiro import carregar_pesquisa
+
+        proposta = context.proposta_short
+        try:
+            origem = carregar_pesquisa(context.origem_run_dir)
+        except (OSError, ValueError, TypeError):
+            log.warning("origem_indisponivel", origem_run_id=context.config_snapshot.get("origem_run_id"))
+            return self._falha_usuario(
+                context,
+                "origem_indisponivel",
+                "A pesquisa da run de origem não pôde ser lida",
+                "A run de origem não está mais no disco; gere o Short a partir de outra run",
+            )
+        por_caminho = {p.path: p for p in origem.passages}
+        ausentes = [f for f in proposta.fontes if f not in por_caminho]
+        if ausentes:
+            return self._falha_usuario(
+                context,
+                "fonte_da_proposta_ausente",
+                f"Fontes da proposta ausentes na pesquisa da origem: {', '.join(ausentes)}",
+                "Gere as propostas de Short de novo a partir da run de origem",
+            )
+        primeiras = list(dict.fromkeys(proposta.fontes))
+        passagens = [por_caminho[c] for c in primeiras] + [
+            p for p in origem.passages if p.path not in primeiras
+        ]
+        bloco = (
+            "## Proposta deste Short\n\n"
+            f"Gancho: {proposta.gancho}\n\n"
+            f"Ideia: {proposta.ideia}\n\n"
+            f"Trecho base ({proposta.trecho_base.secao}): {proposta.trecho_base.trecho}\n\n"
+            f"Fontes: {', '.join(proposta.fontes)}\n\n"
+        )
+        fontes_por_caminho = {f.path: f for f in origem.fontes}
+        fontes = [fontes_por_caminho[p.path] for p in passagens if p.path in fontes_por_caminho]
+        bundle = origem.model_copy(update={
+            "brief": bloco + origem.brief,
+            "passages": passagens,
+            "fontes": fontes,
+            "passage_count": len(passagens),
+            "canonical_paths": [p.path for p in passagens if p.path],
+        })
+        self._bundle = bundle
+        paths = self._write_artifacts(context.run_dir, bundle, emit)
+        return StageExecutionResult(current_items=1, total_items=1, artifacts=paths)
+
+    @staticmethod
+    def _falha_usuario(
+        context: RunSnapshot, code: str, message: str, acao: str
+    ) -> StageExecutionResult:
+        return StageExecutionResult(
+            current_items=0,
+            total_items=1,
+            failure=FailureDetail(
+                code=code,
+                message=message,
+                failure_class=FailureClass.USER,
+                retriable=False,
+                recommended_action=acao,
+                adapter="pesquisa",
+                attempt=context.attempt,
+                stack_trace="",
+                services={},
+            ),
+        )
+
     def execute(
         self, context: RunSnapshot, plan: StagePlan, emit: EventSink
     ) -> StageExecutionResult:
+        if context.proposta_short is not None:
+            return self._executar_derivado(context, emit)
         model, acervo, broker = self._runtime()
         recortes = None
         conflito = None

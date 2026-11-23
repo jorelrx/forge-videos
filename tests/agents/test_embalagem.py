@@ -347,3 +347,99 @@ def test_sem_linha_do_tempo_volta_inalterada(scripted, roteiro_longo):
     embalagem = _embalada(scripted, roteiro_longo)
 
     assert aplicar_tempos_reais(embalagem, [], musica=None, aviso_ia=True) == embalagem
+
+
+# --- embalagem do Short ---
+
+def _proposta_short(**mudancas):
+    from forge.domain.embalagem import EmbalagemShortProposta
+
+    base = EmbalagemShortProposta(
+        titulos=[
+            TituloProposto(texto="Por que o aplauso não prova que você está certo", angulo="pergunta"),
+            TituloProposto(texto="O erro de quem sempre segue a regra", angulo="contraintuitivo"),
+            TituloProposto(texto="Como saber se uma regra merece obediência", angulo="benefício"),
+        ],
+        abertura="Todos aprovam. E se ainda assim estiver errado?",
+        resumo="Um exame do que justifica uma regra.",
+        tags=["filosofia", "ética"],
+        hashtags=["#filosofia", "#shorts"],
+    )
+    return base.model_copy(update=mudancas)
+
+
+@pytest.fixture
+def roteiro_short_valido():
+    from forge.domain.models import BlocoRoteiro, Roteiro, Secao
+
+    secoes = [
+        Secao(nome=nome, conteudo=f"{nome} fala.",
+              blocos=[BlocoRoteiro(texto=f"{nome} fala.", referencias=[])])
+        for nome in ("Gancho", "Nucleo", "Fecho")
+    ]
+    return Roteiro(tema="Tema", tese="Tese curta", secoes=secoes)
+
+
+def test_embalagem_short_sem_thumbnail_nem_capitulos(scripted, roteiro_short_valido):
+    from forge.domain.formato import PERFIL_SHORT
+    from forge.services.qualidade_embalagem import conferir_embalagem
+
+    model = scripted(structured=[_proposta_short()])
+
+    emb = embalar(model, roteiro_short_valido, CITACOES, aviso_ia=True, perfil=PERFIL_SHORT)
+
+    assert emb.formato == "short" and emb.thumbnail is None
+    assert emb.capitulos == [] and emb.comentario_fixado == ""
+    assert "Capítulos" not in emb.descricao
+    assert "Beyond Good and Evil" in emb.descricao and AVISO_IA in emb.descricao
+    assert conferir_embalagem(emb).approved
+
+
+def test_prompt_do_short_nao_pede_thumbnail_nem_capitulos(monkeypatch, roteiro_short_valido):
+    from forge.agents import embalagem
+    from forge.domain.embalagem import EmbalagemShortProposta
+    from forge.domain.formato import PERFIL_SHORT
+
+    vistos = []
+
+    def invoke(model, schema, messages, **kwargs):
+        vistos.append((schema, messages[0].content))
+        return _proposta_short()
+
+    monkeypatch.setattr(embalagem, "invoke_structured", invoke)
+    embalar(object(), roteiro_short_valido, CITACOES, perfil=PERFIL_SHORT)
+
+    assert vistos[0][0] is EmbalagemShortProposta
+    assert "Tese curta" in vistos[0][1] and "100 caracteres" in vistos[0][1]
+    assert "thumbnail" not in vistos[0][1].lower()
+
+
+def test_embalagem_short_reprovada_tenta_de_novo_com_os_achados(monkeypatch, roteiro_short_valido):
+    from forge.agents import embalagem
+    from forge.domain.formato import PERFIL_SHORT
+
+    ruim = _proposta_short().titulos[:2] + [TituloProposto(texto="x" * 101, angulo="a")]
+    respostas = [_proposta_short(titulos=ruim), _proposta_short()]
+    prompts = []
+
+    def invoke(model, schema, messages, **kwargs):
+        prompts.append(messages[0].content)
+        return respostas.pop(0)
+
+    monkeypatch.setattr(embalagem, "invoke_structured", invoke)
+    resultado = embalar(object(), roteiro_short_valido, CITACOES, perfil=PERFIL_SHORT)
+
+    assert "titulo_longo" not in prompts[0] and "titulo_longo" in prompts[1]
+    assert resultado.formato == "short"
+
+
+def test_gravar_embalagem_short_nao_escreve_secoes_do_longo(scripted, roteiro_short_valido, tmp_path):
+    from forge.domain.formato import PERFIL_SHORT
+
+    emb = embalar(scripted(structured=[_proposta_short()]), roteiro_short_valido, CITACOES,
+                  perfil=PERFIL_SHORT)
+    _, caminho_md = gravar_embalagem(tmp_path, emb)
+
+    markdown = caminho_md.read_text(encoding="utf-8")
+    assert "## Títulos" in markdown and "## Tags" in markdown
+    assert "## Thumbnail" not in markdown and "## Comentário fixado" not in markdown

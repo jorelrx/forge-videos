@@ -5,7 +5,9 @@ Dois níveis. `EmbalagemProposta` é o que o modelo devolve — a parte criativa
 do código, não do modelo (capítulos com tempo, fontes, comentário fixado).
 """
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
 
 
 class TituloProposto(BaseModel):
@@ -36,6 +38,16 @@ class EmbalagemProposta(BaseModel):
     hashtags: list[str] = Field(default_factory=list)
 
 
+class EmbalagemShortProposta(BaseModel):
+    """O que o modelo devolve para um Short: sem thumbnail nem capítulos."""
+
+    titulos: list[TituloProposto] = Field(default_factory=list)
+    abertura: str = Field(description="Primeira linha da descrição, até 150 caracteres.")
+    resumo: str = ""
+    tags: list[str] = Field(default_factory=list)
+    hashtags: list[str] = Field(default_factory=list)
+
+
 class Capitulo(BaseModel):
     secao: str
     titulo: str
@@ -43,8 +55,11 @@ class Capitulo(BaseModel):
 
 
 class Embalagem(BaseModel):
+    # Dado do artefato: quem só tem o JSON em mãos decide por ele. Gravada antes
+    # de existir o Short, a embalagem não traz o campo e é longa.
+    formato: Literal["longo", "short"] = "longo"
     titulos: list[TituloProposto] = Field(default_factory=list)
-    thumbnail: ThumbnailProposta
+    thumbnail: ThumbnailProposta | None = None
     descricao: str
     capitulos: list[Capitulo] = Field(default_factory=list)
     # Verdadeiro enquanto o tempo vier da contagem de palavras. A montagem troca
@@ -61,8 +76,14 @@ class Embalagem(BaseModel):
     # Linha de crédito da trilha, quando a faixa escolhida traz uma.
     musica: str | None = None
 
+    @model_validator(mode="after")
+    def _longo_exige_thumbnail(self) -> "Embalagem":
+        if self.formato == "longo" and self.thumbnail is None:
+            raise ValueError("embalagem do formato longo exige thumbnail")
+        return self
+
 
 __all__ = [
-    "Capitulo", "Embalagem", "EmbalagemProposta", "RotuloCapitulo",
+    "Capitulo", "Embalagem", "EmbalagemProposta", "EmbalagemShortProposta", "RotuloCapitulo",
     "ThumbnailProposta", "TituloProposto",
 ]

@@ -118,3 +118,51 @@ def test_titulo_que_abre_com_aspas_ou_numero_nao_e_minusculo():
     )))
 
     assert report.approved
+
+
+# --- Short ---
+
+def _short(**mudancas) -> Embalagem:
+    base = Embalagem(
+        formato="short",
+        titulos=_titulos(TITULO_1, "O erro de quem sempre segue a regra", "Terceiro título"),
+        descricao="Todos aprovam. E se ainda assim estiver errado?\n\nFontes",
+        tags=["filosofia"],
+        hashtags=["#filosofia"],
+        fontes=["Nietzsche — Beyond Good and Evil"],
+    )
+    return base.model_copy(update=mudancas)
+
+
+def test_short_sem_thumbnail_capitulos_nem_comentario_passa():
+    report = conferir_embalagem(_short())
+
+    assert report.approved, report.findings
+    assert report.findings == []
+
+
+def test_short_aceita_titulo_ate_100_caracteres_e_recusa_acima():
+    longo_ok = "Por que " + "x" * 90  # 98
+    assert conferir_embalagem(_short(titulos=_titulos(TITULO_1, "Segundo", longo_ok))).approved
+
+    report = conferir_embalagem(_short(titulos=_titulos(TITULO_1, "Segundo", "x" * 101)))
+    assert "titulo_longo" in report.codes
+
+
+def test_short_mantem_limites_de_descricao_fontes_e_tags():
+    assert "descricao_sem_fontes" in conferir_embalagem(_short(fontes=[])).codes
+    assert "descricao_vazia" in conferir_embalagem(_short(descricao=" ")).codes
+    assert "tags_longas" in conferir_embalagem(_short(tags=["t" * 501])).codes
+
+
+def test_embalagem_longa_exige_thumbnail():
+    with pytest.raises(ValueError, match="thumbnail"):
+        Embalagem(descricao="x", titulos=_titulos(TITULO_1))
+
+
+def test_embalagem_json_antiga_carrega():
+    legado = _valida().model_dump_json(exclude={"formato"})
+
+    carregada = Embalagem.model_validate_json(legado)
+
+    assert carregada.formato == "longo" and carregada.thumbnail is not None

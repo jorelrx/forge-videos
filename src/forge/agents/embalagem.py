@@ -16,11 +16,12 @@ from typing import Iterable
 from langchain_core.messages import HumanMessage
 
 from forge.domain.embalagem import (
-    Capitulo, Embalagem, EmbalagemProposta, RotuloCapitulo, ThumbnailProposta,
-    TituloProposto,
+    Capitulo, Embalagem, EmbalagemProposta, EmbalagemShortProposta, RotuloCapitulo,
+    ThumbnailProposta, TituloProposto,
 )
+from forge.domain.formato import PERFIL_LONGO, PerfilFormato
 from forge.domain.models import Roteiro
-from forge.domain.roteiro import ARQUITETURA, canonizar_nome
+from forge.domain.roteiro import ARQUITETURA, ARQUITETURA_SHORT, canonizar_nome
 from forge.infrastructure.logging import get_logger
 from forge.llms.model import invoke_structured
 from forge.narracao.fatiar import PALAVRAS_POR_SEGUNDO, dividir_frases, texto_narravel
@@ -40,7 +41,7 @@ AVISO_IA = (
     "a partir de um roteiro baseado nas obras citadas acima."
 )
 
-_PAPEIS = {secao.nome: secao.papel for secao in ARQUITETURA}
+_PAPEIS = {secao.nome: secao.papel for secao in (*ARQUITETURA, *ARQUITETURA_SHORT)}
 
 
 class EmbalagemReprovada(RuntimeError):
@@ -231,6 +232,34 @@ def _montar(
     )
 
 
+def _montar_short(
+    proposta: EmbalagemShortProposta, citacoes: list[Citacao], aviso_ia: bool, formato: str,
+) -> Embalagem:
+    """Short: sem thumbnail, capítulos nem comentário fixado; descrição só com
+    abertura, resumo, fontes e aviso."""
+    fontes = fontes_da_descricao(citacoes)
+    hashtags = [_uma_linha(tag) for tag in proposta.hashtags if tag.strip()]
+    return Embalagem(
+        formato=formato,
+        titulos=[
+            TituloProposto(texto=_uma_linha(t.texto), angulo=_uma_linha(t.angulo))
+            for t in proposta.titulos
+        ],
+        thumbnail=None,
+        descricao=_descricao(
+            proposta.abertura, proposta.resumo, [], fontes, hashtags, aviso_ia=aviso_ia,
+        ),
+        capitulos=[],
+        capitulos_estimados=False,
+        tags=[_uma_linha(tag) for tag in proposta.tags if tag.strip()],
+        hashtags=hashtags,
+        comentario_fixado="",
+        fontes=fontes,
+        abertura=_uma_linha(proposta.abertura),
+        resumo=proposta.resumo.strip(),
+    )
+
+
 def _fmt_roteiro(roteiro: Roteiro) -> str:
     return "\n\n".join(f"## {secao.nome}\n{secao.conteudo}" for secao in roteiro.secoes)
 
@@ -253,6 +282,7 @@ def embalar(
     aviso_ia: bool = True,
     run_dir: Path | None = None,
     diretrizes_editoriais: str = "",
+    perfil: PerfilFormato = PERFIL_LONGO,
 ) -> Embalagem:
     """Propõe, monta e confere a embalagem; uma segunda tentativa se reprovar.
 
@@ -261,9 +291,12 @@ def embalar(
     acertar na terceira — e cada tentativa gasta cota.
     """
     fontes = fontes_da_descricao(citacoes)
+    # Sem thumbnail, capítulos e comentário fixado no perfil, a proposta é a curta.
+    curta = not (perfil.thumbnail or perfil.capitulos or perfil.comentario_fixado)
+    schema = EmbalagemShortProposta if curta else EmbalagemProposta
     report: ScriptGateReport | None = None
     for tentativa in (1, 2):
-        prompt = load_prompt("embalagem").format(
+        prompt = load_prompt(perfil.prompt_embalagem).format(
             tese=roteiro.tese,
             roteiro=_fmt_roteiro(roteiro),
             fontes="\n".join(f"- {fonte}" for fonte in fontes) or "(nenhuma)",
@@ -272,10 +305,13 @@ def embalar(
         if diretrizes_editoriais:
             prompt += "\n\n## Proposta editorial aprovada\n\n" + diretrizes_editoriais
         proposta = invoke_structured(
-            model, EmbalagemProposta, [HumanMessage(content=prompt)],
+            model, schema, [HumanMessage(content=prompt)],
             run_dir=run_dir, etapa="embalagem", subfase=f"tentativa{tentativa}",
         )
-        embalagem = _montar(proposta, roteiro, citacoes, aviso_ia)
+        if curta:
+            embalagem = _montar_short(proposta, citacoes, aviso_ia, perfil.formato)
+        else:
+            embalagem = _montar(proposta, roteiro, citacoes, aviso_ia)
         report = conferir_embalagem(embalagem)
         if report.approved:
             logger.info(
@@ -299,14 +335,22 @@ def _markdown(embalagem: Embalagem) -> str:
         "confira com o vídeo final antes de publicar."
         if embalagem.capitulos_estimados else ""
     )
+    thumbnail = (
+        f"## Thumbnail\n\nTexto: {embalagem.thumbnail.texto}\n\n"
+        f"Prompt: {embalagem.thumbnail.prompt}\n\n"
+        if embalagem.thumbnail is not None else ""
+    )
+    comentario = (
+        f"\n## Comentário fixado\n\n{embalagem.comentario_fixado}\n"
+        if embalagem.comentario_fixado else ""
+    )
     return (
         "# Embalagem\n\n"
         f"## Títulos\n\n{titulos}\n\n"
-        f"## Thumbnail\n\nTexto: {embalagem.thumbnail.texto}\n\n"
-        f"Prompt: {embalagem.thumbnail.prompt}\n\n"
+        f"{thumbnail}"
         f"## Descrição\n\n```\n{embalagem.descricao}\n```{estimativa}\n\n"
-        f"## Tags\n\n{', '.join(embalagem.tags)}\n\n"
-        f"## Comentário fixado\n\n{embalagem.comentario_fixado}\n"
+        f"## Tags\n\n{', '.join(embalagem.tags)}\n"
+        f"{comentario}"
     )
 
 

@@ -293,6 +293,12 @@ export function getShorts(runId: string, baseUrl = DEFAULT_API_BASE): Promise<Sh
   return request<ShortsView>(baseUrl, shortsPath(runId));
 }
 
+/** Estado de uma run isolada, para a lista de Shorts produzidos. */
+export async function getRunStatus(runId: string, baseUrl = DEFAULT_API_BASE): Promise<string> {
+  const view = await request<RunView>(baseUrl, `/api/runs/${encodeURIComponent(runId)}`);
+  return view.run.status;
+}
+
 export function gerarPropostasShort(runId: string, baseUrl = DEFAULT_API_BASE): Promise<ShortsView> {
   return request<ShortsView>(baseUrl, `${shortsPath(runId)}/lotes`, jsonPost());
 }

@@ -139,8 +139,57 @@ describe("ShortsRun", () => {
     });
     render(<ShortsRun runId="run-1" />);
     fireEvent.click(await screen.findByRole("button", { name: "Gerar outras propostas" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Já existe um lote em geração.");
+    expect((await screen.findByRole("alert")).textContent).toContain("Já existe um lote de propostas em geração");
     expect(screen.getByText("Gancho p1")).not.toBeNull();
+  });
+
+  it("lista o estado da run de cada Short produzido", async () => {
+    stubApi({
+      [GET]: { body: corpo([lote({ propostas: [proposta("p1", "aprovada", "short-1"), proposta("p2", "aprovada", "short-2")] })]) },
+      "GET /api/runs/short-1": { body: { run: { id: "short-1", status: "running" } } },
+      "GET /api/runs/short-2": { body: { run: { id: "short-2", status: "completed" } } },
+    });
+    render(<ShortsRun runId="run-1" />);
+    expect(await screen.findByText("Em execução")).not.toBeNull();
+    expect(screen.getByText("Concluído")).not.toBeNull();
+  });
+
+  it("traduz o código de erro conhecido para português", async () => {
+    stubApi({
+      [GET]: { body: corpo([lote()]) },
+      [POST_LOTES]: { status: 409, body: { detail: { error: { code: "run_inelegivel_shorts", message: "raw" } } } },
+    });
+    render(<ShortsRun runId="run-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar outras propostas" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Só um vídeo longo concluído oferece propostas de Short.");
+  });
+
+  it("traduz a mensagem de validação do Pydantic", async () => {
+    stubApi({
+      [GET]: { body: corpo([lote()]) },
+      [APROVAR]: { status: 422, body: { detail: [{ msg: "List should have at most 5 items after validation, not 6" }] } },
+    });
+    render(<ShortsRun runId="run-1" />);
+    fireEvent.click(await screen.findByLabelText("Selecionar Gancho p1"));
+    fireEvent.click(screen.getByRole("button", { name: "Produzir selecionados" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Escolha no máximo 5 propostas por vez.");
+  });
+
+  it("não deixa marcar mais de 5 propostas", async () => {
+    const muitas = ["a", "b", "c", "d", "e", "f"].map((id) => proposta(id));
+    stubApi({ [GET]: { body: corpo([lote({ propostas: muitas })]) } });
+    render(<ShortsRun runId="run-1" />);
+    for (const id of ["a", "b", "c", "d", "e"]) fireEvent.click(await screen.findByLabelText(`Selecionar Gancho ${id}`));
+    expect((screen.getByLabelText("Selecionar Gancho f") as HTMLInputElement).disabled).toBe(true);
+    expect((screen.getByLabelText("Selecionar Gancho a") as HTMLInputElement).disabled).toBe(false);
+    expect(screen.getByText(/Máximo de 5 propostas por vez/)).not.toBeNull();
+  });
+
+  it("mostra o erro quando a primeira consulta falha", async () => {
+    stubApi({ [GET]: { status: 500, body: { detail: { error: { code: "boom", message: "API caiu" } } } } });
+    render(<ShortsRun runId="run-1" />);
+    expect((await screen.findByRole("alert")).textContent).toBe("API caiu");
+    expect(screen.getByRole("button", { name: "Tentar de novo" })).not.toBeNull();
   });
 });
 

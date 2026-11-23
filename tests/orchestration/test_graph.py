@@ -363,3 +363,59 @@ def test_build_graph_repassa_o_perfil_aos_tres_agentes(
     graph.invoke({"tema": "tema dado", "rounds": 0, "run_dir": tmp_path, "passos": 0})
 
     assert vistos == {"plan": PERFIL_SHORT, "write": PERFIL_SHORT, "review": PERFIL_SHORT}
+
+
+def test_build_graph_entrega_ao_short_o_fluxo_no_vocabulario_dele(
+    scripted, tmp_path, grafo_com_acervo, monkeypatch,
+):
+    from forge.domain.fluxo_geracao import FLUXOS_INICIAIS
+    from forge.domain.formato import PERFIL_SHORT
+    from forge.domain.models import Roteiro, Secao
+
+    vistas = {}
+
+    def planejar(model, tema, research, *, perfil, diretrizes="", **kwargs):
+        vistas["plan"] = diretrizes
+        return Plano(tese="tese", esboco="esboço")
+
+    def escrever(model, *args, perfil, diretrizes="", **kwargs):
+        vistas["write"] = diretrizes
+        roteiro = Roteiro(tema="t", tese="tese", secoes=[Secao(nome="Gancho", conteudo="x")])
+        return roteiro, None
+
+    def revisar(model, roteiro, *, perfil, diretrizes="", **kwargs):
+        vistas["review"] = diretrizes
+        return ReviewResult(aprovado=True)
+
+    monkeypatch.setattr(plan, "planejar", planejar)
+    monkeypatch.setattr(write, "escrever", escrever)
+    monkeypatch.setattr(review, "revisar", revisar)
+    comentarios = next(f for f in FLUXOS_INICIAIS if f.id == "comentarios")
+    model = scripted(invoke_texts=["busca sobre o tema", "notas de pesquisa"])
+    settings = Settings(_env_file=None, juiz_relevancia=False)
+    graph = build_graph(model, settings, perfil=PERFIL_SHORT, fluxo_geracao=comentarios)
+    graph.invoke({"tema": "tema dado", "rounds": 0, "run_dir": tmp_path, "passos": 0})
+
+    assert set(vistas) == {"plan", "write", "review"}
+    for texto in vistas.values():
+        assert "Fecho" in texto
+        assert "Espelho" not in texto and "Estake" not in texto
+
+
+def test_diretrizes_do_short_trocam_a_promessa_de_30_segundos():
+    from forge.domain.fluxo_geracao import FLUXOS_INICIAIS
+    from forge.domain.formato import PERFIL_LONGO, PERFIL_SHORT
+    from forge.domain.pauta import PautaEpisodio
+    from forge.orchestration.graph import montar_diretrizes
+
+    pauta = PautaEpisodio(recorte="O medo de ser avaliado", abertura="Abre na pia", blocos=["Cena"])
+    gancho = next(f for f in FLUXOS_INICIAIS if f.id == "gancho-inicial")
+
+    longo = montar_diretrizes(gancho, pauta_episodio=pauta)
+    assert longo == montar_diretrizes(gancho, pauta_episodio=pauta, perfil=PERFIL_LONGO)
+    assert gancho.instrucoes in longo
+
+    curto = montar_diretrizes(gancho, pauta_episodio=pauta, perfil=PERFIL_SHORT)
+    assert "30 segundos" not in curto
+    assert "Gancho" in curto
+    assert "Estake" not in curto

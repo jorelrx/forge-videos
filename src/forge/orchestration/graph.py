@@ -13,7 +13,12 @@ from forge.agents import tema as tema_stage
 from forge.agents import write as write_stage
 from forge.agents.research import PassageEvidence
 from forge.domain.formato import PERFIL_LONGO, PerfilFormato
-from forge.domain.fluxo_geracao import FLUXO_PADRAO, FluxoGeracao
+from forge.domain.fluxo_geracao import (
+    FLUXO_PADRAO,
+    FluxoGeracao,
+    instrucoes_do_fluxo,
+    promessa_do_titulo,
+)
 from forge.domain.editorial import PropostaEditorial
 from forge.domain.pauta import PautaEpisodio
 from forge.domain.models import Fonte
@@ -112,18 +117,17 @@ def montar_diretrizes(
     proposta_editorial: PropostaEditorial | None = None,
     tese_editorial: str | None = None,
     pauta_episodio: PautaEpisodio | None = None,
+    perfil: PerfilFormato = PERFIL_LONGO,
 ) -> str:
+    """Diretrizes do fluxo, da pauta e da proposta, no vocabulário do perfil."""
     instrucoes = [
-        fluxo_geracao.instrucoes if fluxo_geracao else None,
+        instrucoes_do_fluxo(fluxo_geracao, perfil),
         pauta_episodio.diretrizes() if pauta_episodio else None,
         proposta_editorial.diretrizes() if proposta_editorial else None,
         f"Tese fornecida na criação: {tese_editorial}" if tese_editorial else None,
     ]
     if (proposta_editorial or pauta_episodio) and fluxo_geracao and fluxo_geracao.id == "gancho-inicial":
-        instrucoes.append(
-            "Confirme a promessa do título nos primeiros 30 segundos estimados "
-            "de narração. O espectador já deve reconhecer a tensão e a pergunta central."
-        )
+        instrucoes.append(promessa_do_titulo(perfil))
     return "\n\n".join(texto for texto in instrucoes if texto)
 
 
@@ -141,7 +145,9 @@ def build_graph(
         fluxo_geracao=fluxo_geracao.id if fluxo_geracao else FLUXO_PADRAO,
     )
     modelo_revisao = revisor if revisor is not None else model
-    texto_diretrizes = montar_diretrizes(fluxo_geracao, proposta_editorial, tese_editorial, pauta_episodio)
+    texto_diretrizes = montar_diretrizes(
+        fluxo_geracao, proposta_editorial, tese_editorial, pauta_episodio, perfil=perfil,
+    )
     diretrizes = {"diretrizes": texto_diretrizes} if texto_diretrizes else {}
 
     # Um cliente por grafo: `research` é reentrado pelo reviewer e pelo write,

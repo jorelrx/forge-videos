@@ -430,3 +430,67 @@ describe("Publicar no YouTube", () => {
     expect(alert.textContent).toContain("Gate recusou a publicação");
   });
 });
+
+describe("Publication de Short", () => {
+  const SHORT = {
+    ...EMBALAGEM,
+    formato: "short",
+    thumbnail: null,
+    capitulos: [],
+    capitulos_estimados: false,
+    comentario_fixado: "",
+  };
+  const SEM_THUMB = FULL.filter((a) => a.kind !== "thumbnail.jpg");
+
+  it("título do Short vai até 100 sem aviso de corte e sem erro entre 71 e 100", async () => {
+    const t90 = "a".repeat(90);
+    const t101 = "b".repeat(101);
+    stubFetch({ ...SHORT, titulos: [{ texto: t90 }, { texto: t101 }] });
+    render(<Publication runs={RUNS} loadArtifacts={async () => SEM_THUMB} />);
+    await screen.findByText(t90);
+
+    const ok = screen.getByTestId("contador-titulo-1");
+    expect(ok.textContent).toContain("90/100");
+    expect(ok.getAttribute("data-level")).toBe("ok");
+    expect(ok.textContent).not.toContain("corta no celular");
+    const erro = screen.getByTestId("contador-titulo-2");
+    expect(erro.textContent).toContain("101/100");
+    expect(erro.getAttribute("data-level")).toBe("error");
+  });
+
+  it("Short não pede thumbnail, comentário fixado nem capítulos", async () => {
+    stubFetch({ ...SHORT, capitulos_estimados: true });
+    render(<Publication runs={RUNS} loadArtifacts={async () => SEM_THUMB} />);
+    await screen.findByText("Por que o tédio é um alarme");
+
+    expect(screen.queryByText("Thumbnail ausente")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Thumbnail" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Comentário fixado" })).toBeNull();
+    expect(screen.queryByText(/tempos dos capítulos são estimados/)).toBeNull();
+    expect(screen.getByRole("link", { name: "Baixar vídeo" })).not.toBeNull();
+  });
+
+  it("conferência do Short fica só com a declaração de conteúdo sintético", async () => {
+    stubFetch(SHORT);
+    render(<Publication runs={RUNS} loadArtifacts={async () => SEM_THUMB} />);
+    await screen.findByText("Por que o tédio é um alarme");
+    const lista = screen.getByRole("region", { name: "Conferência do upload" });
+    const boxes = within(lista).getAllByRole("checkbox");
+    expect(boxes).toHaveLength(1);
+    expect(within(lista).getByLabelText(/conteúdo alterado ou sintético/)).not.toBeNull();
+    expect(within(lista).queryByLabelText(/Thumbnail enviada/)).toBeNull();
+    expect(within(lista).queryByLabelText(/legenda em português/i)).toBeNull();
+  });
+
+  it("longo com formato explícito continua com o painel completo", async () => {
+    stubFetch({ ...EMBALAGEM, formato: "longo", titulos: [{ texto: "c".repeat(75) }] });
+    render(<Publication runs={RUNS} loadArtifacts={async () => SEM_THUMB} />);
+    await screen.findByText("c".repeat(75));
+    expect(screen.getByTestId("contador-titulo-1").textContent).toContain("75/70");
+    expect(screen.getByTestId("contador-titulo-1").getAttribute("data-level")).toBe("error");
+    expect(screen.getByText("Thumbnail ausente")).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Comentário fixado" })).not.toBeNull();
+    const lista = screen.getByRole("region", { name: "Conferência do upload" });
+    expect(within(lista).getAllByRole("checkbox")).toHaveLength(5);
+  });
+});

@@ -21,6 +21,8 @@ import { PageHeader } from "./screens";
 /** Limites do gate do backend (services/qualidade_embalagem.py). */
 const TITULO_RECOMENDADO = 60;
 const TITULO_MAXIMO = 70;
+/** Short: o gate e o publicador aceitam até 100; não há corte de título no feed vertical. */
+const TITULO_SHORT_MAXIMO = 100;
 const DESCRICAO_MAXIMO = 5000;
 const TAGS_MAXIMO = 500;
 
@@ -32,7 +34,11 @@ const CHECKLIST = [
   { id: "sintetico", label: "Declaração de conteúdo alterado ou sintético do YouTube revisada" },
 ] as const;
 
+/** O Short não tem thumbnail, legenda enviada, capítulos nem comentário fixado. */
+const SO_DO_LONGO = new Set<string>(["thumbnail", "legenda", "capitulos", "comentario"]);
+
 type Embalagem = {
+  formato?: "longo" | "short";
   titulos?: { texto: string; angulo?: string }[];
   thumbnail?: { texto?: string; prompt?: string };
   descricao?: string;
@@ -178,7 +184,7 @@ function parseView(value: unknown): PublicacaoView | null {
 }
 
 const POLL_MS = 3000;
-function PublishPanel({ runId, titulos }: { runId: string; titulos: string[] }) {
+function PublishPanel({ runId, titulos, short = false }: { runId: string; titulos: string[]; short?: boolean }) {
   const [view, setView] = React.useState<PublicacaoView | null>(null);
   const [loaded, setLoaded] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
@@ -284,7 +290,7 @@ function PublishPanel({ runId, titulos }: { runId: string; titulos: string[] }) 
           {estado.publicar_em ? `Agendado para ${new Date(estado.publicar_em).toLocaleString("pt-BR")}` : "Privado"}
         </p>
         {estado.avisos.length > 0 && <ul className="pub-avisos">{estado.avisos.map((aviso, i) => <li key={`${i}-${aviso}`}>{aviso}</li>)}</ul>}
-        <p className="pub-muted">Fixe o comentário manualmente — a API do YouTube não fixa.</p>
+        {!short && <p className="pub-muted">Fixe o comentário manualmente — a API do YouTube não fixa.</p>}
       </>
     );
   } else if (estado.etapa === "falhou") {
@@ -340,10 +346,11 @@ function PackageView({ artifact, state }: { artifact?: Artifact; state: Embalage
   const tags = (data.tags ?? []).filter((tag) => typeof tag === "string");
   const tagsTexto = tags.join(",");
   const comentario = typeof data.comentario_fixado === "string" ? data.comentario_fixado : "";
+  const short = data.formato === "short";
 
   return (
     <div className="pub-package">
-      {data.capitulos_estimados === true && (
+      {!short && data.capitulos_estimados === true && (
         <p className="pub-warning" role="note">
           Atenção: tempos dos capítulos são estimados; confira antes de publicar.
         </p>
@@ -363,8 +370,8 @@ function PackageView({ artifact, state }: { artifact?: Artifact; state: Embalage
                   <Counter
                     testId={`contador-titulo-${index + 1}`}
                     count={chars(titulo.texto)}
-                    max={TITULO_MAXIMO}
-                    recommended={TITULO_RECOMENDADO}
+                    max={short ? TITULO_SHORT_MAXIMO : TITULO_MAXIMO}
+                    recommended={short ? undefined : TITULO_RECOMENDADO}
                     warnText="corta no celular"
                   />
                   <CopyButton label={`Copiar título ${index + 1}`} text={titulo.texto} />
@@ -394,34 +401,40 @@ function PackageView({ artifact, state }: { artifact?: Artifact; state: Embalage
           : <p className="pub-muted">Nenhuma tag proposta.</p>}
       </Field>
 
-      <Field
-        title="Comentário fixado"
-        headingId="pub-comentario"
-        actions={comentario ? <CopyButton label="Copiar comentário fixado" text={comentario} /> : undefined}
-      >
-        {comentario
-          ? <p className="pub-pre">{comentario}</p>
-          : <p className="pub-muted">Sem comentário fixado.</p>}
-      </Field>
+      {!short && (
+        <Field
+          title="Comentário fixado"
+          headingId="pub-comentario"
+          actions={comentario ? <CopyButton label="Copiar comentário fixado" text={comentario} /> : undefined}
+        >
+          {comentario
+            ? <p className="pub-pre">{comentario}</p>
+            : <p className="pub-muted">Sem comentário fixado.</p>}
+        </Field>
+      )}
     </div>
   );
 }
 
-function FilesView({ thumbnail, legenda, video }: { thumbnail?: Artifact; legenda?: Artifact; video?: Artifact }) {
+function FilesView({ thumbnail, legenda, video, short = false }: {
+  thumbnail?: Artifact; legenda?: Artifact; video?: Artifact; short?: boolean;
+}) {
   const [thumbFailed, setThumbFailed] = React.useState(false);
   return (
     <div className="pub-files">
-      <Field
-        title="Thumbnail"
-        headingId="pub-thumb"
-        actions={thumbnail ? <a className="btn" href={artifactDownloadUrl(thumbnail.id)} download={fileName(thumbnail)}>Baixar thumbnail</a> : undefined}
-      >
-        {!thumbnail
-          ? <Empty title="Thumbnail ausente" detail="A etapa de imagens ainda não gerou a thumbnail." />
-          : thumbFailed
-            ? <Empty title="Thumbnail indisponível" detail="A prévia não pôde ser aberta; o download pode funcionar." />
-            : <img className="pub-thumb" src={artifactContentUrl(thumbnail.id)} alt="Thumbnail do vídeo" onError={() => setThumbFailed(true)} />}
-      </Field>
+      {!short && (
+        <Field
+          title="Thumbnail"
+          headingId="pub-thumb"
+          actions={thumbnail ? <a className="btn" href={artifactDownloadUrl(thumbnail.id)} download={fileName(thumbnail)}>Baixar thumbnail</a> : undefined}
+        >
+          {!thumbnail
+            ? <Empty title="Thumbnail ausente" detail="A etapa de imagens ainda não gerou a thumbnail." />
+            : thumbFailed
+              ? <Empty title="Thumbnail indisponível" detail="A prévia não pôde ser aberta; o download pode funcionar." />
+              : <img className="pub-thumb" src={artifactContentUrl(thumbnail.id)} alt="Thumbnail do vídeo" onError={() => setThumbFailed(true)} />}
+        </Field>
+      )}
 
       <Field title="Vídeo final" headingId="pub-video">
         {video
@@ -438,14 +451,15 @@ function FilesView({ thumbnail, legenda, video }: { thumbnail?: Artifact; legend
   );
 }
 
-function Checklist({ runId }: { runId: string }) {
+function Checklist({ runId, short = false }: { runId: string; short?: boolean }) {
   const [checked, setChecked] = React.useState<Record<string, boolean>>({});
   React.useEffect(() => setChecked({}), [runId]);
+  const itens = short ? CHECKLIST.filter((item) => !SO_DO_LONGO.has(item.id)) : CHECKLIST;
   return (
     <section className="pub-field pub-checklist" aria-labelledby="pub-checklist-h">
       <div className="pub-field-head"><h3 id="pub-checklist-h">Conferência do upload</h3></div>
       <ul>
-        {CHECKLIST.map((item) => (
+        {itens.map((item) => (
           <li key={item.id}>
             <label>
               <input
@@ -485,6 +499,7 @@ export function Publication({ runs, loadArtifacts = listRunArtifacts }: Publicat
   const legenda = current ? latest(current, (a) => a.kind === "legendas.srt") : undefined;
   const video = current ? latest(current, (a) => a.kind === "video/final.mp4") : undefined;
   const embalagemState = useEmbalagem(embalagem);
+  const short = embalagemState.data?.formato === "short";
   const titulosEmbalagem = React.useMemo(
     () => (embalagemState.data?.titulos ?? []).map((t) => t?.texto).filter((t): t is string => typeof t === "string"),
     [embalagemState.data],
@@ -525,9 +540,9 @@ export function Publication({ runs, loadArtifacts = listRunArtifacts }: Publicat
         <div className="pub-layout" key={runId}>
           <PackageView artifact={embalagem} state={embalagemState} />
           <aside className="pub-side">
-            <PublishPanel runId={runId} titulos={titulosEmbalagem} />
-            <FilesView thumbnail={thumbnail} legenda={legenda} video={video} />
-            <Checklist runId={runId} />
+            <PublishPanel runId={runId} titulos={titulosEmbalagem} short={short} />
+            <FilesView thumbnail={thumbnail} legenda={legenda} video={video} short={short} />
+            <Checklist runId={runId} short={short} />
           </aside>
         </div>
       )}

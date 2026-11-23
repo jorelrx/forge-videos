@@ -801,3 +801,54 @@ def test_legenda_short_que_falha_reprova_a_montagem(tmp_path, monkeypatch):
     gate = executor.validate(snapshot, plan, result)
     assert not gate.approved
     assert "legenda_short_falhou" in [f.code for f in gate.findings]
+
+
+# --- retrato relativo ao aspecto da saída ---
+
+def _executor_com_imagem(tmp_path: Path, runner, *, imagem: tuple[int, int], video: tuple[int, int]):
+    """Sonda que devolve `imagem` para os PNGs dos beats e `video` para o resto."""
+
+    def prober(path) -> MediaProbe:
+        largura, altura = imagem if str(path).endswith(".png") else video
+        return MediaProbe(
+            codec="h264", audio_codec="aac", width=largura, height=altura, duration=12.0,
+            has_video_stream=True, has_audio_stream=True,
+        )
+
+    return ComposeExecutor(settings=_settings(tmp_path), runner=runner, prober=prober)
+
+
+def test_imagem_vertical_do_short_nao_e_retrato_na_saida_vertical(tmp_path):
+    """576x1024 já tem o aspecto da saída 1080x1920: overscan de paisagem, teto 1.22."""
+    runner = RecordingRunner()
+    snapshot = _snapshot_short(tmp_path, blocos=1)
+    executor = _executor_com_imagem(tmp_path, runner, imagem=(576, 1024), video=(1080, 1920))
+    plan = executor.prepare(snapshot)
+    executor.execute(snapshot, plan, lambda **event: None)
+
+    filtro = runner.filters()[0]
+    assert filtro.startswith("crop=in_w*0.94:in_h*0.94,")
+    assert "1.22" in filtro
+    assert "s=1080x1920" in filtro
+
+
+def test_imagem_9x16_na_saida_longa_continua_retrato(tmp_path):
+    runner = RecordingRunner()
+    snapshot = _snapshot(tmp_path, blocos=1)
+    executor = _executor_com_imagem(tmp_path, runner, imagem=(576, 1024), video=(1920, 1080))
+    plan = executor.prepare(snapshot)
+    executor.execute(snapshot, plan, lambda **event: None)
+
+    filtro = runner.filters()[0]
+    assert filtro.startswith("crop=in_w*0.86:in_h*0.86,")
+    assert "s=1920x1080" in filtro
+
+
+def test_imagem_paisagem_na_saida_longa_nao_e_retrato(tmp_path):
+    runner = RecordingRunner()
+    snapshot = _snapshot(tmp_path, blocos=1)
+    executor = _executor_com_imagem(tmp_path, runner, imagem=(1024, 576), video=(1920, 1080))
+    plan = executor.prepare(snapshot)
+    executor.execute(snapshot, plan, lambda **event: None)
+
+    assert runner.filters()[0].startswith("crop=in_w*0.94:in_h*0.94,")

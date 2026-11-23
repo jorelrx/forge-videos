@@ -36,7 +36,9 @@ from forge.domain.midia import BlocoNarracao, PlanoMidia
 from forge.domain.operacao import StageName
 from forge.executors.base import StageImplementation
 from forge.executors.ffmpeg import (
+    ALTURA,
     FADE_PADRAO,
+    LARGURA,
     RETRATO_LIMITE,
     MediaProbe,
     clip_from_image,
@@ -268,7 +270,11 @@ class ComposeExecutor(StageImplementation):
                     clipe,
                     seconds=segundos + (crossfade if indice < ultimo else 0.0),
                     index=indice,
-                    portrait=self._is_portrait(imagem),
+                    portrait=self._is_portrait(
+                        imagem,
+                        context.perfil.video_largura,
+                        context.perfil.video_altura,
+                    ),
                     fade_in=FADE_PADRAO if indice == 0 else 0.0,
                     fade_out=FADE_PADRAO if indice == ultimo else 0.0,
                     largura=context.perfil.video_largura,
@@ -633,11 +639,21 @@ class ComposeExecutor(StageImplementation):
             base = self.prober(context.run_dir / str(audio_rel)).duration or 0.0
         return max(MIN_SEGUNDOS_POR_BEAT, round(base / max(1, divisor), 3))
 
-    def _is_portrait(self, imagem: Path) -> bool:
+    def _is_portrait(
+        self, imagem: Path, largura: int = LARGURA, altura: int = ALTURA
+    ) -> bool:
+        """Retrato em relação ao aspecto da SAÍDA, não em absoluto.
+
+        O limiar foi calibrado para obra em retrato sobre tela 16:9; ele escala
+        com o aspecto da saída (fator 1 em 1920x1080, decisão idêntica à de
+        sempre). Na saída vertical do Short, a imagem 576x1024 já tem o aspecto
+        da tela e não é retrato: sem isso todo clipe perderia 14% por lado.
+        """
         probe = self.prober(imagem)
         if not probe.width or not probe.height:
             return False
-        return (probe.width / probe.height) < RETRATO_LIMITE
+        limite = RETRATO_LIMITE * ((largura / altura) / (LARGURA / ALTURA))
+        return (probe.width / probe.height) < limite
 
     # ------------------------------------------------------------------
     # Gate

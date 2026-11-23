@@ -21,7 +21,6 @@ from forge.domain.embalagem import (
 )
 from forge.domain.formato import PERFIL_LONGO, PerfilFormato
 from forge.domain.models import Roteiro
-from forge.domain.roteiro import ARQUITETURA, ARQUITETURA_SHORT, canonizar_nome
 from forge.infrastructure.logging import get_logger
 from forge.llms.model import invoke_structured
 from forge.narracao.fatiar import PALAVRAS_POR_SEGUNDO, dividir_frases, texto_narravel
@@ -41,9 +40,6 @@ AVISO_IA = (
     "a partir de um roteiro baseado nas obras citadas acima."
 )
 
-_PAPEIS = {secao.nome: secao.papel for secao in (*ARQUITETURA, *ARQUITETURA_SHORT)}
-
-
 class EmbalagemReprovada(RuntimeError):
     """A embalagem não passou no gate nem depois da segunda tentativa."""
 
@@ -58,7 +54,9 @@ def _uma_linha(texto: str) -> str:
     return " ".join(texto.split())
 
 
-def estimar_capitulos(roteiro: Roteiro, rotulos: Iterable[RotuloCapitulo]) -> list[Capitulo]:
+def estimar_capitulos(
+    roteiro: Roteiro, rotulos: Iterable[RotuloCapitulo], perfil: PerfilFormato = PERFIL_LONGO,
+) -> list[Capitulo]:
     """Um capítulo por seção, com o início estimado pela contagem de palavras.
 
     O tempo real só existe depois do TTS; a montagem o substitui. O rótulo vem
@@ -67,13 +65,16 @@ def estimar_capitulos(roteiro: Roteiro, rotulos: Iterable[RotuloCapitulo]) -> li
     rótulo sem graça que um capítulo faltando, que derruba todos no YouTube.
     """
     por_secao = {
-        canonizar_nome(rotulo.secao): _uma_linha(rotulo.titulo)
+        perfil.canonizar(rotulo.secao): _uma_linha(rotulo.titulo)
         for rotulo in rotulos if _uma_linha(rotulo.titulo)
     }
+    # Papel pela arquitetura do perfil: o Gancho e o Fecho existem nos dois
+    # formatos, e o papel de um não pode vazar para o rótulo do outro.
+    papeis = {spec.nome: spec.papel for spec in perfil.arquitetura}
     capitulos: list[Capitulo] = []
     palavras = 0
     for secao in roteiro.secoes:
-        titulo = por_secao.get(secao.nome) or _PAPEIS.get(secao.nome, secao.nome).capitalize()
+        titulo = por_secao.get(secao.nome) or papeis.get(secao.nome, secao.nome).capitalize()
         capitulos.append(Capitulo(
             secao=secao.nome, titulo=titulo,
             inicio_segundos=round(palavras / PALAVRAS_POR_SEGUNDO),

@@ -300,6 +300,28 @@ def test_derivado_aceita_referencia_so_no_fecho(roteiro_short_valido):
     ).codes
 
 
+def test_secao_que_aceita_referencia_ao_longo_vem_do_fecha_loop_do_perfil(roteiro_short_valido):
+    """Sem nome fixo: a isenção vale para a seção com `fecha_loop` na arquitetura."""
+    arquitetura = tuple(
+        spec.model_copy(update={"fecha_loop": spec.nome == "Nucleo"})
+        for spec in PERFIL_SHORT.arquitetura
+    )
+    perfil = PERFIL_SHORT.model_copy(update={"arquitetura": arquitetura})
+    frase = "O raciocínio inteiro está no vídeo completo do canal."
+    nucleo = next(s.conteudo for s in roteiro_short_valido.secoes if s.nome == "Nucleo")
+
+    no_nucleo = avaliar_roteiro(
+        _trocar(roteiro_short_valido, "Nucleo", f"{nucleo} {frase}"),
+        perfil=perfil, permite_referencia_longo_no_fecho=True,
+    )
+    no_fecho = avaliar_roteiro(
+        _com_fecho(roteiro_short_valido, frase), perfil=perfil, permite_referencia_longo_no_fecho=True,
+    )
+
+    assert "referencia_longo" not in no_nucleo.codes
+    assert "referencia_longo" in no_fecho.codes
+
+
 def test_gancho_short_com_saudacao_reprova(roteiro_short_valido):
     report = conferir_roteiro(
         _com_gancho(roteiro_short_valido, "Olá, pessoal! Hoje vamos..."), perfil=PERFIL_SHORT,

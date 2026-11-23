@@ -85,6 +85,22 @@ def test_rotulo_ausente_usa_o_papel_da_secao(roteiro_longo):
     assert "Não existe" not in [c.titulo for c in capitulos]
 
 
+def test_papel_do_rotulo_ausente_vem_da_arquitetura_do_perfil(roteiro_longo):
+    """Gancho e Fecho existem nos dois formatos: o papel de um não vaza para o outro."""
+    from forge.domain.formato import PERFIL_LONGO
+    from forge.domain.roteiro import ARQUITETURA
+
+    gancho_longo = next(s for s in ARQUITETURA if s.nome == "Gancho")
+    outra = tuple(
+        s.model_copy(update={"papel": "papel do outro formato"}) if s.nome == "Gancho" else s
+        for s in ARQUITETURA
+    )
+    perfil = PERFIL_LONGO.model_copy(update={"arquitetura": outra})
+
+    assert estimar_capitulos(roteiro_longo(), [])[0].titulo == gancho_longo.papel.capitalize()
+    assert estimar_capitulos(roteiro_longo(), [], perfil)[0].titulo == "Papel do outro formato"
+
+
 def test_rotulo_aceita_secao_acentuada_e_achata_quebra_de_linha(roteiro_longo):
     rotulos = [RotuloCapitulo(secao="Tensão", titulo="O círculo\n  que não fecha ")]
 

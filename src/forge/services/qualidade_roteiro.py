@@ -317,8 +317,10 @@ def avaliar_roteiro(
                 severity="aviso", palavras=total, maximo=perfil.palavras_aviso,
             ))
     if perfil.proibe_referencia_longo:
+        # A seção que fecha o loop vem da arquitetura do perfil, não de um nome fixo.
+        fechos = {spec.nome for spec in perfil.arquitetura if spec.fecha_loop}
         for section in model.secoes:
-            if permite_referencia_longo_no_fecho and section.nome == "Fecho":
+            if permite_referencia_longo_no_fecho and section.nome in fechos:
                 continue
             achado = _REFERENCIA_LONGO.search(section.conteudo)
             if achado:

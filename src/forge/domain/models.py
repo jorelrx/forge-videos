@@ -62,7 +62,7 @@ class Nota(BaseModel):
     secao: str | None = Field(
         default=None,
         description=(
-            "Nome da seção a que a nota se aplica, um dos nove do roteiro. "
+            "Nome de uma seção do roteiro, exatamente como o prompt a lista. "
             "Vazio só quando a nota vale para o roteiro inteiro."
         ),
     )

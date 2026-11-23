@@ -290,8 +290,15 @@ class ComfyClient:
         sampler: str | None = None,
     ) -> str:
         amostragem = sampler or preset.sampler
+        # As dimensões só entram quando fogem das do preset base: a chave do
+        # formato longo continua a mesma, e uma imagem 16:9 em cache nunca serve um 9:16.
+        tamanho = (
+            ""
+            if (preset.width, preset.height) == (COSMOS_INTERIOR.width, COSMOS_INTERIOR.height)
+            else f"{preset.width}x{preset.height}"
+        )
         return hashlib.sha256(
-            (prompt + str(seed) + preset.name + ":".join(loras) + amostragem).encode("utf-8")
+            (prompt + str(seed) + preset.name + ":".join(loras) + amostragem + tamanho).encode("utf-8")
         ).hexdigest()
 
 

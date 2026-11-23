@@ -108,3 +108,23 @@ def test_native_output_root_is_copied_by_host_without_agent_shell(tmp_path, monk
     assert dest.is_file()
     assert Path(client.artifact_metadata(dest)['original_path']).is_file()
 
+
+
+def test_codex_cache_key_difere_entre_formatos():
+    from forge.domain.formato import PERFIL_LONGO, PERFIL_SHORT
+
+    a = CodexImageClient(PERFIL_LONGO.aplicar(Settings(_env_file=None))).cache_key("p", 42)
+    b = CodexImageClient(PERFIL_SHORT.aplicar(Settings(_env_file=None))).cache_key("p", 42)
+    assert a != b
+
+
+@pytest.mark.parametrize('perfil_nome, esperado, ausente', [('PERFIL_LONGO', 'landscape', 'vertical'), ('PERFIL_SHORT', 'vertical', 'landscape')])
+def test_prompt_codex_segue_a_orientacao(tmp_path, perfil_nome, esperado, ausente):
+    from forge.domain import formato
+
+    original = tmp_path / 'source.png'
+    Image.new('RGB', (900, 900), 'navy').save(original)
+    cli = FakeCLI(original)
+    settings = getattr(formato, perfil_nome).aplicar(Settings(_env_file=None))
+    CodexImageClient(settings, cli=cli).generate('um viajante', dest=tmp_path / 'o.png')
+    assert esperado in cli.calls[0][0] and ausente not in cli.calls[0][0]

@@ -26,12 +26,13 @@ from forge.domain.execucao import (
     WorkItemPlan,
 )
 from forge.domain.embalagem import Embalagem
+from forge.domain.formato import PerfilFormato
 from forge.domain.midia import PlanoMidia
 from forge.domain.operacao import Artifact, ItemStatus, StageName
 from forge.executors.abertura import artefato_aprovado, copiar_arquivo
 from forge.executors.base import StageImplementation
 from forge.executors.comfy import ComfyClient
-from forge.executors.estilo_visual import COSMOS_INTERIOR
+from forge.executors.estilo_visual import COSMOS_INTERIOR, preset_visual
 from forge.gpu.liberadores import montar_broker
 from forge.infrastructure.config import Settings
 from forge.services.catalogo import verified_artifact_file
@@ -59,18 +60,27 @@ class ImageExecutor(StageImplementation):
         broker: Any | None = None,
     ) -> None:
         self.settings = settings or Settings()
-        if client is not None:
-            self.client = client
-        elif self.settings.image_provider == "codex":
-            if self.settings.codex_transport == "native":
-                from forge.executors.codex_native_images import NativeCodexImageClient
-                self.client = NativeCodexImageClient(self.settings)
-            else:
-                from forge.executors.codex_images import CodexImageClient
-                self.client = CodexImageClient(self.settings)
-        else:
-            self.client = ComfyClient(self.settings)
+        self._injetado = client is not None
+        self.client = client if client is not None else self._montar_cliente(self.settings)
+        self._por_formato: dict[str, Any] = {}
         self.broker = broker
+
+    def _montar_cliente(self, settings: Settings) -> Any:
+        if settings.image_provider == "codex":
+            if settings.codex_transport == "native":
+                from forge.executors.codex_native_images import NativeCodexImageClient
+                return NativeCodexImageClient(settings)
+            from forge.executors.codex_images import CodexImageClient
+            return CodexImageClient(settings)
+        return ComfyClient(settings)
+
+    def _cliente(self, perfil: PerfilFormato) -> Any:
+        """Cliente do formato: o injetado, o das settings, ou um com as dimensões do perfil."""
+        if self._injetado or not perfil.sobrescreve_settings:
+            return self.client
+        if perfil.formato not in self._por_formato:
+            self._por_formato[perfil.formato] = self._montar_cliente(perfil.aplicar(self.settings))
+        return self._por_formato[perfil.formato]
 
     # ------------------------------------------------------------------
     # Plano
@@ -80,12 +90,14 @@ class ImageExecutor(StageImplementation):
         if context.stage is not StageName.IMAGENS:
             raise ValueError("context stage does not match image executor")
         media = carregar_modelo(context.run_dir / "video" / "midia.json", PlanoMidia)
+        cliente = self._cliente(context.perfil)
+        preset = preset_visual(context.perfil)
         items = [
             WorkItemPlan(
                 item_key=beat.id,
                 input={"beat": beat.model_dump(mode="json")},
                 input_hash=hashlib.sha256(
-                    (beat.id + self.client.cache_key(beat.prompt, self.settings.image_seed, COSMOS_INTERIOR, [])).encode("utf-8")
+                    (beat.id + cliente.cache_key(beat.prompt, self.settings.image_seed, preset, [])).encode("utf-8")
                 ).hexdigest(),
             )
             for beat in media.beats
@@ -105,6 +117,8 @@ class ImageExecutor(StageImplementation):
 
     def _thumbnail_proposta(self, context: RunSnapshot) -> tuple[str, str] | None:
         """(prompt, texto) da embalagem; None em run sem embalagem legível."""
+        if not context.perfil.thumbnail:
+            return None
         caminho = context.run_dir / "video" / "embalagem.json"
         if not caminho.is_file():
             return None
@@ -112,6 +126,8 @@ class ImageExecutor(StageImplementation):
             embalagem = carregar_modelo(caminho, Embalagem)
         except Exception as error:  # noqa: BLE001 - embalagem ruim não derruba imagens
             logger.warning("Embalagem ilegível para a thumbnail", error=str(error))
+            return None
+        if embalagem.thumbnail is None:
             return None
         prompt = embalagem.thumbnail.prompt.strip()
         if not prompt:
@@ -132,6 +148,7 @@ class ImageExecutor(StageImplementation):
             or self.settings.image_seed
         )
 
+        cliente = self._cliente(context.perfil)
         artifacts: list[ArtifactOutput] = []
         failures: list[tuple[str, str]] = []
         failure: FailureDetail | None = None
@@ -240,13 +257,13 @@ class ImageExecutor(StageImplementation):
                     "prompt": prompt,
                     "seed": seed,
                     "preset": COSMOS_INTERIOR.name,
-                    "cache_key": self.client.cache_key(
-                        prompt, seed, COSMOS_INTERIOR, []
+                    "cache_key": cliente.cache_key(
+                        prompt, seed, preset_visual(context.perfil), []
                     ),
                     "image_provider": self.settings.image_provider,
                     **(
                         aprovado[1] if aprovado is not None else
-                        self.client.artifact_metadata(destino) if hasattr(self.client, "artifact_metadata") else {}
+                        cliente.artifact_metadata(destino) if hasattr(cliente, "artifact_metadata") else {}
                     ),
                     "source": "abertura_aprovada" if aprovado is not None else "generated",
                 },
@@ -364,10 +381,15 @@ class ImageExecutor(StageImplementation):
 
     def _generate(self, context: RunSnapshot, prompt: str, seed: int, destino: Path) -> Path:
         """Geração sob o slot de GPU — troca de residente acontece por fase."""
+        cliente = self._cliente(context.perfil)
+        extras: dict[str, Any] = {}
+        preset = preset_visual(context.perfil)
+        if preset is not COSMOS_INTERIOR and isinstance(cliente, ComfyClient):
+            extras["preset"] = preset
         if self.settings.image_provider == "codex":
-            return self.client.generate(prompt, seed=seed, dest=destino)
+            return cliente.generate(prompt, seed=seed, dest=destino)
         with self._broker().exclusivo("imagem"):
-            return self.client.generate(prompt, seed=seed, dest=destino)
+            return cliente.generate(prompt, seed=seed, dest=destino, **extras)
 
     def _broker(self) -> Any:
         if self.broker is None:
@@ -477,7 +499,8 @@ class ImageExecutor(StageImplementation):
                 )
             ]
 
-        esperado = (self.settings.image_width, self.settings.image_height)
+        dimensoes = context.perfil.aplicar(self.settings)
+        esperado = (dimensoes.image_width, dimensoes.image_height)
         if tamanho != esperado:
             return [
                 GateFinding(

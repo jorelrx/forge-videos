@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import json
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from forge.domain.formato import PerfilFormato
 from forge.infrastructure.logging import get_logger
 
 logger = get_logger(__name__)
@@ -76,6 +77,15 @@ class CosmosInteriorPreset:
 
 
 COSMOS_INTERIOR = CosmosInteriorPreset()
+
+
+def preset_visual(
+    perfil: PerfilFormato, base: CosmosInteriorPreset = COSMOS_INTERIOR
+) -> CosmosInteriorPreset:
+    """Preset com as dimensões do formato; o perfil que não sobrescreve devolve `base`."""
+    if not perfil.sobrescreve_settings:
+        return base
+    return replace(base, width=perfil.imagem_largura, height=perfil.imagem_altura)
 
 
 @dataclass(frozen=True)

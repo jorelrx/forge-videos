@@ -235,3 +235,14 @@ class TestCacheKey:
         assert first == client.cache_key("cena", 42, COSMOS_INTERIOR, [])
         assert first != client.cache_key("outra", 42, COSMOS_INTERIOR, [])
         assert first != client.cache_key("cena", 43, COSMOS_INTERIOR, [])
+
+
+def test_cache_key_difere_entre_formatos_e_o_longo_nao_muda(tmp_path):
+    from forge.domain.formato import PERFIL_LONGO, PERFIL_SHORT
+    from forge.executors.estilo_visual import preset_visual
+
+    client = ComfyClient(Settings(_env_file=None), offline=True)
+    longo = client.cache_key("p", 42, preset_visual(PERFIL_LONGO), [])
+    curto = client.cache_key("p", 42, preset_visual(PERFIL_SHORT), [])
+    assert longo != curto
+    assert longo == client.cache_key("p", 42, COSMOS_INTERIOR, [])

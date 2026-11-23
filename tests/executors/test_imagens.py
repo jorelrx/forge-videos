@@ -440,3 +440,49 @@ def test_texto_da_thumbnail_entra_no_hash_da_etapa(tmp_path):
 
     assert len({sem, um, outro}) == 3
     assert [item.item_key for item in executor.prepare(snapshot).items] == ["i001", "i002"]
+
+
+# --- formato short: 9:16, sem thumbnail ---
+
+def _snapshot_short(tmp_path: Path) -> RunSnapshot:
+    return _snapshot(tmp_path).model_copy(update={"config_snapshot": {"formato": "short"}})
+
+
+def test_run_short_gera_576x1024_sem_thumbnail(tmp_path):
+    snapshot = _snapshot_short(tmp_path)
+    _com_embalagem(snapshot)
+    client = FakeComfy(size=(576, 1024))
+
+    executor, plan, result = _rodar(tmp_path, client, snapshot)
+
+    assert all(a.kind != "thumbnail.jpg" for a in result.artifacts)
+    assert not (snapshot.run_dir / "video" / "thumbnail.jpg").exists()
+    gate = executor.validate(snapshot, plan, result)
+    assert gate.approved
+    assert "thumbnail_ausente" not in {f.code for f in gate.findings}
+    for artifact in result.artifacts:
+        with Image.open(snapshot.run_dir / artifact.relative_path) as imagem:
+            assert imagem.size == (576, 1024)
+
+
+def test_gate_short_recusa_imagem_horizontal(tmp_path):
+    snapshot = _snapshot_short(tmp_path)
+    executor, plan, result = _rodar(tmp_path, FakeComfy(size=(1024, 576)), snapshot)
+    gate = executor.validate(snapshot, plan, result)
+    assert not gate.approved
+    assert {f.code for f in gate.findings} == {"image_resolution"}
+
+
+def test_short_nao_poe_thumbnail_no_hash_da_etapa(tmp_path):
+    snapshot = _snapshot_short(tmp_path)
+    executor = _executor(tmp_path, FakeComfy())
+    sem = executor.prepare(snapshot).input_hash
+    _com_embalagem(snapshot)
+    assert executor.prepare(snapshot).input_hash == sem
+
+
+def test_cliente_padrao_do_short_usa_as_dimensoes_do_perfil(tmp_path):
+    executor = ImageExecutor(settings=_settings(tmp_path), broker=NoopBroker())
+    cliente = executor._cliente(_snapshot_short(tmp_path).perfil)
+    assert (cliente.settings.image_width, cliente.settings.image_height) == (576, 1024)
+    assert executor._cliente(_snapshot(tmp_path).perfil) is executor.client

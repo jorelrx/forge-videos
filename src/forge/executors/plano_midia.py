@@ -220,7 +220,11 @@ class MediaPlanExecutor(StageImplementation):
         # de mídia e as dimensões da imagem mudam; no longo, ficam como estão.
         settings = context.perfil.aplicar(self.settings)
         proposta_editorial = context.proposta_editorial
-        revisao_editorial = bool(context.config_snapshot.get("revisao_editorial"))
+        # A prévia da abertura mostra o vídeo com a thumbnail: perfil sem
+        # thumbnail (o Short, que inteiro já dura uma abertura) não tem prévia.
+        previa_abertura = (
+            bool(context.config_snapshot.get("revisao_editorial")) and context.perfil.thumbnail
+        )
         reaproveitar = bool(context.config_snapshot.get("reusar_plano_abertura"))
         plano_base_path = context.run_dir / "video" / "midia-abertura-base.json"
         try:
@@ -275,7 +279,7 @@ class MediaPlanExecutor(StageImplementation):
         # falha não deixa meio resultado para a retentativa confundir com pronto.
         gravar_embalagem(context.run_dir, embalagem)
         previa_outputs = []
-        if revisao_editorial:
+        if previa_abertura:
             if not reaproveitar:
                 gravar_modelo(plano_base_path, plano_base)
             try:
@@ -354,9 +358,11 @@ class MediaPlanExecutor(StageImplementation):
         if settings.provider == "lm-studio":
             (self.lm_manager or LMStudioManager(settings)).ensure_loaded()
         # Uma embalagem reprovada não deve custar as chamadas dos beats.
-        diretrizes = (
-            {"diretrizes_editoriais": proposta_editorial.diretrizes()} if proposta_editorial else {}
+        direcao = (
+            proposta_editorial.diretrizes(com_thumbnail=perfil.thumbnail)
+            if proposta_editorial else None
         )
+        diretrizes = {"diretrizes_editoriais": direcao} if direcao else {}
         embalagem = embalar(
             model, roteiro, citacoes_da_run(context.run_dir, roteiro),
             aviso_ia=settings.aviso_ia, run_dir=context.run_dir, perfil=perfil, **diretrizes,
@@ -364,7 +370,7 @@ class MediaPlanExecutor(StageImplementation):
         plano = planejar_midia(
             model, roteiro, alvo_segundos=settings.midia_alvo_segundos,
             run_dir=context.run_dir, prompt_beats=perfil.prompt_beats,
-            **({"direcao_editorial": proposta_editorial.diretrizes()} if proposta_editorial else {}),
+            **({"direcao_editorial": direcao} if direcao else {}),
         )
         return embalagem, plano
 

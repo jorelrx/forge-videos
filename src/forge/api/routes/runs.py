@@ -61,10 +61,6 @@ def create_generation_flow(payload: NovoFluxoGeracao, request: Request) -> Fluxo
 @runs_router.post("/videos", status_code=201)
 def create_video(payload: CreateVideoRequest, request: Request) -> CreateVideoResponse:
     commands = _control(request)
-    if payload.formato == "short" and payload.revisao_editorial:
-        validation_error("Short não tem revisão editorial nesta fase.")
-    if payload.formato == "short" and payload.referencias_editoriais and payload.referencias_editoriais.strip():
-        validation_error("Short não aceita referências editoriais nesta fase.")
     snapshot = {"preset": payload.preset}
     if payload.formato == "short":
         snapshot["formato"] = "short"

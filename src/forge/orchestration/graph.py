@@ -123,7 +123,7 @@ def montar_diretrizes(
     instrucoes = [
         instrucoes_do_fluxo(fluxo_geracao, perfil),
         pauta_episodio.diretrizes() if pauta_episodio else None,
-        proposta_editorial.diretrizes() if proposta_editorial else None,
+        proposta_editorial.diretrizes(com_thumbnail=perfil.thumbnail) if proposta_editorial else None,
         f"Tese fornecida na criação: {tese_editorial}" if tese_editorial else None,
     ]
     if (proposta_editorial or pauta_episodio) and fluxo_geracao and fluxo_geracao.id == "gancho-inicial":

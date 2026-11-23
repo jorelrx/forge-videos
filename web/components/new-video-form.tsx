@@ -76,8 +76,8 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
         preset: "local-recomendado-v1",
         fluxo_geracao: fluxoId,
         ...(short ? { formato: "short" as const } : {}),
-        ...(!short && revisaoEditorial ? { revisao_editorial: true } : {}),
-        ...(!short && revisaoEditorial && referenciasEditoriais.trim()
+        ...(revisaoEditorial ? { revisao_editorial: true } : {}),
+        ...(revisaoEditorial && referenciasEditoriais.trim()
           ? { referencias_editoriais: referenciasEditoriais.trim() } : {}),
       });
     }
@@ -159,7 +159,6 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
                 </button>
               )}
             </div>
-            {!short && (
             <div className="editorial-option">
               <input
                 id="revisao-editorial"
@@ -168,13 +167,14 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
                 onChange={(event) => setRevisaoEditorial(event.target.checked)}
                 aria-describedby="editorial-hint"
               />
-              <label htmlFor="revisao-editorial">Revisar proposta e abertura</label>
+              <label htmlFor="revisao-editorial">{short ? "Revisar proposta" : "Revisar proposta e abertura"}</label>
               <small id="editorial-hint" className="field-hint">
-                Escolha o recorte após a pesquisa e aprove a prévia antes de gerar o restante.
+                {short
+                  ? "Escolha o recorte após a pesquisa. O Short não tem prévia da abertura."
+                  : "Escolha o recorte após a pesquisa e aprove a prévia antes de gerar o restante."}
               </small>
             </div>
-            )}
-            {!short && revisaoEditorial && (
+            {revisaoEditorial && (
               <div className="field">
                 <label htmlFor="referencias-editoriais">Referências editoriais opcionais</label>
                 <textarea id="referencias-editoriais" rows={3} maxLength={3000}

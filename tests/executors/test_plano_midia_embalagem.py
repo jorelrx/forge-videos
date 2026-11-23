@@ -301,3 +301,74 @@ def test_roteiro_md_de_run_short_le_secoes_do_perfil(tmp_path):
     roteiro = MediaPlanExecutor._load_roteiro(snapshot)
 
     assert [s.nome for s in roteiro.secoes] == ["Gancho", "Nucleo", "Fecho"]
+
+
+# --- revisão editorial: prévia da abertura só com thumbnail no perfil ---
+
+_PROPOSTA_EDITORIAL = {
+    "titulo": "O aplauso", "situacao": "Uma fila", "pergunta": "Quem decide?",
+    "virada": "A regra serve a alguém", "fecho": "Volta à fila",
+    "thumbnail": "Um relógio parado", "fonte": CAMINHO,
+}
+
+
+def _com_revisao(snapshot: RunSnapshot) -> RunSnapshot:
+    return snapshot.model_copy(update={"config_snapshot": {
+        **snapshot.config_snapshot,
+        "revisao_editorial": True,
+        "proposta_editorial": _PROPOSTA_EDITORIAL,
+    }})
+
+
+def test_short_com_revisao_editorial_nunca_renderiza_previa_da_abertura(
+    tmp_path, scripted, monkeypatch,
+):
+    snapshot = _com_revisao(_snapshot_short(tmp_path))
+    vistos = {}
+
+    def renderizar(*args, **kwargs):
+        raise AssertionError("Short não tem prévia de abertura")
+
+    def embalar_espiao(model, roteiro, citacoes, **kwargs):
+        vistos["embalar"] = kwargs.get("diretrizes_editoriais", "")
+        from forge.agents.embalagem import embalar
+        return embalar(model, roteiro, citacoes, **kwargs)
+
+    monkeypatch.setattr("forge.executors.plano_midia.renderizar_abertura", renderizar)
+    monkeypatch.setattr("forge.executors.plano_midia.embalar", embalar_espiao)
+    model = scripted(structured=[
+        _proposta_short(),
+        *(BeatsDaSecao(beats=[BeatProposto(bloco_id=f"b00{n}", prompt=f"scene {n}")])
+          for n in (1, 2, 3)),
+    ])
+    events = []
+
+    result = _executor(model).run(snapshot, lambda **event: events.append(event))
+
+    assert result.gate.approved, result.gate
+    kinds = {a.kind for a in result.artifacts}
+    assert "previa_abertura" not in kinds
+    assert all(e["payload"].get("kind") != "previa_abertura" for e in events if "payload" in e)
+    assert not (snapshot.run_dir / "video" / "midia-abertura-base.json").exists()
+    assert "Direção de thumbnail" not in vistos["embalar"]
+    assert "Direção visual da primeira imagem: Um relógio parado" in vistos["embalar"]
+
+
+def test_longo_com_revisao_editorial_continua_renderizando_a_previa(
+    tmp_path, scripted, monkeypatch,
+):
+    snapshot = _com_revisao(_snapshot(tmp_path))
+    chamadas = []
+
+    def renderizar(context, plano, embalagem, settings, emit):
+        chamadas.append(embalagem)
+        return []
+
+    monkeypatch.setattr("forge.executors.plano_midia.renderizar_abertura", renderizar)
+    model = scripted(structured=[_proposta(), *_beats()])
+
+    result = _executor(model).run(snapshot, lambda **event: None)
+
+    assert result.gate.approved, result.gate
+    assert len(chamadas) == 1
+    assert (snapshot.run_dir / "video" / "midia-abertura-base.json").is_file()

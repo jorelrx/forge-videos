@@ -139,6 +139,7 @@ class ResearchExecutor(StageImplementation):
                         fluxo=context.fluxo_geracao,
                         referencias_editoriais=context.config_snapshot.get("referencias_editoriais") or "",
                         run_dir=context.run_dir,
+                        perfil=context.perfil,
                     )
                 if pauta is not None and context.config_snapshot.get("pauta_decidida") is None:
                     conflito = self._conferir(model, pauta, bundle, context, emit)

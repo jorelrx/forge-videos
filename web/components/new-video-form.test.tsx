@@ -54,17 +54,14 @@ describe("NewVideoForm", () => {
     }));
   });
 
-  it("envia formato short e esconde revisão editorial", async () => {
+  it("envia formato short sem revisão editorial quando ela não é marcada", async () => {
     const onSubmit = vi.fn();
     const user = userEvent.setup();
     render(<NewVideoForm onSubmit={onSubmit} />);
 
     await user.type(screen.getByLabelText("Tema"), "Liberdade");
-    await user.click(screen.getByRole("checkbox", { name: "Revisar proposta e abertura" }));
     await user.click(screen.getByRole("button", { name: "Short" }));
 
-    expect(screen.queryByRole("checkbox", { name: "Revisar proposta e abertura" })).toBeNull();
-    expect(screen.queryByLabelText("Referências editoriais opcionais")).toBeNull();
     expect(screen.getByLabelText("Tese opcional")).not.toBeNull();
     expect(screen.getByLabelText("Prioridade")).not.toBeNull();
     await user.click(screen.getByRole("button", { name: "Enfileirar vídeo" }));
@@ -73,6 +70,26 @@ describe("NewVideoForm", () => {
     expect(payload.formato).toBe("short");
     expect(payload).not.toHaveProperty("revisao_editorial");
     expect(payload).not.toHaveProperty("referencias_editoriais");
+  });
+
+  it("Short oferece revisão editorial com referências, sem prévia da abertura", async () => {
+    const onSubmit = vi.fn();
+    const user = userEvent.setup();
+    render(<NewVideoForm onSubmit={onSubmit} />);
+
+    await user.type(screen.getByLabelText("Tema"), "Liberdade");
+    await user.click(screen.getByRole("button", { name: "Short" }));
+    expect(screen.queryByRole("checkbox", { name: "Revisar proposta e abertura" })).toBeNull();
+    await user.click(screen.getByRole("checkbox", { name: "Revisar proposta" }));
+    expect(screen.getByText(/O Short não tem prévia da abertura/)).not.toBeNull();
+    await user.type(screen.getByLabelText("Referências editoriais opcionais"), " Uma escolha concreta. ");
+    await user.click(screen.getByRole("button", { name: "Enfileirar vídeo" }));
+
+    expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({
+      formato: "short",
+      revisao_editorial: true,
+      referencias_editoriais: "Uma escolha concreta.",
+    }));
   });
 
   it("não envia formato no longo", async () => {

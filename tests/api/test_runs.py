@@ -161,13 +161,20 @@ def test_formato_desconhecido_recusa(client: TestClient) -> None:
     assert client.post("/api/videos", json={"tema": "t", "formato": "reels"}).status_code == 422
 
 
-def test_short_com_revisao_editorial_recusa(client: TestClient) -> None:
-    resp = client.post("/api/videos", json={"tema": "t", "formato": "short", "revisao_editorial": True})
-    assert resp.status_code == 422
-    assert client.get("/api/queue").json() == []
+def test_short_aceita_revisao_editorial_com_referencias(client: TestClient) -> None:
+    """Spec §4: no do zero, a revisão editorial segue opcional, como no longo."""
+    resp = client.post("/api/videos", json={
+        "tema": "t", "formato": "short", "revisao_editorial": True, "referencias_editoriais": " x ",
+    })
+    assert resp.status_code == 201, resp.text
+    snapshot = resp.json()["run"]["config_snapshot"]
+    assert snapshot["formato"] == "short"
+    assert snapshot["revisao_editorial"] is True
+    assert snapshot["referencias_editoriais"] == "x"
 
 
-def test_short_com_referencias_editoriais_recusa(client: TestClient) -> None:
+def test_short_sem_revisao_ignora_referencias_como_o_longo(client: TestClient) -> None:
     resp = client.post("/api/videos", json={"tema": "t", "formato": "short", "referencias_editoriais": "x"})
-    assert resp.status_code == 422
-    assert client.get("/api/queue").json() == []
+    assert resp.status_code == 201, resp.text
+    snapshot = resp.json()["run"]["config_snapshot"]
+    assert "revisao_editorial" not in snapshot and "referencias_editoriais" not in snapshot

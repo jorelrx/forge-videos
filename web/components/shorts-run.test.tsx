@@ -267,6 +267,23 @@ describe("polling dos Shorts produzidos", () => {
     expect(screen.getByText("Gancho nova")).not.toBeNull();
   });
 
+  it("troca de runId durante a ação libera os botões da run nova", async () => {
+    let liberar!: () => void;
+    const porta = new Promise<void>((resolve) => { liberar = resolve; });
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === "POST") await porta;
+      const corpoResp = corpo([lote({ propostas: [proposta(String(url).includes("run-2") ? "nova" : "velha")] })]);
+      return { ok: true, status: 200, json: async () => corpoResp };
+    }));
+    const { rerender } = render(<ShortsRun runId="run-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Gerar outras propostas" }));
+    rerender(<ShortsRun runId="run-2" />);
+    await screen.findByText("Gancho nova");
+    const botao = screen.getByRole("button", { name: "Gerar outras propostas" }) as HTMLButtonElement;
+    expect(botao.disabled).toBe(false);
+    await act(async () => { liberar(); await porta; });
+  });
+
   it("para o polling depois de 3 falhas da consulta dos lotes e deixa tentar de novo", async () => {
     let falhar = false;
     const mock = vi.fn(async () => {

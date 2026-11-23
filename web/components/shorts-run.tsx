@@ -94,6 +94,7 @@ export function ShortsRun({ runId, onOpenRun }: ShortsRunProps) {
     erroDeCarga.current = false;
     setError(null);
     setParado(false);
+    setBusy(false);
     return () => { runAtual.current = null; };
   }, [runId]);
 

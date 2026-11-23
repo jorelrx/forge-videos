@@ -486,3 +486,61 @@ def test_cliente_padrao_do_short_usa_as_dimensoes_do_perfil(tmp_path):
     cliente = executor._cliente(_snapshot_short(tmp_path).perfil)
     assert (cliente.settings.image_width, cliente.settings.image_height) == (576, 1024)
     assert executor._cliente(_snapshot(tmp_path).perfil) is executor.client
+
+
+def test_short_com_comfy_real_envia_latente_576x1024(tmp_path):
+    """Cliente ComfyUI de verdade sob `httpx.MockTransport`: o preset do Short chega ao workflow.
+
+    O `FakeComfy` não lê preset; aqui o caminho `generate -> _enqueue ->
+    build_workflow(preset=)` roda inteiro, sem rede.
+    """
+    import io
+    import json
+
+    import httpx
+
+    from forge.executors.comfy import ComfyClient
+
+    latentes: list[tuple[int, int]] = []
+
+    def png() -> bytes:
+        buffer = io.BytesIO()
+        Image.new("RGB", (576, 1024), (10, 20, 40)).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/system_stats":
+            return httpx.Response(200, json={"system": {}})
+        if request.url.path == "/prompt":
+            corpo = json.loads(request.content.decode())
+            latente = next(
+                node for node in corpo["prompt"].values()
+                if node["class_type"] == "EmptyLatentImage"
+            )
+            latentes.append((latente["inputs"]["width"], latente["inputs"]["height"]))
+            return httpx.Response(200, json={"prompt_id": f"pid-{len(latentes)}"})
+        if request.url.path.startswith("/history/"):
+            pid = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={pid: {
+                "status": {"completed": True, "messages": []},
+                "outputs": {"9": {"images": [
+                    {"filename": f"{pid}.png", "subfolder": "", "type": "output"},
+                ]}},
+            }})
+        if request.url.path == "/view":
+            return httpx.Response(200, content=png())
+        raise AssertionError(f"rota inesperada: {request.url.path}")
+
+    settings = _settings(tmp_path)  # o operador deixou 1024x576
+    cliente = ComfyClient(
+        settings,
+        client=httpx.Client(base_url=settings.comfy_url, transport=httpx.MockTransport(handler)),
+        poll_interval=0.001,
+    )
+    snapshot = _snapshot_short(tmp_path)
+    executor = ImageExecutor(client=cliente, settings=settings, broker=NoopBroker())
+    plan = executor.prepare(snapshot)
+    result = executor.execute(snapshot, plan, lambda **event: None)
+
+    assert latentes == [(576, 1024), (576, 1024)]
+    assert executor.validate(snapshot, plan, result).approved

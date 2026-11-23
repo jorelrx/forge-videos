@@ -304,7 +304,7 @@ def test_short_do_zero_ainda_pesquisa(...)  # sem proposta_short: chama o acervo
 **Interfaces:**
 - Consumes: `RunSnapshot.proposta_short`, `config_snapshot["origem_tema"]`
 - Produces:
-  - `montar_diretrizes(fluxo_geracao=None, proposta_editorial=None, tese_editorial=None, pauta_episodio=None, proposta_short: PropostaShort | None = None, origem_tema: str | None = None) -> str`
+  - `montar_diretrizes(...)`: mantém a assinatura atual, que desde o fechamento da Fase 1 já recebe `perfil`, e ganha os kwargs `proposta_short: PropostaShort | None = None` e `origem_tema: str | None = None`. As instruções do fluxo herdado já saem adaptadas ao Short por `instrucoes_do_fluxo`.
   - `build_graph(..., proposta_short=None, origem_tema=None)` repassa os dois para `montar_diretrizes`.
 
 Texto que `proposta_short` acrescenta às diretrizes (fixe este texto, sem mudar nada):

@@ -101,7 +101,9 @@ def aprovar_propostas(run_id: str, payload: PropostasIds, request: Request) -> d
 
     def criar_run(conn, proposta: PropostaShort) -> str:
         _, nova = ControlPlaneService.enfileirar(
-            conn, tema=proposta.ideia, tese=None, priority=run.priority,
+            # O tema é o rótulo da run nas listas do Studio; o gancho cabe numa linha.
+            # A ideia chega ao roteiro pelas diretrizes do derivado.
+            conn, tema=proposta.gancho, tese=None, priority=run.priority,
             config_snapshot=snapshot_do_short(run, video, proposta),
             workflow_version=services.workflow_version, git_commit=services.git_commit,
             canal_id=canal,

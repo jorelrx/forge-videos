@@ -103,6 +103,17 @@ def test_aprovar_duas_vezes_mesma_run(client, services, longo):
     assert len(_runs(services)) == antes + 1
 
 
+def test_run_derivada_leva_o_gancho_como_tema(client, services, longo):
+    """O tema da run é o rótulo nas listas do Studio; a ideia, de duas ou três frases, fica longa demais."""
+    proposta = _gerar(client, longo)["propostas"][0]
+    nova = client.post(f"/api/runs/{longo}/shorts/propostas/aprovar",
+                       json={"proposta_ids": [proposta["id"]]}).json()["aprovadas"][proposta["id"]]
+    with services.commands.db.connection() as conn:
+        tema = conn.execute("SELECT v.tema FROM runs r JOIN videos v ON v.id = r.video_id WHERE r.id = ?",
+                            (nova,)).fetchone()["tema"]
+    assert tema == proposta["proposta"]["gancho"]
+
+
 def test_lote_desatualizado_recusa_aprovacao(client, services, settings, longo):
     lote = _gerar(client, longo)
     _escrever_roteiro(settings, longo, tese="tese mudou")

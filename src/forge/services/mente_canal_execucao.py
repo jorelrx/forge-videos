@@ -140,3 +140,21 @@ def executar_ferramenta(
     duracao_ms = int((time.monotonic() - inicio) * 1000)
     repo.adicionar_passo(sessao_id, nome, argumentos, saida, estado, duracao_ms)
     return _texto_para_modelo(saida)
+
+
+def registrar_chamada_invalida(
+    repo,
+    sessao_id: str,
+    nome: str | None,
+    argumentos_brutos: object,
+    erro: object,
+) -> str:
+    """Grava a chamada que o provider não conseguiu interpretar e devolve o erro ao modelo.
+
+    Mesmo destino de `executar_ferramenta` (passo `erro` com `argumentos_invalidos`),
+    para o modelo corrigir os argumentos em vez de a chamada sumir em silêncio.
+    """
+    saida = _normalizar({"erro": "argumentos_invalidos", "detalhes": erro})
+    entrada = _normalizar({"argumentos_brutos": argumentos_brutos})
+    repo.adicionar_passo(sessao_id, nome or "desconhecida", entrada, saida, "erro", 0)
+    return _texto_para_modelo(saida)

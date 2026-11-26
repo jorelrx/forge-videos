@@ -331,3 +331,52 @@ def test_sessao_que_deixou_de_estar_em_andamento_encerra_interrompida(repo, sid)
     assert r == ResultadoLoop(estado="falhou", erro_codigo="interrompida", erro=None)
     assert len(modelo.recebidas) == 1
     assert repo.sessao("UC1", sid)["passos"] == []
+
+
+def _invalida(nome, bruto, cid, erro="JSON inválido"):
+    return {"name": nome, "args": bruto, "id": cid, "error": erro, "type": "invalid_tool_call"}
+
+
+def test_tool_call_invalida_vira_passo_de_erro_e_loop_segue(repo, sid):
+    modelo = ModeloRoteirizado(
+        respostas=[
+            AIMessage(
+                content="",
+                tool_calls=[_chamada("resumo_canal", cid="t1")],
+                invalid_tool_calls=[_invalida("metricas_video", '{"video_id": "a"', "t2")],
+            ),
+            AIMessage(content="fim"),
+        ]
+    )
+    orc = _orcamento()
+    r = _rodar(modelo, repo, sid, orcamento=orc)
+    assert r.estado == "concluida"
+    passos = repo.sessao("UC1", sid)["passos"]
+    assert [(p["ferramenta"], p["estado"]) for p in passos] == [
+        ("resumo_canal", "ok"),
+        ("metricas_video", "erro"),
+    ]
+    assert passos[1]["saida"]["erro"] == "argumentos_invalidos"
+    assert passos[1]["saida"]["detalhes"] == "JSON inválido"
+    assert passos[1]["entrada"] == {"argumentos_brutos": '{"video_id": "a"'}
+    tools = [m for m in modelo.recebidas[1] if isinstance(m, ToolMessage)]
+    assert [t.tool_call_id for t in tools] == ["t1", "t2"]
+    assert "argumentos_invalidos" in tools[1].content
+    assert orc.uso.ferramentas == 2
+
+
+def test_tool_calls_invalidas_contam_no_orcamento(repo, sid):
+    modelo = ModeloRoteirizado(
+        respostas=[
+            AIMessage(
+                content="",
+                invalid_tool_calls=[
+                    _invalida("resumo_canal", "x", "t1"),
+                    _invalida(None, "y", "t2"),
+                ],
+            ),
+        ]
+    )
+    r = _rodar(modelo, repo, sid, orcamento=_orcamento(max_ferramentas=1))
+    assert r.estado == "orcamento_esgotado" and r.erro_codigo == "ferramentas"
+    assert len(repo.sessao("UC1", sid)["passos"]) == 1

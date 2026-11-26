@@ -22,7 +22,12 @@ from langgraph.graph import END, StateGraph
 from forge.domain.mente_canal import EstadoSessao
 from forge.infrastructure.logging import get_logger
 from forge.repositories.mente_canal import MenteRepository
-from forge.services.mente_canal_execucao import Ferramenta, Orcamento, executar_ferramenta
+from forge.services.mente_canal_execucao import (
+    Ferramenta,
+    Orcamento,
+    executar_ferramenta,
+    registrar_chamada_invalida,
+)
 
 log = get_logger(__name__)
 
@@ -152,13 +157,32 @@ def executar_loop(
             devolvidas.append(
                 ToolMessage(content=texto, tool_call_id=chamada["id"], name=chamada["name"])
             )
+        # Argumentos que o provider não conseguiu ler (JSON quebrado): erro de volta
+        # ao modelo, como argumento inválido, e conta no orçamento de ferramentas.
+        for chamada in getattr(ultima, "invalid_tool_calls", None) or []:
+            fim = interromper()
+            if fim is not None:
+                return {"mensagens": devolvidas, "fim": fim}
+            nome = chamada.get("name")
+            texto = registrar_chamada_invalida(
+                repo, sessao_id, nome, chamada.get("args"), chamada.get("error")
+            )
+            orcamento.registrar_ferramenta()
+            devolvidas.append(
+                ToolMessage(
+                    content=texto,
+                    tool_call_id=chamada.get("id") or "",
+                    name=nome or "desconhecida",
+                    status="error",
+                )
+            )
         return {"mensagens": devolvidas}
 
     def depois_do_modelo(estado: _Estado) -> str:
         if estado.get("fim") is not None:
             return END
         ultima = estado["mensagens"][-1]
-        if isinstance(ultima, AIMessage) and ultima.tool_calls:
+        if isinstance(ultima, AIMessage) and (ultima.tool_calls or ultima.invalid_tool_calls):
             return "ferramentas"
         return END
 

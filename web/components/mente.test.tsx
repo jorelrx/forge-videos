@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Mente } from "./mente";
 import { ApiError } from "../lib/api";
@@ -53,7 +53,12 @@ function fontes(estado: EstadoMente, extra: Partial<FontesMente> = {}): FontesMe
 describe("página da Mente", () => {
   it("mostra estado desligado e ativa ao clicar", async () => {
     const user = userEvent.setup();
-    const f = fontes(DESLIGADA, { acao: vi.fn(async () => ATIVA) });
+    // O servidor passa a responder ativa depois do POST; a releitura pós-ação confirma.
+    let atual = DESLIGADA;
+    const f = fontes(DESLIGADA, {
+      estado: vi.fn(async () => atual),
+      acao: vi.fn(async () => { atual = ATIVA; return ATIVA; }),
+    });
     render(<Mente canal="UC1" fontes={f} />);
 
     expect(await screen.findByText("Desligada")).not.toBeNull();
@@ -100,6 +105,40 @@ describe("página da Mente", () => {
 
     await user.click(screen.getByRole("button", { name: "Ver no Log" }));
     expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("leitura do estado anterior à ação não sobrescreve o resultado da ação", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      const emAndamento: EstadoMente = { ...ATIVA, sessao_em_andamento: { id: "s9", tipo: "ciclo_diario" } };
+      const pausada: EstadoMente = { ...ATIVA, pausada: true, proximo_ciclo: null };
+      let soltarAntiga: (valor: EstadoMente) => void = () => {};
+      const antiga = new Promise<EstadoMente>((resolve) => { soltarAntiga = resolve; });
+      const estado = vi.fn<FontesMente["estado"]>()
+        .mockResolvedValueOnce(emAndamento)
+        .mockReturnValueOnce(antiga)
+        .mockResolvedValue(pausada);
+      const f = fontes(ATIVA, { estado, acao: vi.fn(async () => pausada) });
+      render(<Mente canal="UC1" fontes={f} />);
+
+      await screen.findByText("Ciclo em andamento");
+      // O ciclo de leitura dispara uma consulta que fica pendurada até depois da ação.
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(estado).toHaveBeenCalledTimes(2));
+
+      await user.click(screen.getByRole("button", { name: "Pausar mente" }));
+      expect(f.acao).toHaveBeenCalledWith("UC1", "pausar");
+      expect(await screen.findByRole("button", { name: "Retomar" })).not.toBeNull();
+
+      soltarAntiga(emAndamento);
+      await act(async () => { await antiga; });
+      expect(screen.getByText("Pausada")).not.toBeNull();
+      expect(screen.queryByRole("button", { name: "Pausar mente" })).toBeNull();
+      expect(screen.queryByText("Ciclo em andamento")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("409 mente_ocupada vira aviso, não quebra a página", async () => {

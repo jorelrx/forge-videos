@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fontesMente, mensagemDeErro, type AcaoMente, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
 import { IconClose, IconMente, IconPause, IconPlay, IconRefresh } from "./icons";
 import { MenteVisaoGeral } from "./mente-visao-geral";
@@ -26,58 +26,74 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
   const [sessaoAberta, setSessaoAberta] = useState<string | null>(null);
   const [conversaAberta, setConversaAberta] = useState(false);
   const [versao, setVersao] = useState(0);
+  /**
+   * Cada leitura e cada ação tomam um número; só a mais recente grava estado.
+   * Sem isso, a releitura periódica que saiu antes de um Pausar pode chegar
+   * depois dele e devolver a tela ao estado anterior à ação.
+   */
+  const pedido = useRef(0);
 
   const recarregar = useCallback(() => setVersao((v) => v + 1), []);
 
   useEffect(() => {
-    let ativo = true;
+    const meu = ++pedido.current;
+    let montado = true;
+    const vigente = () => montado && meu === pedido.current;
     (async () => {
       try {
         const novo = await fontes.estado(canal);
-        if (!ativo) return;
+        if (!vigente()) return;
         setEstado(novo);
         setErroCarga("");
       } catch {
-        if (ativo) setErroCarga("Não foi possível carregar a Mente deste canal.");
+        if (vigente()) setErroCarga("Não foi possível carregar a Mente deste canal.");
         return;
       }
       // O aviso de conexão é acessório: falhar aqui não derruba a página.
       try {
         const sessao = await fontes.ultimaSessao(canal);
-        if (ativo) setUltimaSessao(sessao);
+        if (vigente()) setUltimaSessao(sessao);
       } catch { /* Sem a última sessão a Visão geral só não mostra o aviso. */ }
     })();
-    return () => { ativo = false; };
+    // Desmontar ou trocar de canal invalida o que ainda estiver no caminho.
+    return () => { montado = false; };
   }, [fontes, canal, versao]);
 
   const andamento = estado?.sessao_em_andamento?.id;
   useEffect(() => {
     if (!andamento) return;
-    const timer = window.setInterval(recarregar, INTERVALO_ANDAMENTO_MS);
-    return () => window.clearInterval(timer);
+    const timer = setInterval(recarregar, INTERVALO_ANDAMENTO_MS);
+    return () => clearInterval(timer);
   }, [andamento, recarregar]);
 
-  async function executar(tarefa: () => Promise<void>, padrao: string) {
+  /**
+   * A ação invalida as leituras em voo e, ao terminar (bem ou mal), pede uma
+   * releitura que sai depois do POST: ela é a palavra final sobre o estado.
+   */
+  async function executar(tarefa: (vigente: () => boolean) => Promise<void>, padrao: string) {
+    const meu = ++pedido.current;
     setOcupado(true);
     setAviso("");
     try {
-      await tarefa();
+      await tarefa(() => meu === pedido.current);
     } catch (erro) {
       setAviso(mensagemDeErro(erro, padrao));
-      recarregar();
     } finally {
       setOcupado(false);
+      recarregar();
     }
   }
 
-  const mudar = (acao: AcaoMente) => executar(async () => {
-    setEstado(await fontes.acao(canal, acao));
+  const mudar = (acao: AcaoMente) => executar(async (vigente) => {
+    const novo = await fontes.acao(canal, acao);
+    if (vigente()) setEstado(novo);
   }, "Não foi possível mudar o estado da Mente.");
 
-  const rodarCiclo = () => executar(async () => {
+  const rodarCiclo = () => executar(async (vigente) => {
     const { sessao_id } = await fontes.iniciarCiclo(canal);
-    setEstado((atual) => atual && { ...atual, sessao_em_andamento: { id: sessao_id, tipo: "ciclo_manual" } });
-    recarregar();
+    if (vigente()) {
+      setEstado((atual) => atual && { ...atual, sessao_em_andamento: { id: sessao_id, tipo: "ciclo_manual" } });
+    }
   }, "Não foi possível iniciar o ciclo.");
 
   const abrirSessao = useCallback((id: string) => {

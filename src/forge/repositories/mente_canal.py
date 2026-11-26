@@ -83,14 +83,22 @@ class MenteRepository:
         return [_estado(r) for r in rows]
 
     @staticmethod
-    def _evento(conn, canal: str, conta: str, acao: AcaoEvento) -> None:
+    def _evento(
+        conn, canal: str, conta: str, acao: AcaoEvento, detalhe: str | None = None
+    ) -> None:
         if acao not in get_args(AcaoEvento):
             raise ValueError(f"ação de evento desconhecida: {acao}")
         conn.execute(
-            "INSERT INTO mente_canal_eventos (canal_id, conta_id, acao, criado_em) "
-            "VALUES (?, ?, ?, ?)",
-            (canal, conta, acao, _agora()),
+            "INSERT INTO mente_canal_eventos (canal_id, conta_id, acao, detalhe, criado_em) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (canal, conta, acao, detalhe, _agora()),
         )
+
+    def registrar_evento(
+        self, canal: str, conta: str, acao: AcaoEvento, detalhe: str | None
+    ) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            self._evento(conn, canal, conta, acao, detalhe)
 
     def ativar(self, canal: str, conta: str) -> EstadoMente:
         with self.db.transaction(immediate=True) as conn:
@@ -137,7 +145,7 @@ class MenteRepository:
     def eventos(self, canal: str, limite: int = 50) -> list[dict]:
         with self.db.connection() as conn:
             rows = conn.execute(
-                "SELECT conta_id, acao, criado_em FROM mente_canal_eventos "
+                "SELECT conta_id, acao, detalhe, criado_em FROM mente_canal_eventos "
                 "WHERE canal_id=? ORDER BY id DESC LIMIT ?",
                 (canal, limite),
             ).fetchall()

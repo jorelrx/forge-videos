@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 11
+LATEST_SCHEMA_VERSION = 12
 
 SCHEMA_SQL = (
     """
@@ -380,6 +380,61 @@ def _upgrade_v10_to_v11(conn: sqlite3.Connection) -> None:
     )
 
 
+def _upgrade_v11_to_v12(conn: sqlite3.Connection) -> None:
+    """Estudos da Mente (Fase 2): referências, canais e vídeos estudados, lições e cota."""
+    conn.execute("ALTER TABLE mente_canal_eventos ADD COLUMN detalhe TEXT")
+    conn.execute("""CREATE TABLE mente_canal_referencias (
+        canal_id TEXT NOT NULL, ref_canal_id TEXT NOT NULL, titulo TEXT, handle TEXT,
+        estado TEXT NOT NULL CHECK(estado IN ('lista','sugerido','descartado')),
+        origem TEXT NOT NULL CHECK(origem IN ('criador','destaque','busca','estudo')),
+        origem_detalhe TEXT, conta_id TEXT,
+        criada_em TEXT NOT NULL, atualizada_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, ref_canal_id))""")
+    conn.execute("""CREATE TABLE mente_canal_canais_estudados (
+        canal_id TEXT NOT NULL, ref_canal_id TEXT NOT NULL, titulo TEXT, handle TEXT,
+        link TEXT, inscritos INTEGER, total_videos INTEGER,
+        frequencia_dias REAL, mediana_views REAL, estudado_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, ref_canal_id))""")
+    conn.execute("""CREATE TABLE mente_canal_videos_estudados (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL, ref_canal_id TEXT NOT NULL,
+        titulo TEXT, link TEXT, publicado_em TEXT, duracao_s INTEGER,
+        formato TEXT NOT NULL CHECK(formato IN ('longo','short')),
+        views INTEGER, likes INTEGER, comentarios INTEGER, tags_json TEXT,
+        descricao TEXT, categoria TEXT, thumbnail_url TEXT, thumbnail_arquivo TEXT,
+        transcricao_estado TEXT NOT NULL DEFAULT 'pendente'
+            CHECK(transcricao_estado IN ('ok','sem_transcricao','pendente')),
+        transcricao_motivo TEXT, outlier REAL, estudado_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, video_id))""")
+    conn.execute(
+        "CREATE INDEX idx_mente_canal_videos_estudados_ref "
+        "ON mente_canal_videos_estudados(canal_id, ref_canal_id)"
+    )
+    conn.execute("""CREATE TABLE mente_canal_retratos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        views INTEGER, likes INTEGER, comentarios INTEGER, coletado_em TEXT NOT NULL)""")
+    conn.execute(
+        "CREATE INDEX idx_mente_canal_retratos_video "
+        "ON mente_canal_retratos(canal_id, video_id, coletado_em)"
+    )
+    conn.execute("""CREATE TABLE mente_canal_transcricoes (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL, idioma TEXT, texto TEXT NOT NULL,
+        coletada_em TEXT NOT NULL, PRIMARY KEY (canal_id, video_id))""")
+    conn.execute("""CREATE TABLE mente_canal_analises (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        sessao_id TEXT REFERENCES mente_canal_sessoes(id),
+        analise_json TEXT NOT NULL, criada_em TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE mente_canal_licoes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL,
+        sessao_id TEXT REFERENCES mente_canal_sessoes(id), regra TEXT NOT NULL,
+        confianca TEXT NOT NULL CHECK(confianca IN ('baixa','media','alta')),
+        amostra INTEGER NOT NULL, videos_json TEXT NOT NULL,
+        aplicacoes_json TEXT NOT NULL DEFAULT '[]', criada_em TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE mente_canal_cota (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL, sessao_id TEXT,
+        operacao TEXT NOT NULL, unidades INTEGER NOT NULL, criado_em TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX idx_mente_canal_cota_canal ON mente_canal_cota(canal_id, criado_em)")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -391,6 +446,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     8: _upgrade_v8_to_v9,
     9: _upgrade_v9_to_v10,
     10: _upgrade_v10_to_v11,
+    11: _upgrade_v11_to_v12,
 }
 
 

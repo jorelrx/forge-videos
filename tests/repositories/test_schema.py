@@ -12,6 +12,11 @@ APP_INDEXES = {
     "idx_mente_canal_notas_canal": [("canal_id", "ASC"), ("id", "ASC")],
     "idx_mente_canal_relatorios_canal": [("canal_id", "ASC"), ("id", "ASC")],
     "idx_mente_canal_gastos_canal": [("canal_id", "ASC"), ("criado_em", "ASC")],
+    "idx_mente_canal_videos_estudados_ref": [("canal_id", "ASC"), ("ref_canal_id", "ASC")],
+    "idx_mente_canal_retratos_video": [
+        ("canal_id", "ASC"), ("video_id", "ASC"), ("coletado_em", "ASC"),
+    ],
+    "idx_mente_canal_cota_canal": [("canal_id", "ASC"), ("criado_em", "ASC")],
     "idx_aprovacoes_pauta_run": [("run_id", "ASC")],
     "idx_shorts_lotes_run": [("run_id", "ASC")],
     "idx_shorts_lotes_gerando": [("run_id", "ASC")],

@@ -50,17 +50,21 @@ def test_migracao_9_para_10_cria_tabelas(tmp_path):
     db = Database(tmp_path / "v9.db")
     migrate(db)
     with db.transaction(immediate=True) as conn:
-        for t in ("mente_canal_gastos", "mente_canal_relatorios", "mente_canal_notas",
+        conn.execute("ALTER TABLE mente_canal_eventos DROP COLUMN detalhe")
+        for t in ("mente_canal_cota", "mente_canal_licoes", "mente_canal_analises",
+                  "mente_canal_transcricoes", "mente_canal_retratos",
+                  "mente_canal_videos_estudados", "mente_canal_canais_estudados",
+                  "mente_canal_referencias", "mente_canal_gastos", "mente_canal_relatorios", "mente_canal_notas",
                   "mente_canal_passos",
                   "mente_canal_mensagens", "mente_canal_sessoes", "mente_canal_eventos",
                   "mentes_canal", "shorts_propostas", "shorts_lotes"):
             conn.execute(f"DROP TABLE {t}")
         conn.execute("UPDATE schema_version SET version = 9")
-    assert migrate(db) == LATEST_SCHEMA_VERSION == 11
+    assert migrate(db) == LATEST_SCHEMA_VERSION == 12
     with db.connection() as conn:
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"shorts_lotes", "shorts_propostas"} <= tabelas
-        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 11
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 12
     assert 9 in MIGRATIONS
 
 

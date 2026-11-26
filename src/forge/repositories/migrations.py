@@ -365,6 +365,17 @@ def _upgrade_v10_to_v11(conn: sqlite3.Connection) -> None:
     conn.execute(
         "CREATE INDEX idx_mente_canal_relatorios_canal ON mente_canal_relatorios(canal_id, id)"
     )
+    # Uma linha por chamada de modelo, gravada na hora: o teto diário soma o que
+    # foi gasto no dia, mesmo de sessão que caiu antes de fechar ou de conversa
+    # reaberta em outro dia (o total da sessão fica só para exibição).
+    conn.execute("""CREATE TABLE mente_canal_gastos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL,
+        sessao_id TEXT NOT NULL REFERENCES mente_canal_sessoes(id),
+        tokens_entrada INTEGER NOT NULL, tokens_saida INTEGER NOT NULL,
+        custo_usd REAL, criado_em TEXT NOT NULL)""")
+    conn.execute(
+        "CREATE INDEX idx_mente_canal_gastos_canal ON mente_canal_gastos(canal_id, criado_em)"
+    )
 
 
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {

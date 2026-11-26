@@ -50,7 +50,8 @@ def test_migracao_9_para_10_cria_tabelas(tmp_path):
     db = Database(tmp_path / "v9.db")
     migrate(db)
     with db.transaction(immediate=True) as conn:
-        for t in ("mente_canal_relatorios", "mente_canal_notas", "mente_canal_passos",
+        for t in ("mente_canal_gastos", "mente_canal_relatorios", "mente_canal_notas",
+                  "mente_canal_passos",
                   "mente_canal_mensagens", "mente_canal_sessoes", "mente_canal_eventos",
                   "mentes_canal", "shorts_propostas", "shorts_lotes"):
             conn.execute(f"DROP TABLE {t}")

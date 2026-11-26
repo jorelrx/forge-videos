@@ -13,6 +13,7 @@ TABLES = {
     "mente_canal_passos",
     "mente_canal_notas",
     "mente_canal_relatorios",
+    "mente_canal_gastos",
     "schema_version",
     "videos",
     "runs",

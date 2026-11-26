@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
 import sqlite3
@@ -87,15 +87,35 @@ def test_passos_e_mensagens_em_ordem(repo):
     assert repo.sessao("UC2", sid) is None
 
 
-def test_custo_do_dia_respeita_fuso(repo, db):
+def test_custo_do_dia_respeita_fuso(repo):
     sid = repo.abrir_sessao("UC1", "ciclo_manual", "p", "m")
-    repo.fechar_sessao(sid, "concluida", Uso(custo_usd=0.5))
-    with db.transaction(immediate=True) as conn:
-        conn.execute("UPDATE mente_canal_sessoes SET iniciada_em='2026-11-26T02:30:00+00:00'")
+    # 23:59:59.999999 de 25/11 em São Paulo (UTC-3) e 00:00 de 26/11.
+    repo.registrar_gasto(sid, 10, 1, 0.5, quando=datetime(2026, 11, 26, 2, 59, 59, 999999, tzinfo=UTC))
+    repo.registrar_gasto(sid, 10, 1, 0.25, quando=datetime(2026, 11, 26, 3, 0, tzinfo=UTC))
+    repo.registrar_gasto(sid, 10, 1, 0.125, quando=datetime(2026, 11, 27, 2, 59, 59, tzinfo=UTC))
+    repo.registrar_gasto(sid, 10, 1, 1.0, quando=datetime(2026, 11, 27, 3, 0, tzinfo=UTC))
     sp = ZoneInfo("America/Sao_Paulo")
     assert repo.custo_do_dia("UC1", date(2026, 11, 25), sp) == pytest.approx(0.5)
-    assert repo.custo_do_dia("UC1", date(2026, 11, 26), sp) == 0.0
-    assert repo.custo_do_dia("UC1", date(2026, 11, 26), ZoneInfo("UTC")) == pytest.approx(0.5)
+    assert repo.custo_do_dia("UC1", date(2026, 11, 26), sp) == pytest.approx(0.375)
+    assert repo.custo_do_dia("UC1", date(2026, 11, 27), sp) == pytest.approx(1.0)
+    assert repo.custo_do_dia("UC1", date(2026, 11, 26), ZoneInfo("UTC")) == pytest.approx(0.75)
+    assert repo.custo_do_dia("UC2", date(2026, 11, 26), sp) == 0.0
+
+
+def test_gasto_de_sessao_nunca_fechada_conta_no_dia(repo, db):
+    sid = repo.abrir_sessao("UC1", "ciclo_manual", "p", "m")
+    repo.registrar_gasto(sid, 1000, 100, 0.2)
+    repo.registrar_gasto(sid, 1000, 100, None)  # sem preço: não soma, não zera
+    liberar_sessoes_orfas(db)
+    hoje = datetime.now(UTC).astimezone(ZoneInfo("America/Sao_Paulo")).date()
+    assert repo.custo_do_dia("UC1", hoje, ZoneInfo("America/Sao_Paulo")) == pytest.approx(0.2)
+    # O gasto do dia não depende do total gravado na sessão (que fica para exibição).
+    assert repo.sessao("UC1", sid)["custo_usd"] == 0.0
+
+
+def test_gasto_de_sessao_inexistente_keyerror(repo):
+    with pytest.raises(KeyError):
+        repo.registrar_gasto("nada", 1, 1, 0.1)
 
 
 def test_ativar_define_dono_e_grava_evento(repo):

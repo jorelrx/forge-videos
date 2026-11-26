@@ -122,7 +122,10 @@ def executar_loop(
             return {"fim": ResultadoLoop("falhou", "erro_modelo", str(e))}
 
         uso = getattr(resposta, "usage_metadata", None) or {}
-        orcamento.registrar_modelo(uso.get("input_tokens", 0), uso.get("output_tokens", 0))
+        entrada, saida = uso.get("input_tokens", 0), uso.get("output_tokens", 0)
+        custo = orcamento.registrar_modelo(entrada, saida)
+        # Gravado já, não no fechamento: sessão que cai no meio ainda conta no teto do dia.
+        repo.registrar_gasto(sessao_id, entrada, saida, custo)
 
         texto = _texto_visivel(resposta)
         if texto:

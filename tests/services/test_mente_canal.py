@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import pytest
 from agents.modelo_roteirizado import ModeloRoteirizado
@@ -21,6 +23,11 @@ from forge.services.mente_canal_ferramentas import LeitoresMente
 
 CANAL = "UC1"
 DONO = "pessoa"
+SP = ZoneInfo("America/Sao_Paulo")
+
+
+def _hoje():
+    return datetime.now(UTC).astimezone(SP).date()
 
 RELATORIO = {
     "resumo": "O canal cresceu.",
@@ -166,7 +173,8 @@ def test_ciclo_sem_relatorio_falha(db, repo, settings, ativa):
 
 def test_teto_diario_gasto_nao_chama_modelo(db, repo, settings, ativa):
     anterior = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
-    repo.fechar_sessao(anterior, "concluida", Uso(custo_usd=5.0))
+    repo.registrar_gasto(anterior, 0, 0, 5.0)
+    repo.fechar_sessao(anterior, "concluida", Uso())
 
     sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
     modelo = ModeloRoteirizado(respostas=["nunca"])
@@ -328,6 +336,10 @@ def test_sessao_varrida_no_meio_para_sem_nova_chamada(db, repo, settings, ativa)
     assert linha["estado"] == "falhou"
     assert linha["erro_codigo"] == "interrompida"
     assert len(linha["passos"]) == 1
+    # A sessão nunca foi fechada por esta execução, mas o que ela gastou conta no dia.
+    assert repo.custo_do_dia(CANAL, _hoje(), SP) == pytest.approx(
+        (1000 * 2.0 + 100 * 10.0) / 1_000_000
+    )
 
 
 def _settings_openai(**kw):
@@ -369,3 +381,26 @@ def test_preco_sobrescrito_usado_no_custo(db, repo, ativa):
     linha = _linha(repo, sid)
     assert linha["modelo"] == "gpt-x"
     assert linha["custo_usd"] == pytest.approx((1000 * 1.0 + 500 * 4.0) / 1_000_000)
+
+
+def test_conversa_reaberta_conta_o_turno_novo_no_dia_de_hoje(db, repo, settings, ativa):
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Pergunta 1", None)
+    m1 = ModeloRoteirizado(respostas=[AIMessage(content="R1", usage_metadata=_uso(100_000, 0))])
+    executar_sessao(db, settings, CANAL, sid, modelo=m1, leitores=_leitores())
+    # O primeiro turno foi ontem: a sessão e o gasto dele ficam no dia anterior.
+    ontem = datetime.now(UTC) - timedelta(days=1)
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE mente_canal_sessoes SET iniciada_em=?", (ontem.isoformat(),))
+        conn.execute(
+            "UPDATE mente_canal_gastos SET criado_em=?",
+            (ontem.isoformat(timespec="microseconds"),),
+        )
+
+    preparar_conversa(repo, settings, CANAL, DONO, "Pergunta 2", sid)
+    m2 = ModeloRoteirizado(respostas=[AIMessage(content="R2", usage_metadata=_uso(0, 10_000))])
+    executar_sessao(db, settings, CANAL, sid, modelo=m2, leitores=_leitores())
+
+    hoje = _hoje()
+    assert repo.custo_do_dia(CANAL, hoje, SP) == pytest.approx(0.1)
+    assert repo.custo_do_dia(CANAL, hoje - timedelta(days=1), SP) == pytest.approx(0.2)
+    assert _linha(repo, sid)["custo_usd"] == pytest.approx(0.3)

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time, timedelta
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -24,6 +24,11 @@ def _viola_uma_ativa(exc: sqlite3.IntegrityError) -> bool:
 
 def _agora() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _instante(quando: datetime) -> str:
+    """UTC com microssegundos sempre presentes: a ordem do texto é a ordem do tempo."""
+    return quando.astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def _json(valor: object) -> str:
@@ -304,20 +309,42 @@ class MenteRepository:
             "relatorio": json.loads(row["relatorio_json"]),
         }
 
-    # --- consultas -------------------------------------------------------
+    # --- gastos ----------------------------------------------------------
+    def registrar_gasto(
+        self,
+        sessao_id: str,
+        tokens_entrada: int,
+        tokens_saida: int,
+        custo_usd: float | None,
+        quando: datetime | None = None,
+    ) -> None:
+        """Grava o gasto de uma chamada de modelo; o canal vem da sessão."""
+        with self.db.transaction(immediate=True) as conn:
+            n = conn.execute(
+                "INSERT INTO mente_canal_gastos (canal_id, sessao_id, tokens_entrada, "
+                "tokens_saida, custo_usd, criado_em) "
+                "SELECT canal_id, id, ?, ?, ?, ? FROM mente_canal_sessoes WHERE id=?",
+                (
+                    tokens_entrada, tokens_saida, custo_usd,
+                    _instante(quando or datetime.now(UTC)), sessao_id,
+                ),
+            ).rowcount
+        if not n:
+            raise KeyError(sessao_id)
+
     def custo_do_dia(self, canal: str, dia: date, fuso: ZoneInfo) -> float:
+        """Soma dos gastos com `criado_em` no dia local `dia` em `fuso`."""
+        inicio = datetime.combine(dia, time(), tzinfo=fuso)
+        fim = datetime.combine(dia + timedelta(days=1), time(), tzinfo=fuso)
         with self.db.connection() as conn:
-            rows = conn.execute(
-                "SELECT iniciada_em, custo_usd FROM mente_canal_sessoes "
-                "WHERE canal_id=? AND custo_usd IS NOT NULL",
-                (canal,),
-            ).fetchall()
-        total = 0.0
-        for r in rows:
-            inicio = datetime.fromisoformat(r["iniciada_em"]).astimezone(fuso)
-            if inicio.date() == dia:
-                total += r["custo_usd"]
-        return total
+            total = conn.execute(
+                "SELECT COALESCE(SUM(custo_usd), 0.0) FROM mente_canal_gastos "
+                "WHERE canal_id=? AND criado_em >= ? AND criado_em < ?",
+                (canal, _instante(inicio), _instante(fim)),
+            ).fetchone()[0]
+        return float(total)
+
+    # --- consultas -------------------------------------------------------
 
     def sessoes(
         self, canal: str, tipo: TipoSessao | None, limite: int, antes: str | None

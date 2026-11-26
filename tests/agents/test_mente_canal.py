@@ -201,6 +201,19 @@ def test_uso_do_modelo_vai_ao_orcamento(repo, sid):
     orc = _orcamento()
     _rodar(modelo, repo, sid, orcamento=orc)
     assert (orc.uso.tokens_entrada, orc.uso.tokens_saida) == (100, 20)
+    # Uma linha de gasto por chamada de modelo, gravada na hora, com o canal da sessão.
+    with repo.db.connection() as conn:
+        gastos = [
+            tuple(r)
+            for r in conn.execute(
+                "SELECT canal_id, sessao_id, tokens_entrada, tokens_saida, custo_usd "
+                "FROM mente_canal_gastos ORDER BY id"
+            )
+        ]
+    assert gastos == [
+        ("UC1", sid, 100, 20, pytest.approx((100 * 2.0 + 20 * 10.0) / 1_000_000)),
+        ("UC1", sid, 0, 0, 0.0),
+    ]
 
 
 def test_orcamento_tokens_estoura_antes_da_proxima_chamada(repo, sid):

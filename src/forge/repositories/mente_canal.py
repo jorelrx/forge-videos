@@ -118,6 +118,15 @@ class MenteRepository:
     def retomar(self, canal: str, conta: str) -> None:
         self._definir_pausa(canal, conta, False)
 
+    def titulo_canal(self, canal: str, conta: str) -> str | None:
+        """Título do canal como a conta o vinculou (`acesso_canais`), se vinculou."""
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT titulo FROM acesso_canais WHERE conta_id=? AND canal_id=?",
+                (conta, canal),
+            ).fetchone()
+        return row["titulo"] if row else None
+
     def marcar_ciclo_diario(self, canal: str, dia: date) -> None:
         with self.db.transaction(immediate=True) as conn:
             conn.execute(

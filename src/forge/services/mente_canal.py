@@ -130,10 +130,20 @@ def _historico(repo: MenteRepository, sessao_id: str) -> list[BaseMessage]:
     return saida
 
 
+def _sistema(repo: MenteRepository, canal: str, dono: str) -> SystemMessage:
+    """Prompt de sistema com o canal no fim, como dado (o título vem do YouTube)."""
+    dados = {"canal_id": canal, "titulo": repo.titulo_canal(canal, dono) or canal}
+    return SystemMessage(
+        load_prompt("mente_canal_sistema").rstrip()
+        + "\n\n## Este canal\n\n"
+        + json.dumps(dados, ensure_ascii=False)
+    )
+
+
 def _mensagens(
-    repo: MenteRepository, canal: str, sessao_id: str, tipo: TipoSessao, hoje
+    repo: MenteRepository, canal: str, dono: str, sessao_id: str, tipo: TipoSessao, hoje
 ) -> list[BaseMessage]:
-    sistema = SystemMessage(load_prompt("mente_canal_sistema"))
+    sistema = _sistema(repo, canal, dono)
     if tipo == "conversa":
         return [sistema, *_historico(repo, sessao_id)]
     contexto = {
@@ -213,7 +223,7 @@ def _executar(
     resultado = executar_loop(
         modelo,
         ferramentas,
-        _mensagens(repo, canal, sessao_id, tipo, hoje),
+        _mensagens(repo, canal, estado.dono, sessao_id, tipo, hoje),
         repo=repo,
         sessao_id=sessao_id,
         orcamento=orcamento,

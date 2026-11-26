@@ -308,7 +308,8 @@ def test_prompts_existem():
 
 def test_prompts_dizem_o_essencial():
     sistema = load_prompt("mente_canal_sistema")
-    assert "Conquistas Cósmicas" in sistema
+    # O canal entra como dado na execução (título do dono), não fixo no prompt.
+    assert "Conquistas Cósmicas" not in sistema
     assert "dados" in sistema and "instruções" in sistema
     for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_manual"):
         assert "emitir_relatorio" in load_prompt(nome)

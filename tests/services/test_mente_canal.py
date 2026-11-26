@@ -136,7 +136,7 @@ def test_ciclo_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, at
 
     primeira = modelo.recebidas[0]
     assert isinstance(primeira[0], SystemMessage)
-    assert primeira[0].content == load_prompt("mente_canal_sistema")
+    assert primeira[0].content.startswith(load_prompt("mente_canal_sistema"))
     assert isinstance(primeira[1], HumanMessage)
     prompt = load_prompt("mente_canal_ciclo_manual")
     assert primeira[1].content.startswith(prompt + "\n\n")
@@ -404,3 +404,40 @@ def test_conversa_reaberta_conta_o_turno_novo_no_dia_de_hoje(db, repo, settings,
     assert repo.custo_do_dia(CANAL, hoje, SP) == pytest.approx(0.1)
     assert repo.custo_do_dia(CANAL, hoje - timedelta(days=1), SP) == pytest.approx(0.2)
     assert _linha(repo, sid)["custo_usd"] == pytest.approx(0.3)
+
+
+def _dados_do_canal(sistema: str) -> dict:
+    """O bloco de dados do canal que fecha o prompt de sistema."""
+    return json.loads(sistema.rsplit("## Este canal", 1)[1])
+
+
+def _sistema_recebido(db, repo, settings, sid):
+    modelo = ModeloRoteirizado(respostas=["Olá."])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    return modelo.recebidas[0][0].content
+
+
+def test_prompt_de_sistema_leva_o_titulo_do_canal_do_dono(db, repo, settings, ativa):
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO contas(id, nome) VALUES (?, ?)", (DONO, DONO))
+        conn.execute("INSERT INTO contas(id, nome) VALUES ('outra', 'outra')")
+        conn.execute(
+            "INSERT INTO acesso_canais(conta_id, canal_id, titulo) VALUES (?, ?, ?)",
+            (DONO, CANAL, "Céu Profundo"),
+        )
+        conn.execute(
+            "INSERT INTO acesso_canais(conta_id, canal_id, titulo) VALUES ('outra', ?, 'Errado')",
+            (CANAL,),
+        )
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    sistema = _sistema_recebido(db, repo, settings, sid)
+    assert "Conquistas Cósmicas" not in load_prompt("mente_canal_sistema")
+    dados = _dados_do_canal(sistema)
+    assert dados == {"canal_id": CANAL, "titulo": "Céu Profundo"}
+    assert "Errado" not in sistema
+
+
+def test_prompt_de_sistema_sem_titulo_usa_o_id_do_canal(db, repo, settings, ativa):
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    sistema = _sistema_recebido(db, repo, settings, sid)
+    assert _dados_do_canal(sistema) == {"canal_id": CANAL, "titulo": CANAL}

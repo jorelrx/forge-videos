@@ -323,10 +323,12 @@ def _upgrade_v10_to_v11(conn: sqlite3.Connection) -> None:
         canal_id TEXT PRIMARY KEY, dono TEXT NOT NULL,
         ativa INTEGER NOT NULL DEFAULT 0, pausada INTEGER NOT NULL DEFAULT 0,
         ultimo_ciclo_diario TEXT, criada_em TEXT NOT NULL)""")
+    # Sem CHECK em `acao`: as fases seguintes gravam decisões do criador neste
+    # mesmo log, e um CHECK obrigaria a reconstruir a tabela. Quem valida é o
+    # tipo `AcaoEvento` no repositório.
     conn.execute("""CREATE TABLE mente_canal_eventos (
         id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL, conta_id TEXT NOT NULL,
-        acao TEXT NOT NULL CHECK(acao IN ('ativar','pausar','retomar')),
-        criado_em TEXT NOT NULL)""")
+        acao TEXT NOT NULL, criado_em TEXT NOT NULL)""")
     conn.execute("CREATE INDEX idx_mente_canal_eventos_canal ON mente_canal_eventos(canal_id, id)")
     conn.execute("""CREATE TABLE mente_canal_sessoes (
         id TEXT PRIMARY KEY, canal_id TEXT NOT NULL, tipo TEXT NOT NULL,

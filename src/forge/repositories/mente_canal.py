@@ -4,10 +4,18 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import UTC, date, datetime, time, timedelta
+from typing import get_args
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from forge.domain.mente_canal import EstadoMente, EstadoSessao, Relatorio, TipoSessao, Uso
+from forge.domain.mente_canal import (
+    AcaoEvento,
+    EstadoMente,
+    EstadoSessao,
+    Relatorio,
+    TipoSessao,
+    Uso,
+)
 from forge.infrastructure.logging import get_logger
 
 log = get_logger(__name__)
@@ -75,7 +83,9 @@ class MenteRepository:
         return [_estado(r) for r in rows]
 
     @staticmethod
-    def _evento(conn, canal: str, conta: str, acao: str) -> None:
+    def _evento(conn, canal: str, conta: str, acao: AcaoEvento) -> None:
+        if acao not in get_args(AcaoEvento):
+            raise ValueError(f"ação de evento desconhecida: {acao}")
         conn.execute(
             "INSERT INTO mente_canal_eventos (canal_id, conta_id, acao, criado_em) "
             "VALUES (?, ?, ?, ?)",

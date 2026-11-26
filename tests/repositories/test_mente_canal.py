@@ -185,3 +185,21 @@ def test_sessao_em_andamento_so_id_e_tipo(repo):
     sid = repo.abrir_sessao("UC1", "conversa", "p", "m")
     repo.adicionar_mensagem(sid, "criador", "olá")
     assert repo.sessao_em_andamento("UC1") == {"id": sid, "tipo": "conversa"}
+
+
+def test_eventos_sem_check_na_acao(db):
+    # As Fases 3-4 gravam decisões do criador no mesmo log; um CHECK exigiria
+    # reconstruir a tabela. A validação fica no tipo do repositório.
+    with db.transaction(immediate=True) as conn:
+        conn.execute(
+            "INSERT INTO mente_canal_eventos (canal_id, conta_id, acao, criado_em) "
+            "VALUES ('UC1', 'p', 'aprovar_plano', '2026-11-26T00:00:00+00:00')"
+        )
+    assert [e["acao"] for e in MenteRepository(db).eventos("UC1")] == ["aprovar_plano"]
+
+
+def test_evento_com_acao_desconhecida_recusado_no_repositorio(repo, db):
+    with pytest.raises(ValueError):
+        with db.transaction(immediate=True) as conn:
+            MenteRepository._evento(conn, "UC1", "p", "apagar_tudo")  # type: ignore[arg-type]
+    assert repo.eventos("UC1") == []

@@ -152,3 +152,11 @@ def test_validation_error_dentro_da_ferramenta_e_falha_ferramenta(repo, sid):
     assert p["estado"] == "erro"
     assert p["saida"]["erro"] == "falha_ferramenta"
     assert p["saida"]["tipo"] == "ValidationError"
+
+
+def test_orcamento_usa_preco_sobrescrito():
+    o = Orcamento(_lim(max_custo_usd=1.0), "gpt-x", (2.0, 8.0))
+    o.registrar_modelo(250_000, 0)
+    assert o.uso.custo_usd == pytest.approx(0.5)
+    o.registrar_modelo(250_000, 0)
+    assert o.esgotado() == "custo_ciclo"

@@ -328,3 +328,44 @@ def test_sessao_varrida_no_meio_para_sem_nova_chamada(db, repo, settings, ativa)
     assert linha["estado"] == "falhou"
     assert linha["erro_codigo"] == "interrompida"
     assert len(linha["passos"]) == 1
+
+
+def _settings_openai(**kw):
+    return Settings(
+        _env_file=None,
+        mente_canal_provider="openai",
+        mente_canal_model="gpt-x",
+        openai_api_key="k-teste",
+        **kw,
+    )
+
+
+def test_modelo_sem_preco_recusado_no_preparo(repo, ativa):
+    settings = _settings_openai()
+    with pytest.raises(ValueError, match="FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK") as e:
+        preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    assert "FORGE_MENTE_CANAL_PRECO_SAIDA_USD_MTOK" in str(e.value)
+    with pytest.raises(ValueError, match="FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK"):
+        preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    assert repo.sessao_em_andamento(CANAL) is None
+
+
+def test_conversa_reaberta_com_modelo_sem_preco_recusada(repo, settings, ativa):
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    repo.fechar_sessao(sid, "concluida", Uso())
+    with pytest.raises(ValueError, match="FORGE_MENTE_CANAL_PRECO"):
+        preparar_conversa(repo, _settings_openai(), CANAL, DONO, "De novo?", sid)
+    assert _linha(repo, sid)["estado"] == "concluida"
+    assert len(_linha(repo, sid)["mensagens"]) == 1
+
+
+def test_preco_sobrescrito_usado_no_custo(db, repo, ativa):
+    settings = _settings_openai(
+        mente_canal_preco_entrada_usd_mtok=1.0, mente_canal_preco_saida_usd_mtok=4.0
+    )
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    modelo = ModeloRoteirizado(respostas=[AIMessage(content="Olá", usage_metadata=_uso(1000, 500))])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["modelo"] == "gpt-x"
+    assert linha["custo_usd"] == pytest.approx((1000 * 1.0 + 500 * 4.0) / 1_000_000)

@@ -25,22 +25,31 @@ class LimitesOrcamento(BaseModel):
 
 
 class Orcamento:
-    def __init__(self, limites: LimitesOrcamento, modelo: str) -> None:
+    def __init__(
+        self,
+        limites: LimitesOrcamento,
+        modelo: str,
+        preco: tuple[float, float] | None = None,
+    ) -> None:
         self._limites = limites
         self._modelo = modelo
+        self._preco = preco  # sobrescrito pelo operador; senão a tabela do domínio
         self._entrada = 0
         self._saida = 0
         self._ferramentas = 0
         self._custo: float | None = 0.0
 
-    def registrar_modelo(self, entrada: int, saida: int) -> None:
+    def registrar_modelo(self, entrada: int, saida: int) -> float | None:
+        """Soma o uso de uma chamada e devolve o custo dela (`None` sem preço)."""
         self._entrada += entrada
         self._saida += saida
-        c = custo_usd(self._modelo, entrada, saida)
+        c = custo_usd(self._modelo, entrada, saida, self._preco)
+        # Sem preço é só fallback defensivo: o preparo recusa modelo sem preço.
         if c is None:
             self._custo = None
         elif self._custo is not None:
             self._custo += c
+        return c
 
     def registrar_ferramenta(self) -> None:
         self._ferramentas += 1

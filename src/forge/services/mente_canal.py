@@ -19,7 +19,13 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from forge.agents.mente_canal import executar_loop
-from forge.domain.mente_canal import EstadoMente, EstadoSessao, TipoSessao, Uso
+from forge.domain.mente_canal import (
+    EstadoMente,
+    EstadoSessao,
+    TipoSessao,
+    Uso,
+    preco_usd_por_mtok,
+)
 from forge.infrastructure.logging import get_logger
 from forge.llms.mente_canal import build_mente_canal_model
 from forge.prompts.loader import load_prompt
@@ -54,6 +60,19 @@ def _exigir_ativa(repo: MenteRepository, canal: str) -> EstadoMente:
     return estado
 
 
+def _modelo_com_preco(settings) -> str:
+    """Modelo da Mente, recusado se não houver preço: sem ele o teto de custo não vale."""
+    modelo = settings.resolved_mente_canal_model
+    if preco_usd_por_mtok(modelo, settings.mente_canal_preco_usd_mtok) is None:
+        raise ValueError(
+            f"Sem preço conhecido para o modelo da Mente '{modelo}': defina "
+            "FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK e "
+            "FORGE_MENTE_CANAL_PRECO_SAIDA_USD_MTOK (US$ por milhão de tokens) "
+            "para que o teto de custo valha."
+        )
+    return modelo
+
+
 def preparar_ciclo(
     repo: MenteRepository,
     settings,
@@ -64,7 +83,7 @@ def preparar_ciclo(
     estado = _exigir_ativa(repo, canal)
     if estado.pausada:
         raise MentePausada(canal)
-    return repo.abrir_sessao(canal, tipo, conta, settings.resolved_mente_canal_model)
+    return repo.abrir_sessao(canal, tipo, conta, _modelo_com_preco(settings))
 
 
 def preparar_conversa(
@@ -77,8 +96,9 @@ def preparar_conversa(
 ) -> str:
     # Conversa com a Mente pausada é permitida: só não grava nota.
     _exigir_ativa(repo, canal)
+    modelo = _modelo_com_preco(settings)
     if sessao_id is None:
-        sessao_id = repo.abrir_sessao(canal, "conversa", conta, settings.resolved_mente_canal_model)
+        sessao_id = repo.abrir_sessao(canal, "conversa", conta, modelo)
     else:
         repo.reabrir_conversa(canal, sessao_id)
     repo.adicionar_mensagem(sessao_id, "criador", pergunta)
@@ -158,7 +178,7 @@ def _executar(
             settings.mente_canal_max_custo_dia_usd - repo.custo_do_dia(canal, hoje, fuso)
         ),
     )
-    orcamento = Orcamento(limites, sessao["modelo"])
+    orcamento = Orcamento(limites, sessao["modelo"], settings.mente_canal_preco_usd_mtok)
     execucao.orcamento = orcamento
     if limites.custo_dia_restante_usd <= 0:
         return _Desfecho("orcamento_esgotado", "custo_dia")

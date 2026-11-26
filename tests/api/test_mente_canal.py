@@ -254,3 +254,17 @@ def test_eventos_registram_quem_pausou(client):
     assert eventos[0]["acao"] == "pausar"
     assert eventos[1]["acao"] == "ativar"
     assert "criado_em" in eventos[0]
+
+
+def test_modelo_sem_preco_409_configuracao(client):
+    client.post(BASE + "/ativar")
+    settings = client.app.state.services.settings
+    settings.mente_canal_provider = "openai"
+    settings.mente_canal_model = "gpt-x"
+    settings.openai_api_key = "k-teste"
+    for caminho, corpo in [("/ciclos", None), ("/conversas", {"pergunta": "Oi?"})]:
+        r = client.post(BASE + caminho, json=corpo)
+        assert r.status_code == 409, r.text
+        assert _codigo(r) == "configuracao"
+        assert "FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK" in r.json()["error"]["message"]
+    assert client.get(BASE).json()["sessao_em_andamento"] is None

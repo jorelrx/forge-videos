@@ -62,3 +62,13 @@ def test_achado_limites():
         Achado(titulo="a", evidencia="e", confianca="baixa", amostra=-1)
     with pytest.raises(ValidationError):
         Achado(titulo="a", evidencia="e", confianca="baixa", amostra=0, videos=["v"] * 21)
+
+
+def test_preco_sobrescrito_vence_a_tabela():
+    from forge.domain.mente_canal import preco_usd_por_mtok
+
+    assert preco_usd_por_mtok("claude-sonnet-5-5") == (2.0, 10.0)
+    assert preco_usd_por_mtok("gpt-x") is None
+    assert preco_usd_por_mtok("gpt-x", (1.0, 4.0)) == (1.0, 4.0)
+    assert preco_usd_por_mtok("claude-sonnet-5-5", (1.0, 4.0)) == (1.0, 4.0)
+    assert custo_usd("gpt-x", 1_000_000, 1_000_000, (1.0, 4.0)) == pytest.approx(5.0)

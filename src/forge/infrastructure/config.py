@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     mente_canal_max_custo_ciclo_usd: float = Field(default=1.0, gt=0)
     mente_canal_max_custo_dia_usd: float = Field(default=5.0, gt=0)
     mente_canal_agendador: bool = True
+    # Preço do modelo da Mente em US$ por milhão de tokens (entrada, saída). Os
+    # dois juntos ou nenhum; sem eles vale a tabela `PRECOS_USD_POR_MTOK`, e um
+    # modelo fora dela é recusado: sem preço o teto de custo não teria efeito.
+    mente_canal_preco_entrada_usd_mtok: float | None = Field(default=None, gt=0)
+    mente_canal_preco_saida_usd_mtok: float | None = Field(default=None, gt=0)
     lm_studio_base_url: str = "http://localhost:1234/v1"
     # Nativo: HTTP/OAuth próprio, sem Hermes nem CLI em execução.
     codex_transport: Literal["native", "cli"] = "native"
@@ -249,6 +254,17 @@ class Settings(BaseSettings):
         return self
 
     @model_validator(mode="after")
+    def preco_mente_canal_completo(self) -> "Settings":
+        entrada = self.mente_canal_preco_entrada_usd_mtok is not None
+        saida = self.mente_canal_preco_saida_usd_mtok is not None
+        if entrada != saida:
+            raise ValueError(
+                "Defina FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK e "
+                "FORGE_MENTE_CANAL_PRECO_SAIDA_USD_MTOK juntos, ou nenhum dos dois"
+            )
+        return self
+
+    @model_validator(mode="after")
     def heartbeat_must_precede_lease(self) -> "Settings":
         if self.worker_heartbeat_seconds >= self.worker_lease_seconds:
             raise ValueError(
@@ -315,6 +331,13 @@ class Settings(BaseSettings):
         raise ValueError(
             f"FORGE_MENTE_CANAL_MODEL obrigatório para o provider '{self.mente_canal_provider}'"
         )
+
+    @property
+    def mente_canal_preco_usd_mtok(self) -> tuple[float, float] | None:
+        """Preço sobrescrito (entrada, saída) do modelo da Mente, se configurado."""
+        if self.mente_canal_preco_entrada_usd_mtok is None:
+            return None
+        return (self.mente_canal_preco_entrada_usd_mtok, self.mente_canal_preco_saida_usd_mtok)
 
     @property
     def resolved_mente_canal_api_key(self) -> str:

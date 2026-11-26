@@ -31,3 +31,21 @@ def test_openai_exige_modelo():
 def test_mente_model_nao_vaza_para_o_escritor():
     s = Settings(_env_file=None, anthropic_api_key="k", mente_canal_model="claude-opus-5-5")
     assert s.resolved_model != "claude-opus-5-5"
+
+
+def test_preco_sobrescrito_exige_os_dois_e_positivo():
+    s = Settings(
+        _env_file=None,
+        mente_canal_preco_entrada_usd_mtok=1.5,
+        mente_canal_preco_saida_usd_mtok=6.0,
+    )
+    assert s.mente_canal_preco_usd_mtok == (1.5, 6.0)
+    assert Settings(_env_file=None).mente_canal_preco_usd_mtok is None
+    with pytest.raises(ValueError, match="FORGE_MENTE_CANAL_PRECO_SAIDA_USD_MTOK"):
+        Settings(_env_file=None, mente_canal_preco_entrada_usd_mtok=1.5)
+    with pytest.raises(ValueError):
+        Settings(
+            _env_file=None,
+            mente_canal_preco_entrada_usd_mtok=0,
+            mente_canal_preco_saida_usd_mtok=1.0,
+        )

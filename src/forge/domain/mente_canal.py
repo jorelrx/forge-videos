@@ -61,8 +61,19 @@ PRECOS_USD_POR_MTOK: dict[str, tuple[float, float]] = {
 }
 
 
-def custo_usd(modelo: str, entrada: int, saida: int) -> float | None:
-    preco = PRECOS_USD_POR_MTOK.get(modelo)
+def preco_usd_por_mtok(
+    modelo: str, sobrescrito: tuple[float, float] | None = None
+) -> tuple[float, float] | None:
+    """Preço configurado pelo operador, se houver; senão o da tabela; senão `None`."""
+    if sobrescrito is not None:
+        return sobrescrito
+    return PRECOS_USD_POR_MTOK.get(modelo)
+
+
+def custo_usd(
+    modelo: str, entrada: int, saida: int, sobrescrito: tuple[float, float] | None = None
+) -> float | None:
+    preco = preco_usd_por_mtok(modelo, sobrescrito)
     if preco is None:
         return None
     return (entrada * preco[0] + saida * preco[1]) / 1_000_000

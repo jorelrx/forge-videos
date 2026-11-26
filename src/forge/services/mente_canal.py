@@ -1,0 +1,251 @@
+"""Sessões da Mente do canal: preparo de ciclo e conversa, e a execução que sempre fecha.
+
+`preparar_*` roda no caminho da requisição (ou do agendador) e só abre a sessão:
+as recusas (`MenteInativa`, `MentePausada`, `MenteOcupada`) chegam a quem pediu.
+`executar_sessao` roda depois, fora dele, e nunca levanta: todo desfecho, até
+uma exceção inesperada, vira o estado final gravado da sessão.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Literal
+from zoneinfo import ZoneInfo
+
+from langchain_core.language_models import BaseChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
+
+from forge.agents.mente_canal import executar_loop
+from forge.domain.mente_canal import EstadoMente, EstadoSessao, TipoSessao, Uso
+from forge.infrastructure.logging import get_logger
+from forge.llms.mente_canal import build_mente_canal_model
+from forge.prompts.loader import load_prompt
+from forge.repositories.mente_canal import MenteRepository
+from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento
+from forge.services.mente_canal_ferramentas import (
+    LeitoresMente,
+    leitores_reais,
+    montar_ferramentas,
+)
+
+log = get_logger(__name__)
+
+PROMPT_CICLO: dict[str, str] = {
+    "ciclo_diario": "mente_canal_ciclo_diario",
+    "ciclo_manual": "mente_canal_ciclo_manual",
+}
+
+
+class MenteInativa(Exception):
+    """A Mente não foi ativada para este canal."""
+
+
+class MentePausada(Exception):
+    """A Mente está pausada: ciclos não rodam até ser retomada."""
+
+
+def _exigir_ativa(repo: MenteRepository, canal: str) -> EstadoMente:
+    estado = repo.estado(canal)
+    if estado is None or not estado.ativa:
+        raise MenteInativa(canal)
+    return estado
+
+
+def preparar_ciclo(
+    repo: MenteRepository,
+    settings,
+    canal: str,
+    tipo: Literal["ciclo_diario", "ciclo_manual"],
+    conta: str | None,
+) -> str:
+    estado = _exigir_ativa(repo, canal)
+    if estado.pausada:
+        raise MentePausada(canal)
+    return repo.abrir_sessao(canal, tipo, conta, settings.resolved_mente_canal_model)
+
+
+def preparar_conversa(
+    repo: MenteRepository,
+    settings,
+    canal: str,
+    conta: str,
+    pergunta: str,
+    sessao_id: str | None,
+) -> str:
+    # Conversa com a Mente pausada é permitida: só não grava nota.
+    _exigir_ativa(repo, canal)
+    if sessao_id is None:
+        sessao_id = repo.abrir_sessao(canal, "conversa", conta, settings.resolved_mente_canal_model)
+    else:
+        repo.reabrir_conversa(canal, sessao_id)
+    repo.adicionar_mensagem(sessao_id, "criador", pergunta)
+    return sessao_id
+
+
+@dataclass(frozen=True)
+class _Desfecho:
+    estado: EstadoSessao
+    erro_codigo: str | None = None
+    erro: str | None = None
+
+
+@dataclass
+class _Execucao:
+    """O que a execução já sabe quando precisa fechar a sessão, inclusive no erro."""
+
+    tipo: TipoSessao | None = None
+    orcamento: Orcamento | None = None
+
+
+def _historico(repo: MenteRepository, sessao_id: str) -> list[BaseMessage]:
+    saida: list[BaseMessage] = []
+    for m in repo.mensagens(sessao_id):
+        if m["papel"] == "criador":
+            saida.append(HumanMessage(m["texto"]))
+        elif m["papel"] == "mente":
+            saida.append(AIMessage(m["texto"]))
+    return saida
+
+
+def _mensagens(
+    repo: MenteRepository, canal: str, sessao_id: str, tipo: TipoSessao, hoje
+) -> list[BaseMessage]:
+    sistema = SystemMessage(load_prompt("mente_canal_sistema"))
+    if tipo == "conversa":
+        return [sistema, *_historico(repo, sessao_id)]
+    contexto = {
+        "hoje": hoje.isoformat(),
+        "notas": repo.notas(canal),
+        "ultimo_relatorio": repo.ultimo_relatorio(canal),
+    }
+    texto = load_prompt(PROMPT_CICLO[tipo]) + "\n\n" + json.dumps(
+        contexto, ensure_ascii=False, default=str
+    )
+    return [sistema, HumanMessage(texto)]
+
+
+def _executar(
+    db,
+    settings,
+    repo: MenteRepository,
+    canal: str,
+    sessao_id: str,
+    execucao: _Execucao,
+    *,
+    modelo: BaseChatModel | None,
+    leitores: LeitoresMente | None,
+    agora: Callable[[], datetime],
+) -> _Desfecho:
+    estado = repo.estado(canal)
+    sessao = repo.sessao(canal, sessao_id)
+    if sessao is None:
+        raise KeyError(sessao_id)
+    tipo: TipoSessao = sessao["tipo"]
+    execucao.tipo = tipo
+    if estado is None or not estado.ativa:
+        return _Desfecho("falhou", "inativa")
+
+    fuso = ZoneInfo(settings.mente_canal_fuso)
+    hoje = agora().astimezone(fuso).date()
+    limites = LimitesOrcamento(
+        max_ferramentas=settings.mente_canal_max_ferramentas,
+        max_tokens=settings.mente_canal_max_tokens,
+        max_custo_usd=settings.mente_canal_max_custo_ciclo_usd,
+        custo_dia_restante_usd=(
+            settings.mente_canal_max_custo_dia_usd - repo.custo_do_dia(canal, hoje, fuso)
+        ),
+    )
+    orcamento = Orcamento(limites, sessao["modelo"])
+    execucao.orcamento = orcamento
+    if limites.custo_dia_restante_usd <= 0:
+        return _Desfecho("orcamento_esgotado", "custo_dia")
+
+    # Sem linha em acesso_canais para o dono, o contexto do canal levanta KeyError.
+    try:
+        leitores = leitores or leitores_reais(db, settings, canal, estado.dono)
+        conexao = leitores.conexao()
+    except KeyError as e:
+        return _Desfecho("falhou", "sem_acesso", str(e))
+    if conexao != "ok":
+        return _Desfecho("falhou", conexao)
+
+    if modelo is None:
+        try:
+            modelo = build_mente_canal_model(settings)
+        except Exception as e:  # noqa: BLE001 - chave ausente ou provider mal configurado
+            return _Desfecho("falhou", "configuracao", str(e))
+
+    ferramentas = montar_ferramentas(
+        leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada
+    )
+
+    def pausada() -> bool:
+        atual = repo.estado(canal)
+        return bool(atual and atual.pausada) and tipo != "conversa"
+
+    resultado = executar_loop(
+        modelo,
+        ferramentas,
+        _mensagens(repo, canal, sessao_id, tipo, hoje),
+        repo=repo,
+        sessao_id=sessao_id,
+        orcamento=orcamento,
+        pausada=pausada,
+    )
+    if resultado.estado == "concluida" and tipo != "conversa":
+        relatorio = repo.ultimo_relatorio(canal)
+        if relatorio is None or relatorio["sessao_id"] != sessao_id:
+            return _Desfecho("falhou", "sem_relatorio")
+    return _Desfecho(resultado.estado, resultado.erro_codigo, resultado.erro)
+
+
+def executar_sessao(
+    db,
+    settings,
+    canal: str,
+    sessao_id: str,
+    *,
+    modelo: BaseChatModel | None = None,
+    leitores: LeitoresMente | None = None,
+    agora: Callable[[], datetime] | None = None,
+) -> None:
+    """Roda a sessão aberta por `preparar_*` e sempre a fecha; nunca levanta."""
+    execucao = _Execucao()
+    try:
+        repo = MenteRepository(db)
+        desfecho = _executar(
+            db, settings, repo, canal, sessao_id, execucao,
+            modelo=modelo, leitores=leitores, agora=agora or (lambda: datetime.now(UTC)),
+        )
+    except Exception as e:  # noqa: BLE001 - a sessão nunca fica em andamento
+        log.exception(
+            "mente_canal_sessao_erro_interno",
+            canal=canal,
+            sessao_id=sessao_id,
+            tipo_erro=type(e).__name__,
+        )
+        desfecho = _Desfecho("falhou", "erro_interno", f"{type(e).__name__}: {e}")
+
+    # Só o uso desta execução: `fechar_sessao` soma ao que a sessão já tinha.
+    uso = execucao.orcamento.uso if execucao.orcamento is not None else Uso()
+    try:
+        MenteRepository(db).fechar_sessao(
+            sessao_id, desfecho.estado, uso, desfecho.erro_codigo, desfecho.erro
+        )
+    except Exception:  # noqa: BLE001 - nunca levanta; a subida da API libera a órfã
+        log.exception("mente_canal_fechar_falhou", canal=canal, sessao_id=sessao_id)
+        return
+    log.info(
+        "mente_canal_sessao_fechada",
+        canal=canal,
+        sessao_id=sessao_id,
+        tipo=execucao.tipo,
+        estado=desfecho.estado,
+        erro_codigo=desfecho.erro_codigo,
+        tokens_entrada=uso.tokens_entrada,
+        tokens_saida=uso.tokens_saida,
+        custo_usd=uso.custo_usd,
+    )

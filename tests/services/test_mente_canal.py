@@ -1,0 +1,286 @@
+from __future__ import annotations
+
+import json
+
+import pytest
+from agents.modelo_roteirizado import ModeloRoteirizado
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+
+from forge.domain.mente_canal import Uso
+from forge.infrastructure.config import Settings
+from forge.prompts.loader import load_prompt
+from forge.repositories.mente_canal import MenteOcupada, MenteRepository
+from forge.services.mente_canal import (
+    MenteInativa,
+    MentePausada,
+    executar_sessao,
+    preparar_ciclo,
+    preparar_conversa,
+)
+from forge.services.mente_canal_ferramentas import LeitoresMente
+
+CANAL = "UC1"
+DONO = "pessoa"
+
+RELATORIO = {
+    "resumo": "O canal cresceu.",
+    "achados": [{"titulo": "A", "evidencia": "e", "confianca": "alta", "amostra": 1}],
+}
+
+
+@pytest.fixture
+def repo(db):
+    return MenteRepository(db)
+
+
+@pytest.fixture
+def settings():
+    return Settings(_env_file=None, anthropic_api_key="k-teste")
+
+
+@pytest.fixture
+def ativa(repo):
+    return repo.ativar(CANAL, DONO)
+
+
+def _leitores(**sobrescritas) -> LeitoresMente:
+    padrao = dict(
+        conexao=lambda: "ok",
+        resumo_canal=lambda inicio, fim: {"views": 10},
+        listar_videos=lambda ordem, limite: {"videos": []},
+        detalhe_video=lambda video_id, inicio, fim: {"video": {"video_id": video_id}},
+        listar_execucoes=lambda limite: [],
+        publicacoes=lambda: [],
+        fluxos=lambda: [],
+        board=lambda: {"posicionamento": "", "pauta": None, "ideias": [], "aprovacoes": []},
+    )
+    padrao.update(sobrescritas)
+    return LeitoresMente(**padrao)
+
+
+def _chamada(nome, args=None, cid="c1"):
+    return {"name": nome, "args": args or {}, "id": cid, "type": "tool_call"}
+
+
+def _uso(entrada, saida):
+    return {"input_tokens": entrada, "output_tokens": saida, "total_tokens": entrada + saida}
+
+
+def _linha(repo, sid):
+    return repo.sessao(CANAL, sid)
+
+
+def test_preparar_ciclo_exige_ativa_e_nao_pausada(repo, settings):
+    with pytest.raises(MenteInativa):
+        preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    repo.ativar(CANAL, DONO)
+    repo.pausar(CANAL, DONO)
+    with pytest.raises(MentePausada):
+        preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    repo.retomar(CANAL, DONO)
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", None)
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "em_andamento"
+    assert linha["tipo"] == "ciclo_diario"
+    assert linha["modelo"] == "claude-sonnet-5-5"
+    with pytest.raises(MenteOcupada):
+        preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+
+
+def test_conversa_permitida_com_mente_pausada(repo, settings):
+    with pytest.raises(MenteInativa):
+        preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    repo.ativar(CANAL, DONO)
+    repo.pausar(CANAL, DONO)
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Como vai o canal?", None)
+    linha = _linha(repo, sid)
+    assert linha["tipo"] == "conversa"
+    assert linha["conta_id"] == DONO
+    assert [(m["papel"], m["texto"]) for m in linha["mensagens"]] == [
+        ("criador", "Como vai o canal?")
+    ]
+
+
+def test_ciclo_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, ativa):
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    repo.gravar_nota(CANAL, sid, "nota antiga")
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage(content="", tool_calls=[_chamada("resumo_canal")], usage_metadata=_uso(1000, 100)),
+        AIMessage(
+            content="",
+            tool_calls=[_chamada("emitir_relatorio", RELATORIO, "c2")],
+            usage_metadata=_uso(2000, 200),
+        ),
+        AIMessage(content="feito", usage_metadata=_uso(3000, 300)),
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "concluida"
+    assert linha["erro_codigo"] is None
+    assert linha["tokens_entrada"] == 6000
+    assert linha["tokens_saida"] == 600
+    assert linha["ferramentas"] == 2
+    assert linha["custo_usd"] == pytest.approx((6000 * 2.0 + 600 * 10.0) / 1_000_000)
+    assert linha["terminada_em"] is not None
+    relatorio = repo.ultimo_relatorio(CANAL)
+    assert relatorio["sessao_id"] == sid
+    assert relatorio["relatorio"]["achados"][0]["confianca"] == "baixa"
+
+    primeira = modelo.recebidas[0]
+    assert isinstance(primeira[0], SystemMessage)
+    assert primeira[0].content == load_prompt("mente_canal_sistema")
+    assert isinstance(primeira[1], HumanMessage)
+    prompt = load_prompt("mente_canal_ciclo_manual")
+    assert primeira[1].content.startswith(prompt + "\n\n")
+    contexto = json.loads(primeira[1].content[len(prompt) + 2:])
+    assert set(contexto) == {"hoje", "notas", "ultimo_relatorio"}
+    assert [n["texto"] for n in contexto["notas"]] == ["nota antiga"]
+    assert contexto["ultimo_relatorio"] is None
+    nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
+    assert {"emitir_relatorio", "gravar_nota"} <= nomes
+
+
+def test_ciclo_diario_usa_prompt_diario(db, repo, settings, ativa):
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", None)
+    modelo = ModeloRoteirizado(respostas=["sem relatório"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert modelo.recebidas[0][1].content.startswith(load_prompt("mente_canal_ciclo_diario"))
+
+
+def test_ciclo_sem_relatorio_falha(db, repo, settings, ativa):
+    # Um relatório de outra sessão não conta para esta.
+    anterior = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    executar_sessao(db, settings, CANAL, anterior, leitores=_leitores(), modelo=ModeloRoteirizado(
+        respostas=[AIMessage(content="", tool_calls=[_chamada("emitir_relatorio", RELATORIO)]), "ok"]
+    ))
+    assert _linha(repo, anterior)["estado"] == "concluida"
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    modelo = ModeloRoteirizado(respostas=["Acabei, sem relatório."])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou"
+    assert linha["erro_codigo"] == "sem_relatorio"
+
+
+def test_teto_diario_gasto_nao_chama_modelo(db, repo, settings, ativa):
+    anterior = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    repo.fechar_sessao(anterior, "concluida", Uso(custo_usd=5.0))
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    modelo = ModeloRoteirizado(respostas=["nunca"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "orcamento_esgotado"
+    assert linha["erro_codigo"] == "custo_dia"
+    assert linha["custo_usd"] == 0.0
+    assert modelo.recebidas == []
+
+
+def test_credencial_reconectar_nao_chama_modelo(db, repo, settings, ativa):
+    for codigo in ("reconectar", "sem_autorizacao"):
+        sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+        modelo = ModeloRoteirizado(respostas=["nunca"])
+        executar_sessao(
+            db, settings, CANAL, sid, modelo=modelo,
+            leitores=_leitores(conexao=lambda c=codigo: c),
+        )
+        linha = _linha(repo, sid)
+        assert linha["estado"] == "falhou"
+        assert linha["erro_codigo"] == codigo
+        assert modelo.recebidas == []
+
+
+def test_dono_sem_acesso_ao_canal_falha_sem_acesso(db, repo, settings, ativa):
+    # Leitores reais: o dono não tem linha em acesso_canais.
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    modelo = ModeloRoteirizado(respostas=["nunca"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo)
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou"
+    assert linha["erro_codigo"] == "sem_acesso"
+    assert modelo.recebidas == []
+
+
+def test_modelo_sem_chave_falha_configuracao(db, repo, ativa, monkeypatch):
+    monkeypatch.delenv("FORGE_ANTHROPIC_API_KEY", raising=False)
+    settings = Settings(_env_file=None, anthropic_api_key=None)
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    executar_sessao(db, settings, CANAL, sid, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou"
+    assert linha["erro_codigo"] == "configuracao"
+    assert "API key ausente" in linha["erro"]
+
+
+def test_conversa_reaberta_leva_historico(db, repo, settings, ativa):
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Pergunta 1", None)
+    m1 = ModeloRoteirizado(respostas=[AIMessage(content="Resposta 1", usage_metadata=_uso(100, 10))])
+    executar_sessao(db, settings, CANAL, sid, modelo=m1, leitores=_leitores())
+    assert _linha(repo, sid)["estado"] == "concluida"
+    nomes = {t["function"]["name"] for t in m1.ferramentas_ligadas}
+    assert "emitir_relatorio" not in nomes
+
+    assert preparar_conversa(repo, settings, CANAL, DONO, "Pergunta 2", sid) == sid
+    m2 = ModeloRoteirizado(respostas=[AIMessage(content="Resposta 2", usage_metadata=_uso(200, 20))])
+    executar_sessao(db, settings, CANAL, sid, modelo=m2, leitores=_leitores())
+
+    recebidas = m2.recebidas[0]
+    assert isinstance(recebidas[0], SystemMessage)
+    corpo = [(type(m), m.content) for m in recebidas[1:]]
+    assert corpo == [
+        (HumanMessage, "Pergunta 1"),
+        (AIMessage, "Resposta 1"),
+        (HumanMessage, "Pergunta 2"),
+    ]
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "concluida"
+    assert linha["tokens_entrada"] == 300
+    assert linha["tokens_saida"] == 30
+
+
+def test_conversa_com_mente_pausada_roda_sem_gravar_nota(db, repo, settings, ativa):
+    repo.pausar(CANAL, DONO)
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    modelo = ModeloRoteirizado(respostas=["Olá."])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert _linha(repo, sid)["estado"] == "concluida"
+    nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
+    assert "gravar_nota" not in nomes
+
+
+def test_ciclo_pausado_durante_sessao_fecha_pausada(db, repo, settings, ativa):
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+
+    def resumo(inicio, fim):
+        repo.pausar(CANAL, DONO)
+        return {"views": 1}
+
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage(content="", tool_calls=[_chamada("resumo_canal")]),
+        "nunca",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(resumo_canal=resumo))
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "pausada"
+    assert len(modelo.recebidas) == 1
+
+
+def test_excecao_inesperada_fecha_erro_interno(db, repo, settings, ativa):
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+
+    def explode():
+        raise RuntimeError("boom")
+
+    modelo = ModeloRoteirizado(respostas=["nunca"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(conexao=explode))
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou"
+    assert linha["erro_codigo"] == "erro_interno"
+    assert "boom" in linha["erro"]
+    assert modelo.recebidas == []
+
+
+def test_executar_sessao_inexistente_nao_levanta(db, settings, ativa):
+    executar_sessao(db, settings, CANAL, "nao-existe", leitores=_leitores())

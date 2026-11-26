@@ -90,8 +90,8 @@ def _texto_para_modelo(saida: object) -> str:
     texto = json.dumps(saida, ensure_ascii=False)
     if len(texto) > LIMITE_SAIDA:
         n = len(texto)
-        texto = texto[:LIMITE_SAIDA] + f"
-…[truncado: {n} caracteres; íntegra no log]"
+        marcador = f"{chr(10)}…[truncado: {n} caracteres; íntegra no log]"
+        texto = texto[:LIMITE_SAIDA] + marcador
     return texto
 
 

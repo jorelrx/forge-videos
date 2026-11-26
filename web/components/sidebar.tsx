@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { screenHref, type Screen } from "../hooks/use-screen";
-import { IconActivity, IconChart, IconIdea, IconMap, IconPlus } from "./icons";
+import { IconActivity, IconChart, IconIdea, IconMap, IconMente, IconPlus } from "./icons";
 import { SCREEN_META } from "./screen-meta";
 import { useSharedDashboard } from "./dashboard-provider";
 import { pendencias } from "../lib/pendencias";
@@ -36,6 +36,7 @@ export function Sidebar({
   channelBase,
   boardAtivo = false,
   mapaAtivo = false,
+  menteAtivo = false,
   activityOpen,
   onToggleActivity,
   connection,
@@ -48,6 +49,7 @@ export function Sidebar({
   channelBase?: string;
   boardAtivo?: boolean;
   mapaAtivo?: boolean;
+  menteAtivo?: boolean;
   /** Só a produção tem o painel de atividade; fora dela o botão não aparece. */
   activityOpen?: boolean;
   onToggleActivity?: () => void;
@@ -61,7 +63,7 @@ export function Sidebar({
   const shared = useSharedDashboard();
   const fila = queueCount ?? shared?.state.queue?.length ?? 0;
   const pendentes = pendingCount ?? (shared ? pendencias(shared.state.runs ?? []).length : 0);
-  const insightsAtivo = !!channelBase && !screen && !boardAtivo && !mapaAtivo;
+  const insightsAtivo = !!channelBase && !screen && !boardAtivo && !mapaAtivo && !menteAtivo;
 
   useEffect(() => {
     if (!open) return;
@@ -143,6 +145,10 @@ export function Sidebar({
         {channelBase && (
           <div className="nav-group" role="group" aria-labelledby="nav-grupo-planejar">
             <span className="nav-group-title" id="nav-grupo-planejar">Planejar</span>
+            <Link href={channelBase + "/mente"} className={`nav-item${menteAtivo ? " active" : ""}`}
+              onClick={() => setOpen(false)} data-screen="mente" aria-current={menteAtivo ? "page" : undefined} title="Mente do canal">
+              <IconMente size={17} /><span className="nav-label">Mente</span>
+            </Link>
             <Link href={channelBase + "/proximo-video"} className={`nav-item${boardAtivo ? " active" : ""}`}
               onClick={() => setOpen(false)} data-screen="board" aria-current={boardAtivo ? "page" : undefined} title="Próximo vídeo">
               <IconIdea size={17} /><span className="nav-label">Próximo vídeo</span>

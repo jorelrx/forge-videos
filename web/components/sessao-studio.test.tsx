@@ -69,6 +69,18 @@ it("destaca Próximo vídeo no canal ativo", async () => {
   expect(screen.getByRole("link", {name: "Vídeos e insights"}).getAttribute("aria-current")).toBeNull();
 });
 
+it("destaca Mente como primeiro item de Planejar", async () => {
+  history.replaceState(null, "", "/canais/A/mente");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/sessao" ? conta : {canais: [canal("A")]})));
+  render(<SessaoStudio canalId="A">Mente</SessaoStudio>);
+  const link = await screen.findByRole("link", {name: "Mente"});
+  expect(link.getAttribute("href")).toBe("/canais/A/mente");
+  expect(link.getAttribute("aria-current")).toBe("page");
+  const grupo = screen.getByRole("group", {name: "Planejar"});
+  expect(grupo.querySelector("a")).toBe(link);
+  expect(screen.getByRole("link", {name: "Vídeos e insights"}).getAttribute("aria-current")).toBeNull();
+});
+
 it("atualiza os canais ao recuperar foco sem desmontar a página", async () => {
   let titulo = "Canal A";
   let consultas = 0;

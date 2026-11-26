@@ -1,0 +1,150 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Mente } from "./mente";
+import { ApiError } from "../lib/api";
+import { rotuloConfianca, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
+}));
+
+const DESLIGADA: EstadoMente = {
+  ativa: false, pausada: false, dono: null, modelo: "claude-sonnet-5-5", proximo_ciclo: null,
+  custo_hoje_usd: 0, limite_dia_usd: 5, sessao_em_andamento: null, ultimo_relatorio: null,
+};
+
+const ATIVA: EstadoMente = {
+  ...DESLIGADA, ativa: true, dono: "pessoa", proximo_ciclo: "2026-11-27T09:00:00+00:00", custo_hoje_usd: 0.42,
+  ultimo_relatorio: {
+    sessao_id: "s1", criado_em: "2026-11-26T09:03:00+00:00",
+    relatorio: {
+      resumo: "O canal cresceu na semana, puxado pelos Shorts.",
+      achados: [{
+        titulo: "Shorts com pergunta no gancho retêm mais", evidencia: "Retenção média de 71% contra 58%.",
+        confianca: "baixa", amostra: 2, videos: ["v1", "v2"],
+      }],
+      recomendacoes: ["Testar pergunta no gancho do próximo longo."],
+    },
+  },
+};
+
+function sessao(parcial: Partial<SessaoResumo> = {}): SessaoResumo {
+  return {
+    id: "s1", canal_id: "UC1", tipo: "ciclo_diario", estado: "concluida", conta_id: null, modelo: "claude-sonnet-5-5",
+    tokens_entrada: 0, tokens_saida: 0, custo_usd: 0, ferramentas: 0, erro_codigo: null, erro: null,
+    iniciada_em: "2026-11-26T09:00:00+00:00", terminada_em: "2026-11-26T09:03:00+00:00", ...parcial,
+  };
+}
+
+function fontes(estado: EstadoMente, extra: Partial<FontesMente> = {}): FontesMente {
+  return {
+    estado: vi.fn(async () => estado),
+    acao: vi.fn(async () => estado),
+    iniciarCiclo: vi.fn(async () => ({ sessao_id: "s9" })),
+    sessoes: vi.fn(async () => ({ sessoes: [], proximo: null })),
+    ultimaSessao: vi.fn(async () => null),
+    sessao: vi.fn(async () => { throw new Error("não usado"); }),
+    perguntar: vi.fn(async () => ({ sessao_id: "c1" })),
+    ...extra,
+  };
+}
+
+describe("página da Mente", () => {
+  it("mostra estado desligado e ativa ao clicar", async () => {
+    const user = userEvent.setup();
+    const f = fontes(DESLIGADA, { acao: vi.fn(async () => ATIVA) });
+    render(<Mente canal="UC1" fontes={f} />);
+
+    expect(await screen.findByText("Desligada")).not.toBeNull();
+    expect(screen.getByText(/não gasta nada até ser ativada/)).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Rodar ciclo agora" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Ativar" }));
+    expect(f.acao).toHaveBeenCalledWith("UC1", "ativar");
+    expect(await screen.findByText("Ativa")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Pausar mente" })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Rodar ciclo agora" })).not.toBeNull();
+  });
+
+  it("mostra achados com confiança e amostra", async () => {
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+
+    const relatorio = await screen.findByRole("region", { name: "Último relatório" });
+    expect(within(relatorio).getByText("O canal cresceu na semana, puxado pelos Shorts.")).not.toBeNull();
+    expect(within(relatorio).getByText("Shorts com pergunta no gancho retêm mais")).not.toBeNull();
+    expect(within(relatorio).getByText("Retenção média de 71% contra 58%.")).not.toBeNull();
+    expect(within(relatorio).getByText("Confiança baixa")).not.toBeNull();
+    expect(within(relatorio).getByText("amostra: 2 vídeos")).not.toBeNull();
+    expect(within(relatorio).getByText("Testar pergunta no gancho do próximo longo.")).not.toBeNull();
+    expect(screen.getByText(/US\$\s?0,42/)).not.toBeNull();
+    expect(screen.getByText(/US\$\s?5,00/)).not.toBeNull();
+  });
+
+  it("rotula a confiança em português", () => {
+    expect(rotuloConfianca("baixa")).toBe("Confiança baixa");
+    expect(rotuloConfianca("media")).toBe("Confiança média");
+    expect(rotuloConfianca("alta")).toBe("Confiança alta");
+  });
+
+  it("roda ciclo agora e aponta a sessão em andamento", async () => {
+    const user = userEvent.setup();
+    const emAndamento = { ...ATIVA, sessao_em_andamento: { id: "s9", tipo: "ciclo_manual" as const } };
+    const estado = vi.fn<FontesMente["estado"]>().mockResolvedValueOnce(ATIVA).mockResolvedValue(emAndamento);
+    const f = fontes(ATIVA, { estado });
+    render(<Mente canal="UC1" fontes={f} />);
+
+    await user.click(await screen.findByRole("button", { name: "Rodar ciclo agora" }));
+    expect(f.iniciarCiclo).toHaveBeenCalledWith("UC1");
+    expect(await screen.findByText("Ciclo em andamento")).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Ver no Log" }));
+    expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("409 mente_ocupada vira aviso, não quebra a página", async () => {
+    const user = userEvent.setup();
+    const f = fontes(ATIVA, {
+      iniciarCiclo: vi.fn(async () => {
+        throw new ApiError({ status: 409, code: "mente_ocupada", message: "A Mente já tem uma sessão em andamento neste canal." });
+      }),
+    });
+    render(<Mente canal="UC1" fontes={f} />);
+
+    await user.click(await screen.findByRole("button", { name: "Rodar ciclo agora" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/já está trabalhando/);
+    expect(screen.getByRole("heading", { name: "Mente", level: 1 })).not.toBeNull();
+    expect(screen.getByRole("region", { name: "Último relatório" })).not.toBeNull();
+  });
+
+  it("pede para reconectar o canal quando a última sessão perdeu o acesso", async () => {
+    const f = fontes(ATIVA, {
+      ultimaSessao: vi.fn(async () => sessao({ estado: "falhou", erro_codigo: "reconectar", erro: "Credencial expirada." })),
+    });
+    render(<Mente canal="UC1" fontes={f} />);
+
+    const aviso = await screen.findByRole("region", { name: "Conexão do canal" });
+    expect(aviso.textContent).toMatch(/reconecte/i);
+    expect(within(aviso).getByRole("button", { name: "Reconectar YouTube" })).not.toBeNull();
+  });
+
+  it("abre e fecha o painel Perguntar à Mente", async () => {
+    const user = userEvent.setup();
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+
+    const botao = await screen.findByRole("button", { name: "Perguntar à Mente" });
+    expect(botao.getAttribute("aria-expanded")).toBe("false");
+    await user.click(botao);
+    expect(botao.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("complementary", { name: "Perguntar à Mente" })).not.toBeNull();
+  });
+
+  it("falha ao carregar mostra erro com nova tentativa", async () => {
+    const user = userEvent.setup();
+    const estado = vi.fn<FontesMente["estado"]>().mockRejectedValueOnce(new Error("rede")).mockResolvedValue(DESLIGADA);
+    render(<Mente canal="UC1" fontes={fontes(DESLIGADA, { estado })} />);
+
+    await user.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(screen.getByText("Desligada")).not.toBeNull());
+  });
+});

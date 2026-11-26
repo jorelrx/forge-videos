@@ -1,0 +1,159 @@
+"use client";
+
+import React, { useCallback, useEffect, useState } from "react";
+import { fontesMente, mensagemDeErro, type AcaoMente, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
+import { IconClose, IconMente, IconPause, IconPlay, IconRefresh } from "./icons";
+import { MenteVisaoGeral } from "./mente-visao-geral";
+
+export type AbaMente = "visao" | "log";
+
+const ABAS: { id: AbaMente; rotulo: string }[] = [
+  { id: "visao", rotulo: "Visão geral" },
+  { id: "log", rotulo: "Log" },
+];
+
+/** Enquanto há sessão em andamento, o estado é relido neste intervalo. */
+const INTERVALO_ANDAMENTO_MS = 5000;
+
+export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?: FontesMente }) {
+  const [estado, setEstado] = useState<EstadoMente | null>(null);
+  const [ultimaSessao, setUltimaSessao] = useState<SessaoResumo | null>(null);
+  const [erroCarga, setErroCarga] = useState("");
+  const [aviso, setAviso] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const [aba, setAba] = useState<AbaMente>("visao");
+  /** Sessão que o Log deve abrir (Task 11 consome). */
+  const [sessaoAberta, setSessaoAberta] = useState<string | null>(null);
+  const [conversaAberta, setConversaAberta] = useState(false);
+  const [versao, setVersao] = useState(0);
+
+  const recarregar = useCallback(() => setVersao((v) => v + 1), []);
+
+  useEffect(() => {
+    let ativo = true;
+    (async () => {
+      try {
+        const novo = await fontes.estado(canal);
+        if (!ativo) return;
+        setEstado(novo);
+        setErroCarga("");
+      } catch {
+        if (ativo) setErroCarga("Não foi possível carregar a Mente deste canal.");
+        return;
+      }
+      // O aviso de conexão é acessório: falhar aqui não derruba a página.
+      try {
+        const sessao = await fontes.ultimaSessao(canal);
+        if (ativo) setUltimaSessao(sessao);
+      } catch { /* Sem a última sessão a Visão geral só não mostra o aviso. */ }
+    })();
+    return () => { ativo = false; };
+  }, [fontes, canal, versao]);
+
+  const andamento = estado?.sessao_em_andamento?.id;
+  useEffect(() => {
+    if (!andamento) return;
+    const timer = window.setInterval(recarregar, INTERVALO_ANDAMENTO_MS);
+    return () => window.clearInterval(timer);
+  }, [andamento, recarregar]);
+
+  async function executar(tarefa: () => Promise<void>, padrao: string) {
+    setOcupado(true);
+    setAviso("");
+    try {
+      await tarefa();
+    } catch (erro) {
+      setAviso(mensagemDeErro(erro, padrao));
+      recarregar();
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  const mudar = (acao: AcaoMente) => executar(async () => {
+    setEstado(await fontes.acao(canal, acao));
+  }, "Não foi possível mudar o estado da Mente.");
+
+  const rodarCiclo = () => executar(async () => {
+    const { sessao_id } = await fontes.iniciarCiclo(canal);
+    setEstado((atual) => atual && { ...atual, sessao_em_andamento: { id: sessao_id, tipo: "ciclo_manual" } });
+    recarregar();
+  }, "Não foi possível iniciar o ciclo.");
+
+  const abrirSessao = useCallback((id: string) => {
+    setSessaoAberta(id);
+    setAba("log");
+  }, []);
+
+  if (!estado) {
+    return <main className="channel-page mente-page">
+      <CabecalhoMente/>
+      {erroCarga ? <div className="insight-alert" role="alert">{erroCarga}
+        <button type="button" className="btn" onClick={recarregar}>Tentar novamente</button></div>
+        : <p className="empty-state" role="status">Carregando a Mente…</p>}
+    </main>;
+  }
+
+  return <main className="channel-page mente-page" data-conversa={conversaAberta ? "" : undefined}>
+    <CabecalhoMente>
+      {!estado.ativa ? <button type="button" className="btn btn-primary" disabled={ocupado} onClick={() => void mudar("ativar")}>
+        <IconPlay size={15}/>Ativar</button>
+        : estado.pausada ? <button type="button" className="btn btn-primary" disabled={ocupado} onClick={() => void mudar("retomar")}>
+          <IconPlay size={15}/>Retomar</button>
+          : <>
+            <button type="button" className="btn btn-primary" disabled={ocupado || !!estado.sessao_em_andamento}
+              onClick={() => void rodarCiclo()}><IconRefresh size={15}/>Rodar ciclo agora</button>
+            <button type="button" className="btn" disabled={ocupado} onClick={() => void mudar("pausar")}>
+              <IconPause size={15}/>Pausar mente</button>
+          </>}
+      {estado.ativa && <button type="button" className="btn" aria-expanded={conversaAberta} aria-controls="mente-conversa"
+        onClick={() => setConversaAberta((aberta) => !aberta)}>Perguntar à Mente</button>}
+    </CabecalhoMente>
+
+    {aviso && <div className="insight-alert mente-alerta" role="alert">{aviso}
+      <button type="button" className="btn btn-sm btn-icon" aria-label="Dispensar aviso" onClick={() => setAviso("")}>
+        <IconClose size={14}/></button></div>}
+
+    <div className="mente-corpo">
+      <div className="mente-principal">
+        <div className="mente-abas" role="tablist" aria-label="Seções da Mente">
+          {ABAS.map((item) => <button key={item.id} type="button" role="tab" id={`mente-aba-${item.id}`}
+            aria-selected={aba === item.id} aria-controls={`mente-painel-${item.id}`} tabIndex={aba === item.id ? 0 : -1}
+            onClick={() => setAba(item.id)} onKeyDown={(evento) => {
+              if (evento.key !== "ArrowLeft" && evento.key !== "ArrowRight") return;
+              const passo = evento.key === "ArrowRight" ? 1 : -1;
+              const proxima = ABAS[(ABAS.findIndex((a) => a.id === item.id) + passo + ABAS.length) % ABAS.length].id;
+              setAba(proxima);
+              document.getElementById(`mente-aba-${proxima}`)?.focus();
+            }}>{item.rotulo}</button>)}
+        </div>
+        <section id={`mente-painel-${aba}`} role="tabpanel" aria-labelledby={`mente-aba-${aba}`} className="mente-painel">
+          {aba === "visao" ? <MenteVisaoGeral estado={estado} ultimaSessao={ultimaSessao} canal={canal}
+            onAbrirSessao={abrirSessao} onReconectado={recarregar}/>
+            : <div className="panel mente-log-vazio">
+              <p className="empty-state">O registro das sessões aparece aqui: ciclos, conversas, passos e custo.</p>
+              {sessaoAberta && <p className="empty-state">Sessão selecionada: <code>{sessaoAberta}</code></p>}
+            </div>}
+        </section>
+      </div>
+      {conversaAberta && <aside id="mente-conversa" className="panel mente-conversa" aria-label="Perguntar à Mente">
+        <div className="insight-section-header">
+          <h2>Perguntar à Mente</h2>
+          <button type="button" className="btn btn-sm btn-icon" aria-label="Fechar conversa" onClick={() => setConversaAberta(false)}>
+            <IconClose size={14}/></button>
+        </div>
+        <p className="empty-state">Em breve você poderá perguntar à Mente sobre o canal. Cada conversa vira uma sessão no Log.</p>
+      </aside>}
+    </div>
+  </main>;
+}
+
+function CabecalhoMente({ children }: { children?: React.ReactNode }) {
+  return <header className="insight-heading mente-cabecalho">
+    <div className="mente-titulo">
+      <span className="mente-marca" aria-hidden="true"><IconMente size={22}/></span>
+      <div><h1>Mente</h1><p>Lê o canal, aponta o que funcionou e o que falhou, com evidência.</p></div>
+    </div>
+    {children && <div className="mente-acoes">{children}</div>}
+  </header>;
+}

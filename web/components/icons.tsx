@@ -195,6 +195,20 @@ export function IconMap(props: IconProps) {
   );
 }
 
+/** Mente do canal: centro que liga quatro pontos de leitura. */
+export function IconMente(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="12" cy="12" r="3" />
+      <circle cx="5" cy="5.5" r="1.75" />
+      <circle cx="19" cy="5.5" r="1.75" />
+      <circle cx="5" cy="18.5" r="1.75" />
+      <circle cx="19" cy="18.5" r="1.75" />
+      <path d="M6.3 6.8 9.8 9.9M17.7 6.8l-3.5 3.1M6.3 17.2l3.5-3.1M17.7 17.2l-3.5-3.1" />
+    </Svg>
+  );
+}
+
 /** Tela deitada: vídeo longo (16:9). */
 export function IconFormatoLongo(props: IconProps) {
   return (

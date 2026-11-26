@@ -1,0 +1,174 @@
+import { ApiError, studioRequest } from "./api";
+
+/**
+ * Mente do canal: tipos que espelham `/api/canais/{canal}/mente` e as fontes
+ * que a página usa. Os componentes recebem `FontesMente` por injeção, para os
+ * testes trocarem a rede por funções falsas.
+ */
+
+export type TipoSessao = "ciclo_diario" | "ciclo_manual" | "conversa";
+export type EstadoSessao = "em_andamento" | "concluida" | "falhou" | "pausada" | "orcamento_esgotado";
+export type Confianca = "baixa" | "media" | "alta";
+export type AcaoMente = "ativar" | "pausar" | "retomar";
+
+export interface Achado {
+  titulo: string;
+  evidencia: string;
+  confianca: Confianca;
+  amostra: number;
+  videos: string[];
+}
+
+export interface Relatorio {
+  resumo: string;
+  achados: Achado[];
+  recomendacoes: string[];
+}
+
+export interface RelatorioGravado {
+  sessao_id: string | null;
+  criado_em: string;
+  relatorio: Relatorio;
+}
+
+export interface EstadoMente {
+  ativa: boolean;
+  pausada: boolean;
+  dono: string | null;
+  /** Modelo configurado; null quando a configuração da Mente está incompleta. */
+  modelo: string | null;
+  proximo_ciclo: string | null;
+  custo_hoje_usd: number;
+  limite_dia_usd: number;
+  sessao_em_andamento: { id: string; tipo: TipoSessao } | null;
+  ultimo_relatorio: RelatorioGravado | null;
+}
+
+export interface SessaoResumo {
+  id: string;
+  canal_id: string;
+  tipo: TipoSessao;
+  estado: EstadoSessao;
+  conta_id: string | null;
+  modelo: string;
+  tokens_entrada: number;
+  tokens_saida: number;
+  custo_usd: number | null;
+  ferramentas: number;
+  /** `reconectar`, `sem_autorizacao`, `sem_acesso`, `configuracao`, `custo_dia`, `interrompida`... */
+  erro_codigo: string | null;
+  erro: string | null;
+  iniciada_em: string;
+  terminada_em: string | null;
+}
+
+export interface MensagemMente {
+  ordem: number;
+  papel: "criador" | "mente";
+  texto: string;
+  criada_em: string;
+}
+
+export interface PassoMente {
+  ordem: number;
+  ferramenta: string;
+  entrada: unknown;
+  saida: unknown;
+  estado: "ok" | "erro" | "recusado";
+  duracao_ms: number;
+  criado_em: string;
+}
+
+export interface SessaoDetalhe extends SessaoResumo {
+  mensagens: MensagemMente[];
+  passos: PassoMente[];
+}
+
+/** Ativar, pausar e retomar ficam registrados por conta (`GET .../eventos`). */
+export interface EventoMente {
+  conta_id: string;
+  acao: string;
+  criado_em: string;
+}
+
+export interface PaginaSessoes {
+  sessoes: SessaoResumo[];
+  /** `iniciada_em` da última linha, para pedir a página seguinte em `antes`. */
+  proximo: string | null;
+}
+
+export interface FontesMente {
+  estado(canal: string): Promise<EstadoMente>;
+  acao(canal: string, acao: AcaoMente): Promise<EstadoMente>;
+  iniciarCiclo(canal: string): Promise<{ sessao_id: string }>;
+  sessoes(canal: string, tipo?: TipoSessao, antes?: string): Promise<PaginaSessoes>;
+  /** Sessão mais recente de qualquer tipo; a Visão geral lê dela o erro de conexão. */
+  ultimaSessao(canal: string): Promise<SessaoResumo | null>;
+  sessao(canal: string, id: string): Promise<SessaoDetalhe>;
+  perguntar(canal: string, pergunta: string, sessaoId?: string): Promise<{ sessao_id: string }>;
+}
+
+export function urlMente(canal: string, caminho = ""): string {
+  return "/api/canais/" + encodeURIComponent(canal) + "/mente" + caminho;
+}
+
+function consulta(params: Record<string, string | undefined>): string {
+  const busca = new URLSearchParams();
+  for (const [chave, valor] of Object.entries(params)) if (valor) busca.set(chave, valor);
+  const texto = busca.toString();
+  return texto ? "?" + texto : "";
+}
+
+const post = { method: "POST" } as const;
+
+export const fontesMente: FontesMente = {
+  estado: (canal) => studioRequest(urlMente(canal)),
+  acao: (canal, acao) => studioRequest(urlMente(canal, "/" + acao), post),
+  iniciarCiclo: (canal) => studioRequest(urlMente(canal, "/ciclos"), post),
+  sessoes: (canal, tipo, antes) => studioRequest(urlMente(canal, "/sessoes" + consulta({ tipo, antes }))),
+  async ultimaSessao(canal) {
+    const pagina = await studioRequest<PaginaSessoes>(urlMente(canal, "/sessoes?limite=1"));
+    return pagina.sessoes[0] ?? null;
+  },
+  sessao: (canal, id) => studioRequest(urlMente(canal, "/sessoes/" + encodeURIComponent(id))),
+  perguntar: (canal, pergunta, sessaoId) => studioRequest(
+    urlMente(canal, "/conversas" + (sessaoId ? "/" + encodeURIComponent(sessaoId) : "")),
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pergunta }) },
+  ),
+};
+
+const CONFIANCA: Record<Confianca, string> = {
+  baixa: "Confiança baixa",
+  media: "Confiança média",
+  alta: "Confiança alta",
+};
+
+export function rotuloConfianca(confianca: Confianca): string {
+  return CONFIANCA[confianca] ?? confianca;
+}
+
+export function rotuloAmostra(amostra: number): string {
+  return `amostra: ${amostra} ${amostra === 1 ? "vídeo" : "vídeos"}`;
+}
+
+const dinheiro = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "USD" });
+export const formatarUsd = (valor: number) => dinheiro.format(valor);
+
+export function formatarDataHora(iso: string | null): string {
+  if (!iso) return "";
+  const data = new Date(iso);
+  if (Number.isNaN(data.getTime())) return iso;
+  return data.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
+}
+
+/** Códigos de recusa da API em frases para o criador; o resto passa a mensagem do servidor. */
+export function mensagemDeErro(erro: unknown, padrao: string): string {
+  if (!(erro instanceof ApiError)) return padrao;
+  switch (erro.failure.code) {
+    case "mente_ocupada": return "A Mente já está trabalhando neste canal. Acompanhe a sessão em andamento pelo Log.";
+    case "mente_inativa": return "A Mente não está ativa neste canal. Ative-a para rodar um ciclo.";
+    case "mente_pausada": return "A Mente está pausada. Retome-a para rodar um ciclo.";
+    case "configuracao": return "Configuração da Mente incompleta: " + erro.failure.message;
+    default: return erro.failure.message || padrao;
+  }
+}

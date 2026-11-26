@@ -81,11 +81,17 @@ class RecusaRegra(Exception):
         self.codigo = codigo
 
 
+def _normalizar(saida: object) -> object:
+    """Reduz a saída a JSON puro, para gravar e enviar sem poder falhar depois."""
+    return json.loads(json.dumps(saida, ensure_ascii=False, default=str))
+
+
 def _texto_para_modelo(saida: object) -> str:
-    texto = json.dumps(saida, ensure_ascii=False, default=str)
+    texto = json.dumps(saida, ensure_ascii=False)
     if len(texto) > LIMITE_SAIDA:
         n = len(texto)
-        texto = texto[:LIMITE_SAIDA] + f"\n…[truncado: {n} caracteres; íntegra no log]"
+        texto = texto[:LIMITE_SAIDA] + f"
+…[truncado: {n} caracteres; íntegra no log]"
     return texto
 
 
@@ -105,17 +111,23 @@ def executar_ferramenta(
     else:
         try:
             entrada = ferramenta.entrada.model_validate(argumentos)
-            saida = ferramenta.executar(entrada)
         except ValidationError as e:
             estado = "erro"
-            saida = {"erro": "argumentos_invalidos", "detalhes": e.errors(include_url=False)}
-        except RecusaRegra as e:
-            estado = "recusado"
-            saida = {"recusado": e.codigo, "mensagem": str(e)}
-        except Exception as e:  # noqa: BLE001 - o erro volta ao modelo, não derruba a sessão
-            estado = "erro"
-            saida = {"erro": "falha_ferramenta", "tipo": type(e).__name__, "mensagem": str(e)}
-            log.warning("mente_canal_ferramenta_falhou", ferramenta=nome, tipo=type(e).__name__)
+            saida = {
+                "erro": "argumentos_invalidos",
+                "detalhes": e.errors(include_url=False, include_context=False),
+            }
+        else:
+            try:
+                saida = ferramenta.executar(entrada)
+            except RecusaRegra as e:
+                estado = "recusado"
+                saida = {"recusado": e.codigo, "mensagem": str(e)}
+            except Exception as e:  # noqa: BLE001 - o erro volta ao modelo, não derruba a sessão
+                estado = "erro"
+                saida = {"erro": "falha_ferramenta", "tipo": type(e).__name__, "mensagem": str(e)}
+                log.warning("mente_canal_ferramenta_falhou", ferramenta=nome, tipo=type(e).__name__)
+    saida = _normalizar(saida)
     duracao_ms = int((time.monotonic() - inicio) * 1000)
     repo.adicionar_passo(sessao_id, nome, argumentos, saida, estado, duracao_ms)
     return _texto_para_modelo(saida)

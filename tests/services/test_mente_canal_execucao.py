@@ -133,3 +133,22 @@ def test_custo_desconhecido_nao_estoura_custo():
     o.registrar_modelo(10, 10)
     assert o.uso.custo_usd is None
     assert o.esgotado() is None
+
+
+def test_saida_nao_serializavel_e_gravada_sem_propagar(repo, sid):
+    from datetime import datetime
+
+    texto = executar_ferramenta(repo, sid, {"g": _f(lambda a: {"quando": datetime(2026, 1, 2)})}, "g", {})
+    assert _passo(repo, sid)["estado"] == "ok"
+    assert "2026-01-02" in texto
+
+
+def test_validation_error_dentro_da_ferramenta_e_falha_ferramenta(repo, sid):
+    def f(a):
+        ComN.model_validate({"n": "abc"})
+
+    executar_ferramenta(repo, sid, {"g": _f(f)}, "g", {})
+    p = _passo(repo, sid)
+    assert p["estado"] == "erro"
+    assert p["saida"]["erro"] == "falha_ferramenta"
+    assert p["saida"]["tipo"] == "ValidationError"

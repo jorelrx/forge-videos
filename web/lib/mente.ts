@@ -6,10 +6,12 @@ import { ApiError, studioRequest } from "./api";
  * testes trocarem a rede por funções falsas.
  */
 
-export type TipoSessao = "ciclo_diario" | "ciclo_manual" | "conversa";
+export type TipoSessao = "ciclo_diario" | "ciclo_manual" | "ciclo_semanal" | "conversa";
 export type EstadoSessao = "em_andamento" | "concluida" | "falhou" | "pausada" | "orcamento_esgotado";
 export type Confianca = "baixa" | "media" | "alta";
-export type AcaoMente = "ativar" | "pausar" | "retomar";
+export type AcaoMente =
+  | "ativar" | "pausar" | "retomar"
+  | "referencia_adicionada" | "referencia_aceita" | "referencia_descartada" | "referencia_removida";
 
 export interface Achado {
   titulo: string;
@@ -88,6 +90,8 @@ export interface SessaoDetalhe extends SessaoResumo {
 export interface EventoMente {
   conta_id: string;
   acao: AcaoMente;
+  /** Ações de referência trazem o id do canal de referência. */
+  detalhe?: string | null;
   criado_em: string;
 }
 

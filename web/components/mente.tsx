@@ -4,13 +4,15 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fontesMente, mensagemDeErro, type AcaoMente, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
 import { IconClose, IconMente, IconPause, IconPlay, IconRefresh } from "./icons";
 import { MenteConversa } from "./mente-conversa";
+import { MenteEstudos } from "./mente-estudos";
 import { MenteLog } from "./mente-log";
 import { MenteVisaoGeral } from "./mente-visao-geral";
 
-export type AbaMente = "visao" | "log";
+export type AbaMente = "visao" | "estudos" | "log";
 
 const ABAS: { id: AbaMente; rotulo: string }[] = [
   { id: "visao", rotulo: "Visão geral" },
+  { id: "estudos", rotulo: "Estudos" },
   { id: "log", rotulo: "Log" },
 ];
 
@@ -154,6 +156,7 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
         <section id={`mente-painel-${aba}`} role="tabpanel" aria-labelledby={`mente-aba-${aba}`} className="mente-painel">
           {aba === "visao" ? <MenteVisaoGeral estado={estado} ultimaSessao={ultimaSessao} canal={canal}
             onAbrirSessao={abrirSessao} onReconectado={recarregar}/>
+            : aba === "estudos" ? <MenteEstudos key={canal} canal={canal}/>
             : <MenteLog canal={canal} fontes={fontes} sessaoInicial={sessaoAberta ?? undefined}/>}
         </section>
       </div>

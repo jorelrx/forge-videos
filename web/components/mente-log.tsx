@@ -15,12 +15,13 @@ const FILTROS: { id: Filtro; rotulo: string }[] = [
   { id: "todos", rotulo: "Todos os tipos" },
   { id: "ciclo_diario", rotulo: "Só ciclos diários" },
   { id: "ciclo_manual", rotulo: "Só ciclos manuais" },
+  { id: "ciclo_semanal", rotulo: "Só ciclos semanais" },
   { id: "conversa", rotulo: "Só conversas" },
   { id: "acoes", rotulo: "Suas ações" },
 ];
 
 const TIPOS: Record<TipoSessao, string> = {
-  ciclo_diario: "Ciclo diário", ciclo_manual: "Ciclo manual", conversa: "Conversa",
+  ciclo_diario: "Ciclo diário", ciclo_manual: "Ciclo manual", ciclo_semanal: "Ciclo semanal", conversa: "Conversa",
 };
 
 const ESTADOS: Record<EstadoSessao, string> = {
@@ -28,7 +29,11 @@ const ESTADOS: Record<EstadoSessao, string> = {
   orcamento_esgotado: "Orçamento esgotado",
 };
 
-const ACOES: Record<AcaoMente, string> = { ativar: "ativou", pausar: "pausou", retomar: "retomou" };
+const ACOES: Record<AcaoMente, string> = {
+  ativar: "ativou a Mente", pausar: "pausou a Mente", retomar: "retomou a Mente",
+  referencia_adicionada: "adicionou a referência", referencia_aceita: "aceitou a referência",
+  referencia_descartada: "descartou a referência", referencia_removida: "removeu a referência",
+};
 
 const ERROS: Record<string, string> = {
   reconectar: "A conexão com o YouTube expirou. Reconecte a conta para a Mente voltar a ler o canal.",
@@ -191,7 +196,7 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
       {carregando ? <p className="empty-state" role="status">Carregando…</p>
         : eventos.length === 0 ? <p className="empty-state">Nenhuma ação registrada ainda.</p>
           : <ul>{eventos.map((e, i) => <li key={i} className="mente-log-evento">
-            <span><strong>{e.conta_id}</strong> {ACOES[e.acao] ?? e.acao} a Mente</span>
+            <span><strong>{e.conta_id}</strong> {ACOES[e.acao] ?? e.acao}{e.detalhe ? <> <code>{e.detalhe}</code></> : null}</span>
             <time dateTime={e.criado_em}>{formatarDataHora(e.criado_em)}</time>
           </li>)}</ul>}
     </section> : <>

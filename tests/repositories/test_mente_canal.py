@@ -178,3 +178,10 @@ def test_fechar_sessao_em_andamento_devolve_true(repo):
     sid = repo.abrir_sessao("UC1", "ciclo_diario", None, "m")
     assert repo.fechar_sessao(sid, "concluida", Uso()) is True
     assert repo.sessao("UC1", sid)["estado"] == "concluida"
+
+
+def test_sessao_em_andamento_so_id_e_tipo(repo):
+    assert repo.sessao_em_andamento("UC1") is None
+    sid = repo.abrir_sessao("UC1", "conversa", "p", "m")
+    repo.adicionar_mensagem(sid, "criador", "olá")
+    assert repo.sessao_em_andamento("UC1") == {"id": sid, "tipo": "conversa"}

@@ -268,3 +268,21 @@ def test_modelo_sem_preco_409_configuracao(client):
         assert _codigo(r) == "configuracao"
         assert "FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK" in r.json()["error"]["message"]
     assert client.get(BASE).json()["sessao_em_andamento"] is None
+
+
+def test_estado_com_sessao_em_andamento_nao_carrega_mensagens_nem_passos(
+    client, services, monkeypatch
+):
+    client.post(BASE + "/ativar")
+    repo = MenteRepository(services.commands.db)
+    sid = repo.abrir_sessao(CANAL, "conversa", "pessoa", "claude-sonnet-5-5")
+    repo.adicionar_mensagem(sid, "criador", "Oi?")
+
+    def proibido(self, sessao_id):
+        raise AssertionError("o estado não deve ler mensagens nem passos")
+
+    monkeypatch.setattr(MenteRepository, "mensagens", proibido)
+    monkeypatch.setattr(MenteRepository, "passos", proibido)
+    r = client.get(BASE)
+    assert r.status_code == 200, r.text
+    assert r.json()["sessao_em_andamento"] == {"id": sid, "tipo": "conversa"}

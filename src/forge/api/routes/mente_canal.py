@@ -83,7 +83,6 @@ def _corpo(request: Request, canal_id: str) -> dict:
     fuso = ZoneInfo(settings.mente_canal_fuso)
     agora = datetime.now(UTC)
     proximo = proximo_ciclo(estado, agora, hora=settings.mente_canal_hora_ciclo, fuso=fuso)
-    andamento = repo.sessao_em_andamento(canal_id)
     return {
         **base,
         "ativa": estado.ativa,
@@ -91,9 +90,7 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "dono": estado.dono,
         "proximo_ciclo": proximo.isoformat() if proximo else None,
         "custo_hoje_usd": repo.custo_do_dia(canal_id, agora.astimezone(fuso).date(), fuso),
-        "sessao_em_andamento": (
-            {"id": andamento["id"], "tipo": andamento["tipo"]} if andamento else None
-        ),
+        "sessao_em_andamento": repo.sessao_em_andamento(canal_id),
         "ultimo_relatorio": repo.ultimo_relatorio(canal_id),
     }
 

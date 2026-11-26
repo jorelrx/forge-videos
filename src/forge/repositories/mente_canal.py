@@ -387,9 +387,11 @@ class MenteRepository:
         return dict(row) if row else None
 
     def sessao_em_andamento(self, canal: str) -> dict | None:
+        """Só `id` e `tipo` da sessão em andamento: o painel consulta o estado a todo instante."""
         with self.db.connection() as conn:
             row = conn.execute(
-                "SELECT id FROM mente_canal_sessoes WHERE canal_id=? AND estado='em_andamento'",
+                "SELECT id, tipo FROM mente_canal_sessoes "
+                "WHERE canal_id=? AND estado='em_andamento'",
                 (canal,),
             ).fetchone()
-        return self.sessao(canal, row["id"]) if row else None
+        return dict(row) if row else None

@@ -94,6 +94,7 @@ class Uso(BaseModel):
     tokens_saida: int = 0
     custo_usd: float | None = 0.0
     ferramentas: int = 0
+    cota: int = 0  # unidades da YouTube Data API
 
 
 class EstadoMente(BaseModel):

@@ -98,7 +98,10 @@ def test_saida_grande_truncada_para_modelo_integra_no_log(repo, sid):
 
 
 def _lim(**kw):
-    base = dict(max_ferramentas=100, max_tokens=10**9, max_custo_usd=100.0, custo_dia_restante_usd=100.0)
+    base = dict(
+        max_ferramentas=100, max_tokens=10**9, max_custo_usd=100.0, custo_dia_restante_usd=100.0,
+        max_cota=10**6,
+    )
     base.update(kw)
     return LimitesOrcamento(**base)
 
@@ -119,6 +122,23 @@ def test_orcamento_esgota(limites, acao, esperado):
     elif acao == "custo":
         o.registrar_modelo(1000, 0)
     assert o.esgotado() == esperado
+
+
+def test_cota_esgota_orcamento():
+    o = Orcamento(_lim(max_cota=3), "claude-sonnet-5-5")
+    o.registrar_cota(2)
+    assert o.esgotado() is None
+    o.registrar_cota(1)
+    assert o.esgotado() == "cota_youtube" and o.uso.cota == 3
+
+
+def test_cota_testada_depois_de_ferramentas_e_antes_de_tokens():
+    o = Orcamento(_lim(max_cota=1, max_ferramentas=1, max_tokens=10), "claude-sonnet-5-5")
+    o.registrar_cota(1)
+    o.registrar_modelo(10, 0)
+    assert o.esgotado() == "cota_youtube"
+    o.registrar_ferramenta()
+    assert o.esgotado() == "ferramentas"
 
 
 def test_nao_esgotado():

@@ -22,6 +22,7 @@ class LimitesOrcamento(BaseModel):
     max_tokens: int
     max_custo_usd: float
     custo_dia_restante_usd: float
+    max_cota: int  # unidades da YouTube Data API por sessão
 
 
 class Orcamento:
@@ -37,6 +38,7 @@ class Orcamento:
         self._entrada = 0
         self._saida = 0
         self._ferramentas = 0
+        self._cota = 0
         self._custo: float | None = 0.0
 
     def registrar_modelo(self, entrada: int, saida: int) -> float | None:
@@ -54,6 +56,9 @@ class Orcamento:
     def registrar_ferramenta(self) -> None:
         self._ferramentas += 1
 
+    def registrar_cota(self, unidades: int) -> None:
+        self._cota += unidades
+
     @property
     def uso(self) -> Uso:
         return Uso(
@@ -61,12 +66,15 @@ class Orcamento:
             tokens_saida=self._saida,
             custo_usd=self._custo,
             ferramentas=self._ferramentas,
+            cota=self._cota,
         )
 
     def esgotado(self) -> str | None:
         lim = self._limites
         if self._ferramentas >= lim.max_ferramentas:
             return "ferramentas"
+        if self._cota >= lim.max_cota:
+            return "cota_youtube"
         if self._entrada + self._saida >= lim.max_tokens:
             return "tokens"
         if self._custo is not None and self._custo >= lim.max_custo_usd:

@@ -210,7 +210,8 @@ def test_loop_da_mente_roda_pela_assinatura(tmp_path):
     }
     cli = FakeCLI(_passo("", ("metricas_video", {"video_id": "v9"})), _passo("pronto"))
     orcamento = Orcamento(
-        LimitesOrcamento(max_ferramentas=40, max_tokens=400_000, max_custo_usd=1.0, custo_dia_restante_usd=5.0),
+        LimitesOrcamento(max_ferramentas=40, max_tokens=400_000, max_custo_usd=1.0, custo_dia_restante_usd=5.0,
+                         max_cota=1500),
         "claude-sonnet-5-5",
     )
     r = executar_loop(

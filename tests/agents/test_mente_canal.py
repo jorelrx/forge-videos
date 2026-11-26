@@ -54,7 +54,8 @@ def _ferramentas():
 
 
 def _orcamento(**kw):
-    limites = dict(max_ferramentas=40, max_tokens=400_000, max_custo_usd=1.0, custo_dia_restante_usd=5.0)
+    limites = dict(max_ferramentas=40, max_tokens=400_000, max_custo_usd=1.0, custo_dia_restante_usd=5.0,
+                   max_cota=1500)
     limites.update(kw)
     return Orcamento(LimitesOrcamento(**limites), "claude-sonnet-5-5")
 

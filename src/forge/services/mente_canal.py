@@ -187,6 +187,7 @@ def _executar(
         custo_dia_restante_usd=(
             settings.mente_canal_max_custo_dia_usd - repo.custo_do_dia(canal, hoje, fuso)
         ),
+        max_cota=settings.mente_canal_max_cota_ciclo,
     )
     orcamento = Orcamento(limites, sessao["modelo"], settings.mente_canal_preco_usd_mtok)
     execucao.orcamento = orcamento

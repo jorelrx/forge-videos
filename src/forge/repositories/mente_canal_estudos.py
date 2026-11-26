@@ -287,6 +287,17 @@ class EstudosRepository:
                 (canal, video_id, idioma, texto, _agora()),
             )
 
+    def marcar_transcricao(
+        self, canal: str, video_id: str, estado: str, motivo: str | None
+    ) -> None:
+        """Grava estado e motivo juntos: `salvar_video` não apaga um motivo antigo."""
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "UPDATE mente_canal_videos_estudados SET transcricao_estado=?, "
+                "transcricao_motivo=? WHERE canal_id=? AND video_id=?",
+                (estado, motivo, canal, video_id),
+            )
+
     def transcricao(self, canal: str, video_id: str) -> dict | None:
         with self.db.connection() as conn:
             row = conn.execute(

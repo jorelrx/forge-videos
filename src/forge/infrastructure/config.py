@@ -119,6 +119,14 @@ class Settings(BaseSettings):
     # modelo fora dela é recusado: sem preço o teto de custo não teria efeito.
     mente_canal_preco_entrada_usd_mtok: float | None = Field(default=None, gt=0)
     mente_canal_preco_saida_usd_mtok: float | None = Field(default=None, gt=0)
+    # Estudos: cota da YouTube Data API por ciclo, buscas por tema (100 unidades
+    # cada) por canal e dia local, dia do ciclo semanal (`date.weekday()`) e
+    # onde ficam as thumbnails baixadas.
+    mente_canal_max_cota_ciclo: int = Field(1500, gt=0)
+    mente_canal_max_buscas_dia: int = Field(3, ge=0)
+    mente_canal_dia_ciclo_semanal: int = Field(6, ge=0, le=6)
+    mente_canal_estudos_dir: Path = Path("data/mente_canal")
+    mente_canal_videos_por_canal: int = Field(30, ge=1, le=200)
     lm_studio_base_url: str = "http://localhost:1234/v1"
     # Nativo: HTTP/OAuth próprio, sem Hermes nem CLI em execução.
     codex_transport: Literal["native", "cli"] = "native"

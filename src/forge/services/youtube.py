@@ -97,6 +97,8 @@ class YouTubeClient:
         self._client = client
         self._trecho = trecho
         self._espera = espera
+        # Recurso de cada chamada pública feita, para o coletor somar a cota.
+        self.chamadas_publicas: list[str] = []
 
     def _http(self):
         return nullcontext(self._client) if self._client is not None else httpx.Client(timeout=120)
@@ -318,6 +320,95 @@ class YouTubeClient:
             headers=self._cabecalhos(**{
                 "Content-Type": f"multipart/related; boundary={fronteira}"}),
             content=corpo))
+
+    # --- leitura pública de qualquer canal (estudos da Mente) -------------------
+
+    def _ler_publico(self, recurso: str, **params) -> dict:
+        resposta = self._com_tentativas(lambda: self._pedir(
+            "GET", f"https://www.googleapis.com/youtube/v3/{recurso}",
+            params=params, headers=self._cabecalhos()))
+        self.chamadas_publicas.append(recurso)
+        return resposta.json()
+
+    @staticmethod
+    def _inteiro(valor) -> int | None:
+        try:
+            return int(valor)
+        except (TypeError, ValueError):
+            return None
+
+    def canal_publico(self, *, canal_id: str | None = None, handle: str | None = None) -> dict | None:
+        if bool(canal_id) == bool(handle):
+            raise ValueError("Informe canal_id ou handle, só um dos dois")
+        filtro = {"id": canal_id} if canal_id else {"forHandle": handle}
+        itens = self._ler_publico("channels", part="snippet,statistics,contentDetails",
+                                  **filtro).get("items") or []
+        if not itens:
+            return None
+        item = itens[0]
+        snippet, stats = item.get("snippet") or {}, item.get("statistics") or {}
+        uploads = ((item.get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
+        return {"id": str(item.get("id") or ""), "titulo": str(snippet.get("title") or ""),
+                "handle": snippet.get("customUrl") or None,
+                "inscritos": None if stats.get("hiddenSubscriberCount")
+                else self._inteiro(stats.get("subscriberCount")),
+                "total_videos": self._inteiro(stats.get("videoCount")),
+                "playlist_uploads": uploads}
+
+    def uploads(self, playlist_id: str, maximo: int) -> list[str]:
+        maximo = min(max(maximo, 0), 200)
+        ids: list[str] = []
+        token = None
+        while len(ids) < maximo:
+            params = dict(part="contentDetails", playlistId=playlist_id, maxResults=50)
+            if token:
+                params["pageToken"] = token
+            pagina = self._ler_publico("playlistItems", **params)
+            ids.extend(str(i["contentDetails"]["videoId"]) for i in pagina.get("items") or [])
+            token = pagina.get("nextPageToken")
+            if not token:
+                break
+        return ids[:maximo]
+
+    def videos_publicos(self, ids: list[str]) -> list[dict]:
+        saida = []
+        for inicio in range(0, len(ids), 50):
+            lote = ids[inicio:inicio + 50]
+            pagina = self._ler_publico("videos", part="snippet,contentDetails,statistics",
+                                       id=",".join(lote), maxResults=50)
+            for item in pagina.get("items") or []:
+                snippet, stats = item.get("snippet") or {}, item.get("statistics") or {}
+                fotos = snippet.get("thumbnails") or {}
+                foto = next((fotos[k]["url"] for k in ("maxres", "high", "medium", "default")
+                             if isinstance(fotos.get(k), dict) and fotos[k].get("url")), None)
+                saida.append({
+                    "video_id": str(item.get("id") or ""),
+                    "ref_canal_id": snippet.get("channelId"),
+                    "titulo": str(snippet.get("title") or ""),
+                    "descricao": str(snippet.get("description") or ""),
+                    "tags": list(snippet.get("tags") or []),
+                    "categoria": snippet.get("categoryId"),
+                    "publicado_em": snippet.get("publishedAt"),
+                    "duracao_iso": (item.get("contentDetails") or {}).get("duration"),
+                    "views": self._inteiro(stats.get("viewCount")),
+                    "likes": self._inteiro(stats.get("likeCount")),
+                    "comentarios": self._inteiro(stats.get("commentCount")),
+                    "thumbnail_url": foto})
+        return saida
+
+    def canais_em_destaque(self, canal_id: str) -> list[str]:
+        pagina = self._ler_publico("channelSections", part="contentDetails", channelId=canal_id)
+        ids: list[str] = []
+        for secao in pagina.get("items") or []:
+            ids.extend(str(c) for c in (secao.get("contentDetails") or {}).get("channels") or [])
+        return ids
+
+    def buscar_canais(self, consulta: str, maximo: int) -> list[dict]:
+        pagina = self._ler_publico("search", part="snippet", type="channel", q=consulta,
+                                   maxResults=min(max(maximo, 1), 50))
+        return [{"id": str((i.get("id") or {}).get("channelId") or ""),
+                 "titulo": str((i.get("snippet") or {}).get("title") or "")}
+                for i in pagina.get("items") or []]
 
 
 __all__ = [

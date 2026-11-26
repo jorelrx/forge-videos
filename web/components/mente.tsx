@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fontesMente, mensagemDeErro, type AcaoMente, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
 import { IconClose, IconMente, IconPause, IconPlay, IconRefresh } from "./icons";
+import { MenteConversa } from "./mente-conversa";
 import { MenteLog } from "./mente-log";
 import { MenteVisaoGeral } from "./mente-visao-geral";
 
@@ -97,6 +98,12 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     }
   }, "Não foi possível iniciar o ciclo.");
 
+  const botaoConversa = useRef<HTMLButtonElement>(null);
+  const fecharConversa = useCallback(() => {
+    setConversaAberta(false);
+    botaoConversa.current?.focus();
+  }, []);
+
   const abrirSessao = useCallback((id: string) => {
     setSessaoAberta(id);
     setAba("log");
@@ -123,7 +130,7 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
             <button type="button" className="btn" disabled={ocupado} onClick={() => void mudar("pausar")}>
               <IconPause size={15}/>Pausar mente</button>
           </>}
-      {estado.ativa && <button type="button" className="btn" aria-expanded={conversaAberta} aria-controls="mente-conversa"
+      {estado.ativa && <button ref={botaoConversa} type="button" className="btn" aria-expanded={conversaAberta} aria-controls="mente-conversa"
         onClick={() => setConversaAberta((aberta) => !aberta)}>Perguntar à Mente</button>}
     </CabecalhoMente>
 
@@ -150,14 +157,8 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
             : <MenteLog canal={canal} fontes={fontes} sessaoInicial={sessaoAberta ?? undefined}/>}
         </section>
       </div>
-      {conversaAberta && <aside id="mente-conversa" className="panel mente-conversa" aria-label="Perguntar à Mente">
-        <div className="insight-section-header">
-          <h2>Perguntar à Mente</h2>
-          <button type="button" className="btn btn-sm btn-icon" aria-label="Fechar conversa" onClick={() => setConversaAberta(false)}>
-            <IconClose size={14}/></button>
-        </div>
-        <p className="empty-state">Em breve você poderá perguntar à Mente sobre o canal. Cada conversa vira uma sessão no Log.</p>
-      </aside>}
+      <MenteConversa key={canal} canal={canal} fontes={fontes} aberto={conversaAberta} onFechar={fecharConversa}
+        onVerNoLog={(id) => { abrirSessao(id); }}/>
     </div>
   </main>;
 }

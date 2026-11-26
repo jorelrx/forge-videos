@@ -179,6 +179,29 @@ describe("página da Mente", () => {
     expect(screen.getByRole("complementary", { name: "Perguntar à Mente" })).not.toBeNull();
   });
 
+  it("Esc fecha o painel e devolve o foco ao botão", async () => {
+    const user = userEvent.setup();
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    const botao = await screen.findByRole("button", { name: "Perguntar à Mente" });
+    await user.click(botao);
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary")).toBeNull();
+    expect(document.activeElement).toBe(botao);
+  });
+
+  it("Ver no Log da conversa abre a aba Log com a sessão", async () => {
+    const user = userEvent.setup();
+    const detalhe = { ...sessao({ id: "c1", tipo: "conversa" }), mensagens: [], passos: [] };
+    const f = fontes(ATIVA, { sessao: vi.fn(async () => detalhe) });
+    render(<Mente canal="UC1" fontes={f} />);
+    await user.click(await screen.findByRole("button", { name: "Perguntar à Mente" }));
+    await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Oi");
+    await user.click(screen.getByRole("button", { name: "Enviar" }));
+    await user.click(await screen.findByRole("button", { name: "Ver no Log" }));
+    expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(f.sessao).toHaveBeenCalledWith("UC1", "c1"));
+  });
+
   it("falha ao carregar mostra erro com nova tentativa", async () => {
     const user = userEvent.setup();
     const estado = vi.fn<FontesMente["estado"]>().mockRejectedValueOnce(new Error("rede")).mockResolvedValue(DESLIGADA);

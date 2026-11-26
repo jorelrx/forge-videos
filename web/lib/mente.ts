@@ -168,7 +168,7 @@ export function mensagemDeErro(erro: unknown, padrao: string): string {
   if (!(erro instanceof ApiError)) return padrao;
   switch (erro.failure.code) {
     case "mente_ocupada": return "A Mente já está trabalhando neste canal. Acompanhe a sessão em andamento pelo Log.";
-    case "mente_inativa": return "A Mente não está ativa neste canal. Ative-a para rodar um ciclo.";
+    case "mente_inativa": return "A Mente está desligada. Ative-a primeiro.";
     case "mente_pausada": return "A Mente está pausada. Retome-a para rodar um ciclo.";
     case "configuracao": return "Configuração da Mente incompleta: " + erro.failure.message;
     default: return erro.failure.message || padrao;

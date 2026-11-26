@@ -2571,6 +2571,13 @@ button.nav-item {
 .mente-log-passos summary { cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
 .mente-log-passos pre { margin: var(--s-1) 0 0; padding: var(--s-3); max-height: 20rem; overflow: auto; background: var(--surface-3); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mente-conversa { position: sticky; top: var(--s-4); display: grid; gap: var(--s-3); padding: var(--s-5); }
+.mente-conversa-mensagens { display: grid; gap: var(--s-2); max-height: 28rem; overflow: auto; }
+.mente-conversa-estado { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.mente-conversa-meta { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); color: var(--muted); font-size: var(--text-sm); }
+.mente-conversa-campo textarea { width: 100%; resize: vertical; }
+.mente-conversa-acoes { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-2); }
+.mente-conversa-acoes small { margin-right: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mente-conversa-acoes small[data-excedido] { color: var(--fail); }
 
 @media (max-width: 1080px) {
   .mente-visao { grid-template-columns: minmax(0, 1fr); grid-template-areas: "aviso" "estado" "relatorio"; }

@@ -1,0 +1,121 @@
+"""Orçamento da sessão e execução registrada de ferramentas da Mente do canal."""
+
+from __future__ import annotations
+
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from pydantic import BaseModel, ValidationError
+
+from forge.domain.mente_canal import Uso, custo_usd
+from forge.infrastructure.logging import get_logger
+
+log = get_logger(__name__)
+
+LIMITE_SAIDA = 8000
+
+
+class LimitesOrcamento(BaseModel):
+    max_ferramentas: int
+    max_tokens: int
+    max_custo_usd: float
+    custo_dia_restante_usd: float
+
+
+class Orcamento:
+    def __init__(self, limites: LimitesOrcamento, modelo: str) -> None:
+        self._limites = limites
+        self._modelo = modelo
+        self._entrada = 0
+        self._saida = 0
+        self._ferramentas = 0
+        self._custo: float | None = 0.0
+
+    def registrar_modelo(self, entrada: int, saida: int) -> None:
+        self._entrada += entrada
+        self._saida += saida
+        c = custo_usd(self._modelo, entrada, saida)
+        if c is None:
+            self._custo = None
+        elif self._custo is not None:
+            self._custo += c
+
+    def registrar_ferramenta(self) -> None:
+        self._ferramentas += 1
+
+    @property
+    def uso(self) -> Uso:
+        return Uso(
+            tokens_entrada=self._entrada,
+            tokens_saida=self._saida,
+            custo_usd=self._custo,
+            ferramentas=self._ferramentas,
+        )
+
+    def esgotado(self) -> str | None:
+        lim = self._limites
+        if self._ferramentas >= lim.max_ferramentas:
+            return "ferramentas"
+        if self._entrada + self._saida >= lim.max_tokens:
+            return "tokens"
+        if self._custo is not None and self._custo >= lim.max_custo_usd:
+            return "custo_ciclo"
+        if self._custo is not None and self._custo >= lim.custo_dia_restante_usd:
+            return "custo_dia"
+        return None
+
+
+@dataclass(frozen=True)
+class Ferramenta:
+    nome: str
+    descricao: str
+    entrada: type[BaseModel]
+    executar: Callable[[BaseModel], object]
+
+
+class RecusaRegra(Exception):
+    def __init__(self, codigo: str, mensagem: str = "") -> None:
+        super().__init__(mensagem or codigo)
+        self.codigo = codigo
+
+
+def _texto_para_modelo(saida: object) -> str:
+    texto = json.dumps(saida, ensure_ascii=False, default=str)
+    if len(texto) > LIMITE_SAIDA:
+        n = len(texto)
+        texto = texto[:LIMITE_SAIDA] + f"\n…[truncado: {n} caracteres; íntegra no log]"
+    return texto
+
+
+def executar_ferramenta(
+    repo,
+    sessao_id: str,
+    ferramentas: dict[str, Ferramenta],
+    nome: str,
+    argumentos: dict,
+) -> str:
+    inicio = time.monotonic()
+    estado = "ok"
+    ferramenta = ferramentas.get(nome)
+    if ferramenta is None:
+        estado = "erro"
+        saida: object = {"erro": "ferramenta_desconhecida", "nome": nome}
+    else:
+        try:
+            entrada = ferramenta.entrada.model_validate(argumentos)
+            saida = ferramenta.executar(entrada)
+        except ValidationError as e:
+            estado = "erro"
+            saida = {"erro": "argumentos_invalidos", "detalhes": e.errors(include_url=False)}
+        except RecusaRegra as e:
+            estado = "recusado"
+            saida = {"recusado": e.codigo, "mensagem": str(e)}
+        except Exception as e:  # noqa: BLE001 - o erro volta ao modelo, não derruba a sessão
+            estado = "erro"
+            saida = {"erro": "falha_ferramenta", "tipo": type(e).__name__, "mensagem": str(e)}
+            log.warning("mente_canal_ferramenta_falhou", ferramenta=nome, tipo=type(e).__name__)
+    duracao_ms = int((time.monotonic() - inicio) * 1000)
+    repo.adicionar_passo(sessao_id, nome, argumentos, saida, estado, duracao_ms)
+    return _texto_para_modelo(saida)

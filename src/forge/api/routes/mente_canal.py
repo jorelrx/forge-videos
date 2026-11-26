@@ -82,7 +82,12 @@ def _corpo(request: Request, canal_id: str) -> dict:
         return base
     fuso = ZoneInfo(settings.mente_canal_fuso)
     agora = datetime.now(UTC)
-    proximo = proximo_ciclo(estado, agora, hora=settings.mente_canal_hora_ciclo, fuso=fuso)
+    # Agendador desligado: nenhum ciclo diário vai rodar, então nada a prometer.
+    proximo = (
+        proximo_ciclo(estado, agora, hora=settings.mente_canal_hora_ciclo, fuso=fuso)
+        if settings.mente_canal_agendador
+        else None
+    )
     return {
         **base,
         "ativa": estado.ativa,

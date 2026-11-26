@@ -286,3 +286,12 @@ def test_estado_com_sessao_em_andamento_nao_carrega_mensagens_nem_passos(
     r = client.get(BASE)
     assert r.status_code == 200, r.text
     assert r.json()["sessao_em_andamento"] == {"id": sid, "tipo": "conversa"}
+
+
+def test_sem_agendador_nao_promete_proximo_ciclo(client):
+    client.app.state.services.settings.mente_canal_agendador = False
+    ativada = client.post(BASE + "/ativar")
+    assert ativada.status_code == 200, ativada.text
+    assert ativada.json()["ativa"] is True
+    assert ativada.json()["proximo_ciclo"] is None
+    assert client.get(BASE).json()["proximo_ciclo"] is None

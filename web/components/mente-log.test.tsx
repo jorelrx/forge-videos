@@ -87,7 +87,9 @@ describe("aba Log da Mente", () => {
     expect(await screen.findByText("resumo_canal")).not.toBeNull();
     expect(screen.getByText("recusado")).not.toBeNull();
     expect(screen.getByText("ok")).not.toBeNull();
-    expect(screen.getByText(/"dias": 28/)).not.toBeNull();
+    expect(screen.queryByText(/"dias": 28/)).toBeNull();
+    await user.click(screen.getAllByText("Entrada")[0]);
+    expect(await screen.findByText(/"dias": 28/)).not.toBeNull();
     expect(screen.getByText("Como foi a semana?")).not.toBeNull();
     expect(screen.getByText("Criador")).not.toBeNull();
     expect(screen.getByText("Mente")).not.toBeNull();
@@ -112,6 +114,52 @@ describe("aba Log da Mente", () => {
     expect(sessao).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
     expect(sessao).toHaveBeenCalledTimes(2);
+  });
+
+  it("saída de passo só entra no DOM com o bloco aberto", async () => {
+    const user = userEvent.setup();
+    const passo = { ordem: 1, ferramenta: "resumo_canal", entrada: { dias: 28 }, saida: { segredo: "GRANDE" }, estado: "ok" as const, duracao_ms: 1, criado_em: "2026-11-26T09:00:10+00:00" };
+    render(<MenteLog canal="UC1" fontes={fontes({ sessao: vi.fn(async () => detalhe({ passos: [passo] })) })} sessaoInicial="s1" />);
+    await screen.findByText("resumo_canal");
+    expect(screen.queryByText(/GRANDE/)).toBeNull();
+    await user.click(screen.getByText("Saída"));
+    expect(await screen.findByText(/GRANDE/)).not.toBeNull();
+  });
+
+  it("falha na releitura mantém o detalhe, avisa e segue tentando; a linha da lista é atualizada", async () => {
+    vi.useFakeTimers();
+    const lidas = [
+      detalhe({ estado: "em_andamento", terminada_em: null }),
+      "falha",
+      detalhe({ estado: "em_andamento", terminada_em: null }),
+      detalhe({ estado: "concluida", tokens_entrada: 5000, tokens_saida: 1, custo_usd: 1.5 }),
+    ] as const;
+    const sessao = vi.fn(async () => {
+      const r = lidas[Math.min(sessao.mock.calls.length - 1, 3)];
+      if (r === "falha") throw new Error("rede");
+      return r;
+    });
+    const f = fontes({
+      sessao,
+      sessoes: vi.fn(async () => ({ sessoes: [resumo({ estado: "em_andamento", terminada_em: null, custo_usd: 0 })], proximo: null })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} sessaoInicial="s1" />);
+    const passa = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await passa(0);
+    expect(screen.getAllByText("Em andamento").length).toBeGreaterThan(0);
+    await passa(2000);
+    expect(sessao).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/tentando de novo/)).not.toBeNull();
+    expect(screen.getByText("Modelo")).not.toBeNull();
+    await passa(2000);
+    expect(sessao).toHaveBeenCalledTimes(3);
+    expect(screen.queryByText(/tentando de novo/)).toBeNull();
+    await passa(2000);
+    expect(sessao).toHaveBeenCalledTimes(4);
+    expect(screen.queryByText("Em andamento")).toBeNull();
+    expect(screen.getAllByText("US$ 1,50").length).toBeGreaterThan(0);
+    await passa(6000);
+    expect(sessao).toHaveBeenCalledTimes(4);
   });
 
   it("custo nulo aparece como —", async () => {

@@ -35,7 +35,7 @@ const ERROS: Record<string, string> = {
   sem_autorizacao: "A conta conectada não autorizou a leitura das métricas (YouTube Analytics).",
   sem_acesso: "A conta conectada não tem acesso a este canal.",
   configuracao: "Configuração da Mente incompleta (modelo ou chave ausente).",
-  custo_dia: "O limite de custo do dia já foi gasto; a sessão nem chamou o modelo.",
+  custo_dia: "O limite de custo do dia foi atingido.",
   custo_ciclo: "A sessão parou ao atingir o limite de custo por ciclo.",
   tokens: "A sessão parou ao atingir o limite de tokens por ciclo.",
   ferramentas: "A sessão parou ao atingir o limite de ferramentas por ciclo.",
@@ -83,12 +83,22 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
   const [aberta, setAberta] = useState<string | null>(sessaoInicial ?? null);
   const [detalhe, setDetalhe] = useState<SessaoDetalhe | null>(null);
   const [erroDetalhe, setErroDetalhe] = useState("");
+  const [avisoDetalhe, setAvisoDetalhe] = useState("");
+  /** Sessão aberta já foi lida e estava em andamento: uma falha de leitura não a esconde nem para a releitura. */
+  const andamentoLido = useRef(false);
   const [releitura, setReleitura] = useState(0);
   /** Cada leitura de lista toma um número; resposta atrasada de outro filtro é descartada. */
   const pedidoLista = useRef(0);
   const pedidoDetalhe = useRef(0);
 
-  useEffect(() => { if (sessaoInicial) setAberta(sessaoInicial); }, [sessaoInicial]);
+  const abrir = useCallback((id: string) => {
+    setDetalhe((atual) => (atual?.id === id ? atual : null));
+    setErroDetalhe("");
+    setAvisoDetalhe("");
+    setAberta(id);
+  }, []);
+
+  useEffect(() => { if (sessaoInicial) abrir(sessaoInicial); }, [sessaoInicial, abrir]);
 
   useEffect(() => {
     const meu = ++pedidoLista.current;
@@ -136,25 +146,34 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
     const meu = ++pedidoDetalhe.current;
     let montado = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const reler = () => { timer = setTimeout(() => setReleitura((n) => n + 1), INTERVALO_SESSAO_MS); };
     (async () => {
       try {
         const lido = await fontes.sessao(canal, aberta);
         if (!montado || meu !== pedidoDetalhe.current) return;
         setDetalhe(lido);
         setErroDetalhe("");
-        if (lido.estado === "em_andamento") timer = setTimeout(() => setReleitura((n) => n + 1), INTERVALO_SESSAO_MS);
+        setAvisoDetalhe("");
+        // A linha da lista não pode ficar com o estado, os tokens e o custo de antes da sessão terminar.
+        setSessoes((atuais) => atuais.map((r) => (r.id === lido.id ? {
+          ...r, estado: lido.estado, terminada_em: lido.terminada_em, tokens_entrada: lido.tokens_entrada,
+          tokens_saida: lido.tokens_saida, custo_usd: lido.custo_usd, ferramentas: lido.passos.length,
+          erro_codigo: lido.erro_codigo, erro: lido.erro,
+        } : r)));
+        andamentoLido.current = lido.estado === "em_andamento";
+        if (andamentoLido.current) reler();
       } catch {
-        if (montado && meu === pedidoDetalhe.current) setErroDetalhe("Não foi possível carregar esta sessão.");
+        if (!montado || meu !== pedidoDetalhe.current) return;
+        if (andamentoLido.current) {
+          setAvisoDetalhe("Não foi possível atualizar a sessão; tentando de novo.");
+          reler();
+        } else {
+          setErroDetalhe("Não foi possível carregar esta sessão.");
+        }
       }
     })();
     return () => { montado = false; if (timer) clearTimeout(timer); };
   }, [fontes, canal, aberta, releitura]);
-
-  function abrir(id: string) {
-    setDetalhe((atual) => (atual?.id === id ? atual : null));
-    setErroDetalhe("");
-    setAberta(id);
-  }
 
   return <div className="mente-log">
     <div className="mente-log-barra">
@@ -197,7 +216,10 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
       {aberta && <section className="panel mente-log-detalhe" aria-label="Detalhe da sessão">
         {erroDetalhe ? <p className="empty-state" role="alert">{erroDetalhe}</p>
           : !detalhe ? <p className="empty-state" role="status">Carregando sessão…</p>
-            : <DetalheSessao sessao={detalhe}/>}
+            : <>
+              {avisoDetalhe && <p className="empty-state" role="status">{avisoDetalhe}</p>}
+              <DetalheSessao sessao={detalhe}/>
+            </>}
       </section>}
     </>}
   </div>;
@@ -246,10 +268,19 @@ function DetalheSessao({ sessao }: { sessao: SessaoDetalhe }) {
               <span className="mente-log-estado" data-estado={p.estado}>{p.estado}</span>
               <span>{formatarMs(p.duracao_ms)}</span>
             </div>
-            <details><summary>Entrada</summary><pre>{json(p.entrada)}</pre></details>
-            <details><summary>Saída</summary><pre>{json(p.saida)}</pre></details>
+            <DetalheJson rotulo="Entrada" valor={p.entrada}/>
+            <DetalheJson rotulo="Saída" valor={p.saida}/>
           </li>)}
         </ol>}
     </div>
   </div>;
+}
+
+/** O JSON só é montado com o bloco aberto: a saída das ferramentas não é truncada no servidor. */
+function DetalheJson({ rotulo, valor }: { rotulo: string; valor: unknown }) {
+  const [aberto, setAberto] = useState(false);
+  return <details onToggle={(e) => setAberto(e.currentTarget.open)}>
+    <summary>{rotulo}</summary>
+    {aberto && <pre>{json(valor)}</pre>}
+  </details>;
 }

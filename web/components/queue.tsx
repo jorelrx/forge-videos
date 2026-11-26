@@ -1,7 +1,7 @@
 import React from "react";
 import { RunSummary } from "../lib/contracts";
 import { formatRelative } from "../lib/format";
-import { MarcaShort } from "./marca-short";
+import { TagFormato, ehShort, formatoDaRun } from "./formato-video";
 
 export interface QueueProps {
   runs: RunSummary[];
@@ -27,7 +27,9 @@ export function Queue({ runs, detailed = false }: QueueProps) {
           <li key={r.run?.id ?? i} className="qitem">
             <span className="qpos">#{i + 1}</span>
             <div className="qbody">
-              <b>{r.video?.tema || "Sem tema"}</b> <MarcaShort run={r.run} />
+              <span className="qcabeca"><TagFormato formato={formatoDaRun(r.run)} /><b>{r.video?.tema || "Sem tema"}</b></span>
+              {ehShort(r.run) && typeof r.run?.config_snapshot?.origem_tema === "string" && r.run.config_snapshot.origem_tema
+                && <small className="marca-short-origem">do vídeo: {r.run.config_snapshot.origem_tema}</small>}
               {detailed && r.video?.tese && <p className="qtese">{r.video.tese}</p>}
               <small>
                 {priority != null ? `Prioridade ${priority}` : "Prioridade padrão"}

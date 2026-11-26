@@ -39,6 +39,8 @@ export function useScreen(): [Screen, (screen: Screen) => void] {
     const href = screenHref(next);
     if (window.location.hash !== href) {
       window.history.pushState(null, "", href);
+      // Tela nova começa do topo; sem isto a rolagem da tela anterior ficava.
+      if (!navigator.userAgent.includes("jsdom")) window.scrollTo({ top: 0 });
     }
   }, []);
 

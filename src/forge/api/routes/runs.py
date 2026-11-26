@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from forge.api.acesso import autorizar_producao, canal_da_consulta
 from fastapi import Depends, APIRouter, HTTPException, Request, Header
 from pydantic import ValidationError
@@ -7,6 +9,7 @@ from pydantic import ValidationError
 from forge.api.contracts import (
     CreateVideoRequest,
     CreateVideoResponse,
+    PublicacaoResumo,
     RunPage,
     RunSummary,
     RunView,
@@ -21,6 +24,7 @@ from forge.domain.editorial import DecisaoAbertura, EscolhaEditorial
 from forge.domain.pauta import DecisaoConflitoPauta
 from forge.services.control_plane import ControlPlaneService, TransicaoInvalida, HistoricoSomenteLeitura
 from forge.services.studio_query import StudioQueryService
+from forge.services.publicacao import ler_estado
 from forge.repositories.connection import Database
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
 
@@ -33,6 +37,26 @@ runs_router = APIRouter(dependencies=[Depends(autorizar_producao)])
 
 def _queries(request: Request) -> StudioQueryService:
     return request.app.state.services.queries
+
+
+def _publicacao(request: Request, run_id: str) -> PublicacaoResumo | None:
+    """Resumo do envio ao YouTube; arquivo ausente ou ilegível nunca derruba a lista."""
+    raiz = Path(request.app.state.services.settings.studio_runs_dir)
+    try:
+        estado = ler_estado(raiz / run_id)
+    except (OSError, ValueError):
+        return None
+    if estado is None or not estado.video_id:
+        return None
+    return PublicacaoResumo(
+        video_id=estado.video_id,
+        publicar_em=estado.publicar_em,
+        enviado_em=estado.atualizado_em or None,
+    )
+
+
+def _resumo(request: Request, item) -> RunSummary:
+    return RunSummary(**item.model_dump(), publicacao=_publicacao(request, item.run.id))
 
 
 def _control(request: Request) -> ControlPlaneService:
@@ -132,7 +156,7 @@ def decide_brief_conflict(run_id: str, payload: DecisaoConflitoPauta, request: R
 @runs_router.get("/queue")
 async def get_queue(request: Request) -> list[RunSummary]:
     return [
-        RunSummary(**item.model_dump())
+        _resumo(request, item)
         for item in _queries(request).list_queue(canal_id=canal_da_consulta(request))
     ]
 
@@ -154,7 +178,7 @@ async def list_runs(
         limit = 100
     page = _queries(request).list_runs(limit=limit, offset=offset, canal_id=canal_da_consulta(request))
     return RunPage(
-        items=[RunSummary(**item.model_dump()) for item in page.items],
+        items=[_resumo(request, item) for item in page.items],
         total=page.total,
         limit=page.limit,
         offset=page.offset,
@@ -172,7 +196,7 @@ async def get_run(run_id: str, request: Request) -> RunView:
         view = _queries(request).get_run(run_id)
     except KeyError:
         not_found("run", run_id)
-    return RunView(**view.model_dump())
+    return RunView(**view.model_dump(), publicacao=_publicacao(request, run_id))
 
 
 # ---------------------------------------------------------------------------

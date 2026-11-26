@@ -37,11 +37,25 @@ class CreateVideoResponse(BaseModel):
     run: Run
 
 
+class PublicacaoResumo(BaseModel):
+    """O que `video/publicacao.json` diz do envio ao YouTube, para as listas do painel.
+
+    Só existe depois que o upload devolveu um `video_id`. `publicar_em` é a data
+    agendada (null = enviado privado, sem data); `enviado_em` é a última gravação
+    do estado.
+    """
+
+    video_id: str
+    publicar_em: str | None = None
+    enviado_em: str | None = None
+
+
 class RunSummary(BaseModel):
     run: Run
     video: Video
     progress: float = Field(ge=0, le=1)
     current_stage: StageName | None
+    publicacao: PublicacaoResumo | None = None
 
 
 class StageView(BaseModel):

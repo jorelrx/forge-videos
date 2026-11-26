@@ -3,6 +3,8 @@ import type { JsonObject, StageName } from "../lib/contracts";
 import { stageStatus } from "../lib/stage-map";
 import { formatClock, formatDateTime, formatDuration, parseInstant, shortId } from "../lib/format";
 import { StatusBadge, runTone } from "./status-badge";
+import { DataPublicacao, TagFormato, formatoDaRun } from "./formato-video";
+import type { PublicacaoDaRun } from "../lib/publicacao-run";
 
 const STAGE_ORDER: StageName[] = [
   "preparacao",
@@ -34,7 +36,7 @@ type StageProbe = {
 
 export interface ActiveRunProps {
   run: {
-    run: { id: string; status: string; tema?: string; config_snapshot?: JsonObject };
+    run: { id: string; status: string; tema?: string; config_snapshot?: JsonObject; created_at?: string };
     video: { tema?: string };
     progress: number;
     current_stage: StageName | null;
@@ -43,6 +45,8 @@ export interface ActiveRunProps {
   };
   statusLabel?: string;
   progressPercent?: number;
+  /** Envio ao YouTube; null quando ainda não saiu do Forge. */
+  publicacao?: PublicacaoDaRun | null;
   disabled?: boolean;
   onPause?: () => void;
   onResume?: () => void;
@@ -88,6 +92,7 @@ export function ActiveRun({
   run,
   statusLabel,
   progressPercent,
+  publicacao,
 }: ActiveRunProps) {
   const tema = run.video?.tema || run.run?.tema || "Run ativa";
   const runId = run.run?.id ?? "—";
@@ -106,10 +111,11 @@ export function ActiveRun({
       <div className="run-top">
         <div className="run-heading">
           <div className="run-kicker">
+            <TagFormato formato={formatoDaRun(run.run)} />
             <StatusBadge tone={runTone(runStatus)}>{runKicker(runStatus)}</StatusBadge>
             {statusLabel && <span className="sr-only">Status: {statusLabel}</span>}
           </div>
-          <h2 className="run-title">{tema}</h2>
+          <h2 className="run-title" title={tema}>{tema}</h2>
           <dl className="run-meta">
             <div>
               <dt>Fluxo</dt>
@@ -119,6 +125,14 @@ export function ActiveRun({
               <dt>{STOPPED_STATUSES.includes(runStatus ?? "") ? "Parou em" : "Etapa atual"}</dt>
               <dd><b>{currentStage}</b></dd>
             </div>
+            {run.run.created_at && <div>
+              <dt>Criado</dt>
+              <dd>{formatDateTime(run.run.created_at)}</dd>
+            </div>}
+            {publicacao && <div>
+              <dt>YouTube</dt>
+              <dd><DataPublicacao publicacao={publicacao} /></dd>
+            </div>}
             <div>
               <dt>Início</dt>
               <dd>{isToday(started) ? formatClock(started) : formatDateTime(started)}</dd>

@@ -242,11 +242,19 @@ export interface VideoSummary {
   updated_at: UtcDatetime;
 }
 
+/** Envio ao YouTube lido de `video/publicacao.json`; ausente antes do upload ou em API antiga. */
+export interface PublicacaoResumo {
+  video_id: string;
+  publicar_em: UtcDatetime | null;
+  enviado_em: UtcDatetime | null;
+}
+
 export interface RunSummary {
   run: Run;
   video: VideoSummary;
   progress: number;
   current_stage: StageName | null;
+  publicacao?: PublicacaoResumo | null;
 }
 
 export interface RunPage {

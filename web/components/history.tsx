@@ -1,14 +1,22 @@
 import React from "react";
 import { RunSummary } from "../lib/contracts";
-import { formatDateTime, formatDuration, shortId } from "../lib/format";
+import { formatDuration, shortId } from "../lib/format";
 import { stageStatus } from "../lib/stage-map";
-import { MarcaShort } from "./marca-short";
+import type { VideoPublicado } from "../lib/midia-mapa";
+import { DataCriado, DataPublicacao, DatasVideo, TagFormato, ehShort, formatoDaRun, publicacaoDe } from "./formato-video";
 import { RunStatusBadge, runTone } from "./status-badge";
 
 export interface HistoryProps {
   runs: RunSummary[];
   selectedRunId?: string | null;
   onSelectRun?: (runId: string) => void;
+  /** Catálogo do canal por execução: data real de publicação no YouTube. */
+  catalogo?: Map<string, VideoPublicado>;
+}
+
+function origemDe(r: RunSummary): string | null {
+  const origem = r.run?.config_snapshot?.origem_tema;
+  return ehShort(r.run) && typeof origem === "string" && origem ? origem : null;
 }
 
 function progressOf(r: RunSummary): number {
@@ -30,7 +38,7 @@ function durationText(r: RunSummary): string {
 }
 
 /** Tabela completa de execuções (tela Runs). */
-export function History({ runs, selectedRunId, onSelectRun }: HistoryProps) {
+export function History({ runs, selectedRunId, onSelectRun, catalogo }: HistoryProps) {
   if (!runs || runs.length === 0) {
     return (
       <div className="empty-inline">
@@ -49,7 +57,8 @@ export function History({ runs, selectedRunId, onSelectRun }: HistoryProps) {
             <th scope="col">Status</th>
             <th scope="col">Etapa</th>
             <th scope="col" className="num">Progresso</th>
-            <th scope="col">Início</th>
+            <th scope="col">Criado</th>
+            <th scope="col">Publicação</th>
             <th scope="col" className="num">Duração</th>
           </tr>
         </thead>
@@ -58,7 +67,7 @@ export function History({ runs, selectedRunId, onSelectRun }: HistoryProps) {
             const id = r.run?.id;
             const selected = selectedRunId != null && selectedRunId === id;
             const pct = progressOf(r);
-            const started = r.run?.started_at;
+            const origem = origemDe(r);
             return (
               // A linha inteira abre a execução com o mouse; o botão da
               // primeira coluna é o caminho do teclado e do leitor de tela.
@@ -78,8 +87,14 @@ export function History({ runs, selectedRunId, onSelectRun }: HistoryProps) {
                     aria-label={`Abrir execução ${r.video?.tema || id || "desconhecida"}`}
                     onClick={() => id && onSelectRun?.(id)}
                   >
-                    <span className="hist-tema">{r.video?.tema || "Sem tema"} <MarcaShort run={r.run} /></span>
-                    <small className="hist-meta mono" title={id}>{shortId(id)}</small>
+                    <span className="hist-cabeca">
+                      <TagFormato formato={formatoDaRun(r.run)} />
+                      <span className="hist-tema" title={r.video?.tema || undefined}>{r.video?.tema || "Sem tema"}</span>
+                    </span>
+                    <small className="hist-meta">
+                      {origem && <span className="marca-short-origem">do vídeo: {origem}</span>}
+                      <span className="mono" title={id}>{shortId(id)}</span>
+                    </small>
                   </button>
                 </td>
                 <td><RunStatusBadge status={r.run?.status} /></td>
@@ -90,7 +105,8 @@ export function History({ runs, selectedRunId, onSelectRun }: HistoryProps) {
                   </span>
                   {r.progress ? `${pct}%` : "—"}
                 </td>
-                <td className="muted">{formatDateTime(started)}</td>
+                <td className="muted"><DataCriado criadoEm={r.run?.created_at} /></td>
+                <td><DataPublicacao publicacao={r.run ? publicacaoDe(r, catalogo) : null} semPublicacao="—" /></td>
                 <td className="num muted">{durationText(r)}</td>
               </tr>
             );
@@ -107,6 +123,7 @@ export function RecentRuns({
   selectedRunId,
   onSelectRun,
   limit = 5,
+  catalogo,
 }: HistoryProps & { limit?: number }) {
   const items = (runs ?? []).slice(0, limit);
   if (items.length === 0) {
@@ -129,7 +146,11 @@ export function RecentRuns({
               aria-pressed={selected}
               onClick={() => id && onSelectRun?.(id)}
             >
-              <span className="recent-tema">{r.video?.tema || "Sem tema"} <MarcaShort run={r.run} /></span>
+              <span className="recent-cabeca">
+                <TagFormato formato={formatoDaRun(r.run)} />
+                <span className="recent-tema" title={r.video?.tema || undefined}>{r.video?.tema || "Sem tema"}</span>
+              </span>
+              <span className="recent-datas"><DatasVideo criadoEm={r.run?.created_at} publicacao={r.run ? publicacaoDe(r, catalogo) : null} /></span>
               <span className="recent-meta">
                 <RunStatusBadge status={r.run?.status} />
                 <span className="muted">{r.progress ? `${progressOf(r)}%` : ""}</span>

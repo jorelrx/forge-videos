@@ -148,6 +148,7 @@ function jsonResponse(payload: unknown, status = 200): Response {
 describe("fluxo de enfileiramento do painel", () => {
   afterEach(() => {
     FakeEventSource.current = null;
+    localStorage.removeItem("forge:atividade-aberta");
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -213,6 +214,8 @@ describe("fluxo de enfileiramento do painel", () => {
       }),
     );
 
+    // O registro de atividade fica aberto, como o operador que o deixou assim.
+    localStorage.setItem("forge:atividade-aberta", "1");
     render(
       <Dashboard
         api={createStudioApi(BASE)}

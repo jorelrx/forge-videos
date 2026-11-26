@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { SessaoStudio, destinoInicial } from "./sessao-studio";
 
-vi.mock("./dashboard-provider", () => ({DashboardProvider: ({children}: {children: ReactNode}) => children}));
+vi.mock("./dashboard-provider", () => ({DashboardProvider: ({children}: {children: ReactNode}) => children, useSharedDashboard: () => null}));
 vi.mock("next/navigation", () => ({
   usePathname: () => location.pathname,
   useRouter: () => ({push: vi.fn()}),

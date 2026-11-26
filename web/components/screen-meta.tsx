@@ -10,7 +10,7 @@ import { IconHistory, IconProduction, IconQueue, IconServer, IconUpload } from "
 export const SCREEN_META: { screen: Screen; label: string; Icon: (p: { size?: number }) => React.ReactElement }[] = [
   { screen: "producao", label: "Produção", Icon: IconProduction },
   { screen: "fila", label: "Fila", Icon: IconQueue },
-  { screen: "runs", label: "Execuções", Icon: IconHistory },
+  { screen: "runs", label: "Histórico", Icon: IconHistory },
   { screen: "publicacao", label: "Publicação", Icon: IconUpload },
   { screen: "servicos", label: "Serviços", Icon: IconServer },
 ];

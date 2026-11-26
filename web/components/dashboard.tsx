@@ -11,6 +11,10 @@ import { EditorialReview } from "./editorial-review";
 import { PautaExecucao } from "./pauta-execucao";
 import { Publication } from "./publication";
 import { Sidebar } from "./sidebar";
+import { PendenciasPanel } from "./pendencias";
+import { publicacaoDe } from "./formato-video";
+import { useCatalogoCanal } from "../hooks/use-catalogo-canal";
+import { pendencias } from "../lib/pendencias";
 import { useSharedDashboard } from "./dashboard-provider";
 import {
   GPU_SERVICES,
@@ -30,6 +34,7 @@ import {
   IconPlus,
   IconQueue,
   IconRefresh,
+  IconUpload,
 } from "./icons";
 import { runTone, serviceTone } from "./status-badge";
 import { useDashboard, type DashboardState } from "../hooks/use-dashboard";
@@ -212,6 +217,10 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
   const formRef = React.useRef<HTMLFormElement>(null);
   const [screen, navigate] = useScreen();
   const [focusFormPending, setFocusFormPending] = React.useState(false);
+  const [dockOpen, setDockOpen] = useDockPreference();
+  const [publishRunId, setPublishRunId] = React.useState<string | null>(null);
+  const canal = channelBase?.match(/^\/canais\/([^/]+)/)?.[1];
+  const catalogo = useCatalogoCanal(canal ? decodeURIComponent(canal) : null);
   React.useEffect(() => {
     if (window.location.hash === "#/producao?novo=1") setFocusFormPending(true);
   }, []);
@@ -222,7 +231,10 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
     if (!runDoLink.current) return;
     runDoLink.current = false;
     const run = /[?&]run=([^&]+)/.exec(window.location.hash)?.[1];
-    if (run) void selectRun(decodeURIComponent(run));
+    if (!run) return;
+    // O Mapa de conteúdo abre a Publicação de um vídeo com #/publicacao?run=<id>.
+    if (window.location.hash.startsWith("#/publicacao")) setPublishRunId(decodeURIComponent(run));
+    else void selectRun(decodeURIComponent(run));
   }, [selectRun]);
   const services = state.services ?? {};
   const events = state.events ?? [];
@@ -300,6 +312,32 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
   const failureMessage = focusRun?.run?.failure_message;
   const failureCode = focusRun?.run?.failure_code;
   const showActions = focusStatus === "pausing" || canPauseRun || canResumeRun || canRetryRun;
+  const listaPendencias = pendencias(runs);
+  const decisaoPendente = focusStatus === "paused" && !!checkpointEditorial;
+
+  async function abrirPendencia(id: string) {
+    await state.selectRun?.(id);
+    const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    document.getElementById("execucao-em-foco")?.scrollIntoView?.({
+      behavior: reduceMotion ? "auto" : "smooth", block: "start",
+    });
+  }
+
+  function publicar(id: string) {
+    setPublishRunId(id);
+    navigate("publicacao");
+  }
+
+  // Com uma decisão editorial pendente, o painel dela vem antes do progresso:
+  // o worker não segue sem ela. Fora disso fica abaixo, como registro.
+  const paineisDecisao = focusRun ? (
+    <>
+      <PautaExecucao key={focusRun.run.id + "-pauta"} run={focusRun}
+        decidir={state.decidirConflitoPauta} />
+      <EditorialReview key={focusRun.run.id + "-editorial"} run={focusRun}
+        escolher={state.escolherProposta} decidir={state.decidirAbertura} />
+    </>
+  ) : null;
 
   const production = (
     <main className="main">
@@ -311,11 +349,24 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
 
       <ServicesStrip services={services} onOpen={() => navigate("servicos")} />
 
+      <PendenciasPanel itens={listaPendencias} focoId={focusRun?.run?.id ?? null}
+        abrir={(id) => void abrirPendencia(id)} />
+
       <div className="prod-grid">
         <div className="prod-primary">
           {focusRun ? (
             <>
+              {decisaoPendente && (
+                <div className="decisao-pendente" id="execucao-em-foco">
+                  <p className="decisao-aviso">
+                    <IconAlert size={15} />
+                    <span><b>{focusRun.video?.tema || "Esta execução"}</b> está pausada esperando sua decisão.</span>
+                  </p>
+                  {paineisDecisao}
+                </div>
+              )}
               <section
+                id={decisaoPendente ? undefined : "execucao-em-foco"}
                 className={`panel active-run-card tone-${runTone(focusStatus)}`}
                 data-stage={focusRun.current_stage ?? lastStageWithData(focusRun.stages) ?? undefined}
                 aria-label="Execução em foco"
@@ -324,6 +375,7 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
                   run={focusRun}
                   statusLabel={serviceStatusLabel(focusStatus)}
                   progressPercent={progressPct}
+                  publicacao={publicacaoDe(focusRun, catalogo)}
                 />
 
                 <div
@@ -365,6 +417,17 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
 
                 {showActions && (
                   <div className="run-actions">
+                    {focusStatus === "completed" && (
+                      <button
+                        className="btn btn-primary"
+                        data-choice="publish"
+                        type="button"
+                        onClick={() => publicar(focusRun.run.id)}
+                      >
+                        <IconUpload size={14} />
+                        Publicar
+                      </button>
+                    )}
                     {focusStatus === "pausing" && (
                       <span className="safe-note">
                         A pausa entra ao fim do bloco atual. Nenhum arquivo fica pela metade.
@@ -417,10 +480,7 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
                 )}
               </section>
 
-              <PautaExecucao key={focusRun.run.id + "-pauta"} run={focusRun}
-                decidir={state.decidirConflitoPauta} />
-              <EditorialReview key={focusRun.run.id + "-editorial"} run={focusRun}
-                escolher={state.escolherProposta} decidir={state.decidirAbertura} />
+              {!decisaoPendente && paineisDecisao}
               <RunOutputs key={focusRun.run.id} run={focusRun} onOpenRun={openRun} />
             </>
           ) : (
@@ -489,7 +549,7 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
                 <IconArrowRight size={13} />
               </a>
             </div>
-            <RecentRuns runs={runs} selectedRunId={state.selectedRunId} onSelectRun={openRun} />
+            <RecentRuns runs={runs} selectedRunId={state.selectedRunId} onSelectRun={openRun} catalogo={catalogo} />
           </section>
         </div>
       </div>
@@ -499,14 +559,17 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
   let content: React.ReactNode;
   switch (screen) {
     case "publicacao":
-      content = <Publication runs={runs} loadArtifacts={loadArtifacts} />;
+      content = (
+        <Publication key={publishRunId ?? "auto"} runs={runs} loadArtifacts={loadArtifacts}
+          initialRunId={publishRunId} catalogo={catalogo} />
+      );
       break;
     case "fila":
       content = <QueueScreen queue={queue} onNewVideo={requestNewVideo} />;
       break;
     case "runs":
       content = (
-        <RunsScreen runs={runs} selectedRunId={state.selectedRunId} onOpenRun={openRun} />
+        <RunsScreen runs={runs} selectedRunId={state.selectedRunId} onOpenRun={openRun} catalogo={catalogo} />
       );
       break;
     case "servicos":
@@ -522,13 +585,17 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
   }
 
   return (
-    <div className="app">
+    <div className={dockOpen ? "app" : "app dock-closed"}>
       <Sidebar
         channelBase={channelBase}
         screen={screen}
         onNavigate={navigate}
         onNewRun={requestNewVideo}
         queueCount={queue.length}
+        pendingCount={listaPendencias.length}
+        activityOpen={dockOpen}
+        onToggleActivity={() => setDockOpen(!dockOpen)}
+        connection={connection}
       />
       <div className="main-col">
         {error != null && (
@@ -550,14 +617,38 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
         )}
         {content}
       </div>
-      <ActivityDock
-        events={events}
-        connection={connection}
-        runLabels={runLabels}
-        focusRunId={focusRun?.run?.id ?? null}
-      />
+      {dockOpen && (
+        <ActivityDock
+          events={events}
+          connection={connection}
+          runLabels={runLabels}
+          focusRunId={focusRun?.run?.id ?? null}
+          onClose={() => setDockOpen(false)}
+        />
+      )}
     </div>
   );
+}
+
+const CHAVE_ATIVIDADE = "forge:atividade-aberta";
+
+/**
+ * O registro de eventos fica recolhido por padrão: é diagnóstico, não tarefa.
+ * A escolha do operador vale entre visitas. Lido depois de montar, para o
+ * HTML do servidor e o primeiro render do cliente coincidirem.
+ */
+function useDockPreference(): [boolean, (aberto: boolean) => void] {
+  const [aberto, setAberto] = React.useState(false);
+  React.useEffect(() => {
+    try {
+      if (window.localStorage.getItem(CHAVE_ATIVIDADE) === "1") setAberto(true);
+    } catch { /* Armazenamento opcional. */ }
+  }, []);
+  const mudar = React.useCallback((valor: boolean) => {
+    setAberto(valor);
+    try { window.localStorage.setItem(CHAVE_ATIVIDADE, valor ? "1" : "0"); } catch { /* Armazenamento opcional. */ }
+  }, []);
+  return [aberto, mudar];
 }
 
 function progressPercent(progress: number): number {

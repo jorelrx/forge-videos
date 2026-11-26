@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { Dashboard, DashboardView } from "./dashboard";
 import { Queue } from "./queue";
 import { History, RecentRuns } from "./history";
+import { RunsScreen } from "./screens";
 import type { DashboardState } from "../hooks/use-dashboard";
 import type { StudioEvent, RunStatus, StageName } from "../lib/contracts";
 import type { StudioApi } from "../lib/api";
@@ -285,7 +286,7 @@ describe("dashboard — comportamento completo (REAL)", () => {
     // A Produção mostra só a lista curta de recentes.
     expect(screen.queryByRole("table")).toBeNull();
     await user.click(screen.getByRole("link", { name: /Ver todas/ }));
-    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Execuções");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Histórico");
 
     const table = screen.getByRole("table");
     const tbody = table.querySelector("tbody");
@@ -306,7 +307,8 @@ describe("dashboard — comportamento completo (REAL)", () => {
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Produção");
   });
 
-  it("renderiza log ao vivo com eventos e níveis", () => {
+  it("renderiza log ao vivo com eventos e níveis", async () => {
+    const user = userEvent.setup();
     const state = fullState({
       events: [
         makeEvent(1, "stage.started", undefined, "Iniciando pesquisa"),
@@ -316,6 +318,12 @@ describe("dashboard — comportamento completo (REAL)", () => {
     });
     render(<DashboardView state={state} />);
 
+    // O registro começa recolhido e abre pelo botão Atividade do menu.
+    expect(screen.queryByRole("log")).toBeNull();
+    const toggle = screen.getByRole("button", { name: /Atividade/ });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await user.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByText("Iniciando pesquisa")).not.toBeNull();
     expect(screen.getByText("Item concluído")).not.toBeNull();
     expect(screen.getByText("Falha na API externa")).not.toBeNull();
@@ -577,6 +585,7 @@ describe("dashboard — comportamento completo (REAL)", () => {
     });
     render(<DashboardView state={state} />);
 
+    await user.click(screen.getByRole("button", { name: /Atividade/ }));
     const log = screen.getByRole("log");
     expect(log.textContent).toContain("Outra execução");
     expect(log.textContent).toContain("Run concluída");
@@ -599,6 +608,55 @@ describe("dashboard — comportamento completo (REAL)", () => {
   });
 });
 
+describe("o que precisa do operador", () => {
+  it("lista decisões e falhas recentes e abre a execução pelo botão", async () => {
+    const user = userEvent.setup();
+    const selectRun = vi.fn().mockResolvedValue(undefined);
+    const decisao = makeRun("paused", 0.4, "pesquisa" as StageName);
+    decisao.run.id = "run-decisao";
+    decisao.run.config_snapshot = { aguardando_editorial: "propostas_editoriais" };
+    decisao.video.tema = "Silêncio no trabalho";
+    const falha = makeRun("failed", 0.5, "audio" as StageName);
+    falha.run.id = "run-falha";
+    falha.run.finished_at = new Date().toISOString();
+    falha.video.tema = "Ética da pressa";
+    render(<DashboardView state={fullState({ runs: [falha, decisao], selectRun })} />);
+
+    const painel = screen.getByRole("region", { name: "Precisa de você" });
+    expect(painel.textContent).toContain("Escolher o recorte do vídeo");
+    expect(painel.textContent).toContain("Ética da pressa");
+    // A decisão vem antes da falha, e o menu mostra o total na Produção.
+    expect(painel.textContent!.indexOf("Silêncio no trabalho")).toBeLessThan(painel.textContent!.indexOf("Ética da pressa"));
+    expect(screen.getByLabelText("2 pendências")).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: /Revisar.*Silêncio no trabalho/ }));
+    expect(selectRun).toHaveBeenCalledWith("run-decisao");
+  });
+
+  it("sem pendências o painel não aparece", () => {
+    render(<DashboardView state={fullState({ runs: [makeRun("completed", 1, null)] })} />);
+    expect(screen.queryByRole("region", { name: "Precisa de você" })).toBeNull();
+  });
+
+  it("execução concluída leva direto à Publicação dela", async () => {
+    const user = userEvent.setup();
+    const pronta = makeRun("completed", 1, null);
+    pronta.run.id = "run-pronta";
+    pronta.video.tema = "Vídeo pronto";
+    pronta.run.created_at = pronta.run.finished_at = "2026-11-20T10:00:00Z";
+    const outra = makeRun("completed", 1, null);
+    outra.run.id = "run-outra";
+    outra.video.tema = "Outro vídeo";
+    outra.run.created_at = outra.run.finished_at = "2026-11-23T10:00:00Z";
+    const state = fullState({ focusRun: { ...pronta, stages: {}, artifacts: [] }, runs: [outra, pronta] });
+    render(<DashboardView state={state} loadArtifacts={async () => []} />);
+
+    await user.click(screen.getByRole("button", { name: "Publicar" }));
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Publicação");
+    expect((screen.getByLabelText("Vídeo a publicar") as HTMLSelectElement).value).toBe("run-pronta");
+  });
+});
+
 describe("marca Short", () => {
   const curto = { video: { tema: "Vídeo curto" }, run: { id: "r1", status: "queued", config_snapshot: { formato: "short" } }, progress: 0 } as any;
   const longo = { video: { tema: "Vídeo longo" }, run: { id: "r2", status: "queued", config_snapshot: { preset: "x" } }, progress: 0 } as any;
@@ -611,5 +669,39 @@ describe("marca Short", () => {
   it("aparece no histórico e nas recentes só para runs short", () => {
     render(<><History runs={[curto, longo]} /><RecentRuns runs={[curto, longo]} /></>);
     expect(screen.getAllByText("Short")).toHaveLength(2);
+    expect(screen.getAllByText("Longo")).toHaveLength(2);
+  });
+
+  it("histórico mostra criação e publicação: catálogo, agendamento e envio privado", () => {
+    const base = (id: string, extra: Record<string, unknown> = {}) => ({
+      video: { tema: "Tema " + id },
+      run: { id, status: "completed", created_at: "2026-11-20T10:00:00Z", config_snapshot: {} },
+      progress: 1,
+      ...extra,
+    }) as any;
+    const catalogo = new Map([["pub", { video_id: "yt", titulo: "T", thumbnail: null, publicado_em: "2026-11-21T10:00:00Z", run_id: "pub" }]]);
+    render(<History catalogo={catalogo} runs={[
+      base("pub"),
+      base("agenda", { publicacao: { video_id: "y2", publicar_em: "2999-01-10T21:00:00Z", enviado_em: "2026-11-24T10:00:00Z" } }),
+      base("priv", { publicacao: { video_id: "y3", publicar_em: null, enviado_em: "2026-11-24T10:00:00Z" } }),
+      base("nada"),
+    ]} />);
+    const linha = (id: string) => screen.getByRole("button", { name: `Abrir execução Tema ${id}` }).closest("tr")!;
+    expect(linha("pub").textContent).toMatch(/Criado 20 nov/);
+    expect(linha("pub").querySelector('[data-situacao="publicado"]')?.textContent).toMatch(/Publicado 21 nov/);
+    expect(linha("agenda").querySelector('[data-situacao="agendado"]')?.textContent).toMatch(/Agendado para 10 jan 2999/);
+    expect(linha("priv").querySelector('[data-situacao="privado"]')?.textContent).toMatch(/Enviado privado 24 nov/);
+    expect(linha("nada").querySelector('[data-situacao="nao"]')?.textContent).toBe("—");
+  });
+
+  it("histórico filtra por formato", async () => {
+    const user = userEvent.setup();
+    render(<RunsScreen runs={[curto, longo]} selectedRunId={null} onOpenRun={() => undefined} />);
+    await user.click(screen.getByRole("button", { name: /Shorts/ }));
+    expect(screen.getByText("Vídeo curto")).not.toBeNull();
+    expect(screen.queryByText("Vídeo longo")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /Longos/ }));
+    expect(screen.queryByText("Vídeo curto")).toBeNull();
+    expect(screen.getByText("Vídeo longo")).not.toBeNull();
   });
 });

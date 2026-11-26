@@ -14,8 +14,41 @@ import { DecisaoPauta } from "./board-decisao";
 import { CorpoIdeia, FonteEditorial } from "./board-ideia";
 import { ConflitoPauta, EditorPauta, RevisarPauta } from "./board-pauta";
 import { Atualizacao } from "./leitura-insights";
+import { IconCheck } from "./icons";
 
 const ATRASO_AUTOSAVE = 1200;
+
+const CAMPOS_PAUTA = new Set(["tema", "promessa", "blocos"]);
+
+/**
+ * Onde o operador está no caminho até o roteiro. Cada passo aponta para a
+ * seção da página que o resolve; o atual é o primeiro ainda não feito.
+ */
+function PassosBoard({temPauta, pautaFechada, fluxoOk}: {temPauta: boolean; pautaFechada: boolean; fluxoOk: boolean}) {
+  const passos = [
+    {nome: "Escolher recorte", alvo: "#board-proposals-title", feito: temPauta,
+      dica: "Desenvolva uma proposta ou abra a pauta manual."},
+    {nome: "Fechar a pauta", alvo: "#board-pauta-title", feito: temPauta && pautaFechada,
+      dica: "Tema, promessa e blocos preenchidos e salvos."},
+    {nome: "Escolher fluxo", alvo: "#board-decision-title", feito: fluxoOk,
+      dica: "Como o roteiro será escrito."},
+    {nome: "Criar roteiro", alvo: "#board-decision-title", feito: false,
+      dica: "Abre a execução na Produção."},
+  ];
+  const atual = passos.findIndex(passo => !passo.feito);
+  return <ol className="board-steps" aria-label="Caminho até o roteiro">
+    {passos.map((passo, indice) => {
+      const estado = passo.feito ? "feito" : indice === atual ? "atual" : "depois";
+      return <li key={passo.nome} data-estado={estado} aria-current={estado === "atual" ? "step" : undefined}>
+        <a href={passo.alvo}>
+          <span className="board-step-num" aria-hidden="true">{passo.feito ? <IconCheck size={13}/> : indice + 1}</span>
+          <span className="board-step-texto"><b>{passo.nome}</b><small>{passo.dica}</small></span>
+          <span className="sr-only">{passo.feito ? " (feito)" : estado === "atual" ? " (agora)" : ""}</span>
+        </a>
+      </li>;
+    })}
+  </ol>;
+}
 
 export function BoardCriativo({canal}: {canal: string}) {
   return <BoardCanal key={canal} canal={canal}/>;
@@ -222,18 +255,11 @@ function BoardCanal({canal}: {canal: string}) {
 
   return <main className="channel-page board-page">
     <header className="insight-heading">
-      <div><h1>Próximo vídeo</h1><p>Escolha um recorte e feche a pauta do canal.</p></div>
-      <Link className="btn" href={baseUrl}>Vídeos e insights</Link>
+      <div><h1>Próximo vídeo</h1><p>Escolha um recorte, feche a pauta e crie o roteiro.</p></div>
     </header>
-    <section className="panel board-context" aria-label="Histórico do canal">
-      <h2>Histórico do canal</h2>
-      <Atualizacao canal={canal} consulta="" estado={contexto.estado_analytics}
-        estadoCatalogo={contexto.estado_catalogo} ultima={contexto.atualizado_em} atualizar={() => void carregar()}/>
-      {contexto.observacoes.length > 0 && <details className="evidence-panel">
-        <summary>Observações do período</summary>
-        {contexto.observacoes.map(fonte => <FonteEditorial key={fonte.id} fonte={fonte}/>)}
-      </details>}
-    </section>
+    <PassosBoard temPauta={!!pauta && pautaPreenchida(pauta)}
+      pautaFechada={!pendente && !board.pendencias.some(item => CAMPOS_PAUTA.has(item.campo))}
+      fluxoOk={!!board.fluxo_id && !board.pendencias.some(item => item.campo === "fluxo")}/>
 
     {(falhaAcao || falhaLeitura) && <div className="insight-alert" role="alert">
       {falhaAcao?.mensagem || falhaLeitura}
@@ -243,7 +269,7 @@ function BoardCanal({canal}: {canal: string}) {
         Tentar de novo
       </button>}
     </div>}
-    {board.ultima_aprovacao && <p className="insight-alert board-approved" role="status">
+    {board.ultima_aprovacao && <p className="board-approved" role="status">
       Roteiro criado a partir da pauta “{board.ultima_aprovacao.titulo}” (revisão {board.ultima_aprovacao.revisao}).{" "}
       <Link href={`${baseUrl}/producao#/producao?run=${encodeURIComponent(board.ultima_aprovacao.run_id)}`}>Abrir execução</Link>
     </p>}
@@ -320,7 +346,10 @@ function BoardCanal({canal}: {canal: string}) {
         {manual || pauta ? <EditorPauta pauta={pautaAtual} onChange={mudarPauta} ocupado={ocupado}
           situacao={conflito ? "Conflito com outra aba" : situacao || (pendente ? "Alterações não salvas" : "")}
           onSave={() => void salvar()}/> :
-          <button className="btn" type="button" onClick={() => setManual(true)}>Abrir pauta manual</button>}
+          <div className="board-empty">
+            <p>Nenhuma pauta aberta. Desenvolva uma proposta acima ou comece do zero.</p>
+            <button className="btn" type="button" onClick={() => setManual(true)}>Abrir pauta manual</button>
+          </div>}
       </section>
       <section id="board-panel-conversa" role="tabpanel" aria-labelledby="board-tab-conversa"
         className="panel board-pane-conversa">
@@ -337,6 +366,16 @@ function BoardCanal({canal}: {canal: string}) {
       criar={board.fluxo_id ? () => void criarRoteiro(board.revisao, board.fluxo_id!) : undefined}/>}
 
     <EpisodiosBoard canal={canal} episodios={board.episodios ?? []}/>
+
+    <details className="panel board-context">
+      <summary>Histórico do canal usado nas propostas</summary>
+      <Atualizacao canal={canal} consulta="" estado={contexto.estado_analytics}
+        estadoCatalogo={contexto.estado_catalogo} ultima={contexto.atualizado_em} atualizar={() => void carregar()}/>
+      {contexto.observacoes.length > 0 && <details className="evidence-panel">
+        <summary>Observações do período</summary>
+        {contexto.observacoes.map(fonte => <FonteEditorial key={fonte.id} fonte={fonte}/>)}
+      </details>}
+    </details>
 
     <section className="panel board-saved" aria-labelledby="board-saved-title">
       <h2 id="board-saved-title">Ideias guardadas</h2>

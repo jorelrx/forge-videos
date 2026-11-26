@@ -201,7 +201,7 @@ describe("Publication", () => {
     render(<Publication runs={runs} loadArtifacts={loadArtifacts} />);
 
     expect(await screen.findByText("Título novo")).not.toBeNull();
-    const select = screen.getByLabelText("Execução") as HTMLSelectElement;
+    const select = screen.getByLabelText("Vídeo a publicar") as HTMLSelectElement;
     expect(select.value).toBe("run-new");
 
     fireEvent.change(select, { target: { value: "run-old" } });
@@ -623,5 +623,48 @@ describe("Publicação do Short derivado", () => {
     expect(screen.queryByRole("region", { name: "Vídeo longo" })).toBeNull();
     expect(screen.queryByText("Link do vídeo longo")).toBeNull();
     expect((screen.getByRole("radio", { name: "Agendar" }) as HTMLInputElement).disabled).toBe(false);
+  });
+});
+
+describe("assistir antes de postar", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("toca o vídeo final com capa e a legenda em português como faixa", async () => {
+    const srt = "1\r\n00:00:01,000 --> 00:00:03,500\r\nO tédio não é preguiça.\r\n";
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => ({
+      ok: true,
+      text: async () => (url.includes("/srt/") ? srt : JSON.stringify(EMBALAGEM)),
+      json: async () => EMBALAGEM,
+    })));
+    const blobs: Blob[] = [];
+    vi.stubGlobal("URL", Object.assign(URL, {
+      createObjectURL: vi.fn((blob: Blob) => { blobs.push(blob); return "blob:legenda"; }),
+      revokeObjectURL: vi.fn(),
+    }));
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+
+    await screen.findByRole("heading", { name: "Assistir antes de postar" });
+    const video = await waitFor(() => document.querySelector("video.pub-video") as HTMLVideoElement);
+    expect(video.getAttribute("src")).toContain("/api/artifacts/mp4/content");
+    expect(video.getAttribute("poster")).toContain("/api/artifacts/thumb/content");
+    await waitFor(() => expect(video.querySelector("track")?.getAttribute("src")).toBe("blob:legenda"));
+    // O Blob do jsdom não tem .text(); o FileReader lê o mesmo conteúdo.
+    const vtt = await new Promise<string>((resolve) => {
+      const leitor = new FileReader();
+      leitor.onload = () => resolve(String(leitor.result));
+      leitor.readAsText(blobs[0]);
+    });
+    expect(vtt).toBe("WEBVTT\n\n1\n00:00:01.000 --> 00:00:03.500\nO tédio não é preguiça.\n");
+    // O download continua na lateral.
+    expect(screen.getByRole("link", { name: "Baixar vídeo" })).not.toBeNull();
+  });
+
+  it("Short toca sem faixa: a legenda já está na imagem", async () => {
+    stubFetch({ ...EMBALAGEM, formato: "short" });
+    render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
+    await screen.findByText(/legenda queimada/);
+    const video = document.querySelector("video.pub-video")!;
+    expect(video.querySelector("track")).toBeNull();
+    expect(video.getAttribute("poster")).toBeNull();
   });
 });

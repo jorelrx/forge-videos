@@ -1,7 +1,9 @@
 import React from "react";
 import type { RunSummary, ServiceHealth } from "../lib/contracts";
 import { History } from "./history";
-import { IconPlus } from "./icons";
+import { IconFormatoLongo, IconFormatoShort, IconPlus } from "./icons";
+import { formatoDaRun, type Formato } from "./formato-video";
+import type { VideoPublicado } from "../lib/midia-mapa";
 import { screenIcon } from "./screen-meta";
 import type { Screen } from "../hooks/use-screen";
 import { Queue } from "./queue";
@@ -117,31 +119,41 @@ const RUN_FILTERS: { id: string; label: string; match: (s: string) => boolean }[
   { id: "falhas", label: "Com falha", match: (s) => runTone(s) === "fail" },
 ];
 
+const FORMATOS: { id: "todos" | Formato; label: string }[] = [
+  { id: "todos", label: "Todos" },
+  { id: "longo", label: "Longos" },
+  { id: "short", label: "Shorts" },
+];
+
 export function RunsScreen({
   runs,
   selectedRunId,
   onOpenRun,
+  catalogo,
 }: {
   runs: RunSummary[];
   selectedRunId: string | null;
   onOpenRun: (id: string) => void;
+  catalogo?: Map<string, VideoPublicado>;
 }) {
   const [filter, setFilter] = React.useState("todas");
+  const [formato, setFormato] = React.useState<"todos" | Formato>("todos");
   const active = RUN_FILTERS.find((f) => f.id === filter) ?? RUN_FILTERS[0];
-  const visible = runs.filter((r) => active.match(r.run?.status ?? ""));
+  const doFormato = runs.filter((r) => formato === "todos" || formatoDaRun(r.run) === formato);
+  const visible = doFormato.filter((r) => active.match(r.run?.status ?? ""));
 
   return (
     <main className="main">
       <PageHeader
         screen="runs"
-        title="Execuções"
-        description="Todos os vídeos que passaram pelo worker. Abra um para ver etapas, saídas e ações."
+        title="Histórico"
+        description="Todas as execuções que passaram pelo worker. Abra uma para ver etapas, saídas e ações."
       />
       <section className="panel" aria-label="Histórico de runs">
         <div className="panel-heading">
           <div className="segmented" role="group" aria-label="Filtrar execuções">
             {RUN_FILTERS.map((f) => {
-              const count = runs.filter((r) => f.match(r.run?.status ?? "")).length;
+              const count = doFormato.filter((r) => f.match(r.run?.status ?? "")).length;
               return (
                 <button
                   key={f.id}
@@ -155,9 +167,19 @@ export function RunsScreen({
               );
             })}
           </div>
+          <div className="segmented segmented-formato" role="group" aria-label="Filtrar por formato">
+            {FORMATOS.map((f) => (
+              <button key={f.id} type="button" aria-pressed={formato === f.id} data-formato={f.id} onClick={() => setFormato(f.id)}>
+                {f.id === "longo" && <IconFormatoLongo size={14} />}
+                {f.id === "short" && <IconFormatoShort size={14} />}
+                {f.label}
+                <span className="seg-count">{f.id === "todos" ? runs.length : runs.filter((r) => formatoDaRun(r.run) === f.id).length}</span>
+              </button>
+            ))}
+          </div>
           <span className="nowrap">{visible.length} de {runs.length}</span>
         </div>
-        <History runs={visible} selectedRunId={selectedRunId} onSelectRun={onOpenRun} />
+        <History runs={visible} selectedRunId={selectedRunId} onSelectRun={onOpenRun} catalogo={catalogo} />
       </section>
     </main>
   );

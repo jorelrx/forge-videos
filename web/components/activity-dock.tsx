@@ -1,6 +1,7 @@
 import React from "react";
 import type { StudioEvent, StudioEventsState } from "../hooks/use-studio-events";
 import { shortId } from "../lib/format";
+import { IconClose } from "./icons";
 
 const CONNECTION_TEXT: Record<StudioEventsState["connection"], string> = {
   connecting: "Conectando…",
@@ -38,12 +39,14 @@ export function ActivityDock({
   connection,
   runLabels = {},
   focusRunId = null,
+  onClose,
 }: {
   events: StudioEvent[];
   connection: StudioEventsState["connection"];
   /** run_id → tema, para identificar a origem de cada evento. */
   runLabels?: Record<string, string>;
   focusRunId?: string | null;
+  onClose?: () => void;
 }) {
   const logRef = React.useRef<HTMLDivElement>(null);
   const stickToEnd = React.useRef(true);
@@ -60,13 +63,18 @@ export function ActivityDock({
   }, [visible.length, effectiveScope]);
 
   return (
-    <aside className="dock" aria-label="Atividade">
+    <aside className="dock" id="painel-atividade" aria-label="Atividade">
       <header className="dock-head">
         <h2>Atividade</h2>
         <span className={`conn-pill conn-${connection}`}>
           <span className="conn-dot" aria-hidden="true" />
           {CONNECTION_TEXT[connection]}
         </span>
+        {onClose && (
+          <button type="button" className="btn btn-icon" onClick={onClose} aria-label="Fechar atividade">
+            <IconClose size={15} />
+          </button>
+        )}
       </header>
 
       {focusRunId && (

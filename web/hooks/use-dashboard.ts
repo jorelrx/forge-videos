@@ -99,8 +99,11 @@ export function useDashboard(
             : page.items.find((item) =>
                 ["preparing", "running", "pausing", "validating"].includes(item.run.status),
               ) ??
+              // Uma decisão editorial pendente vem antes da mais recente. Falhas
+              // não roubam o foco: uma falha de semanas atrás ficava aberta para
+              // sempre. Elas aparecem em "Precisa de você" e no Histórico.
               page.items.find((item) =>
-                ["paused", "failed", "interrupted"].includes(item.run.status),
+                item.run.status === "paused" && !!item.run.config_snapshot?.aguardando_editorial,
               ) ??
               page.items[0] ??
               null;

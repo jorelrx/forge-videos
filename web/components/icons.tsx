@@ -127,3 +127,90 @@ export function IconAlert(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconIdea(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M9 18h6" />
+      <path d="M10 21h4" />
+      <path d="M12 3a6 6 0 0 0-3.6 10.8c.6.5 1 1.2 1.1 2V16h5v-.2c.1-.8.5-1.5 1.1-2A6 6 0 0 0 12 3Z" />
+    </Svg>
+  );
+}
+
+export function IconChart(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 20V4" />
+      <path d="M4 20h16" />
+      <path d="M8 16v-4" />
+      <path d="M12 16V8" />
+      <path d="M16 16v-6" />
+    </Svg>
+  );
+}
+
+export function IconActivity(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M3 12h4l3-7 4 14 3-7h4" />
+    </Svg>
+  );
+}
+
+export function IconCheck(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="m5 12.5 4.5 4.5L19 7.5" />
+    </Svg>
+  );
+}
+
+export function IconClose(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M6 6l12 12" />
+      <path d="M18 6 6 18" />
+    </Svg>
+  );
+}
+
+export function IconMinus(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M5 12h14" />
+    </Svg>
+  );
+}
+
+export function IconMap(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="9" width="6" height="6" rx="1.5" />
+      <rect x="15" y="3.5" width="6" height="5" rx="1.5" />
+      <rect x="15" y="15.5" width="6" height="5" rx="1.5" />
+      <path d="M9 12h2.5c1.4 0 2-.8 2-2V8c0-1.2.6-2 1.5-2" />
+      <path d="M11.5 12c1.4 0 2 .8 2 2v2c0 1.2.6 2 1.5 2" />
+    </Svg>
+  );
+}
+
+/** Tela deitada: vídeo longo (16:9). */
+export function IconFormatoLongo(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="2.5" y="6" width="19" height="12" rx="2" />
+      <path d="M10.5 9.75v4.5l3.75-2.25z" />
+    </Svg>
+  );
+}
+
+/** Tela em pé: Short (9:16). */
+export function IconFormatoShort(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="7" y="2.5" width="10" height="19" rx="2" />
+      <path d="M11 9.75v4.5l3.25-2.25z" />
+    </Svg>
+  );
+}

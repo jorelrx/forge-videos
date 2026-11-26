@@ -4,7 +4,7 @@
 
 import React from "react";
 import { studioFetch,  artifactContentUrl } from "../lib/api";
-import { ehShort } from "./marca-short";
+import { ehShort } from "./formato-video";
 import { ShortsRun } from "./shorts-run";
 import type { Artifact, RunView, StageName, WorkItem } from "../lib/contracts";
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from forge.api.contracts import CreateVideoRequest
@@ -178,3 +180,33 @@ def test_short_sem_revisao_ignora_referencias_como_o_longo(client: TestClient) -
     assert resp.status_code == 201, resp.text
     snapshot = resp.json()["run"]["config_snapshot"]
     assert "revisao_editorial" not in snapshot and "referencias_editoriais" not in snapshot
+
+
+def test_list_and_detail_carry_the_youtube_publication(client: TestClient, settings) -> None:
+    _, enviada = _create_video(client, "enviada")
+    _, nova = _create_video(client, "nova")
+    _, quebrada = _create_video(client, "quebrada")
+    video = settings.studio_runs_dir / enviada / "video"
+    video.mkdir(parents=True)
+    (video / "publicacao.json").write_text(json.dumps({
+        "etapa": "concluida", "titulo": "T", "video_id": "abc123def45",
+        "publicar_em": "2026-12-01T18:00:00-03:00", "atualizado_em": "2026-11-25T10:00:00Z",
+    }), encoding="utf-8")
+    # Upload que não chegou a devolver video_id não conta como enviado.
+    (settings.studio_runs_dir / nova / "video").mkdir(parents=True)
+    (settings.studio_runs_dir / nova / "video" / "publicacao.json").write_text(json.dumps({
+        "etapa": "enviando", "titulo": "T", "atualizado_em": "2026-11-25T10:00:00Z",
+    }), encoding="utf-8")
+    # Arquivo corrompido não derruba a lista.
+    (settings.studio_runs_dir / quebrada / "video").mkdir(parents=True)
+    (settings.studio_runs_dir / quebrada / "video" / "publicacao.json").write_text("{", encoding="utf-8")
+
+    por_id = {item["run"]["id"]: item for item in client.get("/api/runs").json()["items"]}
+    assert por_id[enviada]["publicacao"] == {
+        "video_id": "abc123def45",
+        "publicar_em": "2026-12-01T18:00:00-03:00",
+        "enviado_em": "2026-11-25T10:00:00Z",
+    }
+    assert por_id[nova]["publicacao"] is None
+    assert por_id[quebrada]["publicacao"] is None
+    assert client.get(f"/api/runs/{enviada}").json()["publicacao"]["video_id"] == "abc123def45"

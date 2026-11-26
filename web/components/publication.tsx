@@ -10,6 +10,8 @@ import type { Artifact, PublicacaoView, RunSummary, ShortDerivado } from "../lib
 import { serviceStatusLabel } from "../lib/stage-map";
 import { VinculoCanal } from "./vinculo-canal";
 import { PageHeader } from "./screens";
+import { DatasVideo, TagFormato, formatoDaRun, publicacaoDe } from "./formato-video";
+import type { VideoPublicado } from "../lib/midia-mapa";
 
 /**
  * Aba Publicação: o que o dono do canal cola e sobe à mão no YouTube, terminada
@@ -52,6 +54,10 @@ type Level = "ok" | "warn" | "error";
 export interface PublicationProps {
   runs: RunSummary[];
   loadArtifacts?: (runId: string) => Promise<Artifact[]>;
+  /** Execução aberta a partir do botão Publicar da Produção. */
+  initialRunId?: string | null;
+  /** Catálogo do canal por execução: data real de publicação no YouTube. */
+  catalogo?: Map<string, VideoPublicado>;
 }
 
 /** Conta como o `len()` do Python: por code point, não por unidade UTF-16. */
@@ -413,6 +419,74 @@ function PublishPanel({ runId, titulos, short = false }: { runId: string; titulo
   );
 }
 
+/** SRT → WebVTT: o `<track>` do navegador só lê VTT. */
+export function srtParaVtt(srt: string): string {
+  const corpo = srt
+    .replace(/\r\n?/g, "\n")
+    .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, "$1.$2")
+    .trim();
+  return "WEBVTT\n\n" + corpo + "\n";
+}
+
+/**
+ * O vídeo final tocando na própria página, para conferir antes de postar. No
+ * vídeo longo a legenda em português entra como faixa (a mesma que sobe ao
+ * YouTube); no Short ela já está queimada na imagem.
+ */
+function VideoPreview({ video, thumbnail, legenda, short }: {
+  video?: Artifact; thumbnail?: Artifact; legenda?: Artifact; short: boolean;
+}) {
+  const [faixa, setFaixa] = React.useState<string | null>(null);
+  const [falhou, setFalhou] = React.useState(false);
+  // O formato chega com a embalagem, depois da legenda às vezes: no Short a faixa nunca entra.
+  const faixaAtiva = short ? null : faixa;
+
+  React.useEffect(() => {
+    setFalhou(false);
+    if (!legenda || short) { setFaixa(null); return; }
+    let ativo = true;
+    let url: string | null = null;
+    fetch(artifactContentUrl(legenda.id), { credentials: "same-origin" })
+      .then((resposta) => (resposta.ok ? resposta.text() : Promise.reject(new Error("legenda"))))
+      .then((texto) => {
+        if (!ativo) return;
+        url = URL.createObjectURL(new Blob([srtParaVtt(texto)], { type: "text/vtt" }));
+        setFaixa(url);
+      })
+      .catch(() => { if (ativo) setFaixa(null); });
+    return () => {
+      ativo = false;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [legenda, short, video?.id]);
+
+  return (
+    <section className={`pub-field pub-player${short ? " vertical" : ""}`} aria-labelledby="pub-player-h">
+      <div className="pub-field-head">
+        <h3 id="pub-player-h">Assistir antes de postar</h3>
+        {video && <span className="pub-player-nota">
+          {short ? "Short vertical, legenda queimada na imagem" : faixaAtiva ? "Com a legenda que sobe ao YouTube" : "Sem legenda carregada"}
+        </span>}
+      </div>
+      {!video ? (
+        <Empty title="Vídeo ausente" detail="A montagem ainda não produziu o vídeo final." />
+      ) : falhou ? (
+        <Empty title="Vídeo indisponível" detail="O arquivo não pôde ser reproduzido aqui; o download na lateral pode funcionar." />
+      ) : (
+        // A faixa entra quando a legenda carrega; no Short ela já está queimada na imagem.
+        // eslint-disable-next-line jsx-a11y/media-has-caption
+        <video key={video.id} className="pub-video" controls preload="metadata" playsInline
+          src={artifactContentUrl(video.id)}
+          poster={thumbnail && !short ? artifactContentUrl(thumbnail.id) : undefined}
+          onError={() => setFalhou(true)}
+          aria-label="Vídeo final">
+          {faixaAtiva && <track kind="subtitles" srcLang="pt-BR" label="Português" src={faixaAtiva} default />}
+        </video>
+      )}
+    </section>
+  );
+}
+
 function PackageView({ artifact, state }: { artifact?: Artifact; state: EmbalagemState }) {
   const { data, loading, failed } = state;
   if (!artifact) return <Empty title="Embalagem ausente" detail="Esta execução não gerou títulos, descrição e tags." />;
@@ -514,11 +588,10 @@ function FilesView({ thumbnail, legenda, video, short = false }: {
         </Field>
       )}
 
-      <Field title="Vídeo final" headingId="pub-video">
-        {video
-          ? <a className="btn pub-download" href={artifactDownloadUrl(video.id)} download={fileName(video)}>Baixar vídeo</a>
-          : <Empty title="Vídeo ausente" detail="A montagem ainda não produziu o vídeo final." />}
-      </Field>
+      {/* Sem vídeo, o aviso já aparece no player ao lado. */}
+      {video && <Field title="Vídeo final" headingId="pub-video">
+        <a className="btn pub-download" href={artifactDownloadUrl(video.id)} download={fileName(video)}>Baixar vídeo</a>
+      </Field>}
 
       <Field title="Legenda" headingId="pub-legenda">
         {legenda
@@ -554,10 +627,18 @@ function Checklist({ runId, short = false }: { runId: string; short?: boolean })
   );
 }
 
-export function Publication({ runs, loadArtifacts = listRunArtifacts }: PublicationProps) {
+export function Publication({ runs, loadArtifacts = listRunArtifacts, initialRunId = null, catalogo }: PublicationProps) {
   const fallbackRunId = React.useMemo(() => defaultRunId(runs), [runs]);
-  const [chosenRunId, setChosenRunId] = React.useState<string | null>(null);
+  const [chosenRunId, setChosenRunId] = React.useState<string | null>(initialRunId);
+  const prontas = runs.filter((summary) => summary.run?.status === "completed");
+  const outras = runs.filter((summary) => summary.run?.status !== "completed");
+  const opcao = (summary: RunSummary) => (
+    <option key={summary.run.id} value={summary.run.id}>
+      {formatoDaRun(summary.run) === "short" ? "Short · " : "Longo · "}{(summary.video?.tema || summary.run.id)}{summary.run.status === "completed" ? "" : ` · ${serviceStatusLabel(summary.run.status)}`}
+    </option>
+  );
   const runId = chosenRunId && runs.some((summary) => summary.run?.id === chosenRunId) ? chosenRunId : fallbackRunId;
+  const selecionada = runs.find((summary) => summary.run?.id === runId);
   const [artifacts, setArtifacts] = React.useState<{ runId: string; items: Artifact[] } | null>(null);
   const [failedRunId, setFailedRunId] = React.useState<string | null>(null);
 
@@ -591,18 +672,15 @@ export function Publication({ runs, loadArtifacts = listRunArtifacts }: Publicat
         description="Pacote de publicação da execução e envio ao YouTube."
         actions={runs.length > 0 && runId ? (
           <div className="pub-run-picker">
-            <label htmlFor="pub-run-select">Execução</label>
+            <label htmlFor="pub-run-select">Vídeo a publicar</label>
             <select
               id="pub-run-select"
               className="select"
               value={runId}
               onChange={(event) => setChosenRunId(event.target.value)}
             >
-              {runs.map((summary) => (
-                <option key={summary.run.id} value={summary.run.id}>
-                  {(summary.video?.tema || summary.run.id)} · {serviceStatusLabel(summary.run.status)}
-                </option>
-              ))}
+              {prontas.length > 0 && <optgroup label="Prontos para publicar">{prontas.map(opcao)}</optgroup>}
+              {outras.length > 0 && <optgroup label="Ainda em produção ou com falha">{outras.map(opcao)}</optgroup>}
             </select>
           </div>
         ) : undefined}
@@ -615,14 +693,24 @@ export function Publication({ runs, loadArtifacts = listRunArtifacts }: Publicat
       ) : !current ? (
         <Empty title="Abrindo execução" detail="Buscando os arquivos desta execução." />
       ) : (
+        <>
+        {selecionada && <div className="pub-identidade">
+          <TagFormato formato={formatoDaRun(selecionada.run)} />
+          <b className="pub-identidade-tema" title={selecionada.video?.tema}>{selecionada.video?.tema || selecionada.run.id}</b>
+          <DatasVideo criadoEm={selecionada.run.created_at} publicacao={publicacaoDe(selecionada, catalogo)} />
+        </div>}
         <div className="pub-layout" key={runId}>
-          <PackageView artifact={embalagem} state={embalagemState} />
+          <div className="pub-main">
+            <VideoPreview video={video} thumbnail={thumbnail} legenda={legenda} short={short} />
+            <PackageView artifact={embalagem} state={embalagemState} />
+          </div>
           <aside className="pub-side">
             <PublishPanel runId={runId} titulos={titulosEmbalagem} short={short} />
             <FilesView thumbnail={thumbnail} legenda={legenda} video={video} short={short} />
             <Checklist runId={runId} short={short} />
           </aside>
         </div>
+        </>
       )}
     </main>
   );

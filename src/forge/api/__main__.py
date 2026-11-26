@@ -3,6 +3,9 @@ def main() -> None:
     from forge.api.app import create_app
     from forge.infrastructure.config import get_settings
     settings = get_settings()
+    if settings.mente_canal_agendador:
+        from forge.services.agenda_mente_canal import AgendadorMente
+        AgendadorMente(settings).start()  # daemon; create_app não liga o agendador
     uvicorn.run(
         "forge.api.app:create_app",
         factory=True,

@@ -1,0 +1,135 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MenteLog } from "./mente-log";
+import type { FontesMente, SessaoDetalhe, SessaoResumo } from "../lib/mente";
+
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+function resumo(parcial: Partial<SessaoResumo> = {}): SessaoResumo {
+  return {
+    id: "s1", canal_id: "UC1", tipo: "ciclo_diario", estado: "concluida", conta_id: null, modelo: "claude-sonnet-5-5",
+    tokens_entrada: 1000, tokens_saida: 234, custo_usd: 0.42, ferramentas: 3, erro_codigo: null, erro: null,
+    iniciada_em: "2026-11-26T09:00:00+00:00", terminada_em: "2026-11-26T09:03:00+00:00", ...parcial,
+  };
+}
+
+function detalhe(parcial: Partial<SessaoDetalhe> = {}): SessaoDetalhe {
+  return { ...resumo(), mensagens: [], passos: [], ...parcial };
+}
+
+function fontes(extra: Partial<FontesMente> = {}): FontesMente {
+  return {
+    estado: vi.fn(async () => { throw new Error("não usado"); }),
+    acao: vi.fn(async () => { throw new Error("não usado"); }),
+    iniciarCiclo: vi.fn(async () => ({ sessao_id: "s9" })),
+    sessoes: vi.fn(async () => ({ sessoes: [], proximo: null })),
+    ultimaSessao: vi.fn(async () => null),
+    sessao: vi.fn(async () => detalhe()),
+    perguntar: vi.fn(async () => ({ sessao_id: "c1" })),
+    eventos: vi.fn(async () => ({ eventos: [] })),
+    ...extra,
+  };
+}
+
+describe("aba Log da Mente", () => {
+  it("lista sessões e filtra por tipo", async () => {
+    const user = userEvent.setup();
+    const f = fontes({
+      sessoes: vi.fn(async (_c, tipo) => ({
+        sessoes: tipo === "conversa" ? [resumo({ id: "c1", tipo: "conversa" })] : [resumo(), resumo({ id: "s2", tipo: "ciclo_manual" })],
+        proximo: null,
+      })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    expect(await screen.findByText("Ciclo diário")).not.toBeNull();
+    expect(screen.getByText("Ciclo manual")).not.toBeNull();
+    expect(screen.getAllByText("3 passos")).toHaveLength(2);
+
+    await user.selectOptions(screen.getByLabelText("Tipo"), "conversa");
+    expect(f.sessoes).toHaveBeenLastCalledWith("UC1", "conversa", undefined);
+    expect(await screen.findByText("Conversa")).not.toBeNull();
+    expect(screen.queryByText("Ciclo diário")).toBeNull();
+  });
+
+  it("carrega mais usando proximo", async () => {
+    const user = userEvent.setup();
+    const sessoes = vi.fn(async (_c: string, _t?: unknown, antes?: string) => antes
+      ? { sessoes: [resumo({ id: "s2", tipo: "ciclo_manual" })], proximo: null }
+      : { sessoes: [resumo()], proximo: "2026-11-26T09:00:00+00:00" });
+    render(<MenteLog canal="UC1" fontes={fontes({ sessoes })} />);
+    await user.click(await screen.findByRole("button", { name: "Carregar mais" }));
+    expect(sessoes).toHaveBeenLastCalledWith("UC1", undefined, "2026-11-26T09:00:00+00:00");
+    expect(await screen.findByText("Ciclo manual")).not.toBeNull();
+    expect(screen.getByText("Ciclo diário")).not.toBeNull();
+    expect(screen.queryByRole("button", { name: "Carregar mais" })).toBeNull();
+  });
+
+  it("abre detalhe com passos e mensagens", async () => {
+    const user = userEvent.setup();
+    const f = fontes({
+      sessoes: vi.fn(async () => ({ sessoes: [resumo()], proximo: null })),
+      sessao: vi.fn(async () => detalhe({
+        erro_codigo: "custo_dia",
+        mensagens: [
+          { ordem: 1, papel: "criador", texto: "Como foi a semana?", criada_em: "2026-11-26T09:00:00+00:00" },
+          { ordem: 2, papel: "mente", texto: "Foi boa.", criada_em: "2026-11-26T09:01:00+00:00" },
+        ],
+        passos: [
+          { ordem: 1, ferramenta: "resumo_canal", entrada: { dias: 28 }, saida: { videos: 12 }, estado: "ok", duracao_ms: 420, criado_em: "2026-11-26T09:00:10+00:00" },
+          { ordem: 2, ferramenta: "gravar_nota", entrada: { texto: "x" }, saida: "não permitido", estado: "recusado", duracao_ms: 5, criado_em: "2026-11-26T09:00:20+00:00" },
+        ],
+      })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    await user.click(await screen.findByRole("button", { name: /Ciclo diário/ }));
+    expect(f.sessao).toHaveBeenCalledWith("UC1", "s1");
+    expect(await screen.findByText("resumo_canal")).not.toBeNull();
+    expect(screen.getByText("recusado")).not.toBeNull();
+    expect(screen.getByText("ok")).not.toBeNull();
+    expect(screen.getByText(/"dias": 28/)).not.toBeNull();
+    expect(screen.getByText("Como foi a semana?")).not.toBeNull();
+    expect(screen.getByText("Criador")).not.toBeNull();
+    expect(screen.getByText("Mente")).not.toBeNull();
+    expect(screen.getByText(/limite de custo do dia/i)).not.toBeNull();
+  });
+
+  it("abre a sessão inicial e mostra código de erro desconhecido", async () => {
+    const f = fontes({ sessao: vi.fn(async () => detalhe({ id: "s7", estado: "falhou", erro_codigo: "novo_codigo", erro: "boom" })) });
+    render(<MenteLog canal="UC1" fontes={f} sessaoInicial="s7" />);
+    expect(await screen.findByText(/novo_codigo/)).not.toBeNull();
+    expect(f.sessao).toHaveBeenCalledWith("UC1", "s7");
+  });
+
+  it("recarrega sessão em andamento até concluir", async () => {
+    vi.useFakeTimers();
+    const leituras = [detalhe({ estado: "em_andamento", terminada_em: null }), detalhe({ estado: "concluida" })];
+    const sessao = vi.fn(async () => leituras[Math.min(sessao.mock.calls.length - 1, 1)]);
+    render(<MenteLog canal="UC1" fontes={fontes({ sessao })} sessaoInicial="s1" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(sessao).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(sessao).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(sessao).toHaveBeenCalledTimes(2);
+  });
+
+  it("custo nulo aparece como —", async () => {
+    const f = fontes({ sessoes: vi.fn(async () => ({ sessoes: [resumo({ custo_usd: null })], proximo: null })) });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    const linha = (await screen.findByText("Ciclo diário")).closest("button")!;
+    expect(within(linha).getByText("—")).not.toBeNull();
+  });
+
+  it("filtro Suas ações mostra quem pausou", async () => {
+    const user = userEvent.setup();
+    const f = fontes({
+      eventos: vi.fn(async () => ({ eventos: [{ conta_id: "pessoa", acao: "pausar" as const, criado_em: "2026-11-26T10:00:00+00:00" }] })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    await user.selectOptions(await screen.findByLabelText("Tipo"), "acoes");
+    expect(f.eventos).toHaveBeenCalledWith("UC1");
+    expect(await screen.findByText(/pessoa/)).not.toBeNull();
+    expect(screen.getByText(/pausou/)).not.toBeNull();
+  });
+});

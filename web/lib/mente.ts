@@ -87,7 +87,7 @@ export interface SessaoDetalhe extends SessaoResumo {
 /** Ativar, pausar e retomar ficam registrados por conta (`GET .../eventos`). */
 export interface EventoMente {
   conta_id: string;
-  acao: string;
+  acao: AcaoMente;
   criado_em: string;
 }
 
@@ -106,6 +106,7 @@ export interface FontesMente {
   ultimaSessao(canal: string): Promise<SessaoResumo | null>;
   sessao(canal: string, id: string): Promise<SessaoDetalhe>;
   perguntar(canal: string, pergunta: string, sessaoId?: string): Promise<{ sessao_id: string }>;
+  eventos(canal: string): Promise<{ eventos: EventoMente[] }>;
 }
 
 export function urlMente(canal: string, caminho = ""): string {
@@ -135,6 +136,7 @@ export const fontesMente: FontesMente = {
     urlMente(canal, "/conversas" + (sessaoId ? "/" + encodeURIComponent(sessaoId) : "")),
     { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pergunta }) },
   ),
+  eventos: (canal) => studioRequest(urlMente(canal, "/eventos")),
 };
 
 const CONFIANCA: Record<Confianca, string> = {

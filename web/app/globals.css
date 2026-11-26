@@ -2544,12 +2544,37 @@ button.nav-item {
 .mente-recomendacoes li { max-width: 72ch; padding-inline-start: var(--s-1); }
 .mente-recomendacoes li::marker { color: var(--muted); font-variant-numeric: tabular-nums; }
 
-.mente-log-vazio { display: grid; gap: var(--s-2); padding: var(--s-5); }
-.mente-log-vazio code { font-family: var(--font-mono); font-size: var(--text-xs); color: var(--text-2); }
+.mente-log { display: grid; gap: var(--s-4); min-width: 0; }
+.mente-log-filtro { display: inline-flex; align-items: center; gap: var(--s-2); color: var(--muted); font-size: var(--text-sm); }
+.mente-log-lista, .mente-log-detalhe { display: grid; gap: var(--s-3); padding: var(--s-4); min-width: 0; }
+.mente-log-lista ul, .mente-log-passos, .mente-log-mensagens { display: grid; gap: var(--s-1); margin: 0; padding: 0; list-style: none; }
+.mente-log-linha {
+  display: grid; grid-template-columns: 8rem 9rem 5rem 9rem 5rem 8rem 1fr; gap: var(--s-3); align-items: center; width: 100%;
+  padding: var(--s-2) var(--s-3); border: 1px solid transparent; border-radius: var(--radius); background: none;
+  color: var(--text-2); font: inherit; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums;
+}
+.mente-log-linha:hover, .mente-log-linha[aria-current="true"] { background: var(--surface-3); border-color: var(--border); }
+.mente-log-tipo { color: var(--text); font-weight: 600; }
+.mente-log-linha .mente-custo { text-align: right; }
+.mente-log-estado { font-size: var(--text-xs); font-weight: 600; }
+.mente-log-estado[data-estado="falhou"], .mente-log-estado[data-estado="erro"] { color: var(--fail); }
+.mente-log-estado[data-estado="recusado"], .mente-log-estado[data-estado="orcamento_esgotado"] { color: var(--warn); }
+.mente-log-evento { display: flex; justify-content: space-between; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-top: 1px solid var(--border); color: var(--text-2); }
+.mente-log-conteudo { display: grid; gap: var(--s-4); }
+.mente-log-conteudo h3, .mente-log-conteudo h4 { margin: 0; }
+.mente-log-mensagens li { display: grid; gap: var(--s-1); padding: var(--s-2) var(--s-3); border-left: 2px solid var(--border); }
+.mente-log-mensagens li[data-papel="mente"] { border-left-color: var(--accent); }
+.mente-log-mensagens p { margin: 0; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
+.mente-log-passos > li { display: grid; gap: var(--s-1); padding-block: var(--s-2); border-top: 1px solid var(--border); }
+.mente-log-passo-cabeca { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); color: var(--text-2); }
+.mente-log-ordem { color: var(--muted); font-variant-numeric: tabular-nums; }
+.mente-log-passos summary { cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
+.mente-log-passos pre { margin: var(--s-1) 0 0; padding: var(--s-3); max-height: 20rem; overflow: auto; background: var(--surface-3); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
 .mente-conversa { position: sticky; top: var(--s-4); display: grid; gap: var(--s-3); padding: var(--s-5); }
 
 @media (max-width: 1080px) {
   .mente-visao { grid-template-columns: minmax(0, 1fr); grid-template-areas: "aviso" "estado" "relatorio"; }
   .mente-page[data-conversa] .mente-corpo { grid-template-columns: minmax(0, 1fr); }
   .mente-conversa { position: static; }
+  .mente-log-linha { grid-template-columns: 1fr 1fr; }
 }

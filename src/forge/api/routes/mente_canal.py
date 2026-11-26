@@ -1,0 +1,211 @@
+"""Mente do canal no Studio: estado, ciclos, conversas, sessões e eventos.
+
+Toda rota passa primeiro por `exigir_canal`. Abrir a sessão (`preparar_*`) roda
+na requisição, para as recusas chegarem a quem pediu; a execução vai para uma
+`BackgroundTask` e sempre fecha a sessão.
+"""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, BackgroundTasks, Query, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
+
+from forge.api.errors import not_found
+from forge.api.routes.sessao import conta_atual, exigir_canal
+from forge.domain.mente_canal import TipoSessao
+from forge.repositories.mente_canal import MenteOcupada, MenteRepository
+from forge.services.agenda_mente_canal import proximo_ciclo
+from forge.services.mente_canal import (
+    MenteInativa,
+    MentePausada,
+    executar_sessao,
+    preparar_ciclo,
+    preparar_conversa,
+)
+
+mente_canal_router = APIRouter(prefix="/canais/{canal_id}/mente")
+
+
+class Pergunta(BaseModel):
+    pergunta: str = Field(min_length=1, max_length=4000)
+
+
+def _erro(codigo: str, mensagem: str) -> JSONResponse:
+    return JSONResponse(status_code=409, content={"error": {"code": codigo, "message": mensagem}})
+
+
+def _recusa(exc: Exception) -> JSONResponse:
+    # `MenteOcupada` é um `ValueError`: precisa ser testada antes do caso genérico.
+    if isinstance(exc, MenteInativa):
+        return _erro("mente_inativa", "A Mente não está ativa neste canal.")
+    if isinstance(exc, MentePausada):
+        return _erro("mente_pausada", "A Mente está pausada neste canal.")
+    if isinstance(exc, MenteOcupada):
+        return _erro("mente_ocupada", "A Mente já tem uma sessão em andamento neste canal.")
+    return _erro("configuracao", str(exc))
+
+
+def _repo(request: Request) -> MenteRepository:
+    return MenteRepository(request.app.state.services.commands.db)
+
+
+def _settings(request: Request):
+    return request.app.state.services.settings
+
+
+def _modelo(settings) -> str | None:
+    try:
+        return settings.resolved_mente_canal_model
+    except ValueError:
+        return None
+
+
+def _corpo(request: Request, canal_id: str) -> dict:
+    settings = _settings(request)
+    repo = _repo(request)
+    estado = repo.estado(canal_id)
+    base = {
+        "ativa": False,
+        "pausada": False,
+        "dono": None,
+        "modelo": _modelo(settings),
+        "proximo_ciclo": None,
+        "custo_hoje_usd": 0.0,
+        "limite_dia_usd": settings.mente_canal_max_custo_dia_usd,
+        "sessao_em_andamento": None,
+        "ultimo_relatorio": None,
+    }
+    if estado is None:
+        return base
+    fuso = ZoneInfo(settings.mente_canal_fuso)
+    agora = datetime.now(UTC)
+    proximo = proximo_ciclo(estado, agora, hora=settings.mente_canal_hora_ciclo, fuso=fuso)
+    andamento = repo.sessao_em_andamento(canal_id)
+    return {
+        **base,
+        "ativa": estado.ativa,
+        "pausada": estado.pausada,
+        "dono": estado.dono,
+        "proximo_ciclo": proximo.isoformat() if proximo else None,
+        "custo_hoje_usd": repo.custo_do_dia(canal_id, agora.astimezone(fuso).date(), fuso),
+        "sessao_em_andamento": (
+            {"id": andamento["id"], "tipo": andamento["tipo"]} if andamento else None
+        ),
+        "ultimo_relatorio": repo.ultimo_relatorio(canal_id),
+    }
+
+
+def _agendar(request: Request, tarefas: BackgroundTasks, canal_id: str, sessao_id: str) -> None:
+    services = request.app.state.services
+    tarefas.add_task(
+        executar_sessao,
+        services.commands.db,
+        services.settings,
+        canal_id,
+        sessao_id,
+        modelo=getattr(request.app.state, "modelo_mente", None),
+        leitores=getattr(request.app.state, "leitores_mente", None),
+    )
+
+
+@mente_canal_router.get("")
+def estado(request: Request, canal_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    return _corpo(request, canal_id)
+
+
+@mente_canal_router.post("/ativar")
+def ativar(request: Request, canal_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    _repo(request).ativar(canal_id, conta_atual(request))
+    return _corpo(request, canal_id)
+
+
+@mente_canal_router.post("/pausar")
+def pausar(request: Request, canal_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    _repo(request).pausar(canal_id, conta_atual(request))  # sem Mente: KeyError -> 404
+    return _corpo(request, canal_id)
+
+
+@mente_canal_router.post("/retomar")
+def retomar(request: Request, canal_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    _repo(request).retomar(canal_id, conta_atual(request))  # sem Mente: KeyError -> 404
+    return _corpo(request, canal_id)
+
+
+@mente_canal_router.post("/ciclos", status_code=202)
+def ciclo(request: Request, canal_id: str, tarefas: BackgroundTasks):
+    exigir_canal(request, canal_id)
+    try:
+        sid = preparar_ciclo(
+            _repo(request), _settings(request), canal_id, "ciclo_manual", conta_atual(request)
+        )
+    except (MenteInativa, MentePausada, ValueError) as exc:
+        return _recusa(exc)
+    _agendar(request, tarefas, canal_id, sid)
+    return {"sessao_id": sid}
+
+
+def _conversar(
+    request: Request, canal_id: str, tarefas: BackgroundTasks, pergunta: str,
+    sessao_id: str | None,
+) -> dict | JSONResponse:
+    repo = _repo(request)
+    if sessao_id is not None:
+        sessao = repo.sessao(canal_id, sessao_id)
+        if sessao is None or sessao["tipo"] != "conversa":
+            not_found("conversa", sessao_id)
+    try:
+        sid = preparar_conversa(
+            repo, _settings(request), canal_id, conta_atual(request), pergunta, sessao_id
+        )
+    except (MenteInativa, ValueError) as exc:
+        return _recusa(exc)
+    _agendar(request, tarefas, canal_id, sid)
+    return {"sessao_id": sid}
+
+
+@mente_canal_router.post("/conversas", status_code=202)
+def nova_conversa(request: Request, canal_id: str, corpo: Pergunta,
+                  tarefas: BackgroundTasks):
+    exigir_canal(request, canal_id)
+    return _conversar(request, canal_id, tarefas, corpo.pergunta, None)
+
+
+@mente_canal_router.post("/conversas/{sessao_id}", status_code=202)
+def continuar_conversa(request: Request, canal_id: str, sessao_id: str, corpo: Pergunta,
+                       tarefas: BackgroundTasks):
+    exigir_canal(request, canal_id)
+    return _conversar(request, canal_id, tarefas, corpo.pergunta, sessao_id)
+
+
+@mente_canal_router.get("/sessoes")
+def sessoes(request: Request, canal_id: str,
+            tipo: TipoSessao | None = None,
+            limite: int = Query(default=20, ge=1, le=100), antes: str | None = None) -> dict:
+    exigir_canal(request, canal_id)
+    # Uma linha a mais diz se há página seguinte sem segunda consulta.
+    linhas = _repo(request).sessoes(canal_id, tipo, limite + 1, antes)
+    pagina = linhas[:limite]
+    proximo = pagina[-1]["iniciada_em"] if len(linhas) > limite else None
+    return {"sessoes": pagina, "proximo": proximo}
+
+
+@mente_canal_router.get("/sessoes/{sessao_id}")
+def sessao(request: Request, canal_id: str, sessao_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    encontrada = _repo(request).sessao(canal_id, sessao_id)
+    if encontrada is None:
+        not_found("sessão", sessao_id)
+    return encontrada
+
+
+@mente_canal_router.get("/eventos")
+def eventos(request: Request, canal_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    return {"eventos": _repo(request).eventos(canal_id)}

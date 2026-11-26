@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from forge.api.errors import ApiError, ApiErrorDetail, transition_error, not_found, validation_error
 from forge.api.routes.board import board_router
 from forge.api.routes.shorts import shorts_router
+from forge.api.routes.mente_canal import mente_canal_router
 from forge.api.routes import insights
 from forge.api.routes import runs
 from forge.api.routes import events
@@ -21,6 +22,7 @@ from forge.services.sessao_studio import SessaoStudio, GoogleOIDC
 from forge.services.maquina_estados import TransicaoInvalida
 from forge.repositories.board_criativo import liberar_analises_orfas
 from forge.repositories.shorts import liberar_lotes_orfaos
+from forge.repositories.mente_canal import liberar_sessoes_orfas
 from forge.repositories.comandos import IdempotencyConflict
 from forge.repositories.connection import Database
 from forge.repositories.schema import init_db
@@ -69,6 +71,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     app.state.sessoes = SessaoStudio(resolved.commands.db)
     liberar_analises_orfas(resolved.commands.db)
     liberar_lotes_orfaos(resolved.commands.db)
+    liberar_sessoes_orfas(resolved.commands.db)
     app.state.oidc = resolved.oidc or GoogleOIDC(resolved.settings)
 
     @app.exception_handler(KeyError)
@@ -129,6 +132,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     app.include_router(insights.insights_router, prefix="/api")
     app.include_router(runs.runs_router, prefix="/api")
     app.include_router(shorts_router, prefix="/api")
+    app.include_router(mente_canal_router, prefix="/api")
     app.include_router(events.events_router, prefix="/api")
     app.include_router(artifacts.artifacts_router, prefix="/api")
     app.include_router(system.system_router, prefix="/api")

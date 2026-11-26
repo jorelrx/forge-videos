@@ -284,3 +284,47 @@ def test_excecao_inesperada_fecha_erro_interno(db, repo, settings, ativa):
 
 def test_executar_sessao_inexistente_nao_levanta(db, settings, ativa):
     executar_sessao(db, settings, CANAL, "nao-existe", leitores=_leitores())
+
+
+def test_executar_sessao_ja_fechada_nao_chama_modelo_nem_reescreve(db, repo, settings, ativa):
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    repo.fechar_sessao(sid, "falhou", Uso(), "interrompida")
+    antes = _linha(repo, sid)
+    modelo = ModeloRoteirizado(respostas=["nunca"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert modelo.recebidas == []
+    assert _linha(repo, sid) == antes
+
+
+def test_executar_sessao_de_outro_canal_recusada(db, repo, settings, ativa):
+    repo.ativar("UC2", DONO)
+    sid = preparar_ciclo(repo, settings, "UC2", "ciclo_manual", DONO)
+    modelo = ModeloRoteirizado(respostas=["nunca"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert modelo.recebidas == []
+    assert repo.sessao("UC2", sid)["estado"] == "em_andamento"
+
+
+def test_sessao_varrida_no_meio_para_sem_nova_chamada(db, repo, settings, ativa):
+    from forge.repositories.mente_canal import liberar_sessoes_orfas
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+
+    def resumo(inicio, fim):
+        liberar_sessoes_orfas(db)  # uma subida da API no meio do ciclo
+        return {"views": 1}
+
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage(
+            content="",
+            tool_calls=[_chamada("resumo_canal"), _chamada("resumo_canal", cid="c2")],
+            usage_metadata=_uso(1000, 100),
+        ),
+        "nunca",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(resumo_canal=resumo))
+    assert len(modelo.recebidas) == 1
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou"
+    assert linha["erro_codigo"] == "interrompida"
+    assert len(linha["passos"]) == 1

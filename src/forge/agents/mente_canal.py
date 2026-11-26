@@ -79,7 +79,14 @@ def executar_loop(
     sessao_id: str,
     orcamento: Orcamento,
     pausada: Callable[[], bool],
+    sessao_viva: Callable[[], bool] = lambda: True,
 ) -> ResultadoLoop:
+    """Roda o loop até o modelo parar de pedir ferramentas ou algo interromper.
+
+    `sessao_viva` diz se a sessão ainda está `em_andamento`: se ela foi fechada
+    por fora (varrida como órfã na subida da API), o loop para sem nova chamada,
+    porque o canal já pode ter outra sessão gastando o mesmo teto diário.
+    """
     ligado = (
         modelo.bind_tools([_schema_ferramenta(f) for f in ferramentas.values()])
         if ferramentas
@@ -87,6 +94,9 @@ def executar_loop(
     )
 
     def interromper() -> ResultadoLoop | None:
+        if not sessao_viva():
+            log.warning("mente_canal_sessao_fechada_por_fora", sessao_id=sessao_id)
+            return ResultadoLoop("falhou", "interrompida", None)
         if pausada():
             log.info("mente_canal_pausada", sessao_id=sessao_id)
             return ResultadoLoop("pausada", None, None)

@@ -8,6 +8,9 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from forge.domain.mente_canal import EstadoMente, EstadoSessao, Relatorio, TipoSessao, Uso
+from forge.infrastructure.logging import get_logger
+
+log = get_logger(__name__)
 
 
 class MenteOcupada(ValueError):
@@ -165,25 +168,40 @@ class MenteRepository:
         uso: Uso,
         erro_codigo: str | None = None,
         erro: str | None = None,
-    ) -> None:
+    ) -> bool:
+        """Fecha só uma sessão ainda `em_andamento`; devolve se fechou.
+
+        Uma sessão já fechada (por exemplo, varrida como órfã na subida da API)
+        não é reescrita: o `concluida` de uma execução atrasada apagaria o
+        `interrompida` que soltou o canal para outra sessão.
+        """
         with self.db.transaction(immediate=True) as conn:
             row = conn.execute(
-                "SELECT custo_usd FROM mente_canal_sessoes WHERE id=?", (sessao_id,)
+                "SELECT estado, custo_usd FROM mente_canal_sessoes WHERE id=?", (sessao_id,)
             ).fetchone()
             if row is None:
                 raise KeyError(sessao_id)
+            if row["estado"] != "em_andamento":
+                log.warning(
+                    "mente_canal_fechar_sessao_ja_fechada",
+                    sessao_id=sessao_id,
+                    estado_atual=row["estado"],
+                    estado_pedido=estado,
+                )
+                return False
             anterior = row["custo_usd"]
             custo = None if anterior is None or uso.custo_usd is None else anterior + uso.custo_usd
             conn.execute(
                 "UPDATE mente_canal_sessoes SET estado=?, "
                 "tokens_entrada=tokens_entrada+?, tokens_saida=tokens_saida+?, "
                 "custo_usd=?, ferramentas=ferramentas+?, erro_codigo=?, erro=?, "
-                "terminada_em=? WHERE id=?",
+                "terminada_em=? WHERE id=? AND estado='em_andamento'",
                 (
                     estado, uso.tokens_entrada, uso.tokens_saida, custo, uso.ferramentas,
                     erro_codigo, erro, _agora(), sessao_id,
                 ),
             )
+        return True
 
     def adicionar_mensagem(self, sessao_id: str, papel: str, texto: str) -> None:
         with self.db.transaction(immediate=True) as conn:
@@ -330,6 +348,16 @@ class MenteRepository:
         d["mensagens"] = self.mensagens(sessao_id)
         d["passos"] = self.passos(sessao_id)
         return d
+
+    def sessao_resumo(self, canal: str, sessao_id: str) -> dict | None:
+        """Só a linha da sessão (`id`, `tipo`, `estado`, `modelo`), sem mensagens nem passos."""
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT id, tipo, estado, modelo FROM mente_canal_sessoes "
+                "WHERE id=? AND canal_id=?",
+                (sessao_id, canal),
+            ).fetchone()
+        return dict(row) if row else None
 
     def sessao_em_andamento(self, canal: str) -> dict | None:
         with self.db.connection() as conn:

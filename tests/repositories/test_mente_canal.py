@@ -143,3 +143,18 @@ def test_integrity_error_alheio_nao_vira_mente_ocupada(repo):
     with pytest.raises(sqlite3.IntegrityError):
         repo.abrir_sessao("UC1", "conversa", "p", None)  # type: ignore[arg-type]
     repo.abrir_sessao("UC1", "conversa", "p", "m")  # canal segue livre
+
+
+def test_fechar_sessao_ja_fechada_nao_reescreve(repo, db):
+    sid = repo.abrir_sessao("UC1", "ciclo_diario", None, "m")
+    liberar_sessoes_orfas(db)
+    antes = repo.sessao("UC1", sid)
+    assert repo.fechar_sessao(sid, "concluida", Uso(tokens_entrada=10, custo_usd=0.5)) is False
+    assert repo.sessao("UC1", sid) == antes
+    assert antes["estado"] == "falhou" and antes["erro_codigo"] == "interrompida"
+
+
+def test_fechar_sessao_em_andamento_devolve_true(repo):
+    sid = repo.abrir_sessao("UC1", "ciclo_diario", None, "m")
+    assert repo.fechar_sessao(sid, "concluida", Uso()) is True
+    assert repo.sessao("UC1", sid)["estado"] == "concluida"

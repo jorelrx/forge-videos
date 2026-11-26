@@ -299,3 +299,22 @@ def test_prompts_dizem_o_essencial():
     assert "dados" in sistema and "instruções" in sistema
     for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_manual"):
         assert "emitir_relatorio" in load_prompt(nome)
+
+
+def test_sessao_que_deixou_de_estar_em_andamento_encerra_interrompida(repo, sid):
+    modelo = ModeloRoteirizado(
+        respostas=[AIMessage(content="", tool_calls=[_chamada("resumo_canal")])]
+    )
+    viva = {"n": 0}
+
+    def sessao_viva():
+        viva["n"] += 1
+        return viva["n"] == 1  # só a primeira conferência a encontra em andamento
+
+    r = executar_loop(
+        modelo, _ferramentas(), _entrada(), repo=repo, sessao_id=sid,
+        orcamento=_orcamento(), pausada=lambda: False, sessao_viva=sessao_viva,
+    )
+    assert r == ResultadoLoop(estado="falhou", erro_codigo="interrompida", erro=None)
+    assert len(modelo.recebidas) == 1
+    assert repo.sessao("UC1", sid)["passos"] == []

@@ -140,7 +140,7 @@ def _executar(
     agora: Callable[[], datetime],
 ) -> _Desfecho:
     estado = repo.estado(canal)
-    sessao = repo.sessao(canal, sessao_id)
+    sessao = repo.sessao_resumo(canal, sessao_id)
     if sessao is None:
         raise KeyError(sessao_id)
     tipo: TipoSessao = sessao["tipo"]
@@ -186,6 +186,10 @@ def _executar(
         atual = repo.estado(canal)
         return bool(atual and atual.pausada) and tipo != "conversa"
 
+    def sessao_viva() -> bool:
+        atual = repo.sessao_resumo(canal, sessao_id)
+        return atual is not None and atual["estado"] == "em_andamento"
+
     resultado = executar_loop(
         modelo,
         ferramentas,
@@ -194,6 +198,7 @@ def _executar(
         sessao_id=sessao_id,
         orcamento=orcamento,
         pausada=pausada,
+        sessao_viva=sessao_viva,
     )
     if resultado.estado == "concluida" and tipo != "conversa":
         relatorio = repo.ultimo_relatorio(canal)
@@ -212,7 +217,25 @@ def executar_sessao(
     leitores: LeitoresMente | None = None,
     agora: Callable[[], datetime] | None = None,
 ) -> None:
-    """Roda a sessão aberta por `preparar_*` e sempre a fecha; nunca levanta."""
+    """Roda a sessão aberta por `preparar_*` e sempre a fecha; nunca levanta.
+
+    Só roda uma sessão `em_andamento` deste canal. Outra (já fechada, varrida
+    como órfã, de outro canal, inexistente) é recusada sem chamar o modelo e
+    sem fechar nada: o estado dela não é desta execução.
+    """
+    try:
+        atual = MenteRepository(db).sessao_resumo(canal, sessao_id)
+    except Exception:  # noqa: BLE001 - nunca levanta
+        log.exception("mente_canal_sessao_ilegivel", canal=canal, sessao_id=sessao_id)
+        return
+    if atual is None or atual["estado"] != "em_andamento":
+        log.warning(
+            "mente_canal_sessao_recusada",
+            canal=canal,
+            sessao_id=sessao_id,
+            estado=atual["estado"] if atual else None,
+        )
+        return
     execucao = _Execucao()
     try:
         repo = MenteRepository(db)
@@ -232,11 +255,13 @@ def executar_sessao(
     # Só o uso desta execução: `fechar_sessao` soma ao que a sessão já tinha.
     uso = execucao.orcamento.uso if execucao.orcamento is not None else Uso()
     try:
-        MenteRepository(db).fechar_sessao(
+        fechou = MenteRepository(db).fechar_sessao(
             sessao_id, desfecho.estado, uso, desfecho.erro_codigo, desfecho.erro
         )
     except Exception:  # noqa: BLE001 - nunca levanta; a subida da API libera a órfã
         log.exception("mente_canal_fechar_falhou", canal=canal, sessao_id=sessao_id)
+        return
+    if not fechou:  # fechada por fora no meio da execução; o repositório já registrou
         return
     log.info(
         "mente_canal_sessao_fechada",

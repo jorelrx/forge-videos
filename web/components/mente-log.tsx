@@ -85,7 +85,7 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
   const [erroDetalhe, setErroDetalhe] = useState("");
   const [avisoDetalhe, setAvisoDetalhe] = useState("");
   /** Sessão aberta já foi lida e estava em andamento: uma falha de leitura não a esconde nem para a releitura. */
-  const andamentoLido = useRef(false);
+  const andamentoLido = useRef<string | null>(null);
   const [releitura, setReleitura] = useState(0);
   /** Cada leitura de lista toma um número; resposta atrasada de outro filtro é descartada. */
   const pedidoLista = useRef(0);
@@ -160,11 +160,11 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
           tokens_saida: lido.tokens_saida, custo_usd: lido.custo_usd, ferramentas: lido.passos.length,
           erro_codigo: lido.erro_codigo, erro: lido.erro,
         } : r)));
-        andamentoLido.current = lido.estado === "em_andamento";
+        andamentoLido.current = lido.estado === "em_andamento" ? lido.id : null;
         if (andamentoLido.current) reler();
       } catch {
         if (!montado || meu !== pedidoDetalhe.current) return;
-        if (andamentoLido.current) {
+        if (andamentoLido.current === aberta) {
           setAvisoDetalhe("Não foi possível atualizar a sessão; tentando de novo.");
           reler();
         } else {

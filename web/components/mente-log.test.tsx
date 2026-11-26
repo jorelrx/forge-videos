@@ -162,6 +162,28 @@ describe("aba Log da Mente", () => {
     expect(sessao).toHaveBeenCalledTimes(4);
   });
 
+  it("falha ao abrir outra sessão mostra erro em vez de carregar para sempre", async () => {
+    vi.useFakeTimers();
+    const sessao = vi.fn(async (_c: string, id: string) => {
+      if (id === "s2") throw new Error("rede");
+      return detalhe({ id: "s1", estado: "em_andamento", terminada_em: null });
+    });
+    const f = fontes({
+      sessao,
+      sessoes: vi.fn(async () => ({ sessoes: [resumo(), resumo({ id: "s2", tipo: "ciclo_manual" })], proximo: null })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} sessaoInicial="s1" />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("Modelo")).not.toBeNull();
+    await act(async () => { screen.getByRole("button", { name: /Ciclo manual/ }).click(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(screen.getByText("Não foi possível carregar esta sessão.")).not.toBeNull();
+    expect(screen.queryByText("Carregando sessão…")).toBeNull();
+    const chamadas = sessao.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
+    expect(sessao).toHaveBeenCalledTimes(chamadas);
+  });
+
   it("custo nulo aparece como —", async () => {
     const f = fontes({ sessoes: vi.fn(async () => ({ sessoes: [resumo({ custo_usd: null })], proximo: null })) });
     render(<MenteLog canal="UC1" fontes={f} />);

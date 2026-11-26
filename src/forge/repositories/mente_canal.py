@@ -14,6 +14,11 @@ class MenteOcupada(ValueError):
     """O canal já tem uma sessão da Mente em andamento."""
 
 
+def _viola_uma_ativa(exc: sqlite3.IntegrityError) -> bool:
+    """Só a violação do índice parcial (um canal, uma sessão em andamento) é ocupação."""
+    return "UNIQUE constraint failed" in str(exc) and "mente_canal_sessoes.canal_id" in str(exc)
+
+
 def _agora() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -125,6 +130,8 @@ class MenteRepository:
                     (sid, canal, tipo, conta, modelo, _agora()),
                 )
         except sqlite3.IntegrityError as exc:
+            if not _viola_uma_ativa(exc):
+                raise
             raise MenteOcupada(canal) from exc
         return sid
 
@@ -147,6 +154,8 @@ class MenteRepository:
                     (sessao_id,),
                 )
         except sqlite3.IntegrityError as exc:
+            if not _viola_uma_ativa(exc):
+                raise
             raise MenteOcupada(canal) from exc
 
     def fechar_sessao(

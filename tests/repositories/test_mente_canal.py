@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date
 from zoneinfo import ZoneInfo
 
+import sqlite3
+
 import pytest
 
 from forge.domain.mente_canal import Achado, Relatorio, Uso
@@ -135,3 +137,9 @@ def test_notas_relatorio_ciclo_e_listagem(repo):
     assert [x["id"] for x in lista] == [s2, sid] and "mensagens" not in lista[0]
     assert [x["id"] for x in repo.sessoes("UC1", "ciclo_diario", 10, None)] == [sid]
     assert [x["id"] for x in repo.sessoes("UC1", None, 10, lista[0]["iniciada_em"])] in ([sid], [])
+
+
+def test_integrity_error_alheio_nao_vira_mente_ocupada(repo):
+    with pytest.raises(sqlite3.IntegrityError):
+        repo.abrir_sessao("UC1", "conversa", "p", None)  # type: ignore[arg-type]
+    repo.abrir_sessao("UC1", "conversa", "p", "m")  # canal segue livre

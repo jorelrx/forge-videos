@@ -12,6 +12,7 @@ from forge.services.agenda_mente_canal import (
     AgendadorMente,
     ciclos_devidos,
     proximo_ciclo,
+    tipo_do_ciclo,
 )
 
 SP = ZoneInfo("America/Sao_Paulo")
@@ -166,3 +167,38 @@ def test_value_error_do_preparo_segue_para_o_proximo(db, settings, monkeypatch):
     chamadas = []
     ag = AgendadorMente(settings, db=db, executar=lambda d, s, c, sid, **kw: chamadas.append(c))
     assert ag.rodar_uma_vez(AGORA) == ["UC2"]
+
+
+def test_domingo_roda_semanal_e_resto_diario():
+    assert tipo_do_ciclo(date(2026, 11, 29), dia_semanal=6) == "ciclo_semanal"
+    assert tipo_do_ciclo(date(2026, 11, 30), dia_semanal=6) == "ciclo_diario"
+
+
+def test_agendador_abre_sessao_semanal_no_dia(db, settings):
+    repo = MenteRepository(db)
+    repo.ativar("UC1", "p")
+    chamadas = []
+    ag = AgendadorMente(
+        settings,
+        db=db,
+        executar=lambda d, s, canal, sid, **kw: chamadas.append((canal, sid)),
+    )
+    agora = datetime(2026, 11, 29, 9, 5, tzinfo=UTC)  # domingo 06:05 local
+    assert ag.rodar_uma_vez(agora) == ["UC1"]
+    sessao = repo.sessao("UC1", chamadas[0][1])
+    assert sessao["tipo"] == "ciclo_semanal"
+    assert repo.estado("UC1").ultimo_ciclo_diario == date(2026, 11, 29)
+    assert ag.rodar_uma_vez(agora) == []
+    assert len(chamadas) == 1
+
+
+def test_prompt_semanal_existe():
+    from forge.prompts.loader import load_prompt
+
+    assert load_prompt("mente_canal_ciclo_semanal").strip()
+
+
+def test_sistema_trata_json_do_ciclo_como_dado():
+    from forge.prompts.loader import load_prompt
+
+    assert "bloco JSON anexado ao pedido do ciclo" in load_prompt("mente_canal_sistema")

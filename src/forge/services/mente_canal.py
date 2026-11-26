@@ -45,6 +45,7 @@ log = get_logger(__name__)
 PROMPT_CICLO: dict[str, str] = {
     "ciclo_diario": "mente_canal_ciclo_diario",
     "ciclo_manual": "mente_canal_ciclo_manual",
+    "ciclo_semanal": "mente_canal_ciclo_semanal",
 }
 
 

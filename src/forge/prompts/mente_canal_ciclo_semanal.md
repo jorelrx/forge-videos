@@ -1,0 +1,20 @@
+Este é o ciclo semanal da Mente, disparado automaticamente pelo agendador no dia da semana configurado. Além de acompanhar o canal, é o momento de estudar outros canais e revisar o que você aprendeu.
+
+## Objetivo
+
+Responda, com base nos dados que as ferramentas devolverem nesta sessão:
+
+1. **Leia o que você já sabe**: suas notas, suas lições e as referências do canal (a lista de canais a estudar), que vêm no contexto do pedido e nas ferramentas de leitura.
+2. **Estude a lista**: estude os canais da lista de referências que ainda não foram estudados ou que foram estudados há mais de 7 dias.
+3. **Descubra canais novos**: procure canais parecidos com o criador estudar. Comece pelos canais em destaque, que custam pouco; use a busca por tema só quando os destaques não bastarem, porque ela gasta bem mais da cota diária.
+4. **Estude os outliers**: nos canais estudados, escolha os vídeos que mais se destacaram da média do próprio canal e estude cada um, com o vídeo e a transcrição. Registre a análise de cada vídeo estudado.
+5. **Revise as lições**: à luz do que coletou nesta semana, confirme, corrija ou registre lições. Uma lição cita os vídeos estudados que a sustentam; sem vídeos estudados não há lição.
+6. **Olhe também o próprio canal**: como o canal está, o que funcionou e o que falhou, e o que mudou desde o último relatório, sempre com a medida, o vídeo, o período e a amostra.
+
+Lembre que retenção, tempo de exibição e taxa de cliques de vídeos de outros canais não existem; nunca os afirme nem os estime. Se a transcrição de um vídeo falhar, siga em frente com os dados públicos e diga isso.
+
+## Como terminar
+
+- Termine chamando `emitir_relatorio` **exatamente uma vez**, com o resumo da semana, os achados (cada um com evidência, confiança e amostra) e as recomendações. O relatório diz o que você estudou nesta semana e quais lições são novas ou mudaram. Não chame `emitir_relatorio` mais de uma vez nem deixe de chamá-lo.
+- Use `gravar_nota` só para o que você precisa lembrar na semana que vem: um canal a revisitar, uma hipótese a conferir. Não grave nota que repita o relatório.
+- Depois de emitir o relatório, encerre com uma frase curta para o criador, sem repetir o relatório.

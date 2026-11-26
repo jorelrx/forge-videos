@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from typing import Literal
 from zoneinfo import ZoneInfo
 
 from forge.domain.mente_canal import EstadoMente
@@ -22,6 +23,13 @@ log = get_logger(__name__)
 
 def _elegivel(estado: EstadoMente) -> bool:
     return estado.ativa and not estado.pausada
+
+
+def tipo_do_ciclo(
+    dia: date, *, dia_semanal: int
+) -> Literal["ciclo_diario", "ciclo_semanal"]:
+    """No dia da semana configurado o ciclo do dia é o semanal; nos demais, o diário."""
+    return "ciclo_semanal" if dia.weekday() == dia_semanal else "ciclo_diario"
 
 
 def ciclos_devidos(
@@ -92,8 +100,9 @@ class AgendadorMente(threading.Thread):
     def _disparar(self, repo: MenteRepository, canal: str, hoje) -> bool:
         # Marca antes de preparar: falha não repete a cada minuto no mesmo dia.
         repo.marcar_ciclo_diario(canal, hoje)
+        tipo = tipo_do_ciclo(hoje, dia_semanal=self.settings.mente_canal_dia_ciclo_semanal)
         try:
-            sessao_id = preparar_ciclo(repo, self.settings, canal, "ciclo_diario", None)
+            sessao_id = preparar_ciclo(repo, self.settings, canal, tipo, None)
         except (MenteOcupada, MenteInativa, MentePausada) as e:
             log.info("mente_canal_ciclo_recusado", canal=canal, motivo=type(e).__name__)
             return False

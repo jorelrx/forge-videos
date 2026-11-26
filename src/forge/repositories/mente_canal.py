@@ -1,0 +1,331 @@
+"""Estado, sessões, passos, notas e relatórios da Mente do canal."""
+from __future__ import annotations
+
+import json
+import sqlite3
+from datetime import UTC, date, datetime
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from forge.domain.mente_canal import EstadoMente, EstadoSessao, Relatorio, TipoSessao, Uso
+
+
+class MenteOcupada(ValueError):
+    """O canal já tem uma sessão da Mente em andamento."""
+
+
+def _agora() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _json(valor: object) -> str:
+    return json.dumps(valor, ensure_ascii=False)
+
+
+def liberar_sessoes_orfas(db) -> int:
+    """Sessão `em_andamento` na subida da API não tem mais processo vivo: vira `falhou`."""
+    agora = _agora()
+    with db.transaction(immediate=True) as conn:
+        return conn.execute(
+            "UPDATE mente_canal_sessoes SET estado='falhou', erro_codigo='interrompida', "
+            "terminada_em=? WHERE estado='em_andamento'",
+            (agora,),
+        ).rowcount
+
+
+def _estado(row: sqlite3.Row) -> EstadoMente:
+    ciclo = row["ultimo_ciclo_diario"]
+    return EstadoMente(
+        canal_id=row["canal_id"],
+        dono=row["dono"],
+        ativa=bool(row["ativa"]),
+        pausada=bool(row["pausada"]),
+        ultimo_ciclo_diario=date.fromisoformat(ciclo) if ciclo else None,
+    )
+
+
+class MenteRepository:
+    def __init__(self, db) -> None:
+        self.db = db
+
+    # --- estado da Mente -------------------------------------------------
+    def estado(self, canal: str) -> EstadoMente | None:
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM mentes_canal WHERE canal_id=?", (canal,)).fetchone()
+        return _estado(row) if row else None
+
+    def ativas(self) -> list[EstadoMente]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mentes_canal WHERE ativa=1 ORDER BY canal_id"
+            ).fetchall()
+        return [_estado(r) for r in rows]
+
+    @staticmethod
+    def _evento(conn, canal: str, conta: str, acao: str) -> None:
+        conn.execute(
+            "INSERT INTO mente_canal_eventos (canal_id, conta_id, acao, criado_em) "
+            "VALUES (?, ?, ?, ?)",
+            (canal, conta, acao, _agora()),
+        )
+
+    def ativar(self, canal: str, conta: str) -> EstadoMente:
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO mentes_canal (canal_id, dono, ativa, pausada, criada_em) "
+                "VALUES (?, ?, 1, 0, ?) ON CONFLICT(canal_id) DO UPDATE SET "
+                "dono=excluded.dono, ativa=1, pausada=0",
+                (canal, conta, _agora()),
+            )
+            self._evento(conn, canal, conta, "ativar")
+        return self.estado(canal)  # type: ignore[return-value]
+
+    def _definir_pausa(self, canal: str, conta: str, pausada: bool) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            n = conn.execute(
+                "UPDATE mentes_canal SET pausada=? WHERE canal_id=?", (int(pausada), canal)
+            ).rowcount
+            if not n:
+                raise KeyError(canal)
+            self._evento(conn, canal, conta, "pausar" if pausada else "retomar")
+
+    def pausar(self, canal: str, conta: str) -> None:
+        self._definir_pausa(canal, conta, True)
+
+    def retomar(self, canal: str, conta: str) -> None:
+        self._definir_pausa(canal, conta, False)
+
+    def marcar_ciclo_diario(self, canal: str, dia: date) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "UPDATE mentes_canal SET ultimo_ciclo_diario=? WHERE canal_id=?",
+                (dia.isoformat(), canal),
+            )
+
+    def eventos(self, canal: str, limite: int = 50) -> list[dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT conta_id, acao, criado_em FROM mente_canal_eventos "
+                "WHERE canal_id=? ORDER BY id DESC LIMIT ?",
+                (canal, limite),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    # --- sessões ---------------------------------------------------------
+    def abrir_sessao(
+        self, canal: str, tipo: TipoSessao, conta: str | None, modelo: str
+    ) -> str:
+        sid = uuid4().hex
+        try:
+            with self.db.transaction(immediate=True) as conn:
+                conn.execute(
+                    "INSERT INTO mente_canal_sessoes "
+                    "(id, canal_id, tipo, estado, conta_id, modelo, custo_usd, iniciada_em) "
+                    "VALUES (?, ?, ?, 'em_andamento', ?, ?, 0.0, ?)",
+                    (sid, canal, tipo, conta, modelo, _agora()),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise MenteOcupada(canal) from exc
+        return sid
+
+    def reabrir_conversa(self, canal: str, sessao_id: str) -> None:
+        try:
+            with self.db.transaction(immediate=True) as conn:
+                row = conn.execute(
+                    "SELECT tipo, estado FROM mente_canal_sessoes WHERE id=? AND canal_id=?",
+                    (sessao_id, canal),
+                ).fetchone()
+                if row is None:
+                    raise KeyError(sessao_id)
+                if row["tipo"] != "conversa":
+                    raise ValueError("só conversa pode ser reaberta")
+                if row["estado"] == "em_andamento":
+                    raise MenteOcupada(canal)
+                conn.execute(
+                    "UPDATE mente_canal_sessoes SET estado='em_andamento', "
+                    "erro_codigo=NULL, erro=NULL, terminada_em=NULL WHERE id=?",
+                    (sessao_id,),
+                )
+        except sqlite3.IntegrityError as exc:
+            raise MenteOcupada(canal) from exc
+
+    def fechar_sessao(
+        self,
+        sessao_id: str,
+        estado: EstadoSessao,
+        uso: Uso,
+        erro_codigo: str | None = None,
+        erro: str | None = None,
+    ) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT custo_usd FROM mente_canal_sessoes WHERE id=?", (sessao_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(sessao_id)
+            anterior = row["custo_usd"]
+            custo = None if anterior is None or uso.custo_usd is None else anterior + uso.custo_usd
+            conn.execute(
+                "UPDATE mente_canal_sessoes SET estado=?, "
+                "tokens_entrada=tokens_entrada+?, tokens_saida=tokens_saida+?, "
+                "custo_usd=?, ferramentas=ferramentas+?, erro_codigo=?, erro=?, "
+                "terminada_em=? WHERE id=?",
+                (
+                    estado, uso.tokens_entrada, uso.tokens_saida, custo, uso.ferramentas,
+                    erro_codigo, erro, _agora(), sessao_id,
+                ),
+            )
+
+    def adicionar_mensagem(self, sessao_id: str, papel: str, texto: str) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            ordem = conn.execute(
+                "SELECT COALESCE(MAX(ordem), 0) + 1 FROM mente_canal_mensagens WHERE sessao_id=?",
+                (sessao_id,),
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO mente_canal_mensagens (sessao_id, ordem, papel, texto, criada_em) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (sessao_id, ordem, papel, texto, _agora()),
+            )
+
+    def mensagens(self, sessao_id: str) -> list[dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT ordem, papel, texto, criada_em FROM mente_canal_mensagens "
+                "WHERE sessao_id=? ORDER BY ordem",
+                (sessao_id,),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def adicionar_passo(
+        self,
+        sessao_id: str,
+        ferramenta: str,
+        entrada: dict,
+        saida: object,
+        estado: str,
+        duracao_ms: int,
+    ) -> int:
+        with self.db.transaction(immediate=True) as conn:
+            ordem = conn.execute(
+                "SELECT COALESCE(MAX(ordem), 0) + 1 FROM mente_canal_passos WHERE sessao_id=?",
+                (sessao_id,),
+            ).fetchone()[0]
+            conn.execute(
+                "INSERT INTO mente_canal_passos (sessao_id, ordem, ferramenta, entrada_json, "
+                "saida_json, estado, duracao_ms, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    sessao_id, ordem, ferramenta, _json(entrada), _json(saida),
+                    estado, duracao_ms, _agora(),
+                ),
+            )
+        return ordem
+
+    def passos(self, sessao_id: str) -> list[dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT ordem, ferramenta, entrada_json, saida_json, estado, duracao_ms, "
+                "criado_em FROM mente_canal_passos WHERE sessao_id=? ORDER BY ordem",
+                (sessao_id,),
+            ).fetchall()
+        saida = []
+        for r in rows:
+            d = dict(r)
+            d["entrada"] = json.loads(d.pop("entrada_json"))
+            d["saida"] = json.loads(d.pop("saida_json"))
+            saida.append(d)
+        return saida
+
+    # --- notas e relatórios ---------------------------------------------
+    def gravar_nota(self, canal: str, sessao_id: str, texto: str) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO mente_canal_notas (canal_id, sessao_id, texto, criada_em) "
+                "VALUES (?, ?, ?, ?)",
+                (canal, sessao_id, texto, _agora()),
+            )
+
+    def notas(self, canal: str, limite: int = 20) -> list[dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT sessao_id, texto, criada_em FROM mente_canal_notas "
+                "WHERE canal_id=? ORDER BY id DESC LIMIT ?",
+                (canal, limite),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def gravar_relatorio(self, canal: str, sessao_id: str, relatorio: Relatorio) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO mente_canal_relatorios (canal_id, sessao_id, relatorio_json, "
+                "criado_em) VALUES (?, ?, ?, ?)",
+                (canal, sessao_id, _json(relatorio.model_dump(mode="json")), _agora()),
+            )
+
+    def ultimo_relatorio(self, canal: str) -> dict | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT sessao_id, criado_em, relatorio_json FROM mente_canal_relatorios "
+                "WHERE canal_id=? ORDER BY id DESC LIMIT 1",
+                (canal,),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "sessao_id": row["sessao_id"],
+            "criado_em": row["criado_em"],
+            "relatorio": json.loads(row["relatorio_json"]),
+        }
+
+    # --- consultas -------------------------------------------------------
+    def custo_do_dia(self, canal: str, dia: date, fuso: ZoneInfo) -> float:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT iniciada_em, custo_usd FROM mente_canal_sessoes "
+                "WHERE canal_id=? AND custo_usd IS NOT NULL",
+                (canal,),
+            ).fetchall()
+        total = 0.0
+        for r in rows:
+            inicio = datetime.fromisoformat(r["iniciada_em"]).astimezone(fuso)
+            if inicio.date() == dia:
+                total += r["custo_usd"]
+        return total
+
+    def sessoes(
+        self, canal: str, tipo: TipoSessao | None, limite: int, antes: str | None
+    ) -> list[dict]:
+        sql = "SELECT * FROM mente_canal_sessoes WHERE canal_id=?"
+        args: list[object] = [canal]
+        if tipo is not None:
+            sql += " AND tipo=?"
+            args.append(tipo)
+        if antes is not None:
+            sql += " AND iniciada_em < ?"
+            args.append(antes)
+        sql += " ORDER BY iniciada_em DESC LIMIT ?"
+        args.append(limite)
+        with self.db.connection() as conn:
+            rows = conn.execute(sql, args).fetchall()
+        return [dict(r) for r in rows]
+
+    def sessao(self, canal: str, sessao_id: str) -> dict | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM mente_canal_sessoes WHERE id=? AND canal_id=?",
+                (sessao_id, canal),
+            ).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["mensagens"] = self.mensagens(sessao_id)
+        d["passos"] = self.passos(sessao_id)
+        return d
+
+    def sessao_em_andamento(self, canal: str) -> dict | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT id FROM mente_canal_sessoes WHERE canal_id=? AND estado='em_andamento'",
+                (canal,),
+            ).fetchone()
+        return self.sessao(canal, row["id"]) if row else None

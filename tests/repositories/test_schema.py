@@ -6,6 +6,11 @@ from forge.repositories.connection import Database
 from forge.repositories.schema import SCHEMA_VERSION, TABLES, init_db
 
 APP_INDEXES = {
+    "idx_mente_canal_eventos_canal": [("canal_id", "ASC"), ("id", "ASC")],
+    "idx_mente_canal_sessoes_canal": [("canal_id", "ASC"), ("iniciada_em", "ASC")],
+    "idx_mente_canal_uma_ativa": [("canal_id", "ASC")],
+    "idx_mente_canal_notas_canal": [("canal_id", "ASC"), ("id", "ASC")],
+    "idx_mente_canal_relatorios_canal": [("canal_id", "ASC"), ("id", "ASC")],
     "idx_aprovacoes_pauta_run": [("run_id", "ASC")],
     "idx_shorts_lotes_run": [("run_id", "ASC")],
     "idx_shorts_lotes_gerando": [("run_id", "ASC")],

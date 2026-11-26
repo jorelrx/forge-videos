@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 10
+LATEST_SCHEMA_VERSION = 11
 
 SCHEMA_SQL = (
     """
@@ -318,6 +318,55 @@ def _upgrade_v9_to_v10(conn: sqlite3.Connection) -> None:
     )
 
 
+def _upgrade_v10_to_v11(conn: sqlite3.Connection) -> None:
+    conn.execute("""CREATE TABLE mentes_canal (
+        canal_id TEXT PRIMARY KEY, dono TEXT NOT NULL,
+        ativa INTEGER NOT NULL DEFAULT 0, pausada INTEGER NOT NULL DEFAULT 0,
+        ultimo_ciclo_diario TEXT, criada_em TEXT NOT NULL)""")
+    conn.execute("""CREATE TABLE mente_canal_eventos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL, conta_id TEXT NOT NULL,
+        acao TEXT NOT NULL CHECK(acao IN ('ativar','pausar','retomar')),
+        criado_em TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX idx_mente_canal_eventos_canal ON mente_canal_eventos(canal_id, id)")
+    conn.execute("""CREATE TABLE mente_canal_sessoes (
+        id TEXT PRIMARY KEY, canal_id TEXT NOT NULL, tipo TEXT NOT NULL,
+        estado TEXT NOT NULL, conta_id TEXT, modelo TEXT NOT NULL,
+        tokens_entrada INTEGER NOT NULL DEFAULT 0, tokens_saida INTEGER NOT NULL DEFAULT 0,
+        custo_usd REAL, ferramentas INTEGER NOT NULL DEFAULT 0,
+        erro_codigo TEXT, erro TEXT, iniciada_em TEXT NOT NULL, terminada_em TEXT)""")
+    conn.execute(
+        "CREATE INDEX idx_mente_canal_sessoes_canal ON mente_canal_sessoes(canal_id, iniciada_em)"
+    )
+    # Uma sessão em andamento por canal: o índice parcial fecha a corrida de dois disparos.
+    conn.execute(
+        "CREATE UNIQUE INDEX idx_mente_canal_uma_ativa ON mente_canal_sessoes(canal_id) "
+        "WHERE estado = 'em_andamento'"
+    )
+    conn.execute("""CREATE TABLE mente_canal_mensagens (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sessao_id TEXT NOT NULL REFERENCES mente_canal_sessoes(id), ordem INTEGER NOT NULL,
+        papel TEXT NOT NULL CHECK(papel IN ('criador','mente')),
+        texto TEXT NOT NULL, criada_em TEXT NOT NULL, UNIQUE(sessao_id, ordem))""")
+    conn.execute("""CREATE TABLE mente_canal_passos (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sessao_id TEXT NOT NULL REFERENCES mente_canal_sessoes(id), ordem INTEGER NOT NULL,
+        ferramenta TEXT NOT NULL, entrada_json TEXT NOT NULL, saida_json TEXT NOT NULL,
+        estado TEXT NOT NULL CHECK(estado IN ('ok','erro','recusado')),
+        duracao_ms INTEGER NOT NULL, criado_em TEXT NOT NULL, UNIQUE(sessao_id, ordem))""")
+    conn.execute("""CREATE TABLE mente_canal_notas (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL,
+        sessao_id TEXT REFERENCES mente_canal_sessoes(id), texto TEXT NOT NULL,
+        criada_em TEXT NOT NULL)""")
+    conn.execute("CREATE INDEX idx_mente_canal_notas_canal ON mente_canal_notas(canal_id, id)")
+    conn.execute("""CREATE TABLE mente_canal_relatorios (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, canal_id TEXT NOT NULL,
+        sessao_id TEXT REFERENCES mente_canal_sessoes(id), relatorio_json TEXT NOT NULL,
+        criado_em TEXT NOT NULL)""")
+    conn.execute(
+        "CREATE INDEX idx_mente_canal_relatorios_canal ON mente_canal_relatorios(canal_id, id)"
+    )
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -328,6 +377,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     7: _upgrade_v7_to_v8,
     8: _upgrade_v8_to_v9,
     9: _upgrade_v9_to_v10,
+    10: _upgrade_v10_to_v11,
 }
 
 

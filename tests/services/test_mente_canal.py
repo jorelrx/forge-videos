@@ -19,6 +19,9 @@ from forge.services.mente_canal import (
     preparar_ciclo,
     preparar_conversa,
 )
+from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.services.mente_canal_coleta import Coleta, ResultadoTranscricao
+from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_ferramentas import LeitoresMente
 
 CANAL = "UC1"
@@ -141,7 +144,7 @@ def test_ciclo_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, at
     prompt = load_prompt("mente_canal_ciclo_manual")
     assert primeira[1].content.startswith(prompt + "\n\n")
     contexto = json.loads(primeira[1].content[len(prompt) + 2:])
-    assert set(contexto) == {"hoje", "notas", "ultimo_relatorio"}
+    assert set(contexto) == {"hoje", "notas", "ultimo_relatorio", "licoes", "referencias"}
     assert [n["texto"] for n in contexto["notas"]] == ["nota antiga"]
     assert contexto["ultimo_relatorio"] is None
     nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
@@ -441,3 +444,164 @@ def test_prompt_de_sistema_sem_titulo_usa_o_id_do_canal(db, repo, settings, ativ
     sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
     sistema = _sistema_recebido(db, repo, settings, sid)
     assert _dados_do_canal(sistema) == {"canal_id": CANAL, "titulo": CANAL}
+
+
+# --- estudos (Fase 2) ---------------------------------------------------------
+
+REF = "UC" + "a" * 22
+OUTRO = "UC" + "b" * 22
+
+
+def _publicado(dias: float) -> str:
+    return (datetime.now(UTC) - timedelta(days=dias)).isoformat().replace("+00:00", "Z")
+
+
+class ColetorFalso:
+    """Coletor público falso: um canal de referência com dois vídeos, sem rede."""
+
+    def __init__(self, custos: dict[str, int] | None = None):
+        self.custos = {"canal": 1, "videos_recentes": 1, "videos": 1, "destaques": 1,
+                       "buscar": 100, **(custos or {})}
+        self.chamadas: list[str] = []
+        self.dados_videos = {
+            v: {"video_id": v, "ref_canal_id": REF, "titulo": f"Título {v}", "descricao": "d",
+                "tags": [], "categoria": "27", "publicado_em": _publicado(dias),
+                "duracao_iso": "PT8M", "views": views, "likes": 1, "comentarios": 0,
+                "thumbnail_url": None}
+            for v, dias, views in (("v1", 40, 5000), ("v2", 60, 800))
+        }
+
+    def _coleta(self, nome, operacao, dados):
+        self.chamadas.append(nome)
+        unidades = self.custos[nome]
+        return Coleta(dados, unidades, [(operacao, unidades)] if unidades else [])
+
+    def canal(self, *, canal_id=None, handle=None):
+        dados = {"id": REF, "titulo": "Referência", "handle": "@ref", "inscritos": 10,
+                 "total_videos": 2, "playlist_uploads": "UUref"} if canal_id == REF else None
+        return self._coleta("canal", "channels", dados)
+
+    def videos_recentes(self, playlist_id, maximo):
+        return self._coleta("videos_recentes", "playlistItems", ["v1", "v2"][:maximo])
+
+    def videos(self, ids):
+        return self._coleta(
+            "videos", "videos", [dict(self.dados_videos[i]) for i in ids if i in self.dados_videos]
+        )
+
+    def destaques(self, canal_id):
+        return self._coleta("destaques", "channelSections", [])
+
+    def buscar(self, consulta, maximo):
+        return self._coleta("buscar", "search", [])
+
+    def transcricao(self, video_id):
+        self.chamadas.append("transcricao")
+        return ResultadoTranscricao("sem_transcricao", motivo="TranscriptsDisabled")
+
+    def baixar_thumbnail(self, url, destino):
+        self.chamadas.append("baixar_thumbnail")
+        return False
+
+
+@pytest.fixture
+def settings_estudos(tmp_path):
+    return Settings(_env_file=None, anthropic_api_key="k-teste",
+                    mente_canal_estudos_dir=tmp_path / "estudos")
+
+
+def _contexto_do_ciclo(modelo, prompt="mente_canal_ciclo_manual") -> dict:
+    texto = modelo.recebidas[0][1].content
+    return json.loads(texto[len(load_prompt(prompt)) + 2:])
+
+
+def test_ciclo_estuda_canal_e_registra_licao(db, repo, settings_estudos, ativa):
+    sid = preparar_ciclo(repo, settings_estudos, CANAL, "ciclo_manual", DONO)
+    coletor = ColetorFalso()
+    estudos = EstudosMente(
+        EstudosRepository(db), coletor, CANAL, sessao_id=sid, orcamento=None,
+        settings=settings_estudos, agora=lambda: datetime.now(UTC),
+    )
+    licao = {"regra": "Título com número concreto", "confianca": "alta", "videos": ["v1", "v2"]}
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage(content="", tool_calls=[_chamada("estudar_canal", {"canal_id": REF})]),
+        AIMessage(content="", tool_calls=[_chamada("estudar_video", {"video_id": "v1"}, "c2")]),
+        AIMessage(content="", tool_calls=[_chamada("registrar_licao", licao, "c3")]),
+        AIMessage(content="", tool_calls=[_chamada("emitir_relatorio", RELATORIO, "c4")]),
+        "feito",
+    ])
+    executar_sessao(db, settings_estudos, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    estudos=estudos)
+
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "concluida"
+    assert [(p["ferramenta"], p["estado"]) for p in linha["passos"]] == [
+        ("estudar_canal", "ok"), ("estudar_video", "ok"),
+        ("registrar_licao", "ok"), ("emitir_relatorio", "ok"),
+    ]
+    nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
+    assert {"estudar_canal", "estudar_video", "registrar_licao", "listar_estudos"} <= nomes
+    gravadas = EstudosRepository(db).licoes(CANAL)
+    assert [(lc["sessao_id"], lc["amostra"], lc["confianca"], lc["videos"]) for lc in gravadas] == [
+        (sid, 2, "baixa", ["v1", "v2"])
+    ]
+    assert EstudosRepository(db).video(CANAL, "v1")["transcricao_estado"] == "sem_transcricao"
+
+
+def test_cota_do_ciclo_esgotada_encerra_sessao(db, repo, tmp_path, ativa, monkeypatch):
+    settings = Settings(_env_file=None, anthropic_api_key="k-teste",
+                        mente_canal_estudos_dir=tmp_path / "estudos", mente_canal_max_cota_ciclo=2)
+    coletor = ColetorFalso(custos={"destaques": 0})  # estudar_canal gasta 3 unidades
+    clientes = []
+
+    def coletor_real(youtube):
+        clientes.append(youtube)
+        return coletor
+
+    monkeypatch.setattr("forge.services.mente_canal.coletor_real", coletor_real)
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage(content="", tool_calls=[
+            _chamada("estudar_canal", {"canal_id": REF}),
+            _chamada("listar_referencias", cid="c2"),
+        ]),
+        "nunca",
+    ])
+    # Sem `estudos` injetado: a sessão monta o seu a partir do cliente dos leitores.
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo,
+                    leitores=_leitores(youtube=lambda: "cliente-youtube"))
+
+    assert clientes == ["cliente-youtube"]
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "orcamento_esgotado"
+    assert linha["erro_codigo"] == "cota_youtube"
+    assert len(modelo.recebidas) == 1
+    assert [(p["ferramenta"], p["estado"]) for p in linha["passos"]] == [("estudar_canal", "ok")]
+    assert EstudosRepository(db).cota_do_dia(CANAL, _hoje(), SP) == 3
+
+
+def test_contexto_do_ciclo_leva_licoes_e_referencias(db, repo, settings, ativa):
+    estudos_repo = EstudosRepository(db)
+    licao_id = estudos_repo.gravar_licao(CANAL, None, "Gancho com pergunta", "baixa", 1, ["v1"])
+    estudos_repo.salvar_referencia(CANAL, REF, titulo="Na lista", handle=None, estado="lista",
+                                   origem="criador", origem_detalhe=None, conta=DONO)
+    estudos_repo.salvar_referencia(CANAL, OUTRO, titulo="Sugerido", handle=None,
+                                   estado="sugerido", origem="busca", origem_detalhe="x",
+                                   conta=None)
+    estudos_repo.gravar_licao("UC2", None, "de outro canal", "baixa", 1, ["v9"])
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    modelo = ModeloRoteirizado(respostas=["sem relatório"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+
+    contexto = _contexto_do_ciclo(modelo)
+    assert [(lc["id"], lc["regra"]) for lc in contexto["licoes"]] == [
+        (licao_id, "Gancho com pergunta")
+    ]
+    assert [r["ref_canal_id"] for r in contexto["referencias"]] == [REF]
+
+
+def test_prompt_de_sistema_fala_de_estudos():
+    sistema = load_prompt("mente_canal_sistema")
+    assert "terceiros" in sistema
+    assert "retenção de vídeo de outro canal" in sistema.lower()

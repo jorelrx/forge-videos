@@ -1,9 +1,11 @@
-"""Ferramentas de leitura da Mente do canal: canal, execuções, board e notas.
+"""Ferramentas da Mente do canal: canal, execuções, board, notas e estudos.
 
-As ferramentas só leem o que o Studio já sabe ler; as duas únicas escritas são
-`gravar_nota` e `emitir_relatorio`, ambas na memória da própria Mente. Os
-leitores entram por injeção (`LeitoresMente`) para que o laço do agente seja
-testado com leitores falsos; `leitores_reais` só liga os serviços existentes.
+As ferramentas do canal só leem o que o Studio já sabe ler; as escritas
+(`gravar_nota`, `emitir_relatorio` e, com estudos, `registrar_analise` e
+`registrar_licao`) ficam todas na memória da própria Mente. Os estudos de
+outros canais passam por `EstudosMente`, que conta a cota. Os leitores entram
+por injeção (`LeitoresMente`) para que o laço do agente seja testado com
+leitores falsos; `leitores_reais` só liga os serviços existentes.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
 from forge.domain.mente_canal import Relatorio, TipoSessao, relatorio_limitado
+from forge.domain.mente_canal_estudos import Analise, Licao
 from forge.infrastructure.logging import get_logger
 from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
 from forge.repositories.catalogo_canal import obter, pagina
@@ -26,9 +29,11 @@ from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.services.catalogo_canal import ANALYTICS, LEITURA, ContextoCanal
 from forge.services.insights_canal import incluir_manuais, periodo
+from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import Ferramenta, RecusaRegra
 from forge.services.publicacao import ler_estado
 from forge.services.studio_query import StudioQueryService
+from forge.services.youtube import YouTubeClient
 
 log = get_logger(__name__)
 
@@ -51,6 +56,9 @@ class LeitoresMente:
     publicacoes: Callable[[], list[dict]]
     fluxos: Callable[[], list[dict]]
     board: Callable[[], dict]
+    # Cliente da Data API do mesmo contexto do canal, para o coletor dos estudos.
+    # Sem ele (leitores de teste da Fase 1) a sessão não oferece ferramentas de estudo.
+    youtube: Callable[[], YouTubeClient] | None = None
 
 
 # --- entradas das ferramentas -------------------------------------------------
@@ -96,7 +104,109 @@ class EntradaNota(_Entrada):
     texto: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
 
 
+_Identificador = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]
+
+
+class EntradaEstudos(_Entrada):
+    ref: _Identificador | None = None
+    formato: Literal["longo", "short"] | None = None
+    outlier_min: float | None = Field(default=None, ge=0)
+    limite: int = Field(default=20, ge=1, le=LIMITE_MAXIMO)
+
+
+class EntradaEstudarCanal(_Entrada):
+    canal_id: Annotated[
+        str, StringConstraints(strip_whitespace=True, pattern=r"^UC[A-Za-z0-9_-]{22}$")
+    ]
+    max_videos: int | None = Field(default=None, ge=1, le=200)
+
+
+class EntradaBuscarCanais(_Entrada):
+    consulta: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=100)]
+    maximo: int = Field(default=10, ge=1, le=25)
+
+
+class EntradaEstudarVideo(_Entrada):
+    video_id: _Identificador
+
+
 # --- montagem -----------------------------------------------------------------
+
+
+def _ferramentas_de_estudo(
+    estudos: EstudosMente, *, tipo: TipoSessao, pausada: bool
+) -> list[Ferramenta]:
+    """Leitura sempre; o que gasta cota ou escreve, só sem pausa; lição, nunca na conversa."""
+    lista = [
+        Ferramenta(
+            "listar_referencias",
+            "Canais de referência deste canal: os que o criador pôs na lista e os sugeridos "
+            "(por busca, destaque ou estudo), com estado, origem e título. Não gasta cota."
+            + AVISO_DADOS,
+            EntradaVazia,
+            lambda e: estudos.listar_referencias(),
+        ),
+        Ferramenta(
+            "listar_estudos",
+            "Canais e vídeos de outros canais já estudados: título, data, formato, "
+            "visualizações, pontuação de outlier e estado da transcrição. Filtros: ref (id do "
+            "canal), formato (longo ou short), outlier_min (a partir de 0) e limite (1 a 50). "
+            "Não gasta cota." + AVISO_DADOS,
+            EntradaEstudos,
+            lambda e: estudos.listar_estudos(e.ref, e.formato, e.outlier_min, e.limite),
+        ),
+    ]
+    if pausada:
+        return lista
+    lista += [
+        Ferramenta(
+            "estudar_canal",
+            "Estuda um canal público pelo id (UC...): coleta os vídeos mais recentes "
+            "(max_videos de 1 a 200; padrão da configuração), calcula a mediana de "
+            "visualizações, a frequência de publicação e o outlier de cada vídeo, e sugere os "
+            "canais em destaque. Gasta 1 unidade de cota por chamada à Data API. Só números "
+            "públicos: retenção de vídeo de outro canal não existe." + AVISO_DADOS,
+            EntradaEstudarCanal,
+            lambda e: estudos.estudar_canal(e.canal_id, e.max_videos),
+        ),
+        Ferramenta(
+            "buscar_canais",
+            "Busca canais no YouTube por tema (consulta de 2 a 100 caracteres; maximo de 1 a "
+            "25, padrão 10) e grava os novos como sugestões. Cada busca custa 100 unidades de "
+            "cota, com teto diário de buscas; além do teto é recusada com "
+            "cota_busca_esgotada." + AVISO_DADOS,
+            EntradaBuscarCanais,
+            lambda e: estudos.buscar_canais(e.consulta, e.maximo),
+        ),
+        Ferramenta(
+            "estudar_video",
+            "Estuda um vídeo público pelo id: dados públicos, thumbnail, trecho da transcrição "
+            "(sem transcrição o estado é sem_transcricao), a análise anterior e as lições que "
+            "o citam. Gasta 1 unidade de cota. Vídeo inexistente é recusado com "
+            "video_desconhecido." + AVISO_DADOS,
+            EntradaEstudarVideo,
+            lambda e: estudos.estudar_video(e.video_id),
+        ),
+        Ferramenta(
+            "registrar_analise",
+            "Registra a análise de um vídeo já estudado: abertura, estrutura, padrão de "
+            "título, por que funcionou e, se houver, os elementos da thumbnail. Vídeo não "
+            "estudado é recusado com video_nao_estudado.",
+            Analise,
+            estudos.registrar_analise,
+        ),
+    ]
+    if tipo != "conversa":
+        lista.append(Ferramenta(
+            "registrar_licao",
+            "Registra uma lição: uma regra curta e os vídeos estudados que a sustentam. A "
+            "amostra é contada pelo servidor (vídeos distintos) e limita a confiança: menos de "
+            "3 vira baixa; 3 a 5 no máximo média. Vídeo não estudado é recusado com "
+            "video_nao_estudado.",
+            Licao,
+            estudos.registrar_licao,
+        ))
+    return lista
 
 
 def montar_ferramentas(
@@ -107,6 +217,7 @@ def montar_ferramentas(
     *,
     tipo: TipoSessao,
     pausada: bool,
+    estudos: EstudosMente | None = None,
 ) -> dict[str, Ferramenta]:
     def detalhe(e: EntradaDetalhe) -> dict:
         dados = leitores.detalhe_video(e.video_id, e.inicio, e.fim)
@@ -203,6 +314,8 @@ def montar_ferramentas(
             Relatorio,
             emitir_relatorio,
         ))
+    if estudos is not None:
+        lista += _ferramentas_de_estudo(estudos, tipo=tipo, pausada=pausada)
     return {f.nome: f for f in lista}
 
 
@@ -330,4 +443,5 @@ def leitores_reais(db, settings, canal: str, dono: str) -> LeitoresMente:
         publicacoes=publicacoes,
         fluxos=fluxos,
         board=board,
+        youtube=lambda: ctx().youtube,
     )

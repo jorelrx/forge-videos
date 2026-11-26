@@ -30,6 +30,9 @@ from forge.infrastructure.logging import get_logger
 from forge.llms.mente_canal import build_mente_canal_model
 from forge.prompts.loader import load_prompt
 from forge.repositories.mente_canal import MenteRepository
+from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.services.mente_canal_coleta import coletor_real
+from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento
 from forge.services.mente_canal_ferramentas import (
     LeitoresMente,
@@ -141,7 +144,13 @@ def _sistema(repo: MenteRepository, canal: str, dono: str) -> SystemMessage:
 
 
 def _mensagens(
-    repo: MenteRepository, canal: str, dono: str, sessao_id: str, tipo: TipoSessao, hoje
+    repo: MenteRepository,
+    estudos_repo: EstudosRepository,
+    canal: str,
+    dono: str,
+    sessao_id: str,
+    tipo: TipoSessao,
+    hoje,
 ) -> list[BaseMessage]:
     sistema = _sistema(repo, canal, dono)
     if tipo == "conversa":
@@ -150,6 +159,8 @@ def _mensagens(
         "hoje": hoje.isoformat(),
         "notas": repo.notas(canal),
         "ultimo_relatorio": repo.ultimo_relatorio(canal),
+        "licoes": estudos_repo.licoes(canal, 20),
+        "referencias": estudos_repo.referencias(canal, "lista"),
     }
     texto = load_prompt(PROMPT_CICLO[tipo]) + "\n\n" + json.dumps(
         contexto, ensure_ascii=False, default=str
@@ -167,6 +178,7 @@ def _executar(
     *,
     modelo: BaseChatModel | None,
     leitores: LeitoresMente | None,
+    estudos: EstudosMente | None,
     agora: Callable[[], datetime],
 ) -> _Desfecho:
     estado = repo.estado(canal)
@@ -209,8 +221,15 @@ def _executar(
         except Exception as e:  # noqa: BLE001 - chave ausente ou provider mal configurado
             return _Desfecho("falhou", "configuracao", str(e))
 
+    estudos_repo = EstudosRepository(db)
+    if estudos is None and leitores.youtube is not None:
+        # Mesmo ContextoCanal dos leitores: a cota gasta conta no orçamento desta sessão.
+        estudos = EstudosMente(
+            estudos_repo, coletor_real(leitores.youtube()), canal,
+            sessao_id=sessao_id, orcamento=orcamento, settings=settings, agora=agora,
+        )
     ferramentas = montar_ferramentas(
-        leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada
+        leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada, estudos=estudos
     )
 
     def pausada() -> bool:
@@ -224,7 +243,7 @@ def _executar(
     resultado = executar_loop(
         modelo,
         ferramentas,
-        _mensagens(repo, canal, estado.dono, sessao_id, tipo, hoje),
+        _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje),
         repo=repo,
         sessao_id=sessao_id,
         orcamento=orcamento,
@@ -246,6 +265,7 @@ def executar_sessao(
     *,
     modelo: BaseChatModel | None = None,
     leitores: LeitoresMente | None = None,
+    estudos: EstudosMente | None = None,
     agora: Callable[[], datetime] | None = None,
 ) -> None:
     """Roda a sessão aberta por `preparar_*` e sempre a fecha; nunca levanta.
@@ -272,7 +292,8 @@ def executar_sessao(
         repo = MenteRepository(db)
         desfecho = _executar(
             db, settings, repo, canal, sessao_id, execucao,
-            modelo=modelo, leitores=leitores, agora=agora or (lambda: datetime.now(UTC)),
+            modelo=modelo, leitores=leitores, estudos=estudos,
+            agora=agora or (lambda: datetime.now(UTC)),
         )
     except Exception as e:  # noqa: BLE001 - a sessão nunca fica em andamento
         log.exception(

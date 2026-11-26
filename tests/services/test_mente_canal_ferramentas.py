@@ -11,6 +11,7 @@ from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.schema import init_db
 from forge.services.mente_canal_execucao import executar_ferramenta
 from forge.services.mente_canal_ferramentas import (
+    AVISO_DADOS,
     LeitoresMente,
     leitores_reais,
     montar_ferramentas,
@@ -225,3 +226,101 @@ def test_leitores_reais_sem_credencial_reconectar(services_db, tmp_path):
     assert leitores.publicacoes() == []
     board = leitores.board()
     assert board["aprovacoes"] == [] and board["ideias"] == [] and board["pauta"] is None
+
+
+# --- ferramentas de estudo (Fase 2) ------------------------------------------
+
+ESTUDO_LEITURA = {"listar_referencias", "listar_estudos"}
+ESTUDO_COTA = {"estudar_canal", "buscar_canais", "estudar_video", "registrar_analise"}
+ESTUDO_TEXTO_YOUTUBE = {
+    "listar_referencias", "listar_estudos", "estudar_canal", "buscar_canais", "estudar_video",
+}
+REF = "UC" + "a" * 22
+
+
+class EstudosEspiao:
+    """Faz as vezes de `EstudosMente`: registra a chamada e devolve o que recebeu."""
+
+    def __init__(self):
+        self.chamadas: list[tuple] = []
+
+    def __getattr__(self, nome):
+        def chamar(*args):
+            self.chamadas.append((nome, *args))
+            return {"chamada": nome}
+        return chamar
+
+
+def _montar_estudos(repo, sid, *, tipo="ciclo_manual", pausada=False, estudos=None):
+    return montar_ferramentas(
+        L, repo, "UC1", sid, tipo=tipo, pausada=pausada, estudos=estudos or EstudosEspiao()
+    )
+
+
+def test_sem_estudos_nenhuma_ferramenta_de_estudo(repo, sid):
+    assert not (set(_montar(repo, sid)) & (ESTUDO_LEITURA | ESTUDO_COTA | {"registrar_licao"}))
+
+
+def test_ferramentas_de_estudo_somem_com_mente_pausada(repo, sid):
+    ativa = _montar_estudos(repo, sid)
+    assert ESTUDO_LEITURA | ESTUDO_COTA | {"registrar_licao"} <= set(ativa)
+    for tipo in ("ciclo_manual", "conversa"):
+        pausada = _montar_estudos(repo, sid, tipo=tipo, pausada=True)
+        novas = set(pausada) - LEITURA - {"emitir_relatorio"}
+        assert novas == ESTUDO_LEITURA
+
+
+def test_registrar_licao_fora_da_conversa(repo, sid):
+    assert "registrar_licao" not in _montar_estudos(repo, sid, tipo="conversa")
+    assert ESTUDO_COTA <= set(_montar_estudos(repo, sid, tipo="conversa"))
+    assert "registrar_licao" in _montar_estudos(repo, sid, tipo="ciclo_semanal")
+
+
+def test_descricoes_de_estudo_trazem_aviso_de_dados(repo, sid):
+    fs = _montar_estudos(repo, sid)
+    for nome in ESTUDO_TEXTO_YOUTUBE:
+        assert fs[nome].descricao.endswith(AVISO_DADOS), nome
+    busca = fs["buscar_canais"].descricao
+    assert "100 unidades de cota" in busca and "teto diário" in busca
+
+
+def test_ferramentas_de_estudo_validam_e_repassam(repo, sid):
+    espiao = EstudosEspiao()
+    fs = _montar_estudos(repo, sid, estudos=espiao)
+
+    executar_ferramenta(repo, sid, fs, "estudar_canal", {"canal_id": "@handle"})
+    assert _ultimo_passo(repo, sid)["saida"]["erro"] == "argumentos_invalidos"
+    executar_ferramenta(repo, sid, fs, "estudar_canal", {"canal_id": REF, "max_videos": 201})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    executar_ferramenta(repo, sid, fs, "buscar_canais", {"consulta": "x"})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    executar_ferramenta(repo, sid, fs, "buscar_canais", {"consulta": "astronomia", "maximo": 26})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    executar_ferramenta(repo, sid, fs, "listar_estudos", {"outlier_min": -1})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    executar_ferramenta(repo, sid, fs, "listar_estudos", {"limite": 51})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    executar_ferramenta(repo, sid, fs, "registrar_licao",
+                        {"regra": "r", "confianca": "alta", "videos": ["v1"], "amostra": 9})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    assert espiao.chamadas == []
+
+    executar_ferramenta(repo, sid, fs, "estudar_canal", {"canal_id": REF})
+    executar_ferramenta(repo, sid, fs, "buscar_canais", {"consulta": "astronomia"})
+    executar_ferramenta(repo, sid, fs, "estudar_video", {"video_id": "v1"})
+    executar_ferramenta(repo, sid, fs, "listar_estudos", {"formato": "short", "outlier_min": 2})
+    executar_ferramenta(repo, sid, fs, "listar_referencias", {})
+    assert espiao.chamadas == [
+        ("estudar_canal", REF, None),
+        ("buscar_canais", "astronomia", 10),
+        ("estudar_video", "v1"),
+        ("listar_estudos", None, "short", 2.0, 20),
+        ("listar_referencias",),
+    ]
+    analise = {"video_id": "v1", "abertura": "a", "estrutura": "e", "padrao_titulo": "p",
+               "por_que_funcionou": "w"}
+    executar_ferramenta(repo, sid, fs, "registrar_analise", analise)
+    executar_ferramenta(repo, sid, fs, "registrar_licao",
+                        {"regra": "r", "confianca": "alta", "videos": ["v1"]})
+    assert [c[0] for c in espiao.chamadas[-2:]] == ["registrar_analise", "registrar_licao"]
+    assert espiao.chamadas[-1][1].videos == ["v1"]

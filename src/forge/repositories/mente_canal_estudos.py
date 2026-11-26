@@ -17,6 +17,8 @@ _CAMPOS_VIDEO = (
     "transcricao_estado", "transcricao_motivo", "outlier",
 )
 
+_CAMPOS_PRESERVADOS = ("outlier", "thumbnail_arquivo", "transcricao_estado", "transcricao_motivo")
+
 
 def _video(row) -> dict:
     d = dict(row)
@@ -144,10 +146,23 @@ class EstudosRepository:
 
     # --- vídeos estudados ------------------------------------------------
     def salvar_video(self, canal: str, dados: dict) -> None:
-        valores = [dados.get(c) for c in _CAMPOS_VIDEO]
-        i = _CAMPOS_VIDEO.index("transcricao_estado")
-        valores[i] = valores[i] or "pendente"
         with self.db.transaction(immediate=True) as conn:
+            atual = conn.execute(
+                "SELECT " + ", ".join(_CAMPOS_PRESERVADOS)
+                + " FROM mente_canal_videos_estudados WHERE canal_id=? AND video_id=?",
+                (canal, dados["video_id"]),
+            ).fetchone()
+            # Reenviar só as estatísticas não pode apagar transcrição, miniatura nem outlier.
+            dados = {
+                **dados,
+                **{
+                    c: dados.get(c) if dados.get(c) is not None else (atual[c] if atual else None)
+                    for c in _CAMPOS_PRESERVADOS
+                },
+            }
+            if dados["transcricao_estado"] is None:
+                dados["transcricao_estado"] = "pendente"
+            valores = [dados.get(c) for c in _CAMPOS_VIDEO]
             conn.execute(
                 "INSERT INTO mente_canal_videos_estudados (canal_id, video_id, "
                 + ", ".join(_CAMPOS_VIDEO)

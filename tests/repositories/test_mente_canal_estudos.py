@@ -98,6 +98,20 @@ def test_video_upsert_nao_duplica_e_guarda_tags(repo):
     assert v["transcricao_estado"] == "pendente"
 
 
+def test_salvar_video_so_com_estatisticas_preserva_estado_coletado(repo):
+    repo.salvar_video(C, _video(
+        "v1", views=10, transcricao_estado="ok", thumbnail_arquivo="t.jpg", outlier=2.5,
+        transcricao_motivo="m",
+    ))
+    repo.salvar_video(C, _video("v1", views=99))
+    v = repo.video(C, "v1")
+    assert v["views"] == 99
+    assert v["transcricao_estado"] == "ok"
+    assert v["thumbnail_arquivo"] == "t.jpg"
+    assert v["outlier"] == 2.5
+    assert v["transcricao_motivo"] == "m"
+
+
 def test_videos_filtra_por_formato_outlier_licao_e_data(repo):
     repo.salvar_video(C, _video("v1", formato="longo", publicado_em="2026-03-01T00:00:00+00:00"))
     repo.salvar_video(C, _video("v2", formato="short", publicado_em="2026-02-01T00:00:00+00:00"))

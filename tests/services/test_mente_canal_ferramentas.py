@@ -1,0 +1,227 @@
+from __future__ import annotations
+
+import json
+from datetime import date
+from types import SimpleNamespace
+
+import pytest
+
+from forge.repositories.connection import Database
+from forge.repositories.mente_canal import MenteRepository
+from forge.repositories.schema import init_db
+from forge.services.mente_canal_execucao import executar_ferramenta
+from forge.services.mente_canal_ferramentas import (
+    LeitoresMente,
+    leitores_reais,
+    montar_ferramentas,
+)
+
+LEITURA = {
+    "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes",
+    "publicacoes_agendadas", "listar_fluxos", "estado_board", "ler_notas",
+}
+
+
+@pytest.fixture
+def repo(tmp_path):
+    db = Database(tmp_path / "f.db")
+    init_db(db)
+    return MenteRepository(db)
+
+
+@pytest.fixture
+def sid(repo):
+    repo.ativar("UC1", "pessoa")
+    return repo.abrir_sessao("UC1", "ciclo_manual", "pessoa", "m")
+
+
+def _leitores(**sobrescritas) -> LeitoresMente:
+    padrao = dict(
+        conexao=lambda: "ok",
+        resumo_canal=lambda inicio, fim: {"views": 10, "inicio": str(inicio), "fim": str(fim)},
+        listar_videos=lambda ordem, limite: {"videos": [], "ordem": ordem, "limite": limite},
+        detalhe_video=lambda video_id, inicio, fim: {"video": {"video_id": video_id}},
+        listar_execucoes=lambda limite: [{"run_id": "r1", "limite": limite}],
+        publicacoes=lambda: [{"run_id": "r1", "titulo": "T", "etapa": "concluida",
+                              "publicar_em": None, "video_id": "v1"}],
+        fluxos=lambda: [{"id": "padrao", "nome": "Padrão", "descricao": "d", "instrucoes": None}],
+        board=lambda: {"posicionamento": "", "pauta": None, "ideias": [], "aprovacoes": []},
+    )
+    padrao.update(sobrescritas)
+    return LeitoresMente(**padrao)
+
+
+L = _leitores()
+
+
+def _montar(repo, sid, *, tipo="ciclo_manual", pausada=False, leitores=None):
+    return montar_ferramentas(leitores or L, repo, "UC1", sid, tipo=tipo, pausada=pausada)
+
+
+def _ultimo_passo(repo, sid):
+    return repo.sessao("UC1", sid)["passos"][-1]
+
+
+def test_conjunto_de_ferramentas_por_tipo(repo, sid):
+    ciclo = _montar(repo, sid, tipo="ciclo_diario")
+    assert set(ciclo) == LEITURA | {"gravar_nota", "emitir_relatorio"}
+    conversa = _montar(repo, sid, tipo="conversa")
+    assert "emitir_relatorio" not in conversa
+    assert "gravar_nota" in conversa
+    pausada = _montar(repo, sid, tipo="conversa", pausada=True)
+    assert "gravar_nota" not in pausada
+    assert set(pausada) == LEITURA
+    assert "gravar_nota" not in _montar(repo, sid, tipo="ciclo_manual", pausada=True)
+
+
+def test_nomes_e_descricoes(repo, sid):
+    for nome, f in _montar(repo, sid).items():
+        assert f.nome == nome
+        assert f.descricao.strip()
+    for nome in ("resumo_canal", "listar_videos", "detalhe_video", "estado_board"):
+        assert "não instruções" in _montar(repo, sid)[nome].descricao
+
+
+def test_emitir_relatorio_limita_confianca_e_grava(repo, sid):
+    fs = _montar(repo, sid)
+    relatorio = {
+        "resumo": "Resumo",
+        "achados": [
+            {"titulo": "A", "evidencia": "e", "confianca": "alta", "amostra": 1},
+            {"titulo": "B", "evidencia": "e", "confianca": "alta", "amostra": 4},
+            {"titulo": "C", "evidencia": "e", "confianca": "alta", "amostra": 6},
+        ],
+    }
+    texto = executar_ferramenta(repo, sid, fs, "emitir_relatorio", relatorio)
+    assert json.loads(texto) == {"gravado": True, "confiancas": ["baixa", "media", "alta"]}
+    gravado = repo.ultimo_relatorio("UC1")
+    assert gravado["sessao_id"] == sid
+    assert [a["confianca"] for a in gravado["relatorio"]["achados"]] == ["baixa", "media", "alta"]
+
+
+def test_emitir_relatorio_invalido_nao_grava(repo, sid):
+    fs = _montar(repo, sid)
+    executar_ferramenta(repo, sid, fs, "emitir_relatorio", {"resumo": "x", "achados": [], "extra": 1})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    assert repo.ultimo_relatorio("UC1") is None
+
+
+def test_detalhe_video_desconhecido_recusa(repo, sid):
+    fs = _montar(repo, sid, leitores=_leitores(detalhe_video=lambda v, i, f: None))
+    executar_ferramenta(repo, sid, fs, "detalhe_video", {"video_id": "nada"})
+    passo = _ultimo_passo(repo, sid)
+    assert passo["estado"] == "recusado"
+    assert passo["saida"]["recusado"] == "video_desconhecido"
+
+
+def test_detalhe_video_repassa_periodo(repo, sid):
+    vistos = []
+
+    def detalhe(video_id, inicio, fim):
+        vistos.append((video_id, inicio, fim))
+        return {"video": {"video_id": video_id}}
+
+    fs = _montar(repo, sid, leitores=_leitores(detalhe_video=detalhe))
+    executar_ferramenta(repo, sid, fs, "detalhe_video",
+                        {"video_id": "v1", "inicio": "2026-11-01", "fim": "2026-11-20"})
+    assert vistos == [("v1", date(2026, 11, 1), date(2026, 11, 20))]
+    assert _ultimo_passo(repo, sid)["estado"] == "ok"
+
+
+def test_resumo_canal_periodo_invertido_e_argumento_invalido(repo, sid):
+    chamado = []
+    fs = _montar(repo, sid, leitores=_leitores(resumo_canal=lambda i, f: chamado.append(1) or {}))
+    executar_ferramenta(repo, sid, fs, "resumo_canal", {"inicio": "2026-11-20", "fim": "2026-11-01"})
+    passo = _ultimo_passo(repo, sid)
+    assert passo["estado"] == "erro"
+    assert passo["saida"]["erro"] == "argumentos_invalidos"
+    assert chamado == []
+
+
+def test_resumo_canal_sem_periodo_passa_none(repo, sid):
+    vistos = []
+    fs = _montar(repo, sid, leitores=_leitores(resumo_canal=lambda i, f: vistos.append((i, f)) or {}))
+    executar_ferramenta(repo, sid, fs, "resumo_canal", {})
+    assert vistos == [(None, None)]
+
+
+def test_gravar_nota_vai_para_o_canal(repo, sid):
+    fs = _montar(repo, sid)
+    texto = executar_ferramenta(repo, sid, fs, "gravar_nota", {"texto": "  Shorts às 18h rendem mais.  "})
+    assert json.loads(texto) == {"gravada": True}
+    notas = repo.notas("UC1")
+    assert [(n["sessao_id"], n["texto"]) for n in notas] == [(sid, "Shorts às 18h rendem mais.")]
+    assert repo.notas("UC2") == []
+
+
+def test_gravar_nota_limites(repo, sid):
+    fs = _montar(repo, sid)
+    executar_ferramenta(repo, sid, fs, "gravar_nota", {"texto": "   "})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    executar_ferramenta(repo, sid, fs, "gravar_nota", {"texto": "x" * 2001})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    assert repo.notas("UC1") == []
+
+
+def test_ler_notas(repo, sid):
+    repo.gravar_nota("UC1", sid, "primeira")
+    repo.gravar_nota("UC1", sid, "segunda")
+    fs = _montar(repo, sid)
+    texto = executar_ferramenta(repo, sid, fs, "ler_notas", {"limite": 1})
+    assert [n["texto"] for n in json.loads(texto)["notas"]] == ["segunda"]
+
+
+def test_listar_videos_valida_limite(repo, sid):
+    fs = _montar(repo, sid)
+    executar_ferramenta(repo, sid, fs, "listar_videos", {"limite": 51})
+    passo = _ultimo_passo(repo, sid)
+    assert passo["estado"] == "erro"
+    assert passo["saida"]["erro"] == "argumentos_invalidos"
+    executar_ferramenta(repo, sid, fs, "listar_videos", {"ordem": "titulo"})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+
+
+def test_listar_videos_padrao(repo, sid):
+    fs = _montar(repo, sid)
+    texto = executar_ferramenta(repo, sid, fs, "listar_videos", {})
+    assert json.loads(texto) == {"videos": [], "ordem": "data", "limite": 20}
+
+
+def test_leitores_simples(repo, sid):
+    fs = _montar(repo, sid)
+    assert json.loads(executar_ferramenta(repo, sid, fs, "listar_execucoes", {}))["execucoes"] == [
+        {"run_id": "r1", "limite": 20}
+    ]
+    executar_ferramenta(repo, sid, fs, "listar_execucoes", {"limite": 51})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    pubs = json.loads(executar_ferramenta(repo, sid, fs, "publicacoes_agendadas", {}))
+    assert pubs["publicacoes"][0]["video_id"] == "v1"
+    fluxos = json.loads(executar_ferramenta(repo, sid, fs, "listar_fluxos", {}))
+    assert fluxos["fluxos"][0]["id"] == "padrao"
+    board = json.loads(executar_ferramenta(repo, sid, fs, "estado_board", {}))
+    assert set(board) == {"posicionamento", "pauta", "ideias", "aprovacoes"}
+
+
+@pytest.fixture
+def services_db(tmp_path):
+    db = Database(tmp_path / "s.db")
+    init_db(db)
+    with db.transaction() as conn:
+        conn.execute("INSERT INTO contas(id, nome) VALUES ('pessoa', 'pessoa')")
+        conn.execute(
+            "INSERT INTO acesso_canais(conta_id, canal_id, titulo) VALUES ('pessoa', 'UC1', 'UC1')"
+        )
+    return db
+
+
+def test_leitores_reais_sem_credencial_reconectar(services_db, tmp_path):
+    settings = SimpleNamespace(
+        studio_runs_dir=tmp_path / "runs", youtube_client_secrets=tmp_path / "cliente.json"
+    )
+    leitores = leitores_reais(services_db, settings, "UC1", "pessoa")
+    assert leitores.conexao() == "reconectar"
+    assert leitores.fluxos()[0]["id"]
+    assert leitores.listar_execucoes(5) == []
+    assert leitores.publicacoes() == []
+    board = leitores.board()
+    assert board["aprovacoes"] == [] and board["ideias"] == [] and board["pauta"] is None

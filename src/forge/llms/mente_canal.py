@@ -4,6 +4,7 @@ from langchain_openai import ChatOpenAI
 
 from forge.infrastructure.config import Settings
 from forge.infrastructure.logging import get_logger
+from forge.llms.mente_canal_claude import ClaudeMenteChatModel
 
 logger = get_logger(__name__)
 
@@ -13,9 +14,11 @@ BETA_FALLBACK = "server-side-fallback-2026-07-01"
 def build_mente_canal_model(settings: Settings) -> BaseChatModel:
     """Modelo da Mente do canal: provider e chave próprios, nunca os do escritor."""
     modelo = settings.resolved_mente_canal_model
-    chave = settings.resolved_mente_canal_api_key
     provider = settings.mente_canal_provider
     logger.info("Building mente_canal model", provider=provider, model=modelo)
+    if provider == "claude":
+        return ClaudeMenteChatModel(settings=settings, model=modelo)
+    chave = settings.resolved_mente_canal_api_key
     if provider == "openai":
         return ChatOpenAI(
             model=modelo,

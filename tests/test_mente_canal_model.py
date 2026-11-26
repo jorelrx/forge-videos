@@ -6,8 +6,7 @@ from forge.llms.mente_canal import build_mente_canal_model
 
 
 def test_padrao_e_sonnet_sem_thinking_com_fallback():
-    s = Settings(_env_file=None, anthropic_api_key="k")
-    assert s.mente_canal_provider == "anthropic"
+    s = Settings(_env_file=None, mente_canal_provider="anthropic", anthropic_api_key="k")
     assert s.resolved_mente_canal_model == "claude-sonnet-5-5"
     m = build_mente_canal_model(s)
     payload = m._get_request_payload([HumanMessage("oi")])

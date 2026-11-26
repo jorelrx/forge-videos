@@ -103,7 +103,9 @@ class Settings(BaseSettings):
     review_provider: Provider | None = None
     review_model: str | None = None
     # Mente do canal: provider/modelo próprios, nunca os do escritor.
-    mente_canal_provider: Literal["anthropic", "openai"] = "anthropic"
+    # `claude` (padrão) roda pela assinatura via `claude -p`, sem chave; o
+    # custo em US$ é então uma referência pela tabela de preços da API.
+    mente_canal_provider: Literal["claude", "anthropic", "openai"] = "claude"
     mente_canal_model: str | None = None
     mente_canal_hora_ciclo: int = Field(default=6, ge=0, le=23)
     mente_canal_fuso: str = "America/Sao_Paulo"
@@ -326,7 +328,7 @@ class Settings(BaseSettings):
     def resolved_mente_canal_model(self) -> str:
         if self.mente_canal_model:
             return self.mente_canal_model
-        if self.mente_canal_provider == "anthropic":
+        if self.mente_canal_provider in ("claude", "anthropic"):
             return "claude-sonnet-5-5"
         raise ValueError(
             f"FORGE_MENTE_CANAL_MODEL obrigatório para o provider '{self.mente_canal_provider}'"
@@ -342,6 +344,8 @@ class Settings(BaseSettings):
     @property
     def resolved_mente_canal_api_key(self) -> str:
         """Chave só do provider da Mente; a genérica `api_key` não entra."""
+        if self.mente_canal_provider == "claude":
+            raise ValueError("O provider 'claude' da Mente usa a assinatura, sem API key")
         chave = {
             "anthropic": self.anthropic_api_key,
             "openai": self.openai_api_key,

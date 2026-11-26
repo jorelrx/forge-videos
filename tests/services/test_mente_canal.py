@@ -213,7 +213,7 @@ def test_dono_sem_acesso_ao_canal_falha_sem_acesso(db, repo, settings, ativa):
 
 def test_modelo_sem_chave_falha_configuracao(db, repo, ativa, monkeypatch):
     monkeypatch.delenv("FORGE_ANTHROPIC_API_KEY", raising=False)
-    settings = Settings(_env_file=None, anthropic_api_key=None)
+    settings = Settings(_env_file=None, mente_canal_provider="anthropic", anthropic_api_key=None)
     sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
     executar_sessao(db, settings, CANAL, sid, leitores=_leitores())
     linha = _linha(repo, sid)

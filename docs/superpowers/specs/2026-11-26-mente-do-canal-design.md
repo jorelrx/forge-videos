@@ -48,6 +48,8 @@ Motor do agente B:
 | Forge como servidor MCP + `claude -p`/`codex exec` (assinatura) | Custo ~zero; loop dentro da CLI, controle menor. | Não escolhido. |
 | **Loop próprio em LangGraph no forge, API paga** | Controle total de cada passo, orçamento exato, testes com modelo falso; paga por token. | **Escolhido pelo criador.** |
 
+Depois da Fase 1 o criador pediu a assinatura: o loop continua próprio, e só o modelo passa a ser chamado pelo `claude -p` (ver **O agente**).
+
 ## Decisões do criador
 
 1. **Gerente com aprovação**, refinado em regra por fluxo:
@@ -91,7 +93,7 @@ A Mente propõe promoção ("promover fluxo X: 3 vídeos, 1,6× a mediana") como
 
 ## O agente
 
-- **Loop**: LangGraph, modelo com chamada de ferramentas (`bind_tools`). Nenhum provider atual do forge faz tool calling (`claude` roda com `--tools ""`, `codex` é texto); a Mente usa provider próprio: `FORGE_MENTE_CANAL_PROVIDER` (`anthropic` | `openai`), `FORGE_MENTE_CANAL_MODEL`, chave do provider. *Minha escolha de padrão: Anthropic, `claude-sonnet-5-5` — bom em ferramentas, custo menor que Opus; o criador pode trocar.* Não usa GPU: não passa pelo broker.
+- **Loop**: LangGraph, modelo com chamada de ferramentas (`bind_tools`). A Mente usa provider próprio: `FORGE_MENTE_CANAL_PROVIDER` (`claude` | `anthropic` | `openai`), `FORGE_MENTE_CANAL_MODEL`. **Atualização pós-Fase 1, decisão do criador:** o padrão é `claude`, a assinatura pelo mesmo `claude -p` do roteiro. O CLI continua sem ferramentas próprias (`--tools=`); as ferramentas da Mente vão no prompt e o modelo responde por `--json-schema` com `texto` + `chamadas`, que o adaptador converte em `tool_calls` — o laço LangGraph segue sendo o do forge. Nesse provider o custo em US$ é referência (tabela de preços da API) e o limite real é a cota da assinatura. `anthropic`/`openai` seguem disponíveis por chave. Modelo padrão `claude-sonnet-5-5`. Não usa GPU: não passa pelo broker.
 - **Gatilhos**: ciclo diário (proposta 06:00, America/Sao_Paulo), ciclo semanal mais profundo (proposta: domingo), ciclo sob demanda pelo botão, e conversa. Cada um tem um objetivo-semente no prompt (diário: ler novidades e resultados; semanal: estudo de referências, revisão de lições, plano da semana).
 - **Conversa**: mesmo agente e mesmas ferramentas, com as mesmas regras. O criador pode pedir ação no chat ("gera um short sobre X"); o que ela fizer segue a regra do fluxo.
 - **Memória entre ciclos**: o agente não guarda contexto entre execuções. Lembra por dados: lições, estudos, decisões e motivos de recusa do criador, notas que ela grava. O início de cada ciclo carrega um resumo desse estado (as recusas recentes entram sempre, para ela não repetir sugestão recusada).

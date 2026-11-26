@@ -104,3 +104,65 @@ def test_parar_encerra_a_thread(db, settings):
     ag.parar()
     ag.join(timeout=2)
     assert not ag.is_alive()
+
+
+def _dois_canais(db):
+    repo = MenteRepository(db)
+    repo.ativar("UC1", "p")
+    repo.ativar("UC2", "p")
+    return repo
+
+
+AGORA = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
+
+
+def test_excecao_inesperada_no_preparo_nao_aborta_o_tick(db, settings, monkeypatch):
+    _dois_canais(db)
+    from forge.services import agenda_mente_canal as mod
+
+    original = mod.preparar_ciclo
+
+    def preparar(repo, s, canal, tipo, conta):
+        if canal == "UC1":
+            raise RuntimeError("banco travado")
+        return original(repo, s, canal, tipo, conta)
+
+    monkeypatch.setattr(mod, "preparar_ciclo", preparar)
+    chamadas = []
+    ag = AgendadorMente(settings, db=db, executar=lambda d, s, c, sid, **kw: chamadas.append(c))
+    assert ag.rodar_uma_vez(AGORA) == ["UC2"]
+    assert chamadas == ["UC2"]
+
+
+def test_excecao_ao_marcar_nao_aborta_o_tick(db, settings, monkeypatch):
+    repo = _dois_canais(db)
+    original = MenteRepository.marcar_ciclo_diario
+
+    def marcar(self, canal, dia):
+        if canal == "UC1":
+            raise RuntimeError("locked")
+        return original(self, canal, dia)
+
+    monkeypatch.setattr(MenteRepository, "marcar_ciclo_diario", marcar)
+    chamadas = []
+    ag = AgendadorMente(settings, db=db, executar=lambda d, s, c, sid, **kw: chamadas.append(c))
+    assert ag.rodar_uma_vez(AGORA) == ["UC2"]
+    assert chamadas == ["UC2"]
+    assert repo.estado("UC2").ultimo_ciclo_diario == date(2026, 11, 26)
+
+
+def test_value_error_do_preparo_segue_para_o_proximo(db, settings, monkeypatch):
+    _dois_canais(db)
+    from forge.services import agenda_mente_canal as mod
+
+    original = mod.preparar_ciclo
+
+    def preparar(repo, s, canal, tipo, conta):
+        if canal == "UC1":
+            raise ValueError("modelo mal configurado")
+        return original(repo, s, canal, tipo, conta)
+
+    monkeypatch.setattr(mod, "preparar_ciclo", preparar)
+    chamadas = []
+    ag = AgendadorMente(settings, db=db, executar=lambda d, s, c, sid, **kw: chamadas.append(c))
+    assert ag.rodar_uma_vez(AGORA) == ["UC2"]

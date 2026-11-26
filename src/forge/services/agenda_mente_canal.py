@@ -80,24 +80,31 @@ class AgendadorMente(threading.Thread):
         hoje = agora.astimezone(self.fuso).date()
         disparados: list[str] = []
         for canal in devidos:
-            # Marca antes de preparar: falha não repete a cada minuto no mesmo dia.
-            repo.marcar_ciclo_diario(canal, hoje)
             try:
-                sessao_id = preparar_ciclo(repo, self.settings, canal, "ciclo_diario", None)
-            except (MenteOcupada, MenteInativa, MentePausada) as e:
-                log.info("mente_canal_ciclo_recusado", canal=canal, motivo=type(e).__name__)
-                continue
-            except ValueError as e:  # modelo da Mente mal configurado
-                log.error("mente_canal_ciclo_config_invalida", canal=canal, erro=str(e))
-                continue
-            disparados.append(canal)
-            try:
-                self.executar(self.db, self.settings, canal, sessao_id)
+                if self._disparar(repo, canal, hoje):
+                    disparados.append(canal)
             except Exception as e:  # noqa: BLE001 - um canal não derruba os demais
                 log.exception(
                     "mente_canal_ciclo_erro", canal=canal, tipo_erro=type(e).__name__
                 )
         return disparados
+
+    def _disparar(self, repo: MenteRepository, canal: str, hoje) -> bool:
+        # Marca antes de preparar: falha não repete a cada minuto no mesmo dia.
+        repo.marcar_ciclo_diario(canal, hoje)
+        try:
+            sessao_id = preparar_ciclo(repo, self.settings, canal, "ciclo_diario", None)
+        except (MenteOcupada, MenteInativa, MentePausada) as e:
+            log.info("mente_canal_ciclo_recusado", canal=canal, motivo=type(e).__name__)
+            return False
+        except ValueError as e:  # modelo da Mente mal configurado
+            log.error("mente_canal_ciclo_config_invalida", canal=canal, erro=str(e))
+            return False
+        try:
+            self.executar(self.db, self.settings, canal, sessao_id)
+        except Exception as e:  # noqa: BLE001 - a sessão já foi disparada
+            log.exception("mente_canal_ciclo_erro", canal=canal, tipo_erro=type(e).__name__)
+        return True
 
     def run(self) -> None:
         while not self._parar.is_set():

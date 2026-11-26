@@ -102,6 +102,16 @@ class Settings(BaseSettings):
     # escritor e não vale para ele.
     review_provider: Provider | None = None
     review_model: str | None = None
+    # Mente do canal: provider/modelo próprios, nunca os do escritor.
+    mente_canal_provider: Literal["anthropic", "openai"] = "anthropic"
+    mente_canal_model: str | None = None
+    mente_canal_hora_ciclo: int = Field(default=6, ge=0, le=23)
+    mente_canal_fuso: str = "America/Sao_Paulo"
+    mente_canal_max_ferramentas: int = Field(default=40, gt=0)
+    mente_canal_max_tokens: int = Field(default=400_000, gt=0)
+    mente_canal_max_custo_ciclo_usd: float = Field(default=1.0, gt=0)
+    mente_canal_max_custo_dia_usd: float = Field(default=5.0, gt=0)
+    mente_canal_agendador: bool = True
     lm_studio_base_url: str = "http://localhost:1234/v1"
     # Nativo: HTTP/OAuth próprio, sem Hermes nem CLI em execução.
     codex_transport: Literal["native", "cli"] = "native"
@@ -295,6 +305,29 @@ class Settings(BaseSettings):
             "anthropic": self.anthropic_api_key,
             "openai": self.openai_api_key,
         }[self.provider]
+
+    @property
+    def resolved_mente_canal_model(self) -> str:
+        if self.mente_canal_model:
+            return self.mente_canal_model
+        if self.mente_canal_provider == "anthropic":
+            return "claude-sonnet-5-5"
+        raise ValueError(
+            f"FORGE_MENTE_CANAL_MODEL obrigatório para o provider '{self.mente_canal_provider}'"
+        )
+
+    @property
+    def resolved_mente_canal_api_key(self) -> str:
+        """Chave só do provider da Mente; a genérica `api_key` não entra."""
+        chave = {
+            "anthropic": self.anthropic_api_key,
+            "openai": self.openai_api_key,
+        }[self.mente_canal_provider]
+        if not chave:
+            raise ValueError(
+                f"API key ausente para o provider '{self.mente_canal_provider}'"
+            )
+        return chave
 
     def exigir_api_key(self) -> str:
         chave = self.resolved_api_key

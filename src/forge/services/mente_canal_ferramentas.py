@@ -22,6 +22,12 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from forge.domain.mente_canal import Relatorio, TipoSessao, relatorio_limitado
 from forge.domain.mente_canal_estudos import Analise, Licao
 from forge.domain.mente_canal_experimentos import NovoFluxoMente
+from forge.domain.mente_canal_plano import (
+    AgendarPublicacao,
+    EstadoDecisao,
+    NovaPautaMente,
+    PropostaPromocao,
+)
 from forge.infrastructure.logging import get_logger
 from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
 from forge.repositories.catalogo_canal import obter, pagina
@@ -33,6 +39,7 @@ from forge.services.insights_canal import incluir_manuais, periodo
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import Ferramenta, RecusaRegra
 from forge.services.mente_canal_experimentos import ExperimentosMente, FonteJanelas, fonte_real
+from forge.services.mente_canal_plano import PlanoMente
 from forge.services.publicacao import ler_estado
 from forge.services.studio_query import StudioQueryService
 from forge.services.youtube import YouTubeClient
@@ -116,6 +123,19 @@ class EntradaEstudos(_Entrada):
     formato: Literal["longo", "short"] | None = None
     outlier_min: float | None = Field(default=None, ge=0)
     limite: int = Field(default=20, ge=1, le=LIMITE_MAXIMO)
+
+
+class EntradaDecisoes(_Entrada):
+    estado: EstadoDecisao | None = None
+    limite: int = Field(default=20, ge=1, le=LIMITE_MAXIMO)
+
+
+class EntradaRun(_Entrada):
+    run_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
+
+
+class EntradaProposta(_Entrada):
+    proposta_id: _Identificador
 
 
 class EntradaEstudarCanal(_Entrada):
@@ -268,6 +288,90 @@ def _ferramentas_de_experimento(
     return lista
 
 
+_NAO_APROVADO = (
+    " Fluxo não aprovado não publica sozinho: a run vai à fila de decisões do criador."
+)
+
+
+def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferramenta]:
+    """Leitura sempre; gerar, aprovar Short, agendar e propor só sem pausa. Nada promove nem cancela."""
+    lista = [
+        Ferramenta(
+            "listar_decisoes",
+            "Fila de decisões do criador sobre vídeos, promoções e runs reprovadas: id, tipo, "
+            "título, run, fluxo, versão, estado e motivo. Filtros: estado (pendente, aprovada, "
+            "recusada ou dispensada) e limite (1 a 50). "
+            "Não gasta cota." + AVISO_DADOS,
+            EntradaDecisoes,
+            lambda e: {"decisoes": plano.decisoes(e.estado, e.limite)},
+        ),
+        Ferramenta(
+            "calendario",
+            "Calendário de publicações da Mente e do canal, com o uso dos limites semanais "
+            "de geração e de publicação." + AVISO_DADOS,
+            EntradaVazia,
+            lambda e: plano.calendario(),
+        ),
+        Ferramenta(
+            "propostas_short",
+            "Propostas de Short derivadas de um vídeo longo concluído (run_id): gancho, ideia, "
+            "estado e id de cada uma, para aprovar com aprovar_short." + AVISO_DADOS,
+            EntradaRun,
+            lambda e: plano.propostas_short(e.run_id),
+        ),
+    ]
+    if pausada:
+        return lista
+    lista += [
+        Ferramenta(
+            "gerar_video",
+            "Gera um vídeo longo a partir de uma pauta, pela fila do Studio (você não toca a "
+            "GPU). Informe fluxo_id, tema, promessa, blocos, justificativa e, se houver, as "
+            "lições (ids). Recusas: fluxo_desconhecido, licao_desconhecida, "
+            "limite_semanal_geracoes (limite de gerações da Mente em 7 dias)." + _NAO_APROVADO,
+            NovaPautaMente,
+            plano.gerar_video,
+        ),
+        Ferramenta(
+            "gerar_shorts_derivados",
+            "Pede ao modelo as propostas de Short de um vídeo longo concluído (run_id); a "
+            "geração é assíncrona, leia depois com propostas_short. Recusas: run_desconhecida, "
+            "run_inelegivel_shorts (só longo concluído), lote_em_andamento.",
+            EntradaRun,
+            lambda e: plano.gerar_shorts_derivados(e.run_id),
+        ),
+        Ferramenta(
+            "aprovar_short",
+            "Aprova uma proposta de Short (proposta_id) e enfileira a run do Short. Recusas: "
+            "proposta_desconhecida, limite_semanal_geracoes, lote_desatualizado e as demais "
+            "regras dos Shorts derivados.",
+            EntradaProposta,
+            lambda e: plano.aprovar_short(e.proposta_id),
+        ),
+        Ferramenta(
+            "agendar_publicacao",
+            "Agenda a publicação de uma run concluída que a Mente gerou (run_id, publicar_em "
+            "com fuso, titulo opcional de 1 a 10). Publicação é sempre agendada com a "
+            "antecedência mínima da configuração (12 h por padrão), nunca imediata." + _NAO_APROVADO
+            + " Recusas: run_de_outro_autor, run_nao_concluida, antecedencia_minima, "
+            "recusada_pelo_criador, requer_aprovacao, ja_publicado, publicacao_em_andamento, "
+            "limite_semanal_publicacoes, publicacao_recusada, titulo_invalido, ordem_do_short, "
+            "reconectar, cota_youtube, youtube_erro. Não tente contornar uma recusa.",
+            AgendarPublicacao,
+            plano.agendar_publicacao,
+        ),
+        Ferramenta(
+            "propor_promocao",
+            "Propõe ao criador promover uma versão de fluxo (fluxo_id, versao, argumento); os "
+            "números do placar são preenchidos pelo servidor. Quem decide é o criador. Recusas: "
+            "fluxo_desconhecido, ja_aprovado, sem_amostra, proposta_pendente.",
+            PropostaPromocao,
+            plano.propor_promocao,
+        ),
+    ]
+    return lista
+
+
 def montar_ferramentas(
     leitores: LeitoresMente,
     repo: MenteRepository,
@@ -278,6 +382,7 @@ def montar_ferramentas(
     pausada: bool,
     estudos: EstudosMente | None = None,
     experimentos: ExperimentosMente | None = None,
+    plano: PlanoMente | None = None,
 ) -> dict[str, Ferramenta]:
     def fluxos_com_versao() -> dict:
         if experimentos is None:
@@ -394,6 +499,8 @@ def montar_ferramentas(
         lista += _ferramentas_de_estudo(estudos, tipo=tipo, pausada=pausada)
     if experimentos is not None:
         lista += _ferramentas_de_experimento(experimentos, leitores, pausada=pausada)
+    if plano is not None:
+        lista += _ferramentas_de_plano(plano, pausada=pausada)
     return {f.nome: f for f in lista}
 
 

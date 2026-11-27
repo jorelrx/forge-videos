@@ -110,6 +110,9 @@ def _agendar(request: Request, tarefas: BackgroundTasks, canal_id: str, sessao_i
         sessao_id,
         modelo=getattr(request.app.state, "modelo_mente", None),
         leitores=getattr(request.app.state, "leitores_mente", None),
+        executores=getattr(request.app.state, "executores_mente", None),
+        workflow_version=services.workflow_version,
+        git_commit=services.git_commit,
     )
 
 

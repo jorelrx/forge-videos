@@ -67,11 +67,15 @@ class AgendadorMente(threading.Thread):
         intervalo: float = 60.0,
         executar=executar_sessao,
         db: Database | None = None,
+        workflow_version: int = 1,
+        git_commit: str = "scaffold",
     ) -> None:
         super().__init__(name="agendador-mente-canal", daemon=True)
         self.settings = settings
         self.intervalo = intervalo
         self.executar = executar
+        self.workflow_version = workflow_version
+        self.git_commit = git_commit
         # Falha alta na subida da API, não dentro da thread.
         self.fuso = ZoneInfo(settings.mente_canal_fuso)
         self.db = db if db is not None else Database(settings.studio_db_path)
@@ -110,7 +114,10 @@ class AgendadorMente(threading.Thread):
             log.error("mente_canal_ciclo_config_invalida", canal=canal, erro=str(e))
             return False
         try:
-            self.executar(self.db, self.settings, canal, sessao_id)
+            self.executar(
+                self.db, self.settings, canal, sessao_id,
+                workflow_version=self.workflow_version, git_commit=self.git_commit,
+            )
         except Exception as e:  # noqa: BLE001 - a sessão já foi disparada
             log.exception("mente_canal_ciclo_erro", canal=canal, tipo_erro=type(e).__name__)
         return True

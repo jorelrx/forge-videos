@@ -17,7 +17,10 @@ def criar_app() -> FastAPI:
     app = create_app()
     services = app.state.services
     if services.settings.mente_canal_agendador:
-        AgendadorMente(services.settings, db=services.commands.db).start()  # daemon
+        AgendadorMente(
+            services.settings, db=services.commands.db,
+            workflow_version=services.workflow_version, git_commit=services.git_commit,
+        ).start()  # daemon
     return app
 
 

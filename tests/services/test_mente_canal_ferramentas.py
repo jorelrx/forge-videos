@@ -459,3 +459,74 @@ def test_nenhuma_ferramenta_muda_estado_de_fluxo(repo, sid):
     assert not [n for n in nomes if re.search(r"aprovar|rebaixar|promover|editar_fluxo", n)]
     for f in _montar_exp(repo, sid, tipo="ciclo_diario").values():
         assert not hasattr(f, "decidir")
+
+
+# --- plano e execução (Fase 4) ---------------------------------------------
+
+PLANO_LEITURA = {"listar_decisoes", "calendario", "propostas_short"}
+PLANO_ESCRITA = {
+    "gerar_video", "gerar_shorts_derivados", "aprovar_short", "agendar_publicacao", "propor_promocao",
+}
+
+
+class PlanoEspiao:
+    def __init__(self):
+        self.chamadas: list[tuple] = []
+
+    def decisoes(self, estado=None, limite=50):
+        self.chamadas.append(("decisoes", estado, limite))
+        return [{"id": "d1"}]
+
+    def calendario(self):
+        return {"agendados": []}
+
+    def propostas_short(self, run_id):
+        return {"lotes": [], "run_id": run_id}
+
+    def aprovar_short(self, proposta_id):
+        self.chamadas.append(("aprovar_short", proposta_id))
+        return {"ok": True}
+
+    def gerar_shorts_derivados(self, run_id):
+        return {"lote_id": "l"}
+
+    def gerar_video(self, e):
+        return {}
+
+    def agendar_publicacao(self, e):
+        return {}
+
+    def propor_promocao(self, e):
+        return {}
+
+
+def _montar_plano(repo, sid, *, tipo="ciclo_manual", pausada=False):
+    return montar_ferramentas(L, repo, "UC1", sid, tipo=tipo, pausada=pausada, plano=PlanoEspiao())
+
+
+def test_ferramentas_de_plano_sem_pausa(repo, sid):
+    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "conversa"):
+        assert (PLANO_LEITURA | PLANO_ESCRITA) <= set(_montar_plano(repo, sid, tipo=tipo))
+    assert not set(montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False)) & (
+        PLANO_LEITURA | PLANO_ESCRITA)
+    descricao = _montar_plano(repo, sid)["agendar_publicacao"].descricao
+    assert "requer_aprovacao" in descricao and "fila" in descricao
+    assert AVISO_DADOS in _montar_plano(repo, sid)["calendario"].descricao
+
+
+def test_ferramentas_de_plano_pausada(repo, sid):
+    for tipo in ("ciclo_manual", "conversa"):
+        assert set(_montar_plano(repo, sid, tipo=tipo, pausada=True)) & (
+            PLANO_LEITURA | PLANO_ESCRITA) == PLANO_LEITURA
+
+
+def test_ferramentas_de_plano_validam_e_repassam(repo, sid):
+    fs = _montar_plano(repo, sid)
+    executar_ferramenta(repo, sid, fs, "listar_decisoes", {"estado": "pendente", "limite": 5})
+    assert _ultimo_passo(repo, sid)["saida"] == {"decisoes": [{"id": "d1"}]}
+    executar_ferramenta(repo, sid, fs, "listar_decisoes", {"limite": 0})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    executar_ferramenta(repo, sid, fs, "aprovar_short", {"proposta_id": "p1"})
+    assert _ultimo_passo(repo, sid)["saida"] == {"ok": True}
+    executar_ferramenta(repo, sid, fs, "propostas_short", {"run_id": "../x"})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"

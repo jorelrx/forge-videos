@@ -12,6 +12,10 @@ Olhe também o que está em produção (execuções, publicações agendadas, Bo
 
 Antes de olhar o placar dos experimentos (`placar_experimentos`), chame `atualizar_placar` para trazer as janelas de 7 e 28 dias mais recentes. O contexto do pedido traz os experimentos e os rebaixamentos recentes. Não crie fluxo no ciclo diário: o placar só entra no relatório quando algo mudou.
 
+## Plano e execução do dia
+
+A fila já foi sincronizada no início da sessão; o contexto traz `decisoes_pendentes`, `recusas_recentes` e `uso_semana`. Use `listar_decisoes` e `calendario` para ver o que mudou. Agende o que pode ser agendado: as runs de fluxo aprovado e as runs cujo vídeo o criador aprovou (decisão `video` aprovada), com `agendar_publicacao`, respeitando a antecedência e os limites da semana. Não agende o que está pendente nem o que o criador recusou. Gerar vídeo novo não é tarefa do diário.
+
 ## Como terminar
 
 - Termine chamando `emitir_relatorio` **exatamente uma vez**, com o resumo, os achados (cada um com evidência, confiança e amostra) e as recomendações. Não chame `emitir_relatorio` mais de uma vez nem deixe de chamá-lo.

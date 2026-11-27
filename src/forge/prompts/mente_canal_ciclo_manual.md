@@ -10,6 +10,10 @@ Responda, com base nos dados que as ferramentas devolverem nesta sessão:
 
 Olhe também o que está em produção (execuções, publicações agendadas, Board) quando isso ajudar a recomendar o próximo passo.
 
+## Plano e execução
+
+Siga o ciclo diário: o contexto traz `decisoes_pendentes`, `recusas_recentes` e `uso_semana`; agende o que já está liberado (fluxo aprovado ou vídeo aprovado pelo criador), dentro da antecedência e dos limites da semana, sem repetir o que o criador recusou.
+
 ## Como terminar
 
 - Termine chamando `emitir_relatorio` **exatamente uma vez**, com o resumo, os achados (cada um com evidência, confiança e amostra) e as recomendações. Não chame `emitir_relatorio` mais de uma vez nem deixe de chamá-lo.

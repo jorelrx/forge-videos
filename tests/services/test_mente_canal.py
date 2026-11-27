@@ -147,6 +147,7 @@ def test_ciclo_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, at
     assert set(contexto) == {
         "hoje", "notas", "ultimo_relatorio", "licoes", "referencias",
         "experimentos", "rebaixamentos_recentes",
+        "decisoes_pendentes", "recusas_recentes", "uso_semana",
     }
     assert [n["texto"] for n in contexto["notas"]] == ["nota antiga"]
     assert contexto["ultimo_relatorio"] is None
@@ -645,3 +646,86 @@ def test_prompts_falam_de_experimentos():
     assert "atualizar_placar" in load_prompt("mente_canal_ciclo_diario")
     semanal = load_prompt("mente_canal_ciclo_semanal")
     assert "no máximo um fluxo por semana" in semanal and "rebaixou" in semanal
+
+
+# --- plano e execução (Fase 4) ---------------------------------------------
+
+
+def _run_da_mente(db, *, status, sessao="s0"):
+    from forge.services.control_plane import ControlPlaneService
+
+    with db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema="t", tese=None, priority=50,
+            config_snapshot={"mente_canal": {"sessao_id": sessao}},
+            workflow_version=1, git_commit="x", canal_id=CANAL)
+        conn.execute("UPDATE runs SET status=? WHERE id=?", (status, run.id))
+    return run.id
+
+
+def test_ciclo_sincroniza_e_leva_contexto(db, repo, settings, ativa):
+    run_id = _run_da_mente(db, status="failed")
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    visto = {}
+
+    class Espiao(ModeloRoteirizado):
+        def invoke(self, *a, **k):
+            if not visto:
+                with db.connection() as conn:
+                    visto["decisoes"] = conn.execute(
+                        "SELECT tipo, run_id FROM mente_canal_decisoes WHERE canal_id=?", (CANAL,)
+                    ).fetchall()
+            return super().invoke(*a, **k)
+
+    modelo = Espiao(respostas=["sem relatório"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert [(d[0], d[1]) for d in visto["decisoes"]] == [("run_reprovada", run_id)]
+    contexto = _contexto_do_ciclo(modelo, "mente_canal_ciclo_diario")
+    assert [(d["tipo"], d["run_id"]) for d in contexto["decisoes_pendentes"]] == [("run_reprovada", run_id)]
+    assert set(contexto["decisoes_pendentes"][0]) == {"id", "tipo", "titulo", "run_id", "fluxo_id", "versao"}
+    assert contexto["recusas_recentes"] == []
+    assert contexto["uso_semana"]["max_geracoes"] == settings.mente_canal_max_geracoes_semana
+
+
+def test_conversa_nao_leva_contexto_do_plano(db, repo, settings, ativa):
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "oi", None)
+    modelo = ModeloRoteirizado(respostas=["ola"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert not any(isinstance(m, HumanMessage) and "uso_semana" in str(m.content) for m in modelo.recebidas[0])
+
+
+def test_sincronizacao_que_falha_nao_derruba_a_sessao(db, repo, settings, ativa, monkeypatch):
+    from forge.services.mente_canal_plano import PlanoMente
+
+    def quebra(self):
+        raise RuntimeError("falhou")
+
+    monkeypatch.setattr(PlanoMente, "sincronizar_decisoes", quebra)
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    modelo = ModeloRoteirizado(respostas=["sem relatório"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert repo.sessao(CANAL, sid)["estado"] == "falhou"
+    assert repo.sessao(CANAL, sid)["erro_codigo"] == "sem_relatorio"
+
+
+def test_agendar_pela_ferramenta_grava_passo_de_recusa(db, repo, settings, ativa):
+    run_id = _run_da_mente(db, status="completed")
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    quando = (datetime.now(UTC) + timedelta(days=3)).isoformat()
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("agendar_publicacao", {"run_id": run_id, "publicar_em": quando})],
+                  usage_metadata=_uso(10, 5)),
+        "fim",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    passos = [p for p in repo.sessao(CANAL, sid)["passos"] if p["ferramenta"] == "agendar_publicacao"]
+    assert len(passos) == 1
+    assert passos[0]["estado"] == "recusado" and passos[0]["saida"]["recusado"] == "requer_aprovacao"
+
+
+def test_prompts_falam_de_plano_e_execucao():
+    sistema = load_prompt("mente_canal_sistema")
+    assert "12 horas" in sistema and "recusou" in sistema and "contorná-la" in sistema
+    assert "agendar_publicacao" in load_prompt("mente_canal_ciclo_diario")
+    assert "propor_promocao" in load_prompt("mente_canal_ciclo_semanal")
+    assert "agende" in load_prompt("mente_canal_ciclo_manual")

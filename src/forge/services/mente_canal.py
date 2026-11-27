@@ -36,6 +36,7 @@ from forge.services.mente_canal_coleta import coletor_real
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento
 from forge.services.mente_canal_experimentos import ExperimentosMente
+from forge.services.mente_canal_plano import ExecutoresMente, PlanoMente
 from forge.services.mente_canal_ferramentas import (
     LeitoresMente,
     leitores_reais,
@@ -153,6 +154,25 @@ def _resumo_experimentos(experimentos: ExperimentosMente | None) -> list[dict]:
     return [v for v in experimentos.placar_compacto() if v["atual"] or v["runs"]]
 
 
+def _contexto_do_plano(plano: PlanoMente | None) -> dict:
+    """Fila, recusas e uso da semana; qualquer falha vira log e o ciclo segue sem esse bloco."""
+    if plano is None:
+        return {}
+    try:
+        pendentes = [
+            {k: d.get(k) for k in ("id", "tipo", "titulo", "run_id", "fluxo_id", "versao")}
+            for d in plano.decisoes("pendente", 50)
+        ]
+        return {
+            "decisoes_pendentes": pendentes,
+            "recusas_recentes": plano.recusas_recentes(10),
+            "uso_semana": plano.uso_semana(),
+        }
+    except Exception as e:  # noqa: BLE001 - o contexto do plano nunca derruba a sessão
+        log.warning("mente_canal_contexto_plano_falhou", canal=plano.canal, tipo_erro=type(e).__name__)
+        return {}
+
+
 def _mensagens(
     repo: MenteRepository,
     estudos_repo: EstudosRepository,
@@ -162,6 +182,7 @@ def _mensagens(
     tipo: TipoSessao,
     hoje,
     experimentos: ExperimentosMente | None = None,
+    plano: PlanoMente | None = None,
 ) -> list[BaseMessage]:
     sistema = _sistema(repo, canal, dono)
     if tipo == "conversa":
@@ -174,6 +195,7 @@ def _mensagens(
         "referencias": estudos_repo.referencias(canal, "lista"),
         "experimentos": _resumo_experimentos(experimentos),
         "rebaixamentos_recentes": ExperimentosRepository(estudos_repo.db).rebaixamentos(canal, 10),
+        **_contexto_do_plano(plano),
     }
     texto = load_prompt(PROMPT_CICLO[tipo]) + "\n\n" + json.dumps(
         contexto, ensure_ascii=False, default=str
@@ -193,6 +215,9 @@ def _executar(
     leitores: LeitoresMente | None,
     estudos: EstudosMente | None,
     agora: Callable[[], datetime],
+    executores: ExecutoresMente | None = None,
+    workflow_version: int = 1,
+    git_commit: str = "scaffold",
 ) -> _Desfecho:
     estado = repo.estado(canal)
     sessao = repo.sessao_resumo(canal, sessao_id)
@@ -244,9 +269,20 @@ def _executar(
     experimentos = ExperimentosMente(
         db, settings, canal, sessao_id=sessao_id, orcamento=orcamento, agora=agora
     )
+    plano = PlanoMente(
+        db, settings, canal, dono=estado.dono, sessao_id=sessao_id, executores=executores,
+        workflow_version=workflow_version, git_commit=git_commit, agora=agora,
+    )
+    try:
+        plano.sincronizar_decisoes()
+    except Exception as e:  # noqa: BLE001 - a fila é do criador; sem ela a sessão segue
+        log.warning(
+            "mente_canal_sincronizacao_falhou", canal=canal, sessao_id=sessao_id,
+            tipo_erro=type(e).__name__,
+        )
     ferramentas = montar_ferramentas(
         leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada,
-        estudos=estudos, experimentos=experimentos,
+        estudos=estudos, experimentos=experimentos, plano=plano,
     )
 
     def pausada() -> bool:
@@ -260,7 +296,7 @@ def _executar(
     resultado = executar_loop(
         modelo,
         ferramentas,
-        _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos),
+        _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos, plano),
         repo=repo,
         sessao_id=sessao_id,
         orcamento=orcamento,
@@ -284,6 +320,9 @@ def executar_sessao(
     leitores: LeitoresMente | None = None,
     estudos: EstudosMente | None = None,
     agora: Callable[[], datetime] | None = None,
+    executores: ExecutoresMente | None = None,
+    workflow_version: int = 1,
+    git_commit: str = "scaffold",
 ) -> None:
     """Roda a sessão aberta por `preparar_*` e sempre a fecha; nunca levanta.
 
@@ -311,6 +350,7 @@ def executar_sessao(
             db, settings, repo, canal, sessao_id, execucao,
             modelo=modelo, leitores=leitores, estudos=estudos,
             agora=agora or (lambda: datetime.now(UTC)),
+            executores=executores, workflow_version=workflow_version, git_commit=git_commit,
         )
     except Exception as e:  # noqa: BLE001 - a sessão nunca fica em andamento
         log.exception(

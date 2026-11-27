@@ -2619,3 +2619,34 @@ button.nav-item {
   .mente-conversa { position: static; }
   .mente-log-linha { grid-template-columns: 1fr 1fr; }
 }
+
+.mente-exp { display: grid; gap: var(--s-4); min-width: 0; }
+.mente-exp-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.mente-exp-topo small, .mente-exp-atualizado { color: var(--muted); font-size: var(--text-xs); margin-left: var(--s-3); }
+.mente-exp-grupo { padding: var(--s-4); min-width: 0; }
+.mente-exp-grupo > ul { display: grid; gap: var(--s-4); margin: 0; padding: 0; list-style: none; }
+.mente-exp-versao { display: grid; gap: var(--s-3); min-width: 0; }
+.mente-exp-versao + .mente-exp-versao { padding-top: var(--s-4); border-top: 1px solid var(--border); }
+.mente-exp-versao[data-anterior] { opacity: 0.8; }
+.mente-exp-cabeca { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--s-2) var(--s-3); }
+.mente-exp-cabeca h3 { margin: 0; font-size: var(--text-md); font-weight: 650; }
+.mente-exp-hash { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--text-xs); color: var(--muted); }
+.mente-exp-descricao, .mente-exp-mente p { margin: 0; max-width: 72ch; line-height: 1.5; }
+.mente-exp-mente { display: grid; gap: var(--s-1); padding: var(--s-3); background: var(--surface-3); border-radius: var(--radius); overflow-wrap: anywhere; }
+.mente-exp-mente small, .mente-exp-decisao { color: var(--muted); font-size: var(--text-xs); }
+.mente-exp-placares { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: var(--s-3); }
+.mente-exp-placar { display: grid; gap: var(--s-2); padding: var(--s-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); }
+.mente-exp-placar-cabeca { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.mente-exp-placar-cabeca h4 { margin: 0; }
+.mente-exp-janelas { display: grid; gap: var(--s-2); margin: 0; }
+.mente-exp-janela { display: grid; gap: var(--s-1); }
+.mente-exp-janela dt { color: var(--muted); font-size: var(--text-xs); }
+.mente-exp-janela dd { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2); font-variant-numeric: tabular-nums; }
+.mente-exp-janela small { color: var(--muted); font-size: var(--text-xs); }
+.mente-exp-runs { display: grid; gap: var(--s-1); margin: 0; padding: 0; list-style: none; }
+.mente-exp-runs li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); overflow-wrap: anywhere; }
+.mente-exp-runs small { color: var(--muted); }
+.mente-exp-acoes { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.mente-exp-rebaixar { display: grid; gap: var(--s-2); max-width: 32rem; }
+.mente-exp-erro { color: var(--fail); }
+.mente-estudos-aplicada { color: var(--accent); font-size: var(--text-sm); }

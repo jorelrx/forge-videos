@@ -214,20 +214,20 @@ describe("página da Mente", () => {
 
 describe("aba Estudos", () => {
   it("aba Estudos aparece e navega por teclado", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ referencias: [], canais: [], videos: [], licoes: [] }))));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ referencias: [], canais: [], videos: [], licoes: [], versoes: [], atualizado_em: null }))));
     const user = userEvent.setup();
     render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
     const abas = (await screen.findAllByRole("tab")).map((a) => a.textContent);
-    expect(abas).toEqual(["Visão geral", "Estudos", "Log"]);
+    expect(abas).toEqual(["Visão geral", "Experimentos", "Estudos", "Log"]);
 
     screen.getByRole("tab", { name: "Visão geral" }).focus();
-    await user.keyboard("{ArrowRight}");
+    await user.keyboard("{ArrowRight}{ArrowRight}");
     expect(screen.getByRole("tab", { name: "Estudos" }).getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Estudos" }));
     expect(await screen.findByRole("button", { name: "Canais" })).not.toBeNull();
     await user.keyboard("{ArrowRight}");
     expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true");
-    await user.keyboard("{ArrowLeft}{ArrowLeft}");
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}");
     expect(screen.getByRole("tab", { name: "Visão geral" }).getAttribute("aria-selected")).toBe("true");
     vi.unstubAllGlobals();
   });

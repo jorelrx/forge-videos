@@ -200,6 +200,8 @@ export function MenteEstudos({ canal }: { canal: string }) {
                   <small>{rotuloAmostra(l.amostra)}</small>
                   <time dateTime={l.criada_em}>{formatarDataHora(l.criada_em)}</time>
                 </div>
+                {(l.aplicacoes ?? []).map((a) => <p key={`${a.fluxo_id}-${a.versao}-${a.sessao_id}`} className="mente-estudos-aplicada">
+                  Aplicada em: {a.fluxo_id} (versão {a.versao})</p>)}
                 <div className="mente-estudos-origem">{l.videos.map((id) =>
                   <button key={id} type="button" className="mente-link" onClick={() => abrirVideo(id)}>{tituloDe(id)}</button>)}</div>
               </li>)}</ul>}

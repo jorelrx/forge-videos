@@ -57,6 +57,14 @@ export interface Retrato {
   coletado_em: string;
 }
 
+export interface AplicacaoLicao {
+  tipo: "fluxo";
+  fluxo_id: string;
+  versao: string;
+  sessao_id: string;
+  em: string;
+}
+
 export interface LicaoEstudo {
   id: number;
   regra: string;
@@ -64,6 +72,8 @@ export interface LicaoEstudo {
   amostra: number;
   videos: string[];
   criada_em: string;
+  /** Versões de fluxo em que a Mente aplicou a lição; ausente em respostas antigas. */
+  aplicacoes?: AplicacaoLicao[];
 }
 
 /** Análise que a Mente grava por vídeo (`registrar_analise`). */

@@ -191,6 +191,18 @@ describe("aba Estudos da Mente", () => {
     expect(screen.getByRole("button", { name: "Vídeos" }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("lição mostra onde foi aplicada", async () => {
+    const user = userEvent.setup();
+    instalar(padrao({
+      "GET /estudos/licoes": () => ({ licoes: [{ id: 1, regra: "Pergunta no gancho", confianca: "baixa", amostra: 2, videos: ["v1"],
+        criada_em: "2026-11-26T10:00:00+00:00",
+        aplicacoes: [{ tipo: "fluxo", fluxo_id: "padrao", versao: "aaaaaaaaaaaa", sessao_id: "s1", em: "2026-11-27T10:00:00+00:00" }] }] }),
+    }));
+    render(<MenteEstudos canal="UC1" />);
+    await user.click(await screen.findByRole("button", { name: "Lições" }));
+    expect(await screen.findByText("Aplicada em: padrao (versão aaaaaaaaaaaa)")).not.toBeNull();
+  });
+
   it("lições listam regra, confiança com amostra e vídeos de origem", async () => {
     const user = userEvent.setup();
     instalar(padrao({

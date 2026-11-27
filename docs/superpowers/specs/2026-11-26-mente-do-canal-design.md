@@ -166,7 +166,9 @@ Entregue; ver o plano [2026-11-27-mente-fase3-experimentos.md](../plans/2026-11-
 
 Versão e estado de fluxo, placar, `criar_fluxo` (nasce experimental), promoção/rebaixamento pelo criador, aba Experimentos.
 
-### Fase 4 — Plano e execução
+### Fase 4 — Plano e execução (entregue)
+
+Entregue; ver o plano [2026-11-27-mente-fase4-plano-execucao.md](../plans/2026-11-27-mente-fase4-plano-execucao.md) e a seção "Mente do canal, Fase 4: Plano e execução" do CLAUDE.md.
 
 Calendário, `gerar_video` (monta a pauta no Board e a aprova pelo caminho de `aprovar_pauta`, que enfileira via `ControlPlaneService.enfileirar` na mesma transação, com `fluxo_geracao` versionado no snapshot e sem revisão editorial; a aprovação registra que foi a Mente), `gerar_shorts_derivados` (caminho de lotes existente), `agendar_publicacao` (via `Publicador`, com as regras), fila de decisões, limite semanal, abas Decisões e Calendário. Short derivado segue a regra de ordem já existente (só depois do `video_id` do longo).
 

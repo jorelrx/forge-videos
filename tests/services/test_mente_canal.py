@@ -694,7 +694,16 @@ def test_conversa_nao_leva_contexto_do_plano(db, repo, settings, ativa):
     assert not any(isinstance(m, HumanMessage) and "uso_semana" in str(m.content) for m in modelo.recebidas[0])
 
 
+def _modelo_que_emite_relatorio():
+    return ModeloRoteirizado(respostas=[
+        AIMessage(content="", tool_calls=[_chamada("emitir_relatorio", RELATORIO)], usage_metadata=_uso(10, 5)),
+        "feito",
+    ])
+
+
 def test_sincronizacao_que_falha_nao_derruba_a_sessao(db, repo, settings, ativa, monkeypatch):
+    from structlog.testing import capture_logs
+
     from forge.services.mente_canal_plano import PlanoMente
 
     def quebra(self):
@@ -702,10 +711,34 @@ def test_sincronizacao_que_falha_nao_derruba_a_sessao(db, repo, settings, ativa,
 
     monkeypatch.setattr(PlanoMente, "sincronizar_decisoes", quebra)
     sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
-    modelo = ModeloRoteirizado(respostas=["sem relatório"])
-    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
-    assert repo.sessao(CANAL, sid)["estado"] == "falhou"
-    assert repo.sessao(CANAL, sid)["erro_codigo"] == "sem_relatorio"
+    modelo = _modelo_que_emite_relatorio()
+    with capture_logs() as logs:
+        executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert modelo.recebidas, "o modelo foi chamado depois da falha da sincronização"
+    assert repo.sessao(CANAL, sid)["estado"] == "concluida"
+    eventos = [e for e in logs if e["event"] == "mente_canal_sincronizacao_falhou"]
+    assert len(eventos) == 1 and eventos[0]["canal"] == CANAL and eventos[0]["tipo_erro"] == "RuntimeError"
+
+
+def test_contexto_do_plano_que_falha_nao_derruba_o_ciclo(db, repo, settings, ativa, monkeypatch):
+    from structlog.testing import capture_logs
+
+    from forge.services.mente_canal_plano import PlanoMente
+
+    def quebra(self, *a, **k):
+        raise RuntimeError("falhou")
+
+    monkeypatch.setattr(PlanoMente, "decisoes", quebra)
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    modelo = _modelo_que_emite_relatorio()
+    with capture_logs() as logs:
+        executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert repo.sessao(CANAL, sid)["estado"] == "concluida"
+    eventos = [e for e in logs if e["event"] == "mente_canal_contexto_plano_falhou"]
+    assert len(eventos) == 1 and eventos[0]["tipo_erro"] == "RuntimeError"
+    contexto = _contexto_do_ciclo(modelo)
+    assert not {"decisoes_pendentes", "recusas_recentes", "uso_semana"} & set(contexto)
+    assert "notas" in contexto
 
 
 def test_agendar_pela_ferramenta_grava_passo_de_recusa(db, repo, settings, ativa):

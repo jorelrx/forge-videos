@@ -53,19 +53,34 @@ def test_get_experimentos_lista_embutidos_como_experimental(client):
     assert {v["estado"] for v in embutidos} == {"experimental"}
 
 
-def test_aprovar_e_rebaixar_registram_evento_com_conta(client):
+def test_aprovar_e_rebaixar_registram_evento_com_conta(api_factory, services):
+    from fastapi.testclient import TestClient
+
+    from .conftest import autenticar
+
+    client = autenticar(TestClient(api_factory(services)), services, conta="ana-revisora")
     v = _versoes(client)[0]
     url = f"{BASE}/experimentos/{v['fluxo_id']}/{v['versao']}"
-    r = client.post(url + "/aprovar")
+    r = client.post(url + "/aprovar", json={"motivo": "  ganhou  "})
     assert r.status_code == 200, r.text
     assert r.json()["estado"] == "aprovado"
     r = client.post(url + "/rebaixar", json={"motivo": "  piorou  "})
     assert r.status_code == 200, r.text
     assert r.json()["estado"] == "rebaixado"
     assert r.json()["motivo"] == "piorou"
-    eventos = client.get(BASE + "/eventos").json()
-    texto = json.dumps(eventos)
-    assert "fluxo_aprovado" in texto and "fluxo_rebaixado" in texto
+
+    eventos = {e["acao"]: e for e in client.get(BASE + "/eventos").json()["eventos"]}
+    for acao, motivo in (("fluxo_aprovado", "ganhou"), ("fluxo_rebaixado", "piorou")):
+        assert eventos[acao]["conta_id"] == "ana-revisora"
+        assert json.loads(eventos[acao]["detalhe"]) == {
+            "fluxo_id": v["fluxo_id"], "versao": v["versao"], "motivo": motivo}
+
+
+def test_aprovar_com_motivo_em_branco_grava_sem_motivo(client):
+    v = _versoes(client)[0]
+    r = client.post(f"{BASE}/experimentos/{v['fluxo_id']}/{v['versao']}/aprovar", json={"motivo": "   "})
+    assert r.status_code == 200, r.text
+    assert r.json()["motivo"] is None
 
 
 def test_rebaixar_sem_motivo_422(client):

@@ -85,7 +85,7 @@ def _decidir(request: Request, canal_id: str, fluxo_id: str, versao: str, acao, 
 @mente_canal_experimentos_router.post("/experimentos/{fluxo_id}/{versao}/aprovar")
 def aprovar(request: Request, canal_id: str, fluxo_id: FluxoId, versao: Versao,
             corpo: Aprovacao | None = None):
-    return _decidir(request, canal_id, fluxo_id, versao, "aprovar", corpo.motivo if corpo else None)
+    return _decidir(request, canal_id, fluxo_id, versao, "aprovar", ((corpo.motivo or "").strip() or None) if corpo else None)
 
 
 @mente_canal_experimentos_router.post("/experimentos/{fluxo_id}/{versao}/rebaixar")

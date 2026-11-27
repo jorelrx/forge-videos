@@ -337,6 +337,11 @@ class YouTubeClient:
         except (TypeError, ValueError):
             return None
 
+    @staticmethod
+    def _handle(snippet: dict) -> str | None:
+        """`customUrl` vem como "@nome"; guardamos sem o "@" e quem mostra o prefixa."""
+        return str(snippet.get("customUrl") or "").lstrip("@") or None
+
     def canal_publico(self, *, canal_id: str | None = None, handle: str | None = None) -> dict | None:
         if bool(canal_id) == bool(handle):
             raise ValueError("Informe canal_id ou handle, só um dos dois")
@@ -349,11 +354,25 @@ class YouTubeClient:
         snippet, stats = item.get("snippet") or {}, item.get("statistics") or {}
         uploads = ((item.get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
         return {"id": str(item.get("id") or ""), "titulo": str(snippet.get("title") or ""),
-                "handle": snippet.get("customUrl") or None,
+                "handle": self._handle(snippet),
                 "inscritos": None if stats.get("hiddenSubscriberCount")
                 else self._inteiro(stats.get("subscriberCount")),
                 "total_videos": self._inteiro(stats.get("videoCount")),
                 "playlist_uploads": uploads}
+
+    def canais_publicos(self, ids: list[str]) -> list[dict]:
+        """Título e handle de vários canais, em lotes de 50 ids (1 unidade por lote)."""
+        saida = []
+        for inicio in range(0, len(ids), 50):
+            lote = ids[inicio:inicio + 50]
+            pagina = self._ler_publico("channels", part="snippet", id=",".join(lote),
+                                       maxResults=50)
+            for item in pagina.get("items") or []:
+                snippet = item.get("snippet") or {}
+                saida.append({"id": str(item.get("id") or ""),
+                              "titulo": str(snippet.get("title") or "") or None,
+                              "handle": self._handle(snippet)})
+        return saida
 
     def uploads(self, playlist_id: str, maximo: int) -> list[str]:
         maximo = min(max(maximo, 0), 200)

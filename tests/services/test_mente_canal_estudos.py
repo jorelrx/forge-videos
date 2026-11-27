@@ -51,9 +51,11 @@ class Coletor:
 
     def __init__(self, videos=None, transcricoes=None, busca=None):
         self.canais = {
-            REF: {"id": REF, "titulo": "Referência", "handle": "@ref", "inscritos": 1000,
+            REF: {"id": REF, "titulo": "Referência", "handle": "ref", "inscritos": 1000,
                   "total_videos": 4, "playlist_uploads": "UUref"},
         }
+        self.nomes = {OUTRO: {"id": OUTRO, "titulo": "Outro canal", "handle": "outro"}}
+        self.pedidos_canais: list[list[str]] = []
         self.uploads = {"UUref": ["v1", "v2", "v3", "v4"]}
         self.dados_videos = copy.deepcopy(videos if videos is not None else VIDEOS)
         self.lista_destaques = {REF: [OUTRO, REF, C]}
@@ -65,9 +67,14 @@ class Coletor:
         self.chamadas.append("canal")
         achado = None
         for c in self.canais.values():
-            if c["id"] == canal_id or (handle and c["handle"] == "@" + handle):
+            if c["id"] == canal_id or (handle and c["handle"] == handle):
                 achado = dict(c)
         return Coleta(achado, 1, [("channels", 1)])
+
+    def canais_publicos(self, ids):
+        self.chamadas.append("canais_publicos")
+        self.pedidos_canais.append(list(ids))
+        return Coleta([dict(self.nomes[i]) for i in ids if i in self.nomes], 1, [("channels", 1)])
 
     def videos_recentes(self, playlist_id, maximo):
         self.chamadas.append("videos_recentes")
@@ -143,11 +150,16 @@ def test_estudar_canal_grava_canal_videos_outliers_e_sugere_destaques(repo, relo
     assert videos["v1"]["formato"] == "longo" and videos["v2"]["formato"] == "short"
     assert videos["v1"]["duracao_s"] == 480
     assert all(v["transcricao_estado"] == "pendente" for v in videos.values())
-    assert all(v["outlier"] is not None for v in videos.values())
+    # Outlier é por formato: os três longos têm pontuação; o Short sozinho, não.
+    assert all(videos[v]["outlier"] is not None for v in ("v1", "v3", "v4"))
+    assert videos["v2"]["outlier"] is None
 
     sugerido = repo.referencia(C, OUTRO)
     assert (sugerido["estado"], sugerido["origem"], sugerido["origem_detalhe"]) == (
         "sugerido", "destaque", REF)
+    # O destaque novo chega com nome e handle, buscados numa chamada só.
+    assert (sugerido["titulo"], sugerido["handle"]) == ("Outro canal", "outro")
+    assert coletor.pedidos_canais == [[OUTRO]]
     proprio = repo.referencia(C, REF)
     assert (proprio["estado"], proprio["origem"]) == ("sugerido", "estudo")
     assert repo.referencia(C, C) is None  # o próprio canal nunca vira referência
@@ -155,10 +167,38 @@ def test_estudar_canal_grava_canal_videos_outliers_e_sugere_destaques(repo, relo
     assert r["videos_coletados"] == 4
     assert set(r["sugeridos_novos"]) == {OUTRO, REF}
     outliers = [v["outlier"] for v in r["top_outliers"]]
-    assert outliers == sorted(outliers, reverse=True) and len(outliers) == 4
+    assert outliers == sorted(outliers, reverse=True) and len(outliers) == 3
     assert set(r["top_outliers"][0]) == {"video_id", "titulo", "views", "outlier", "formato"}
-    assert r["cota_usada"] == 4
+    assert r["cota_usada"] == 5  # channels, playlistItems, videos, channelSections, channels
     assert r["canal"]["ref_canal_id"] == REF
+
+
+def test_estudar_canal_sem_destaque_novo_nao_busca_nomes(repo, relogio, tmp_path):
+    coletor = Coletor()
+    repo.salvar_referencia(C, OUTRO, titulo="Já", handle=None, estado="descartado",
+                           origem="busca", origem_detalhe="x", conta=None)
+    r = _estudos(repo, coletor, relogio, tmp_path).estudar_canal(REF, None)
+    assert "canais_publicos" not in coletor.chamadas and r["cota_usada"] == 4
+    assert repo.referencia(C, OUTRO)["titulo"] == "Já"
+
+
+def test_estudar_canal_misto_compara_cada_formato_com_o_seu(repo, relogio, tmp_path):
+    videos = {
+        "s1": _video_api("s1", 20, 90_000, duracao="PT40S"),
+        "s2": _video_api("s2", 20, 100_000, duracao="PT50S"),
+        "s3": _video_api("s3", 20, 110_000, duracao="PT55S"),
+        "l1": _video_api("l1", 20, 900),
+        "l2": _video_api("l2", 20, 1000),
+        "l3": _video_api("l3", 20, 1100),
+    }
+    coletor = Coletor(videos=videos)
+    coletor.uploads["UUref"] = list(videos)
+    _estudos(repo, coletor, relogio, tmp_path).estudar_canal(REF, None)
+
+    pontuacao = {v["video_id"]: v["outlier"] for v in repo.videos_do_canal(C, REF)}
+    assert all(p is not None and p < 1.2 for p in pontuacao.values())
+    # A mediana do canal é a dos longos: os Shorts não a puxam para cima.
+    assert repo.canal_estudado(C, REF)["mediana_views"] == 1000
 
 
 def test_estudar_canal_respeita_max_videos_e_padrao_do_settings(repo, relogio, tmp_path):
@@ -170,7 +210,7 @@ def test_estudar_canal_respeita_max_videos_e_padrao_do_settings(repo, relogio, t
 
 
 def test_estudar_canal_lista_nao_e_rebaixada(repo, relogio, tmp_path):
-    repo.salvar_referencia(C, REF, titulo="Ref", handle="@ref", estado="lista",
+    repo.salvar_referencia(C, REF, titulo="Ref", handle="ref", estado="lista",
                            origem="criador", origem_detalhe=None, conta="pessoa")
     r = _estudos(repo, Coletor(), relogio, tmp_path).estudar_canal(REF, None)
     assert repo.referencia(C, REF)["estado"] == "lista"
@@ -390,7 +430,7 @@ def test_toda_unidade_vai_para_a_tabela_e_o_orcamento(db, repo, relogio, tmp_pat
     estudos.listar_estudos(None, None, None, 10)
     estudos.listar_referencias()
 
-    assert usadas == [4, 100, 1, 1]
+    assert usadas == [5, 100, 1, 1]  # o 5º é o channels dos nomes dos destaques novos
     assert _total_cota(repo) == orcamento.uso.cota == sum(usadas)
     with db.connection() as conn:
         linhas = conn.execute(

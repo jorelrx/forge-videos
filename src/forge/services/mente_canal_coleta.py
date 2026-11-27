@@ -43,6 +43,7 @@ class ResultadoTranscricao:
 
 class ColetorPublico(Protocol):
     def canal(self, *, canal_id: str | None = None, handle: str | None = None) -> Coleta[dict | None]: ...
+    def canais_publicos(self, ids: list[str]) -> Coleta[list[dict]]: ...
     def videos_recentes(self, playlist_id: str, maximo: int) -> Coleta[list[str]]: ...
     def videos(self, ids: list[str]) -> Coleta[list[dict]]: ...
     def destaques(self, canal_id: str) -> Coleta[list[str]]: ...
@@ -65,6 +66,9 @@ class _ColetorReal:
 
     def canal(self, *, canal_id=None, handle=None):
         return self._medir(lambda: self._yt.canal_publico(canal_id=canal_id, handle=handle))
+
+    def canais_publicos(self, ids):
+        return self._medir(lambda: self._yt.canais_publicos(ids))
 
     def videos_recentes(self, playlist_id, maximo):
         return self._medir(lambda: self._yt.uploads(playlist_id, maximo))

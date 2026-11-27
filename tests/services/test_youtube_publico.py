@@ -24,7 +24,8 @@ def test_canal_publico_por_handle_envia_forHandle_e_normaliza():
     canal = cliente(handler).canal_publico(handle="canal")
     assert vistos[0]["forHandle"] == "canal" and "id" not in vistos[0]
     assert vistos[0]["part"] == "snippet,statistics,contentDetails"
-    assert canal == {"id": "UC1", "titulo": "Canal", "handle": "@canal", "inscritos": 1200,
+    # O handle sai sem "@": quem mostra põe o prefixo.
+    assert canal == {"id": "UC1", "titulo": "Canal", "handle": "canal", "inscritos": 1200,
                      "total_videos": 40, "playlist_uploads": "UU1"}
 
 
@@ -84,3 +85,26 @@ def test_destaques_e_busca():
     c = cliente(handler)
     assert c.canais_em_destaque("UC1") == ["UCa", "UCb"]
     assert c.buscar_canais("cosmos", 5) == [{"id": "UCz", "titulo": "Z"}]
+
+
+def test_canais_publicos_em_lotes_de_50_com_titulo_e_handle_sem_arroba():
+    chamadas = []
+
+    def handler(request):
+        ids = request.url.params["id"].split(",")
+        chamadas.append((request.url.path, request.url.params["part"], len(ids)))
+        return httpx.Response(200, json={"items": [
+            {"id": i, "snippet": {"title": f"Canal {i}", "customUrl": f"@h{i}"}} for i in ids]})
+
+    c = cliente(handler)
+    canais = c.canais_publicos([f"UC{i}" for i in range(60)])
+    assert [n for _, _, n in chamadas] == [50, 10]
+    assert all(path.endswith("/channels") and part == "snippet" for path, part, _ in chamadas)
+    assert canais[0] == {"id": "UC0", "titulo": "Canal UC0", "handle": "hUC0"}
+    assert len(canais) == 60
+    assert c.chamadas_publicas == ["channels", "channels"]
+
+
+def test_canais_publicos_sem_ids_nao_chama_a_api():
+    c = cliente(lambda r: (_ for _ in ()).throw(AssertionError("não devia chamar")))
+    assert c.canais_publicos([]) == [] and c.chamadas_publicas == []

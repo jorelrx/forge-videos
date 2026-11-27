@@ -20,6 +20,16 @@ def test_coletor_conta_unidades():
     assert busca.unidades == 100 and busca.operacoes == [("search", 100)]
 
 
+def test_coletor_canais_conta_uma_unidade_por_lote():
+    def handler(request):
+        ids = request.url.params["id"].split(",")
+        return httpx.Response(200, json={"items": [{"id": i, "snippet": {"title": i}} for i in ids]})
+
+    coleta = coletor_real(youtube(handler)).canais_publicos([f"UC{i}" for i in range(51)])
+    assert coleta.unidades == 2 and coleta.operacoes == [("channels", 1), ("channels", 1)]
+    assert len(coleta.dados) == 51 and coleta.dados[0]["handle"] is None
+
+
 class Transcritor:
     def __init__(self, resultado=None, erro=None):
         self.resultado, self.erro, self.chamado = resultado, erro, None

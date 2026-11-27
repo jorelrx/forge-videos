@@ -108,6 +108,25 @@ class EstudosMente:
         )
         return True
 
+    def _destaques_novos(self, destaques: list[str], ref: str) -> list[dict]:
+        """Destaques ainda fora da tabela, com título e handle de uma chamada só.
+
+        Sem o nome a sugestão chegava ao painel como `UC…` cru, irreconhecível
+        antes de Aceitar. Destaque que a Data API não devolve segue sem nome.
+        """
+        novos = [
+            d for d in dict.fromkeys(destaques)
+            if d and d not in (ref, self.canal) and self.repo.referencia(self.canal, d) is None
+        ]
+        if not novos:
+            return []
+        nomes = {c["id"]: c for c in self._gastar(self.coletor.canais_publicos(novos))}
+        return [
+            {"id": d, "titulo": nomes.get(d, {}).get("titulo"),
+             "handle": nomes.get(d, {}).get("handle")}
+            for d in novos
+        ]
+
     # --- vídeos ----------------------------------------------------------
     def _linha_video(self, bruto: dict, ref_canal_id: str | None) -> dict | None:
         """Vídeo da Data API no formato da tabela; sem duração não há formato e ele fica fora."""
@@ -198,10 +217,11 @@ class EstudosMente:
         })
 
         sugeridos = [
-            d for d in dict.fromkeys(destaques)
-            if d != ref and self._sugerir(d, titulo=None, handle=None, origem="destaque",
-                                          detalhe=ref)
+            d for d in self._destaques_novos(destaques, ref)
+            if self._sugerir(d["id"], titulo=d["titulo"], handle=d["handle"], origem="destaque",
+                             detalhe=ref)
         ]
+        sugeridos = [d["id"] for d in sugeridos]
         if self._sugerir(ref, titulo=dados.get("titulo"), handle=dados.get("handle"),
                          origem="estudo", detalhe=None):
             sugeridos.append(ref)

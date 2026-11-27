@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from forge.domain.embalagem import Embalagem
 from forge.domain.formato import formato_da_run
@@ -127,25 +128,62 @@ class PlanoMente:
     def _run_dir(self, run_id: str) -> Path:
         return Path(self.settings.studio_runs_dir) / run_id
 
-    # --- limite -------------------------------------------------------------
-    def geracoes_semana(self, conn=None) -> int:
+    # --- limites --------------------------------------------------------------
+    def _geracoes(self, conn, *, short: bool, desde: datetime) -> int:
+        """Runs marcadas da Mente no formato pedido criadas a partir de `desde`."""
         if conn is None:
             with self.db.connection() as propria:
-                return self.geracoes_semana(propria)
-        corte = self.agora() - SEMANA
+                return self._geracoes(propria, short=short, desde=desde)
         linhas = conn.execute(
-            "SELECT created_at FROM runs WHERE canal_id=? "
+            "SELECT created_at, json_extract(config_snapshot_json, '$.formato') FROM runs WHERE canal_id=? "
             "AND json_extract(config_snapshot_json, ?) IS NOT NULL",
             (self.canal, f"$.{MARCA_MENTE}"),
         ).fetchall()
-        return sum(1 for linha in linhas if datetime.fromisoformat(linha[0]) >= corte)
+        return sum(1 for criada, formato in linhas
+                   if (formato == "short") == short and datetime.fromisoformat(criada) >= desde)
+
+    def _inicio_do_dia(self) -> datetime:
+        """Meia-noite de hoje no fuso da Mente: o dia do vídeo é o dia local do criador."""
+        local = self.agora().astimezone(ZoneInfo(self.settings.mente_canal_fuso))
+        return local.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    def geracoes_semana(self, conn=None) -> int:
+        """Vídeos longos gerados pela Mente nos últimos 7 dias."""
+        return self._geracoes(conn, short=False, desde=self.agora() - SEMANA)
+
+    def geracoes_hoje(self, conn=None) -> int:
+        """Vídeos longos gerados pela Mente desde a meia-noite local."""
+        return self._geracoes(conn, short=False, desde=self._inicio_do_dia())
+
+    def shorts_semana(self, conn=None) -> int:
+        """Shorts derivados aprovados pela Mente nos últimos 7 dias; teto próprio."""
+        return self._geracoes(conn, short=True, desde=self.agora() - SEMANA)
+
+    def video_do_dia_pendente(self) -> bool:
+        """A meta diária ainda cabe hoje: nem cumprida nem barrada pelo teto semanal."""
+        meta = self.settings.mente_canal_videos_por_dia
+        if meta <= 0:
+            return False
+        with self.db.connection() as conn:
+            return (self.geracoes_hoje(conn) < meta
+                    and self.geracoes_semana(conn) < self.settings.mente_canal_max_geracoes_semana)
 
     def _conferir_limite(self, conn=None) -> None:
-        """Com `conn`, conta na transação que vai criar a run: duas chamadas não passam do teto."""
+        """Teto do vídeo longo. Com `conn`, conta na transação que vai criar a run."""
         limite = self.settings.mente_canal_max_geracoes_semana
         if self.geracoes_semana(conn) >= limite:
             raise RecusaRegra(
-                "limite_semanal_geracoes", f"Limite de {limite} gerações pela Mente em 7 dias.")
+                "limite_semanal_geracoes", f"Limite de {limite} vídeos longos pela Mente em 7 dias.")
+        por_dia = self.settings.mente_canal_videos_por_dia
+        if por_dia > 0 and self.geracoes_hoje(conn) >= por_dia:  # 0 desliga a meta e o teto do dia
+            raise RecusaRegra(
+                "limite_diario_geracoes", f"Limite de {por_dia} vídeo(s) longo(s) pela Mente por dia.")
+
+    def _conferir_limite_shorts(self, conn=None) -> None:
+        limite = self.settings.mente_canal_max_shorts_semana
+        if self.shorts_semana(conn) >= limite:
+            raise RecusaRegra(
+                "limite_semanal_shorts", f"Limite de {limite} Shorts derivados pela Mente em 7 dias.")
 
     def _marca(self) -> dict:
         return {MARCA_MENTE: {"sessao_id": self.sessao_id}}
@@ -247,7 +285,7 @@ class PlanoMente:
             aprovadas = aprovar_propostas(
                 self.db, linha["run_id"], [proposta_id], runs_dir=Path(self.settings.studio_runs_dir),
                 workflow_version=self.workflow_version, git_commit=self.git_commit,
-                extra_snapshot=self._marca(), antes_de_criar=self._conferir_limite,
+                extra_snapshot=self._marca(), antes_de_criar=self._conferir_limite_shorts,
             )
         except ErroShorts as erro:
             raise RecusaRegra(erro.codigo, erro.mensagem) from None
@@ -545,6 +583,10 @@ class PlanoMente:
         return {
             "geracoes": self.geracoes_semana(),
             "max_geracoes": self.settings.mente_canal_max_geracoes_semana,
+            "geracoes_hoje": self.geracoes_hoje(),
+            "meta_dia": self.settings.mente_canal_videos_por_dia,
+            "shorts": self.shorts_semana(),
+            "max_shorts": self.settings.mente_canal_max_shorts_semana,
             "publicacoes_7_dias": sum(1 for d in self._datas_publicadas() if agora <= d < agora + SEMANA),
             "max_publicacoes": self.settings.mente_canal_max_publicacoes_semana,
         }

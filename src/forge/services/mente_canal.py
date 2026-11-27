@@ -45,6 +45,8 @@ from forge.services.mente_canal_ferramentas import (
 
 log = get_logger(__name__)
 
+TIPOS_COM_VIDEO_DO_DIA = frozenset({"ciclo_diario", "ciclo_semanal"})
+
 PROMPT_CICLO: dict[str, str] = {
     "ciclo_diario": "mente_canal_ciclo_diario",
     "ciclo_manual": "mente_canal_ciclo_manual",
@@ -307,6 +309,13 @@ def _executar(
         relatorio = repo.ultimo_relatorio(canal)
         if relatorio is None or relatorio["sessao_id"] != sessao_id:
             return _Desfecho("falhou", "sem_relatorio")
+        # Um vídeo longo por dia é obrigatório no ciclo agendado (o semanal toma o
+        # lugar do diário no domingo); o manual é extra e não cobra a meta.
+        if tipo in TIPOS_COM_VIDEO_DO_DIA and plano.video_do_dia_pendente():
+            return _Desfecho(
+                "falhou", "sem_video_do_dia",
+                "O ciclo terminou sem gerar o vídeo longo do dia.",
+            )
     return _Desfecho(resultado.estado, resultado.erro_codigo, resultado.erro)
 
 

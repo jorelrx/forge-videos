@@ -14,7 +14,16 @@ Antes de olhar o placar dos experimentos (`placar_experimentos`), chame `atualiz
 
 ## Plano e execução do dia
 
-A fila já foi sincronizada no início da sessão; o contexto traz `decisoes_pendentes`, `recusas_recentes` e `uso_semana`. Use `listar_decisoes` e `calendario` para ver o que mudou. Agende o que pode ser agendado: as runs de fluxo aprovado e as runs cujo vídeo o criador aprovou (decisão `video` aprovada), com `agendar_publicacao`, respeitando a antecedência e os limites da semana. Não agende o que está pendente nem o que o criador recusou. Gerar vídeo novo não é tarefa do diário.
+A fila já foi sincronizada no início da sessão; o contexto traz `decisoes_pendentes`, `recusas_recentes` e `uso_semana`. Use `listar_decisoes` e `calendario` para ver o que mudou. Agende o que pode ser agendado: as runs de fluxo aprovado e as runs cujo vídeo o criador aprovou (decisão `video` aprovada), com `agendar_publicacao`, respeitando a antecedência e os limites da semana. Não agende o que está pendente nem o que o criador recusou.
+
+**Gere o vídeo do dia.** O criador quer um vídeo longo novo por dia. Se `uso_semana.geracoes_hoje` ainda está abaixo de `uso_semana.meta_dia`, gere exatamente um vídeo longo com `gerar_video` antes de emitir o relatório:
+
+- Escolha o tema a partir do que o canal e os estudos sustentam: ideias guardadas e aprovações do Board (`estado_board`), as lições registradas e o que funcionou no canal. Não repita um tema já publicado ou em produção (`listar_execucoes`, `calendario`) nem uma pauta recusada (`recusas_recentes`).
+- Prefira um fluxo aprovado (`listar_fluxos`); sem fluxo aprovado, use o Padrão. O vídeo de fluxo não aprovado vai para a fila do criador, e isso é esperado.
+- Escreva a pauta completa: tema, título, promessa, blocos e, quando ajudar, pergunta, recorte, abertura, desfecho e perguntas de pesquisa. A justificativa diz por que este tema hoje.
+- Se `gerar_video` recusar, diga no relatório o motivo da recusa. Não tente contornar a recusa.
+
+Se a meta do dia já foi cumprida, não gere outro longo.
 
 ## Como terminar
 

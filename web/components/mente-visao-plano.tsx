@@ -15,7 +15,9 @@ function Uso({ uso }: { uso: UsoSemana }) {
   return <section className="panel mente-uso" aria-label="Uso da semana">
     <h2>Uso da semana</h2>
     <dl className="mente-fatos">
-      <div><dt>Vídeos gerados (7 dias)</dt><dd>{uso.geracoes} de {uso.max_geracoes}</dd></div>
+      {uso.meta_dia > 0 && <div><dt>Vídeo do dia</dt><dd>{uso.geracoes_hoje} de {uso.meta_dia}</dd></div>}
+      <div><dt>Vídeos longos (7 dias)</dt><dd>{uso.geracoes} de {uso.max_geracoes}</dd></div>
+      <div><dt>Shorts derivados (7 dias)</dt><dd>{uso.shorts} de {uso.max_shorts}</dd></div>
       <div><dt>Publicações nos próximos 7 dias</dt><dd>{uso.publicacoes_7_dias} de {uso.max_publicacoes}</dd></div>
     </dl>
   </section>;

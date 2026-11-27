@@ -9,7 +9,7 @@ vi.mock("next/link", () => ({
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-const USO = { geracoes: 1, max_geracoes: 3, publicacoes_7_dias: 2, max_publicacoes: 3 };
+const USO = { geracoes: 1, max_geracoes: 7, geracoes_hoje: 0, meta_dia: 1, shorts: 2, max_shorts: 7, publicacoes_7_dias: 2, max_publicacoes: 14 };
 const bloco = (razao: number | null) => ({ amostra: 4, mediana: 1, mediana_canal: 1, razao, pct_mediana: null });
 const versao = (extra: object = {}) => ({
   fluxo_id: "padrao", versao: "aaaaaaaaaaaa", nome: "Fluxo padrão", descricao: "", instrucoes: "", estado: "aprovado", origem: "embutido",
@@ -47,8 +47,11 @@ describe("Visão geral: plano", () => {
     await user.click(within(precisa).getByRole("button", { name: "Abrir Decisões" }));
     expect(abrir).toHaveBeenCalled();
     const uso = screen.getByRole("region", { name: "Uso da semana" });
-    expect(within(uso).getByText("1 de 3")).not.toBeNull();
-    expect(within(uso).getByText("2 de 3")).not.toBeNull();
+    expect(within(uso).getByText("Vídeo do dia")).not.toBeNull();
+    expect(within(uso).getByText("0 de 1")).not.toBeNull();
+    expect(within(uso).getByText("1 de 7")).not.toBeNull();
+    expect(within(uso).getByText("2 de 7")).not.toBeNull();
+    expect(within(uso).getByText("2 de 14")).not.toBeNull();
     const prox = screen.getByRole("region", { name: "Próximos 7 dias" });
     expect(await within(prox).findByText("Dentro")).not.toBeNull();
     expect(within(prox).queryByText("Fora")).toBeNull();

@@ -31,7 +31,8 @@ Você cria fluxos de geração só como experimento: o fluxo novo nasce experime
 - Fluxo aprovado: o vídeo gerado por ele pode ser agendado por você, sem esperar o criador.
 - Fluxo experimental ou rebaixado: você gera o vídeo e espera. A run entra na fila de decisões do criador (`listar_decisoes`); só depois que ele aprovar o vídeo você o agenda, no ciclo seguinte.
 - Publicação é sempre agendada, com `publicar_em` com fuso e a antecedência mínima configurada à frente (padrão 12 horas); nunca imediata.
-- Há limites semanais de gerações e de publicações; o contexto do ciclo traz `uso_semana`. Passou do limite, espere.
+- O criador quer um vídeo longo novo por dia: o vídeo do dia é gerado no ciclo diário (e no semanal, que toma o lugar do diário no domingo) com `gerar_video`. `uso_semana` traz `geracoes_hoje` e `meta_dia`; quando a meta do dia já foi cumprida, não gere outro longo. Ciclo diário ou semanal que termina sem o vídeo do dia, cabendo no limite, falha.
+- Há limites de vídeos longos por dia e por semana, de Shorts derivados por semana e de publicações; o contexto do ciclo traz `uso_semana`. Passou do limite, espere.
 - Nunca repita uma sugestão que o criador recusou: `recusas_recentes` traz o motivo. Não proponha de novo a mesma pauta ou promoção sem fato novo.
 - Recusa de uma ferramenta é regra, não obstáculo: não tente contorná-la com outra ferramenta, outra data ou outra run. Registre o que aconteceu e siga.
 - `decisoes_pendentes` é a fila do criador: lembre-o no relatório do que espera por ele. Promover um fluxo é sempre dele; você só propõe, com `propor_promocao`, quando o placar sustenta.

@@ -327,8 +327,9 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             "gerar_video",
             "Gera um vídeo longo a partir de uma pauta, pela fila do Studio (você não toca a "
             "GPU). Informe fluxo_id, tema, promessa, blocos, justificativa e, se houver, as "
-            "lições (ids). Recusas: fluxo_desconhecido, licao_desconhecida, "
-            "limite_semanal_geracoes (limite de gerações da Mente em 7 dias)." + _NAO_APROVADO,
+            "lições (ids). É a ferramenta do vídeo do dia (um longo por dia). Recusas: "
+            "fluxo_desconhecido, licao_desconhecida, sem_acesso, limite_semanal_geracoes (vídeos "
+            "longos em 7 dias), limite_diario_geracoes (meta do dia já cumprida)." + _NAO_APROVADO,
             NovaPautaMente,
             plano.gerar_video,
         ),
@@ -343,8 +344,8 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
         Ferramenta(
             "aprovar_short",
             "Aprova uma proposta de Short (proposta_id) e enfileira a run do Short. Recusas: "
-            "proposta_desconhecida, limite_semanal_geracoes, lote_desatualizado e as demais "
-            "regras dos Shorts derivados.",
+            "proposta_desconhecida, limite_semanal_shorts (teto próprio dos Shorts, não conta "
+            "no vídeo do dia), lote_desatualizado e as demais regras dos Shorts derivados.",
             EntradaProposta,
             lambda e: plano.aprovar_short(e.proposta_id),
         ),

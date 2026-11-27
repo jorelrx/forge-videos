@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 const BASE = "/api/canais/UC1/mente";
 const fluxo = { id: "padrao", versao: "aaaaaaaaaaaa", nome: "Fluxo padrão", estado: "aprovado" };
-const USO = { geracoes: 1, max_geracoes: 3, publicacoes_7_dias: 2, max_publicacoes: 3 };
+const USO = { geracoes: 1, max_geracoes: 7, geracoes_hoje: 0, meta_dia: 1, shorts: 2, max_shorts: 7, publicacoes_7_dias: 2, max_publicacoes: 14 };
 
 const cal = (extra: object = {}) => ({
   agendados: [{ run_id: "r1", titulo: "Eclipse em casa", formato: "longo", publicar_em: "2026-12-01T21:00:00+00:00", video_id: "vid1",

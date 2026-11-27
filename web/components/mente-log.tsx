@@ -49,6 +49,7 @@ const ERROS: Record<string, string> = {
   resposta_truncada: "A resposta do modelo veio cortada antes do fim.",
   erro_modelo: "O modelo devolveu um erro.",
   sem_relatorio: "A sessão terminou sem emitir o relatório.",
+  sem_video_do_dia: "O ciclo terminou sem gerar o vídeo longo do dia.",
   erro_interno: "Erro interno ao executar a sessão.",
   inativa: "A Mente foi desativada durante a sessão.",
   limite_passos: "A sessão parou ao atingir o limite de passos.",

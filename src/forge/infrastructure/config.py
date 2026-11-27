@@ -131,8 +131,12 @@ class Settings(BaseSettings):
     mente_canal_max_janelas_atualizacao: int = Field(20, ge=1)
     mente_canal_prazo_atualizacao_s: float = Field(20, gt=0)
     mente_canal_antecedencia_horas: int = Field(12, ge=1)
-    mente_canal_max_geracoes_semana: int = Field(3, ge=0)
-    mente_canal_max_publicacoes_semana: int = Field(3, ge=0)
+    # Vídeos longos que a Mente gera por dia local (0 desliga a meta); o ciclo
+    # diário que fecha sem o vídeo do dia falha com `sem_video_do_dia`.
+    mente_canal_videos_por_dia: int = Field(1, ge=0)
+    mente_canal_max_geracoes_semana: int = Field(7, ge=0)  # vídeos longos em 7 dias
+    mente_canal_max_shorts_semana: int = Field(7, ge=0)  # Shorts derivados em 7 dias, teto próprio
+    mente_canal_max_publicacoes_semana: int = Field(14, ge=0)
     lm_studio_base_url: str = "http://localhost:1234/v1"
     # Nativo: HTTP/OAuth próprio, sem Hermes nem CLI em execução.
     codex_transport: Literal["native", "cli"] = "native"

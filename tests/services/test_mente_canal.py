@@ -45,7 +45,8 @@ def repo(db):
 
 @pytest.fixture
 def settings():
-    return Settings(_env_file=None, anthropic_api_key="k-teste")
+    # Sem meta diária: os testes do vídeo do dia ligam a meta explicitamente.
+    return Settings(_env_file=None, anthropic_api_key="k-teste", mente_canal_videos_por_dia=0)
 
 
 @pytest.fixture
@@ -762,3 +763,35 @@ def test_prompts_falam_de_plano_e_execucao():
     assert "agendar_publicacao" in load_prompt("mente_canal_ciclo_diario")
     assert "propor_promocao" in load_prompt("mente_canal_ciclo_semanal")
     assert "agende" in load_prompt("mente_canal_ciclo_manual")
+
+
+@pytest.mark.parametrize("tipo", ["ciclo_diario", "ciclo_semanal"])
+def test_ciclo_diario_sem_video_do_dia_falha(db, repo, settings, ativa, tipo):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    sid = preparar_ciclo(repo, settings, CANAL, tipo, DONO)
+    executar_sessao(db, settings, CANAL, sid, modelo=_modelo_que_emite_relatorio(), leitores=_leitores())
+    linha = repo.sessao(CANAL, sid)
+    assert linha["estado"] == "falhou" and linha["erro_codigo"] == "sem_video_do_dia"
+
+
+def test_ciclo_manual_nao_exige_video_do_dia(db, repo, settings, ativa):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    executar_sessao(db, settings, CANAL, sid, modelo=_modelo_que_emite_relatorio(), leitores=_leitores())
+    assert repo.sessao(CANAL, sid)["estado"] == "concluida"
+
+
+def test_ciclo_diario_com_video_do_dia_conclui(db, repo, settings, ativa):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    _run_da_mente(db, status="queued")  # vídeo longo da Mente criado hoje
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    modelo = _modelo_que_emite_relatorio()
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert repo.sessao(CANAL, sid)["estado"] == "concluida"
+    uso = _contexto_do_ciclo(modelo, "mente_canal_ciclo_diario")["uso_semana"]
+    assert uso["geracoes_hoje"] == 1 and uso["meta_dia"] == 1
+
+
+def test_prompts_mandam_gerar_o_video_do_dia():
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema"):
+        assert "vídeo do dia" in load_prompt(nome)

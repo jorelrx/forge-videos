@@ -149,7 +149,9 @@ def test_calendario_traz_uso_semana(client, services):
     assert r.status_code == 200, r.text
     corpo = r.json()
     assert len(corpo["agendados"]) == 1
-    assert set(corpo["uso_semana"]) == {"geracoes", "max_geracoes", "publicacoes_7_dias", "max_publicacoes"}
+    assert set(corpo["uso_semana"]) == {
+        "geracoes", "max_geracoes", "geracoes_hoje", "meta_dia", "shorts", "max_shorts",
+        "publicacoes_7_dias", "max_publicacoes"}
 
 
 def test_cancelar_com_executor_falso(client, services):

@@ -34,8 +34,15 @@ export interface RelatorioGravado {
 }
 
 export interface UsoSemana {
+  /** Vídeos longos da Mente nos últimos 7 dias. */
   geracoes: number;
   max_geracoes: number;
+  /** Vídeos longos da Mente desde a meia-noite local; a meta é `meta_dia` (0 = sem meta). */
+  geracoes_hoje: number;
+  meta_dia: number;
+  /** Shorts derivados aprovados pela Mente em 7 dias, com teto próprio. */
+  shorts: number;
+  max_shorts: number;
   publicacoes_7_dias: number;
   max_publicacoes: number;
 }

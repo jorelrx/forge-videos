@@ -78,7 +78,8 @@ def db(tmp_path):
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(_env_file=None, studio_runs_dir=tmp_path / "runs")
+    # Teto diário alto aqui: os testes do limite diário fixam o próprio valor.
+    return Settings(_env_file=None, studio_runs_dir=tmp_path / "runs", mente_canal_videos_por_dia=10)
 
 
 @pytest.fixture
@@ -221,7 +222,7 @@ def test_aprovar_short_marca_e_conta(db, settings, falsos):
         snap = json.loads(conn.execute("SELECT config_snapshot_json FROM runs WHERE id=?",
                                        (r["run_id"],)).fetchone()[0])
     assert snap["formato"] == "short" and snap[MARCA_MENTE]["sessao_id"] == "s1"
-    assert plano.geracoes_semana() == 1
+    assert plano.shorts_semana() == 1 and plano.geracoes_semana() == 0
     ShortsRepository(db).descartar([ids[1]])
     with pytest.raises(RecusaRegra) as e:
         plano.aprovar_short(ids[1])
@@ -262,15 +263,15 @@ def _run_na(conn):
 
 
 def test_aprovar_short_repetido_no_limite_devolve_a_mesma_run(db, settings, falsos):
-    settings = settings.model_copy(update={"mente_canal_max_geracoes_semana": 1})
+    settings = settings.model_copy(update={"mente_canal_max_shorts_semana": 1})
     ids = _lote_pronto(db, settings, _longo(db, settings))
     plano = _plano(db, settings, falsos)
     primeira = plano.aprovar_short(ids[0])
-    assert plano.geracoes_semana() == 1
+    assert plano.shorts_semana() == 1
     assert plano.aprovar_short(ids[0]) == primeira
     with pytest.raises(RecusaRegra) as e:
         plano.aprovar_short(ids[1])
-    assert e.value.codigo == "limite_semanal_geracoes"
+    assert e.value.codigo == "limite_semanal_shorts"
     with db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2  # longo + 1 short
 
@@ -550,8 +551,9 @@ def test_uso_semana_ignora_cancelados(db, settings, falsos):
         PlanoRepository(db).registrar_publicacao(
             C, run_id, sessao_id="s1", publicar_em=AGORA + timedelta(hours=horas), titulo="t", quando=AGORA)
     plano.cancelar_agendamento(cancelada, conta="X")
-    assert plano.uso_semana() == {"geracoes": 3, "max_geracoes": 3, "publicacoes_7_dias": 1,
-                                  "max_publicacoes": 3}
+    uso = plano.uso_semana()
+    assert uso["publicacoes_7_dias"] == 1
+    assert uso["max_publicacoes"] == settings.mente_canal_max_publicacoes_semana
 
 
 def test_upload_ja_iniciado_nao_e_reagendado(db, settings, falsos):
@@ -607,3 +609,69 @@ def test_publicar_em_ilegivel_nao_quebra_calendario_nem_cancelamento(db, setting
     assert [a["run_id"] for a in plano.calendario()["agendados"]] == [bom]
     with pytest.raises(DecisaoInvalida, match="sem_agendamento"):
         plano.cancelar_agendamento(ruim, conta="X")
+
+
+# --- um vídeo longo por dia -------------------------------------------------
+SP_MEIA_NOITE = datetime(2026, 11, 27, 3, 0, tzinfo=UTC)  # 00:00 em America/Sao_Paulo
+
+
+def test_limite_diario_de_video_longo(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    _run(db, snapshot={MARCA_MENTE: {"sessao_id": None}}, criada_em=SP_MEIA_NOITE - timedelta(minutes=1))
+    plano = _plano(db, settings, falsos)
+    assert plano.geracoes_hoje() == 0  # a de ontem, 23:59 em São Paulo, não conta hoje
+    assert plano.video_do_dia_pendente() is True
+    plano.gerar_video(_pauta())
+    assert plano.geracoes_hoje() == 1 and plano.video_do_dia_pendente() is False
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "limite_diario_geracoes"
+    amanha = PlanoMente(db, settings, C, dono=CONTA, sessao_id="s1", executores=falsos.executores(),
+                        agora=lambda: AGORA + timedelta(days=1))
+    assert amanha.video_do_dia_pendente() is True
+    amanha.gerar_video(_pauta())
+
+
+def test_short_nao_conta_como_video_do_dia(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1, "mente_canal_max_shorts_semana": 1,
+                                           "mente_canal_max_geracoes_semana": 1})
+    ids = _lote_pronto(db, settings, _longo(db, settings))
+    plano = _plano(db, settings, falsos)
+    plano.aprovar_short(ids[0])
+    assert plano.geracoes_hoje() == 0 and plano.video_do_dia_pendente() is True
+    plano.gerar_video(_pauta())  # o Short não bloqueou o longo
+    with pytest.raises(RecusaRegra) as e:
+        plano.aprovar_short(ids[1])
+    assert e.value.codigo == "limite_semanal_shorts"
+
+
+def test_video_do_dia_nao_pendente_sem_meta_ou_no_teto_semanal(db, settings, falsos):
+    assert _plano(db, settings.model_copy(update={"mente_canal_videos_por_dia": 0}), falsos)         .video_do_dia_pendente() is False
+    _run(db, snapshot={MARCA_MENTE: {"sessao_id": None}}, criada_em=AGORA - timedelta(days=2))
+    cheio = settings.model_copy(update={"mente_canal_videos_por_dia": 1, "mente_canal_max_geracoes_semana": 1})
+    assert _plano(db, cheio, falsos).video_do_dia_pendente() is False
+
+
+def test_uso_semana_traz_meta_do_dia_e_shorts(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1, "mente_canal_max_shorts_semana": 7})
+    plano = _plano(db, settings, falsos)
+    plano.gerar_video(_pauta())
+    uso = plano.uso_semana()
+    assert uso["geracoes_hoje"] == 1 and uso["meta_dia"] == 1
+    assert uso["geracoes"] == 1 and uso["shorts"] == 0 and uso["max_shorts"] == 7
+
+
+def test_padroes_de_um_video_por_dia():
+    s = Settings(_env_file=None)
+    assert s.mente_canal_videos_por_dia == 1
+    assert s.mente_canal_max_geracoes_semana == 7
+    assert s.mente_canal_max_shorts_semana == 7
+    assert s.mente_canal_max_publicacoes_semana == 14
+
+
+def test_meta_zero_desliga_o_teto_diario(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 0})
+    plano = _plano(db, settings, falsos)
+    plano.gerar_video(_pauta())
+    plano.gerar_video(_pauta())  # sem meta diária, só o teto de 7 dias vale
+    assert plano.geracoes_hoje() == 2 and plano.video_do_dia_pendente() is False

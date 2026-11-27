@@ -238,14 +238,14 @@ describe("abas do plano", () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("sem rede"); }));
     const estado: EstadoMente = {
       ...ATIVA, decisoes_pendentes: 3,
-      uso_semana: { geracoes: 1, max_geracoes: 3, publicacoes_7_dias: 2, max_publicacoes: 3 },
+      uso_semana: { geracoes: 1, max_geracoes: 7, geracoes_hoje: 0, meta_dia: 1, shorts: 2, max_shorts: 7, publicacoes_7_dias: 2, max_publicacoes: 14 },
     };
     render(<Mente canal="UC1" fontes={fontes(estado)} />);
     await screen.findByRole("tablist", { name: "Seções da Mente" });
     expect(screen.getAllByRole("tab").map((t) => t.textContent))
       .toEqual(["Visão geral", "Decisões", "Calendário", "Experimentos", "Estudos", "Log"]);
     expect(screen.getByText(/3 decisões pendentes/)).not.toBeNull();
-    expect(screen.getByText("1 de 3")).not.toBeNull();
+    expect(screen.getByText("1 de 7")).not.toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Abrir Decisões" }));
     expect(screen.getByRole("tab", { name: "Decisões" }).getAttribute("aria-selected")).toBe("true");
     vi.unstubAllGlobals();

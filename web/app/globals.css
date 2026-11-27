@@ -2607,7 +2607,8 @@ button.nav-item {
 .mente-estudos-detalhe h3, .mente-estudos-detalhe h4 { margin: 0; }
 .mente-estudos-detalhe .btn { justify-self: start; }
 .mente-estudos-texto { max-height: 24rem; overflow: auto; margin: var(--s-2) 0 0; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
-.mente-estudos-analise { margin: 0; padding: var(--s-3); max-height: 20rem; overflow: auto; background: var(--surface-3); border-radius: var(--radius); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
+.mente-estudos-analise { grid-template-columns: 1fr; margin: 0; padding: var(--s-3); background: var(--surface-3); border-radius: var(--radius); overflow-wrap: anywhere; }
+.mente-estudos-thumb { width: 100%; max-width: 32rem; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--radius); background: var(--surface-3); }
 .mente-estudos-curva { margin: 0; display: grid; gap: var(--s-1); color: var(--accent); }
 .mente-estudos-curva svg { width: 100%; max-width: 32rem; height: 6rem; background: var(--surface-3); border-radius: var(--radius); }
 .mente-estudos-curva figcaption { color: var(--muted); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }

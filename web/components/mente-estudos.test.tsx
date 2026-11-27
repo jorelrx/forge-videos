@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MenteEstudos } from "./mente-estudos";
 
@@ -13,14 +13,15 @@ const referencia = (extra: object = {}) => ({
 });
 
 const canalEstudado = {
-  ref_canal_id: "UCa", titulo: "Canal A", handle: "canala", link: "https://youtube.com/@canala", inscritos: 12500,
+  ref_canal_id: "UCa", titulo: "Canal A", handle: "canala", link: "https://www.youtube.com/channel/UCa", inscritos: 12500,
   total_videos: 80, frequencia_dias: 3.5, mediana_views: 1000, estudado_em: "2026-11-26T09:00:00+00:00",
 };
 
 const video = (extra: object = {}) => ({
   video_id: "v1", ref_canal_id: "UCa", titulo: "Vídeo um", link: "https://youtu.be/v1", publicado_em: "2026-11-20T10:00:00+00:00",
   duracao_s: 600, formato: "longo", views: 2400, likes: 100, comentarios: 12, tags: ["espaço"], descricao: "Descrição do vídeo",
-  categoria: "27", transcricao_estado: "ok", transcricao_motivo: null, outlier: 2.4, ...extra,
+  categoria: "27", transcricao_estado: "ok", transcricao_motivo: null, outlier: 2.4,
+  thumbnail_url: "https://i.ytimg.com/vi/v1/hqdefault.jpg", ...extra,
 });
 
 type Tratador = (url: URL, init?: RequestInit) => unknown;
@@ -89,7 +90,8 @@ describe("aba Estudos da Mente", () => {
     const user = userEvent.setup();
     let estado = "sugerido";
     const f = instalar(padrao({
-      "GET /referencias": () => ({ referencias: [referencia({ estado, origem: "destaque", origem_detalhe: "Canal X" })] }),
+      "GET /referencias": () => ({ referencias: [referencia({ estado, origem: "destaque", origem_detalhe: "UCx" }),
+        referencia({ ref_canal_id: "UCx", titulo: "Canal X", estado: "descartado" })] }),
       "POST /referencias/UCa/aceitar": () => { estado = "lista"; return referencia({ estado }); },
     }));
     render(<MenteEstudos canal="UC1" />);
@@ -129,7 +131,10 @@ describe("aba Estudos da Mente", () => {
           { views: 100, likes: 5, comentarios: 1, coletado_em: "2026-11-21T10:00:00+00:00" },
           { views: 2400, likes: 100, comentarios: 12, coletado_em: "2026-11-26T10:00:00+00:00" },
         ],
-        analise: { criada_em: "2026-11-26T10:00:00+00:00", analise: { gancho: "Pergunta direta" } },
+        analise: { criada_em: "2026-11-26T10:00:00+00:00", analise: {
+          video_id: "v1", abertura: "Pergunta direta", estrutura: "Três atos", padrao_titulo: "Número + promessa",
+          por_que_funcionou: "Curiosidade logo no início", elementos_thumbnail: "Rosto e seta",
+        } },
         licoes: [{ id: 1, regra: "Pergunta no gancho", confianca: "baixa", amostra: 2, videos: ["v1", "v2"], criada_em: "2026-11-26T10:00:00+00:00" }],
         transcricao: { estado: "ok", idioma: "pt", texto: "Texto falado do vídeo", motivo: null },
       }),
@@ -145,7 +150,14 @@ describe("aba Estudos da Mente", () => {
     await user.click(await screen.findByRole("button", { name: /Vídeo um/ }));
     expect(await screen.findByRole("img", { name: "Views ao longo do tempo" })).not.toBeNull();
     expect(screen.getByText("Pergunta no gancho")).not.toBeNull();
-    expect(screen.getByText(/Pergunta direta/)).not.toBeNull();
+    const analise = screen.getByRole("region", { name: "Análise da Mente" });
+    for (const [rotulo, valor] of [["Abertura", "Pergunta direta"], ["Estrutura", "Três atos"],
+      ["Padrão de título", "Número + promessa"], ["Elementos da thumbnail", "Rosto e seta"],
+      ["Por que funcionou", "Curiosidade logo no início"]]) {
+      expect(within(analise).getByText(rotulo)).not.toBeNull();
+      expect(within(analise).getByText(valor)).not.toBeNull();
+    }
+    expect(within(analise).queryByText(/video_id|\{/)).toBeNull();
     expect(screen.getByText("Texto falado do vídeo")).not.toBeNull();
     expect(screen.getByText(/Transcrição \(pt\)/)).not.toBeNull();
     expect(screen.queryByText(/retenção/i)).toBeNull();
@@ -199,5 +211,107 @@ describe("aba Estudos da Mente", () => {
     }));
     render(<MenteEstudos canal="UC1" />);
     expect(await screen.findByText("A Mente ainda não estudou nenhum canal. Adicione referências acima; o ciclo semanal estuda a lista.")).not.toBeNull();
+  });
+
+  it("sem canal estudado, vídeos e lições continuam visíveis", async () => {
+    const user = userEvent.setup();
+    instalar(padrao({
+      "GET /estudos/canais": () => ({ canais: [] }),
+      "GET /estudos/licoes": () => ({ licoes: [{ id: 1, regra: "Pergunta no gancho", confianca: "baixa", amostra: 1, videos: ["v1"], criada_em: "2026-11-26T10:00:00+00:00" }] }),
+    }));
+    render(<MenteEstudos canal="UC1" />);
+    await user.click(await screen.findByRole("button", { name: "Vídeos" }));
+    expect(await screen.findByRole("button", { name: /Vídeo um/ })).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Lições" }));
+    expect(await screen.findByText("Pergunta no gancho")).not.toBeNull();
+    expect(screen.queryByText(/A Mente ainda não estudou nenhum canal/)).toBeNull();
+  });
+
+  it("todo canal linka para o YouTube e o handle sai com um só @", async () => {
+    instalar(padrao({
+      "GET /referencias": () => ({ referencias: [
+        referencia(),
+        referencia({ ref_canal_id: "UCs", titulo: null, handle: "sugerido", estado: "sugerido", origem: "destaque", origem_detalhe: "UCa" }),
+        referencia({ ref_canal_id: "UCt", titulo: null, handle: null, estado: "sugerido", origem: "destaque", origem_detalhe: "UCdesconhecido" }),
+      ] }),
+    }));
+    render(<MenteEstudos canal="UC1" />);
+    const lista = await screen.findByRole("region", { name: "Sua lista" });
+    expect(within(lista).getByRole("link", { name: "Canal A" }).getAttribute("href")).toBe("https://www.youtube.com/channel/UCa");
+    expect(within(lista).getByText("@canala")).not.toBeNull();
+    const sugeridos = screen.getByRole("region", { name: "Sugeridos pela Mente" });
+    expect(within(sugeridos).getByRole("link", { name: "@sugerido" }).getAttribute("href")).toBe("https://www.youtube.com/channel/UCs");
+    expect(within(sugeridos).getByRole("link", { name: "UCt" }).getAttribute("href")).toBe("https://www.youtube.com/channel/UCt");
+    expect(within(sugeridos).getByText("destaque de Canal A")).not.toBeNull();
+    expect(within(sugeridos).getByText("destaque de UCdesconhecido")).not.toBeNull();
+    expect(screen.queryByText(/@@/)).toBeNull();
+  });
+
+  it("thumbnail sem arquivo cai para a do YouTube, também no detalhe", async () => {
+    const user = userEvent.setup();
+    instalar(padrao({
+      "GET /estudos/videos/v1": () => ({
+        video: video(), retratos: [], analise: null, licoes: [],
+        transcricao: { estado: "pendente", idioma: null, texto: null, motivo: null },
+      }),
+    }));
+    render(<MenteEstudos canal="UC1" />);
+    await user.click(await screen.findByRole("button", { name: "Vídeos" }));
+    const cartao = await screen.findByRole("img", { name: "Vídeo um" });
+    expect(cartao.getAttribute("src")).toBe(BASE + "/estudos/videos/v1/thumbnail");
+    fireEvent.error(cartao);
+    expect(cartao.getAttribute("src")).toBe("https://i.ytimg.com/vi/v1/hqdefault.jpg");
+
+    await user.click(screen.getByRole("button", { name: /Vídeo um/ }));
+    const detalhe = await screen.findByRole("region", { name: "Detalhe do vídeo" });
+    const foto = within(detalhe).getByRole("img", { name: "Thumbnail de Vídeo um" });
+    expect(foto.getAttribute("src")).toBe(BASE + "/estudos/videos/v1/thumbnail");
+    fireEvent.error(foto);
+    expect(foto.getAttribute("src")).toBe("https://i.ytimg.com/vi/v1/hqdefault.jpg");
+  });
+
+  it("botão Vídeos fecha o detalhe e retrato sem views fica fora da curva", async () => {
+    const user = userEvent.setup();
+    instalar(padrao({
+      "GET /estudos/videos/v1": () => ({
+        video: video(),
+        retratos: [
+          { views: 100, likes: 5, comentarios: 1, coletado_em: "2026-11-21T10:00:00+00:00" },
+          { views: null, likes: null, comentarios: null, coletado_em: "2026-11-23T10:00:00+00:00" },
+          { views: 2400, likes: 100, comentarios: 12, coletado_em: "2026-11-26T10:00:00+00:00" },
+        ],
+        analise: null, licoes: [],
+        transcricao: { estado: "pendente", idioma: null, texto: null, motivo: null },
+      }),
+    }));
+    render(<MenteEstudos canal="UC1" />);
+    await user.click(await screen.findByRole("button", { name: "Vídeos" }));
+    await user.click(await screen.findByRole("button", { name: /Vídeo um/ }));
+    const curva = await screen.findByRole("img", { name: "Views ao longo do tempo" });
+    expect(curva.querySelectorAll("circle")).toHaveLength(2);
+    expect(screen.getByText(/100 → 2\.400 views/)).not.toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Vídeos" }));
+    expect(screen.queryByRole("region", { name: "Detalhe do vídeo" })).toBeNull();
+    expect(await screen.findByRole("region", { name: "Vídeos estudados" })).not.toBeNull();
+  });
+
+  it("detalhe com só um retrato com views mostra \"Sem histórico ainda\"", async () => {
+    const user = userEvent.setup();
+    instalar(padrao({
+      "GET /estudos/videos/v1": () => ({
+        video: video(),
+        retratos: [
+          { views: 100, likes: 5, comentarios: 1, coletado_em: "2026-11-21T10:00:00+00:00" },
+          { views: null, likes: null, comentarios: null, coletado_em: "2026-11-23T10:00:00+00:00" },
+        ],
+        analise: null, licoes: [],
+        transcricao: { estado: "pendente", idioma: null, texto: null, motivo: null },
+      }),
+    }));
+    render(<MenteEstudos canal="UC1" />);
+    await user.click(await screen.findByRole("button", { name: "Vídeos" }));
+    await user.click(await screen.findByRole("button", { name: /Vídeo um/ }));
+    expect(await screen.findByText("Sem histórico ainda")).not.toBeNull();
   });
 });

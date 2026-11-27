@@ -46,6 +46,8 @@ export interface VideoEstudado {
   transcricao_estado: "ok" | "sem_transcricao" | "pendente";
   transcricao_motivo: string | null;
   outlier: number | null;
+  /** Thumbnail no CDN do YouTube; o painel cai nela quando o arquivo não foi baixado. */
+  thumbnail_url: string | null;
 }
 
 export interface Retrato {
@@ -64,11 +66,19 @@ export interface LicaoEstudo {
   criada_em: string;
 }
 
+/** Análise que a Mente grava por vídeo (`registrar_analise`). */
+export interface AnaliseVideo {
+  abertura?: string;
+  estrutura?: string;
+  padrao_titulo?: string;
+  elementos_thumbnail?: string | null;
+  por_que_funcionou?: string;
+}
+
 export interface DetalheVideo {
   video: VideoEstudado;
   retratos: Retrato[];
-  /** `analise` é o JSON livre gravado pela Mente. */
-  analise: { criada_em: string; analise: unknown } | null;
+  analise: { criada_em: string; analise: AnaliseVideo | string } | null;
   licoes: LicaoEstudo[];
   transcricao: { estado: string | null; idioma: string | null; texto: string | null; motivo: string | null };
 }
@@ -120,6 +130,17 @@ export const fontesEstudos = {
 export const urlThumbnail = (canal: string, videoId: string) =>
   urlMente(canal, "/estudos/videos/" + encodeURIComponent(videoId) + "/thumbnail");
 
+export const urlCanal = (id: string) => "https://www.youtube.com/channel/" + encodeURIComponent(id);
+
+/** Campos da análise na ordem em que aparecem no detalhe. */
+export const CAMPOS_ANALISE: { campo: keyof AnaliseVideo; rotulo: string }[] = [
+  { campo: "abertura", rotulo: "Abertura" },
+  { campo: "estrutura", rotulo: "Estrutura" },
+  { campo: "padrao_titulo", rotulo: "Padrão de título" },
+  { campo: "elementos_thumbnail", rotulo: "Elementos da thumbnail" },
+  { campo: "por_que_funcionou", rotulo: "Por que funcionou" },
+];
+
 const inteiro = new Intl.NumberFormat("pt-BR");
 export const formatarNumero = (n: number | null) => (n === null ? "—" : inteiro.format(n));
 const decimal = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
@@ -131,9 +152,12 @@ export function rotuloFrequencia(dias: number | null): string {
   return `1 vídeo a cada ${decimal.format(dias)} ${dias === 1 ? "dia" : "dias"}`;
 }
 
-export function rotuloOrigem(r: Pick<Referencia, "origem" | "origem_detalhe">): string {
+/** `nomeDoCanal` resolve o id do canal de origem de um destaque para o nome, quando conhecido. */
+export function rotuloOrigem(
+  r: Pick<Referencia, "origem" | "origem_detalhe">, nomeDoCanal: (id: string) => string = (id) => id,
+): string {
   switch (r.origem) {
-    case "destaque": return `destaque de ${r.origem_detalhe ?? "outro canal"}`;
+    case "destaque": return `destaque de ${r.origem_detalhe ? nomeDoCanal(r.origem_detalhe) : "outro canal"}`;
     case "busca": return `busca "${r.origem_detalhe ?? ""}"`;
     case "estudo": return "estudo";
     default: return "criador";

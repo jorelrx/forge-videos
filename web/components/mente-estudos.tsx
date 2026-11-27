@@ -3,9 +3,9 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatarDataHora, mensagemDeErro, rotuloAmostra, rotuloConfianca } from "../lib/mente";
 import {
-  fontesEstudos, formatarNumero, rotuloFrequencia, rotuloOrigem, rotuloOutlier, urlThumbnail,
-  type CanalEstudado, type DetalheVideo, type FiltroVideos, type FormatoVideo, type LicaoEstudo,
-  type Referencia, type Retrato, type VideoEstudado,
+  CAMPOS_ANALISE, fontesEstudos, formatarNumero, rotuloFrequencia, rotuloOrigem, rotuloOutlier, urlCanal,
+  urlThumbnail, type AnaliseVideo, type CanalEstudado, type DetalheVideo, type FiltroVideos, type FormatoVideo,
+  type LicaoEstudo, type Referencia, type Retrato, type VideoEstudado,
 } from "../lib/mente-estudos";
 
 type Vista = "canais" | "videos" | "licoes";
@@ -19,10 +19,28 @@ const VISTAS: { id: Vista; rotulo: string }[] = [
 const nomeRef = (r: Referencia) => r.titulo ?? (r.handle ? "@" + r.handle : r.ref_canal_id);
 const dataCurta = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-BR") : "—");
 
+function LinkCanal({ id, children }: { id: string; children: React.ReactNode }) {
+  return <a href={urlCanal(id)} target="_blank" rel="noreferrer noopener">{children}</a>;
+}
+
+/** Thumbnail baixada pela Mente; sem o arquivo, cai para a do CDN do YouTube; sem nenhuma, some. */
+function Thumbnail({ canal, video, alt, ...resto }: {
+  canal: string; video: Pick<VideoEstudado, "video_id" | "thumbnail_url">; alt: string; loading?: "lazy"; className?: string;
+}) {
+  const [src, setSrc] = useState(() => urlThumbnail(canal, video.video_id));
+  const [oculta, setOculta] = useState(false);
+  useEffect(() => { setSrc(urlThumbnail(canal, video.video_id)); setOculta(false); }, [canal, video.video_id]);
+  function falhou() {
+    if (video.thumbnail_url && src !== video.thumbnail_url) setSrc(video.thumbnail_url);
+    else setOculta(true);
+  }
+  return <img src={src} alt={alt} {...resto} style={oculta ? { visibility: "hidden" } : undefined} onError={falhou}/>;
+}
+
 export function MenteEstudos({ canal }: { canal: string }) {
   const [referencias, setReferencias] = useState<Referencia[]>([]);
   const [canais, setCanais] = useState<CanalEstudado[] | null>(null);
-  const [videos, setVideos] = useState<VideoEstudado[]>([]);
+  const [videos, setVideos] = useState<VideoEstudado[] | null>(null);
   const [licoes, setLicoes] = useState<LicaoEstudo[]>([]);
   const [vista, setVista] = useState<Vista>("canais");
   const [filtroCanal, setFiltroCanal] = useState("");
@@ -65,7 +83,11 @@ export function MenteEstudos({ canal }: { canal: string }) {
     };
     fontesEstudos.videos(canal, filtro).then(
       (lista) => { if (meu === pedidoVideos.current) setVideos(lista); },
-      (e) => { if (meu === pedidoVideos.current) setErro(mensagemDeErro(e, "Não foi possível carregar os vídeos.")); },
+      (e) => {
+        if (meu !== pedidoVideos.current) return;
+        setVideos((atual) => atual ?? []);
+        setErro(mensagemDeErro(e, "Não foi possível carregar os vídeos."));
+      },
     );
   }, [canal, filtroCanal, formato, soOutliers, comLicao, desde]);
 
@@ -92,9 +114,16 @@ export function MenteEstudos({ canal }: { canal: string }) {
 
   const lista = referencias.filter((r) => r.estado === "lista");
   const sugeridas = referencias.filter((r) => r.estado === "sugerido");
-  const tituloDe = (id: string) => videos.find((v) => v.video_id === id)?.titulo ?? id;
-  const nomeDoCanal = (id: string) => canais?.find((c) => c.ref_canal_id === id)?.titulo
-    ?? referencias.find((r) => r.ref_canal_id === id)?.titulo ?? id;
+  const tituloDe = (id: string) => videos?.find((v) => v.video_id === id)?.titulo ?? id;
+  const nomeDoCanal = (id: string) => {
+    const r = referencias.find((x) => x.ref_canal_id === id);
+    return canais?.find((c) => c.ref_canal_id === id)?.titulo ?? (r ? nomeRef(r) : id);
+  };
+  const filtrando = Boolean(filtroCanal || formato || soOutliers || comLicao || desde);
+  // O estado vazio é só quando não há nada estudado: vídeos e lições existem sem canal estudado
+  // (`estudar_video` avulso), e somem da tela se o vazio olhar só os canais.
+  const vazio = canais !== null && videos !== null && canais.length === 0 && videos.length === 0
+    && licoes.length === 0 && !filtrando;
 
   function abrirVideo(id: string) {
     setAberto(id);
@@ -117,7 +146,7 @@ export function MenteEstudos({ canal }: { canal: string }) {
       <section className="mente-refs-bloco" aria-label="Sua lista">
         {lista.length === 0 ? <p className="empty-state">Nenhuma referência na lista ainda.</p>
           : <ul>{lista.map((r) => <li key={r.ref_canal_id}>
-            <span><strong>{nomeRef(r)}</strong>{r.handle && r.titulo && <small> @{r.handle}</small>}</span>
+            <span><LinkCanal id={r.ref_canal_id}><strong>{nomeRef(r)}</strong></LinkCanal>{r.handle && r.titulo && <small> @{r.handle}</small>}</span>
             <button type="button" className="btn btn-sm" disabled={ocupado} aria-label={`Remover ${nomeRef(r)}`}
               onClick={() => void agir(() => fontesEstudos.remover(canal, r.ref_canal_id), "Não foi possível remover a referência.")}>Remover</button>
           </li>)}</ul>}
@@ -126,7 +155,7 @@ export function MenteEstudos({ canal }: { canal: string }) {
       {sugeridas.length > 0 && <section className="mente-refs-bloco" aria-label="Sugeridos pela Mente">
         <h3>Sugeridos pela Mente</h3>
         <ul>{sugeridas.map((r) => <li key={r.ref_canal_id}>
-          <span><strong>{nomeRef(r)}</strong> <small>{rotuloOrigem(r)}</small></span>
+          <span><LinkCanal id={r.ref_canal_id}><strong>{nomeRef(r)}</strong></LinkCanal> <small>{rotuloOrigem(r, nomeDoCanal)}</small></span>
           <span className="mente-refs-acoes">
             <button type="button" className="btn btn-sm btn-primary" disabled={ocupado}
               onClick={() => void agir(() => fontesEstudos.aceitar(canal, r.ref_canal_id), "Não foi possível aceitar a sugestão.")}>Aceitar</button>
@@ -139,17 +168,17 @@ export function MenteEstudos({ canal }: { canal: string }) {
 
     <div className="segmented mente-estudos-vistas" role="group" aria-label="Vista dos estudos">
       {VISTAS.map((v) => <button key={v.id} type="button" aria-pressed={vista === v.id}
-        onClick={() => { setVista(v.id); if (v.id !== "videos") setAberto(null); }}>{v.rotulo}</button>)}
+        onClick={() => { setVista(v.id); setAberto(null); }}>{v.rotulo}</button>)}
     </div>
 
-    {canais === null ? <p className="empty-state" role="status">Carregando…</p>
-      : canais.length === 0 ? <p className="empty-state">
+    {canais === null || videos === null ? <p className="empty-state" role="status">Carregando…</p>
+      : vazio ? <p className="empty-state">
         A Mente ainda não estudou nenhum canal. Adicione referências acima; o ciclo semanal estuda a lista.</p>
         : vista === "canais" ? <section className="panel mente-estudos-canais" aria-label="Canais estudados">
-          <ul>{canais.map((c) => <li key={c.ref_canal_id}>
+          {canais.length === 0 ? <p className="empty-state">Nenhum canal estudado ainda; há vídeos e lições nas outras vistas.</p>
+            : <ul>{canais.map((c) => <li key={c.ref_canal_id}>
             <div className="mente-estudos-canal-cabeca">
-              {c.link ? <a href={c.link} target="_blank" rel="noreferrer noopener">{c.titulo ?? c.ref_canal_id}</a>
-                : <strong>{c.titulo ?? c.ref_canal_id}</strong>}
+              <a href={c.link ?? urlCanal(c.ref_canal_id)} target="_blank" rel="noreferrer noopener">{c.titulo ?? c.ref_canal_id}</a>
               <button type="button" className="btn btn-sm" aria-label={`Ver vídeos de ${c.titulo ?? c.ref_canal_id}`}
                 onClick={() => { setFiltroCanal(c.ref_canal_id); setAberto(null); setVista("videos"); }}>Ver vídeos</button>
             </div>
@@ -160,7 +189,7 @@ export function MenteEstudos({ canal }: { canal: string }) {
               <div><dt>Mediana de views</dt><dd>{formatarNumero(c.mediana_views === null ? null : Math.round(c.mediana_views))}</dd></div>
               <div><dt>Estudado em</dt><dd><time dateTime={c.estudado_em}>{formatarDataHora(c.estudado_em)}</time></dd></div>
             </dl>
-          </li>)}</ul>
+          </li>)}</ul>}
         </section>
           : vista === "licoes" ? <section className="panel mente-estudos-licoes" aria-label="Lições">
             {licoes.length === 0 ? <p className="empty-state">Nenhuma lição registrada ainda.</p>
@@ -195,8 +224,7 @@ export function MenteEstudos({ canal }: { canal: string }) {
                 {videos.length === 0 ? <p className="empty-state">Nenhum vídeo com esses filtros.</p>
                   : <ul className="mente-estudos-cartoes">{videos.map((v) => <li key={v.video_id}>
                     <button type="button" className="mente-estudos-cartao" onClick={() => setAberto(v.video_id)}>
-                      <img src={urlThumbnail(canal, v.video_id)} alt={v.titulo ?? v.video_id} loading="lazy"
-                        onError={(e) => { e.currentTarget.style.visibility = "hidden"; }}/>
+                      <Thumbnail canal={canal} video={v} alt={v.titulo ?? v.video_id} loading="lazy"/>
                       <strong>{v.titulo ?? v.video_id}</strong>
                       <small>{nomeDoCanal(v.ref_canal_id)} · {dataCurta(v.publicado_em)} · {formatarNumero(v.views)} views</small>
                       {v.outlier !== null && <span className="mente-estudos-pontuacao" data-alto={v.outlier >= 2 ? "" : undefined}>{rotuloOutlier(v.outlier)}</span>}
@@ -215,6 +243,7 @@ function DetalheDoVideo({ canal, id, nomeDoCanal, onVoltar, onAbrir }: {
   useEffect(() => {
     let vivo = true;
     setDetalhe(null);
+    setErro("");
     fontesEstudos.detalhe(canal, id).then(
       (d) => { if (vivo) setDetalhe(d); },
       (e) => { if (vivo) setErro(mensagemDeErro(e, "Não foi possível abrir o vídeo.")); },
@@ -226,10 +255,13 @@ function DetalheDoVideo({ canal, id, nomeDoCanal, onVoltar, onAbrir }: {
   if (erro) return <section className="panel mente-estudos-detalhe">{voltar}<div className="insight-alert" role="alert">{erro}</div></section>;
   if (!detalhe) return <section className="panel mente-estudos-detalhe">{voltar}<p className="empty-state" role="status">Carregando…</p></section>;
 
-  const { video: v, retratos, analise, licoes, transcricao } = detalhe;
+  const { video: v, analise, licoes, transcricao } = detalhe;
+  // Retrato com estatística oculta não tem ponto na curva.
+  const retratos = detalhe.retratos.filter((r) => r.views !== null);
   return <section className="panel mente-estudos-detalhe" aria-label="Detalhe do vídeo">
     {voltar}
     <h3>{v.titulo ?? v.video_id}</h3>
+    <Thumbnail canal={canal} video={v} alt={`Thumbnail de ${v.titulo ?? v.video_id}`} className="mente-estudos-thumb"/>
     {v.link && <a className="mente-link" href={v.link} target="_blank" rel="noreferrer noopener">Abrir no YouTube</a>}
     <dl className="mente-fatos">
       <div><dt>Canal</dt><dd>{nomeDoCanal(v.ref_canal_id)}</dd></div>
@@ -248,9 +280,11 @@ function DetalheDoVideo({ canal, id, nomeDoCanal, onVoltar, onAbrir }: {
     <h4>Views ao longo do tempo</h4>
     {retratos.length < 2 ? <p className="empty-state">Sem histórico ainda</p> : <CurvaDeViews retratos={retratos}/>}
 
-    <h4>Análise da Mente</h4>
-    {analise ? <pre className="mente-estudos-analise">{typeof analise.analise === "string" ? analise.analise : JSON.stringify(analise.analise, null, 2)}</pre>
-      : <p className="empty-state">A Mente ainda não analisou este vídeo.</p>}
+    <section aria-labelledby="mente-estudos-analise-titulo">
+      <h4 id="mente-estudos-analise-titulo">Análise da Mente</h4>
+      {analise ? <AnaliseDoVideo analise={analise.analise}/>
+        : <p className="empty-state">A Mente ainda não analisou este vídeo.</p>}
+    </section>
 
     <h4>Lições que citam este vídeo</h4>
     {licoes.length === 0 ? <p className="empty-state">Nenhuma lição cita este vídeo.</p>
@@ -266,6 +300,15 @@ function DetalheDoVideo({ canal, id, nomeDoCanal, onVoltar, onAbrir }: {
       : transcricao.estado === "pendente" ? <p className="empty-state">Transcrição pendente.</p>
         : <p className="empty-state">{transcricao.motivo ? `Sem transcrição (${transcricao.motivo})` : "Sem transcrição"}</p>}
   </section>;
+}
+
+function AnaliseDoVideo({ analise }: { analise: AnaliseVideo | string }) {
+  if (typeof analise === "string") return <p className="mente-estudos-texto">{analise}</p>;
+  const campos = CAMPOS_ANALISE.filter(({ campo }) => analise[campo]);
+  if (campos.length === 0) return <p className="empty-state">Análise sem campos reconhecidos.</p>;
+  return <dl className="mente-fatos mente-estudos-analise">
+    {campos.map(({ campo, rotulo }) => <div key={campo}><dt>{rotulo}</dt><dd>{analise[campo]}</dd></div>)}
+  </dl>;
 }
 
 function CurvaDeViews({ retratos }: { retratos: Retrato[] }) {

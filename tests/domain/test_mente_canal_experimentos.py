@@ -42,8 +42,10 @@ def test_transicoes_invalidas(atual, acao):
         proximo_estado(atual, acao)
 
 
-def _v(i, formato, d7, d28=None, pct=None):
-    return VideoJanelas(video_id=i, formato=formato, d7_views=d7, d28_views=d28, d7_pct=pct)
+def _v(i, formato, d7, d28=None, pct=None, pct28=None):
+    return VideoJanelas(
+        video_id=i, formato=formato, d7_views=d7, d28_views=d28, d7_pct=pct, d28_pct=pct28
+    )
 
 
 def test_placar_compara_dentro_do_formato():
@@ -67,11 +69,12 @@ def test_placar_sem_base_com_menos_de_3():
 
 
 def test_placar_conta_amostra_por_janela():
-    canal = [_v("a", "longo", 100, 500, 40.0), _v("b", "longo", 200, None, None), _v("c", "longo", 300)]
+    canal = [_v("a", "longo", 100, 500, 40.0, 55.0), _v("b", "longo", 200, None, None), _v("c", "longo", 300)]
     [p] = calcular_placar(canal, {("f", "v1"): ["a", "b"]})
     assert p["d7"]["amostra"] == 2
     assert p["d28"]["amostra"] == 1
     assert p["d7"]["pct_mediana"] == 40.0
+    assert p["d28"]["pct_mediana"] == 55.0
 
 
 def test_novo_fluxo_mente_valida():

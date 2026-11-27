@@ -55,7 +55,10 @@ def test_criar_fluxo_mente_grava_fluxo_versao_e_aplicacao(db, repo):
     assert v["estado"] == "experimental" and v["origem"] == "mente"
     assert v["licoes"] == [licao] and v["base_fluxo_id"] == "padrao"
     [l] = EstudosRepository(db).licoes(C)
-    assert l["aplicacoes"][0]["fluxo_id"] == fluxo.id
+    assert l["aplicacoes"] == [{
+        "tipo": "fluxo", "fluxo_id": fluxo.id, "versao": fluxo.versao,
+        "sessao_id": None, "em": "2026-11-27T12:00:00.000000+00:00",
+    }]
 
 
 def test_criar_fluxo_mente_e_atomico(db, repo):
@@ -88,6 +91,15 @@ def test_decidir_registra_estado_e_evento(db, repo):
         repo.decidir(C, "padrao", "abc", "aprovar", motivo=None, **kw)
     eventos = MenteRepository(db).eventos(C)
     assert len([e for e in eventos if e["acao"] == "fluxo_aprovado"]) == 2
+
+
+def test_aprovar_duas_vezes_direto_recusa_e_grava_um_evento(db, repo):
+    kw = dict(conta="p", motivo=None, origem_padrao="mente", quando=AGORA)
+    repo.decidir(C, "f", "v", "aprovar", **kw)
+    with pytest.raises(TransicaoInvalida):
+        repo.decidir(C, "f", "v", "aprovar", **kw)
+    eventos = MenteRepository(db).eventos(C)
+    assert len([e for e in eventos if e["acao"] == "fluxo_aprovado"]) == 1
 
 
 def test_janela_manual_nao_sobrescreve_analytics(repo):

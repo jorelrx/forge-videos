@@ -74,7 +74,8 @@ class ExperimentosRepository:
                 estudos.registrar_aplicacao(
                     canal,
                     licao_id,
-                    {"fluxo_id": fluxo.id, "versao": fluxo.versao, "quando": _instante(quando)},
+                    {"tipo": "fluxo", "fluxo_id": fluxo.id, "versao": fluxo.versao,
+                     "sessao_id": sessao_id, "em": _instante(quando)},
                     conn=conn,
                 )
 

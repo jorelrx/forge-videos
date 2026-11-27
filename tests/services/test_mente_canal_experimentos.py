@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+from forge.domain.fluxo_geracao import FLUXO_PADRAO, FLUXOS_INICIAIS, versao_fluxo
+from forge.domain.mente_canal_experimentos import NovoFluxoMente
+from forge.infrastructure.config import Settings
+from forge.repositories.connection import Database
+from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.repositories.schema import init_db
+from forge.services.desempenho import Medicao, salvar_medicao
+from forge.services.mente_canal_coleta import Coleta
+from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento, RecusaRegra
+from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
+from forge.services.publicacao import EstadoPublicacao, _gravar
+
+C = "UC" + "c" * 22
+AGORA = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+COMENTARIOS = next(f for f in FLUXOS_INICIAIS if f.id == "comentarios")
+
+
+def _pub(dias: float) -> str:
+    return (AGORA - timedelta(days=dias)).isoformat().replace("+00:00", "Z")
+
+
+class Fonte:
+    def __init__(self, catalogo, janelas=None, duracoes=None):
+        self._catalogo = catalogo
+        self.janelas = janelas if janelas is not None else {}
+        self.duracoes = duracoes or {}
+        self.lotes: list[list[str]] = []
+        self.lidas: list[tuple[str, int]] = []
+
+    def catalogo(self):
+        return self._catalogo
+
+    def janela(self, video_id, inicio, fim):
+        n = (fim - inicio).days + 1
+        self.lidas.append((video_id, n))
+        return self.janelas.get((video_id, n), {"views": 100, "percentual_assistido": 40.0})
+
+    def videos(self, ids):
+        self.lotes.append(list(ids))
+        dados = [
+            {"video_id": i, "duracao_iso": self.duracoes.get(i, "PT10M")} for i in ids
+        ]
+        return Coleta(dados, 1, [("videos", 1)])
+
+
+@pytest.fixture
+def db(tmp_path):
+    db = Database(tmp_path / "f.db")
+    init_db(db)
+    return db
+
+
+@pytest.fixture
+def settings(tmp_path):
+    return Settings(
+        _env_file=None, studio_runs_dir=tmp_path / "runs",
+        mente_canal_estudos_dir=tmp_path / "estudos",
+    )
+
+
+def _svc(db, settings, **kw):
+    return ExperimentosMente(db, settings, C, agora=lambda: AGORA, **kw)
+
+
+def _run(db, settings, snapshot=None, *, status="completed", video_id=None, etapa="concluida",
+         canal=C, pub_canal=C, publicar=True):
+    """Cria a run no banco e, se pedido, o publicacao.json dela."""
+    run_id = str(uuid.uuid4())
+    vid = str(uuid.uuid4())
+    agora = AGORA.isoformat()
+    with db.transaction(immediate=True) as conn:
+        conn.execute(
+            "INSERT INTO videos (id, tema, tese, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+            (vid, "t", None, agora, agora),
+        )
+        pos = conn.execute("SELECT COALESCE(MAX(queue_position), 0) + 1 FROM runs").fetchone()[0]
+        conn.execute(
+            "INSERT INTO runs (id, video_id, status, priority, queue_position, config_snapshot_json,"
+            " workflow_version, git_commit, created_at, canal_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (run_id, vid, status, 50, pos, json.dumps(snapshot or {}), 1, "t", agora, canal),
+        )
+    run_dir = settings.studio_runs_dir / run_id
+    if publicar and video_id:
+        (run_dir / "video").mkdir(parents=True)
+        _gravar(run_dir, EstadoPublicacao(
+            etapa=etapa, titulo="T", video_id=video_id, canal_id=pub_canal))
+    return run_id, run_dir
+
+
+def _catalogo(db, itens):
+    with db.transaction(immediate=True) as conn:
+        for vid, dias in itens:
+            conn.execute(
+                "INSERT INTO catalogo_canal (canal_id, video_id, titulo, thumbnail, publicado_em, run_id)"
+                " VALUES (?, ?, ?, ?, ?, NULL)", (C, vid, f"T {vid}", "", _pub(dias)),
+            )
+    return [
+        {"video_id": v, "titulo": f"T {v}", "publicado_em": _pub(d), "run_id": None}
+        for v, d in itens
+    ]
+
+
+def test_versao_da_run_sem_fluxo_e_padrao():
+    assert versao_da_run({}) == (FLUXO_PADRAO, versao_fluxo(None))
+    assert versao_da_run({"fluxo_geracao": COMENTARIOS.model_dump()}) == (
+        "comentarios", COMENTARIOS.versao)
+
+
+def test_runs_por_versao_snapshot_antigo_e_texto_mudado(db, settings):
+    antigo = {**COMENTARIOS.model_dump(), "instrucoes": "texto antigo do fluxo"}
+    r_antiga, _ = _run(db, settings, {"fluxo_geracao": antigo})
+    r_ruim, _ = _run(db, settings, {"fluxo_geracao": {"id": "Inválido!", "x": 1}})
+    r_formato, _ = _run(db, settings, {"formato": "mp4"})
+    svc = _svc(db, settings)
+
+    runs = svc.runs_por_versao()
+    assert [r["run_id"] for r in runs[("comentarios", versao_fluxo("texto antigo do fluxo"))]] == [r_antiga]
+    assert all(r_ruim not in [x["run_id"] for x in lista] for lista in runs.values())
+    assert all(r_formato not in [x["run_id"] for x in lista] for lista in runs.values())
+
+    versoes = {(v["fluxo_id"], v["versao"]): v for v in svc.versoes()}
+    velha = versoes[("comentarios", versao_fluxo("texto antigo do fluxo"))]
+    assert velha["atual"] is False and velha["instrucoes"] == "texto antigo do fluxo"
+    assert versoes[("comentarios", COMENTARIOS.versao)]["atual"] is True
+    assert versoes[(FLUXO_PADRAO, versao_fluxo(None))]["origem"] == "embutido"
+
+
+def test_run_sem_publicacao_fica_fora_da_amostra(db, settings):
+    fluxo = {"fluxo_geracao": COMENTARIOS.model_dump()}
+    ok, _ = _run(db, settings, fluxo, video_id="vOK")
+    sem, _ = _run(db, settings, fluxo)
+    falhou, _ = _run(db, settings, fluxo, video_id="vFAIL", etapa="falhou")
+    outro, _ = _run(db, settings, fluxo, video_id="vOUTRO", pub_canal="UC" + "z" * 22)
+    svc = _svc(db, settings)
+    por_id = {r["run_id"]: r for r in svc.runs_por_versao()[("comentarios", COMENTARIOS.versao)]}
+    assert por_id[ok]["video_id"] == "vOK"
+    assert por_id[sem]["video_id"] is None
+    assert por_id[falhou]["video_id"] is None
+    assert por_id[outro]["video_id"] is None
+
+    _catalogo(db, [("vOK", 40), ("vFAIL", 40)])
+    svc._repo.salvar_formato(C, "vOK", 600, "longo", AGORA)
+    svc._repo.salvar_formato(C, "vFAIL", 600, "longo", AGORA)
+    comentarios = next(v for v in svc.placar() if v["fluxo_id"] == "comentarios")
+    assert len(comentarios["runs"]) == 4
+    assert [v for e in comentarios["placar"] for v in e["videos"]] == ["vOK"]
+
+
+def test_atualizar_nao_grava_janela_aberta_ou_incompleta(db, settings):
+    svc = _svc(db, settings)
+    cat = _catalogo(db, [("v1", 3), ("v2", 10)])
+
+    class Incompleta(Fonte):
+        def janela(self, video_id, inicio, fim):
+            self.lidas.append((video_id, (fim - inicio).days + 1))
+            return None if video_id == "v2" and not getattr(self, "pronta", False) else {
+                "views": 90, "percentual_assistido": None}
+
+    fonte = Incompleta(cat)
+    r = svc.atualizar_janelas(fonte)
+    assert ("v1", 7) not in fonte.lidas  # janela de 7 dias ainda aberta
+    assert (r["lidas"], r["gravadas"], r["pendentes"]) == (1, 0, 1)
+    assert svc._repo.janelas(C) == {}
+
+    fonte.pronta = True
+    r = svc.atualizar_janelas(fonte)
+    assert (r["gravadas"], r["pendentes"]) == (1, 0)
+    assert svc._repo.janelas(C)[("v2", 7)]["views"] == 90
+
+
+def test_atualizar_respeita_teto_e_ordem(db, settings):
+    cat = _catalogo(db, [(f"v{i:02d}", 10 + i * 0.1) for i in range(25)])
+    # v24 é a mais antiga (mais dias atrás): a ordem vai da mais antiga para a mais nova
+    fonte = Fonte(cat)
+    r = _svc(db, settings).atualizar_janelas(fonte)
+    assert (r["lidas"], r["pendentes"]) == (20, 5)
+    esperadas = [f"v{i:02d}" for i in range(24, 4, -1)]
+    assert [v for v, _ in fonte.lidas] == esperadas
+
+
+def test_atualizar_conta_cota_dos_formatos(db, settings):
+    cat = _catalogo(db, [(f"v{i:02d}", 2) for i in range(60)])
+    orc = Orcamento(LimitesOrcamento(
+        max_ferramentas=10, max_tokens=1000, max_custo_usd=1, custo_dia_restante_usd=1,
+        max_cota=100), "claude-sonnet-5-5")
+    sessao = "s1"
+    fonte = Fonte(cat, duracoes={"v00": "PT30S"})
+    r = _svc(db, settings, sessao_id=sessao, orcamento=orc).atualizar_janelas(fonte)
+    assert [len(lote) for lote in fonte.lotes] == [50, 10]
+    assert r["unidades"] == 2 and orc.uso.cota == 2
+    with db.connection() as conn:
+        linhas = conn.execute(
+            "SELECT operacao, unidades, sessao_id FROM mente_canal_cota WHERE canal_id=?", (C,)
+        ).fetchall()
+    assert [(x["operacao"], x["unidades"], x["sessao_id"]) for x in linhas] == [
+        ("videos", 1, sessao), ("videos", 1, sessao)]
+    formatos = _svc(db, settings)._repo.formatos(C)
+    assert formatos["v00"] == "short" and formatos["v01"] == "longo"
+    # já conhecidos: nova chamada não busca de novo
+    fonte2 = Fonte(cat)
+    _svc(db, settings).atualizar_janelas(fonte2)
+    assert fonte2.lotes == []
+
+
+def test_manual_entra_sem_analytics(db, settings):
+    fluxo = {"fluxo_geracao": COMENTARIOS.model_dump()}
+    _, run_dir = _run(db, settings, fluxo, video_id="vM")
+    estado = EstadoPublicacao(etapa="concluida", titulo="T", video_id="vM", canal_id=C)
+    salvar_medicao(run_dir, estado, Medicao(janela=7, visualizacoes=80, percentual_assistido=41.5))
+    cat = _catalogo(db, [("vM", 3)])  # janela de 7 dias ainda aberta no Analytics
+    svc = _svc(db, settings)
+    svc.atualizar_janelas(Fonte(cat))
+    linha = svc._repo.janelas(C)[("vM", 7)]
+    assert (linha["origem"], linha["views"], linha["percentual_assistido"]) == ("manual", 80, 41.5)
+
+    # a janela fecha: a leitura do Analytics sobrescreve a manual
+    cat = [{**cat[0], "publicado_em": _pub(10)}]
+    svc.atualizar_janelas(Fonte(cat, janelas={("vM", 7): {"views": 120, "percentual_assistido": 38.0}}))
+    linha = svc._repo.janelas(C)[("vM", 7)]
+    assert (linha["origem"], linha["views"]) == ("analytics", 120)
+    # e a manual não volta por cima
+    svc.atualizar_janelas(Fonte(cat))
+    assert svc._repo.janelas(C)[("vM", 7)]["origem"] == "analytics"
+
+
+def test_placar_short_derivado_separa_formato(db, settings):
+    base = {"fluxo_geracao": COMENTARIOS.model_dump()}
+    _run(db, settings, base, video_id="vL")
+    _run(db, settings, {**base, "formato": "short"}, video_id="vS")
+    outros = [(f"x{i}", 40) for i in range(3)] + [(f"s{i}", 40) for i in range(3)]
+    _catalogo(db, [("vL", 40), ("vS", 40), *outros])
+    svc = _svc(db, settings)
+    for i in range(3):
+        svc._repo.salvar_formato(C, f"x{i}", 600, "longo", AGORA)
+        svc._repo.salvar_formato(C, f"s{i}", 30, "short", AGORA)
+    for vid, views in [("vL", 200), ("vS", 1000), *[(f"x{i}", 100) for i in range(3)],
+                       *[(f"s{i}", 500) for i in range(3)]]:
+        svc._repo.salvar_janela(C, vid, 7, views=views, pct=None, origem="analytics", quando=AGORA)
+    versao = next(v for v in svc.placar() if v["fluxo_id"] == "comentarios")
+    por_formato = {e["formato"]: e for e in versao["placar"]}
+    assert set(por_formato) == {"longo", "short"}
+    assert por_formato["longo"]["videos"] == ["vL"] and por_formato["short"]["videos"] == ["vS"]
+    assert por_formato["longo"]["d7"]["mediana_canal"] == 100.0
+    assert por_formato["short"]["d7"]["mediana_canal"] == 500.0
+    assert versao["atualizado_em"] is not None
+
+
+def test_criar_fluxo_recusas_e_sucesso(db, settings):
+    svc = _svc(db, settings, sessao_id=None)
+
+    def novo(instrucoes="Instruções novas do experimento.", **kw):
+        return NovoFluxoMente(nome="Exp", descricao="d", instrucoes=instrucoes,
+                              raciocinio="porque sim", **kw)
+
+    with pytest.raises(RecusaRegra) as e:
+        svc.criar_fluxo(novo(licoes=[999]))
+    assert e.value.codigo == "licao_desconhecida"
+    with pytest.raises(RecusaRegra) as e:
+        svc.criar_fluxo(novo(base_fluxo_id="nao-existe"))
+    assert e.value.codigo == "fluxo_desconhecido"
+    with pytest.raises(RecusaRegra) as e:
+        svc.criar_fluxo(novo(instrucoes=COMENTARIOS.instrucoes))
+    assert e.value.codigo == "fluxo_duplicado"
+
+    licao = EstudosRepository(db).gravar_licao(C, None, "regra", "baixa", 1, [])
+    r = svc.criar_fluxo(novo(licoes=[licao], base_fluxo_id="comentarios"))
+    assert r["estado"] == "experimental" and r["fluxo_id"].startswith("personalizado-")
+    v = next(x for x in svc.versoes() if x["fluxo_id"] == r["fluxo_id"])
+    assert (v["origem"], v["estado"], v["licoes"], v["base_fluxo_id"]) == (
+        "mente", "experimental", [licao], "comentarios")
+    assert EstudosRepository(db).licoes(C)[0]["aplicacoes"][0]["fluxo_id"] == r["fluxo_id"]
+
+    svc.criar_fluxo(novo(instrucoes="Segundo experimento."))
+    svc.criar_fluxo(novo(instrucoes="Terceiro experimento."))
+    with pytest.raises(RecusaRegra) as e:
+        svc.criar_fluxo(novo(instrucoes="Quarto experimento."))
+    assert e.value.codigo == "limite_experimentos"
+
+
+def test_decidir_valida(db, settings):
+    svc = _svc(db, settings)
+    with pytest.raises(KeyError):
+        svc.decidir("comentarios", "000000000000", "aprovar", conta="a", motivo=None)
+    with pytest.raises(ValueError):
+        svc.decidir("comentarios", COMENTARIOS.versao, "rebaixar", conta="a", motivo="  ")
+    v = svc.decidir("comentarios", COMENTARIOS.versao, "aprovar", conta="a", motivo=None)
+    assert v["estado"] == "aprovado" and v["origem"] == "embutido" and v["decidido_por"] == "a"
+    v = svc.decidir("comentarios", COMENTARIOS.versao, "rebaixar", conta="a", motivo="piorou")
+    assert v["estado"] == "rebaixado" and v["motivo"] == "piorou"

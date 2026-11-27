@@ -130,6 +130,9 @@ class Settings(BaseSettings):
     mente_canal_max_fluxos_experimentais: int = Field(3, ge=1)
     mente_canal_max_janelas_atualizacao: int = Field(20, ge=1)
     mente_canal_prazo_atualizacao_s: float = Field(20, gt=0)
+    mente_canal_antecedencia_horas: int = Field(12, ge=1)
+    mente_canal_max_geracoes_semana: int = Field(3, ge=0)
+    mente_canal_max_publicacoes_semana: int = Field(3, ge=0)
     lm_studio_base_url: str = "http://localhost:1234/v1"
     # Nativo: HTTP/OAuth próprio, sem Hermes nem CLI em execução.
     codex_transport: Literal["native", "cli"] = "native"

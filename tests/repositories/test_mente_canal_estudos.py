@@ -53,7 +53,7 @@ def test_migracao_v12_cria_tabelas_e_coluna_detalhe(tmp_path):
     with db.transaction(immediate=True) as conn:
         for t in novas:
             conn.execute(f"DROP TABLE {t}")
-        for t in ("mente_canal_fluxo_versoes", "mente_canal_janelas", "mente_canal_formatos_video"):
+        for t in ("mente_canal_decisoes", "mente_canal_publicacoes", "mente_canal_fluxo_versoes", "mente_canal_janelas", "mente_canal_formatos_video"):
             conn.execute(f"DROP TABLE {t}")
         conn.execute("ALTER TABLE mente_canal_eventos DROP COLUMN detalhe")
         conn.execute(
@@ -61,7 +61,7 @@ def test_migracao_v12_cria_tabelas_e_coluna_detalhe(tmp_path):
             "VALUES ('UC1', 'p', 'ativar', '2026-01-01T00:00:00+00:00')"
         )
         conn.execute("UPDATE schema_version SET version = 11")
-    assert migrate(db) == LATEST_SCHEMA_VERSION == 13
+    assert migrate(db) == LATEST_SCHEMA_VERSION == 14
     with db.connection() as conn:
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert set(novas) <= tabelas

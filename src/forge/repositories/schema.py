@@ -25,6 +25,8 @@ TABLES = {
     "mente_canal_fluxo_versoes",
     "mente_canal_janelas",
     "mente_canal_formatos_video",
+    "mente_canal_decisoes",
+    "mente_canal_publicacoes",
     "schema_version",
     "videos",
     "runs",

@@ -5,7 +5,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from forge.domain.board_criativo import RascunhoBoard
+from forge.domain.board_criativo import Pauta, RascunhoBoard
 
 
 class ConflitoBoard(ValueError):
@@ -111,7 +111,7 @@ class BoardRepository:
             if not self._autorizado(conn):
                 raise KeyError("Canal indisponível")
             existente = conn.execute("""SELECT * FROM aprovacoes_pauta
-                WHERE conta_id=? AND canal_id=? AND revisao=?""", (*self.chave, revisao)).fetchone()
+                WHERE conta_id=? AND canal_id=? AND revisao=? AND origem='criador'""", (*self.chave, revisao)).fetchone()
             if existente:
                 return _aprovacao(existente), False
             row, board = self._obter_revisao(conn, revisao)
@@ -136,7 +136,8 @@ class BoardRepository:
 
 def _aprovacao(row) -> dict:
     return {"id": row["id"], "revisao": row["revisao"], "pauta": json.loads(row["pauta"]),
-            "fluxo_id": row["fluxo_id"], "run_id": row["run_id"], "criada_em": row["criada_em"]}
+            "fluxo_id": row["fluxo_id"], "run_id": row["run_id"], "criada_em": row["criada_em"],
+            "origem": row["origem"], "mente_sessao_id": row["mente_sessao_id"]}
 
 
 def aprovacoes_do_canal(db, conta: str, canal: str, limite: int = 20) -> list[dict]:
@@ -144,3 +145,21 @@ def aprovacoes_do_canal(db, conta: str, canal: str, limite: int = 20) -> list[di
         rows = conn.execute("""SELECT * FROM aprovacoes_pauta WHERE conta_id=? AND canal_id=?
             ORDER BY criada_em DESC LIMIT ?""", (conta, canal, limite)).fetchall()
     return [_aprovacao(row) for row in rows]
+
+
+def aprovar_pela_mente(db, conta: str, canal: str, pauta: Pauta, fluxo_id: str, sessao_id: str | None,
+                       criar_run: Callable[[object, str], str]) -> dict:
+    """Aprovação feita pela Mente: revisão 0, origem 'mente', sem tocar no rascunho do dono."""
+    with db.transaction(immediate=True) as conn:
+        if conn.execute("SELECT 1 FROM acesso_canais WHERE conta_id=? AND canal_id=?",
+                        (conta, canal)).fetchone() is None:
+            raise KeyError("Canal indisponível")
+        aprovacao_id = uuid4().hex
+        run_id = criar_run(conn, aprovacao_id)
+        criada_em = datetime.now(UTC).isoformat()
+        conn.execute("""INSERT INTO aprovacoes_pauta
+            (id,conta_id,canal_id,revisao,pauta,fluxo_id,run_id,criada_em,origem,mente_sessao_id)
+            VALUES (?,?,?,0,?,?,?,?,'mente',?)""",
+                     (aprovacao_id, conta, canal, json.dumps(pauta.model_dump(), ensure_ascii=False),
+                      fluxo_id, run_id, criada_em, sessao_id))
+        return _aprovacao(conn.execute("SELECT * FROM aprovacoes_pauta WHERE id=?", (aprovacao_id,)).fetchone())

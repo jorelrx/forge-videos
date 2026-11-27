@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 13
+LATEST_SCHEMA_VERSION = 14
 
 SCHEMA_SQL = (
     """
@@ -457,6 +457,43 @@ def _upgrade_v12_to_v13(conn: sqlite3.Connection) -> None:
         lido_em TEXT NOT NULL, PRIMARY KEY (canal_id, video_id))""")
 
 
+def _upgrade_v13_to_v14(conn: sqlite3.Connection) -> None:
+    """Plano e execução da Mente (Fase 4): aprovação com origem, fila de decisões e publicações."""
+    # A aprovação da Mente usa revisão 0 e não pode colidir com a do criador: o UNIQUE de
+    # tabela vira índice parcial, o que exige reconstruir a tabela.
+    conn.execute("""CREATE TABLE aprovacoes_pauta_nova (
+        id TEXT PRIMARY KEY, conta_id TEXT NOT NULL REFERENCES contas(id), canal_id TEXT NOT NULL,
+        revisao INTEGER NOT NULL, pauta TEXT NOT NULL, fluxo_id TEXT NOT NULL,
+        run_id TEXT NOT NULL REFERENCES runs(id), criada_em TEXT NOT NULL,
+        origem TEXT NOT NULL DEFAULT 'criador' CHECK(origem IN ('criador','mente')),
+        mente_sessao_id TEXT REFERENCES mente_canal_sessoes(id))""")
+    conn.execute("""INSERT INTO aprovacoes_pauta_nova
+        (id, conta_id, canal_id, revisao, pauta, fluxo_id, run_id, criada_em)
+        SELECT id, conta_id, canal_id, revisao, pauta, fluxo_id, run_id, criada_em FROM aprovacoes_pauta""")
+    conn.execute("DROP TABLE aprovacoes_pauta")
+    conn.execute("ALTER TABLE aprovacoes_pauta_nova RENAME TO aprovacoes_pauta")
+    conn.execute("""CREATE UNIQUE INDEX idx_aprovacoes_pauta_revisao
+        ON aprovacoes_pauta(conta_id, canal_id, revisao) WHERE origem='criador'""")
+    conn.execute("CREATE INDEX idx_aprovacoes_pauta_run ON aprovacoes_pauta(run_id)")
+    conn.execute("""CREATE TABLE mente_canal_decisoes (
+        id TEXT PRIMARY KEY, canal_id TEXT NOT NULL,
+        tipo TEXT NOT NULL CHECK(tipo IN ('video','promocao','run_reprovada')),
+        estado TEXT NOT NULL DEFAULT 'pendente'
+            CHECK(estado IN ('pendente','aprovada','recusada','dispensada')),
+        run_id TEXT REFERENCES runs(id), fluxo_id TEXT, versao TEXT,
+        sessao_id TEXT REFERENCES mente_canal_sessoes(id), titulo TEXT NOT NULL,
+        detalhe_json TEXT NOT NULL DEFAULT '{}', motivo TEXT, decidido_por TEXT, decidido_em TEXT,
+        criada_em TEXT NOT NULL)""")
+    conn.execute("""CREATE UNIQUE INDEX idx_mente_canal_decisoes_run
+        ON mente_canal_decisoes(canal_id, tipo, run_id) WHERE run_id IS NOT NULL""")
+    conn.execute("""CREATE UNIQUE INDEX idx_mente_canal_decisoes_promocao
+        ON mente_canal_decisoes(canal_id, fluxo_id, versao) WHERE tipo='promocao' AND estado='pendente'""")
+    conn.execute("""CREATE TABLE mente_canal_publicacoes (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id), canal_id TEXT NOT NULL,
+        sessao_id TEXT REFERENCES mente_canal_sessoes(id), publicar_em TEXT NOT NULL,
+        titulo TEXT NOT NULL, criada_em TEXT NOT NULL)""")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -470,6 +507,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     10: _upgrade_v10_to_v11,
     11: _upgrade_v11_to_v12,
     12: _upgrade_v12_to_v13,
+    13: _upgrade_v13_to_v14,
 }
 
 

@@ -1,0 +1,87 @@
+"""Plano e execução da Mente: fila de decisões, limites semanais e entradas das ferramentas."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Annotated, Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+
+from forge.domain.board_criativo import Curto, Obrigatorio, Pauta, Texto
+from forge.domain.fluxo_geracao import FluxoId
+
+TipoDecisao = Literal["video", "promocao", "run_reprovada"]
+EstadoDecisao = Literal["pendente", "aprovada", "recusada", "dispensada"]
+AcaoDecisao = Literal["aprovar", "recusar", "dispensar"]
+
+_TRANSICOES: dict[tuple[TipoDecisao, AcaoDecisao], EstadoDecisao] = {
+    ("video", "aprovar"): "aprovada",
+    ("video", "recusar"): "recusada",
+    ("promocao", "aprovar"): "aprovada",
+    ("promocao", "recusar"): "recusada",
+    ("run_reprovada", "dispensar"): "dispensada",
+}
+
+SEMANA = timedelta(days=7)
+
+
+class DecisaoInvalida(ValueError):
+    """Ação que a decisão não aceita no estado ou no tipo em que está."""
+
+
+def resolver(tipo: TipoDecisao, atual: EstadoDecisao, acao: AcaoDecisao) -> EstadoDecisao:
+    if atual != "pendente":
+        raise DecisaoInvalida(f"decisão já resolvida ({atual})")
+    try:
+        return _TRANSICOES[(tipo, acao)]
+    except KeyError:
+        raise DecisaoInvalida(f"ação '{acao}' não vale para '{tipo}'") from None
+
+
+def cabe_no_limite_semanal(datas: list[datetime], nova: datetime, limite: int) -> bool:
+    """Nenhuma janela de 7 dias que contém `nova` pode passar de `limite` datas, contando-a."""
+    if limite <= 0:
+        return False
+    inicios = [nova] + [d for d in datas if nova - SEMANA < d <= nova]
+    for inicio in inicios:
+        fim = inicio + SEMANA
+        dentro = sum(1 for d in datas if inicio <= d < fim) + 1
+        if dentro > limite:
+            return False
+    return True
+
+
+class NovaPautaMente(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fluxo_id: FluxoId
+    titulo: Curto = ""
+    tema: Obrigatorio
+    pergunta: Texto = ""
+    recorte: Texto = ""
+    promessa: Obrigatorio
+    abertura: Texto = ""
+    blocos: list[Obrigatorio] = Field(min_length=1, max_length=12)
+    desfecho: Texto = ""
+    perguntas_pesquisa: list[Curto] = Field(default_factory=list, max_length=8)
+    referencias: list[Curto] = Field(default_factory=list, max_length=10)
+    justificativa: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+    licoes: list[int] = Field(default_factory=list, max_length=10)
+
+    def pauta(self) -> Pauta:
+        return Pauta(**self.model_dump(exclude={"fluxo_id", "justificativa", "licoes"}))
+
+
+class AgendarPublicacao(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")]
+    publicar_em: AwareDatetime
+    titulo: int | None = Field(default=None, ge=1, le=10)
+
+
+class PropostaPromocao(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fluxo_id: FluxoId
+    versao: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{12}$")]
+    argumento: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]

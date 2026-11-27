@@ -67,6 +67,7 @@ class EstadoPublicacao(BaseModel):
     etapa: Literal["enviando", "thumbnail", "legenda", "concluida", "falhou"]
     titulo: str
     publicar_em: str | None = None
+    agendamento_cancelado_em: str | None = None
     upload_uri: str | None = None
     bytes_enviados: int = 0
     total_bytes: int = 0
@@ -230,6 +231,26 @@ def publicar(run_dir: Path, *, cliente, settings, titulo: str | None,
     try:
         return _publicar(run_dir, cliente, settings, titulo, publicar_em, agora(), ao_progredir,
                          canal_id, canal_titulo, runs_root)
+    finally:
+        trava.release()
+
+
+def marcar_agendamento_cancelado(run_dir: Path, quando: datetime) -> EstadoPublicacao:
+    """Registra que o agendamento foi desfeito no YouTube: a data sai, a marca entra."""
+    run_dir = Path(run_dir)
+    trava = FileLock(str(_caminho(run_dir)) + ".lock", timeout=5)
+    try:
+        trava.acquire()
+    except Timeout:
+        raise PublicacaoEmAndamento("Publicação desta run está em andamento") from None
+    try:
+        estado = ler_estado(run_dir)
+        if estado is None:
+            raise PublicacaoRecusada("Run sem publicação registrada")
+        estado.publicar_em = None
+        estado.agendamento_cancelado_em = quando.isoformat()
+        _gravar(run_dir, estado)
+        return estado
     finally:
         trava.release()
 
@@ -521,5 +542,5 @@ class Publicador:
 
 __all__ = [
     "CanalDesconhecido", "EstadoPublicacao", "OrdemDoShortRecusada", "conferir_ordem_do_short", "JaPublicado", "canal_da_retomada", "PublicacaoEmAndamento", "PublicacaoRecusada",
-    "Publicador", "ler_estado", "montar_metadados", "publicar", "verificar_pedido",
+    "Publicador", "ler_estado", "marcar_agendamento_cancelado", "montar_metadados", "publicar", "verificar_pedido",
 ]

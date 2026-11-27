@@ -228,6 +228,21 @@ class YouTubeClient:
                 "privacidade": str(status.get("privacyStatus") or ""),
                 "publicar_em": status.get("publishAt") or None}
 
+    def cancelar_agendamento(self, video_id: str) -> None:
+        """Devolve o vídeo a privado sem data, mantendo os demais campos de `status`."""
+        url = "https://www.googleapis.com/youtube/v3/videos"
+        resposta = self._com_tentativas(lambda: self._pedir(
+            "GET", url, params={"part": "status", "id": video_id}, headers=self._cabecalhos()))
+        itens = resposta.json().get("items") or []
+        if not itens:
+            raise YouTubeError(f"Vídeo não encontrado no YouTube (id {video_id})")
+        status = dict(itens[0].get("status") or {})
+        status.pop("publishAt", None)
+        status["privacyStatus"] = "private"
+        self._com_tentativas(lambda: self._pedir(
+            "PUT", url, params={"part": "status"}, headers=self._cabecalhos(),
+            json={"id": video_id, "status": status}))
+
     def comentarios_publicos(self, video_id: str) -> list[dict]:
         """Amostra de perguntas públicas de um vídeo já verificado no catálogo."""
         resposta = self._com_tentativas(lambda: self._pedir(

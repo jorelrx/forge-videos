@@ -456,3 +456,16 @@ def test_conferencia_que_falha_deixa_a_run_iniciavel_de_novo(tmp_path):
     assert pub.em_andamento(run) is False
     with pytest.raises(OrdemDoShortRecusada):
         pub.iniciar(run, titulo=None, publicar_em=None)
+
+
+def test_marcar_agendamento_cancelado_troca_a_data_pela_marca(tmp_path):
+    from forge.services.publicacao import (
+        EstadoPublicacao, _gravar, ler_estado, marcar_agendamento_cancelado,
+    )
+
+    run = run_aprovada(tmp_path)
+    _gravar(run, EstadoPublicacao(etapa="concluida", titulo="T", video_id="v",
+                                  publicar_em="2026-12-01T18:00:00Z"))
+    estado = marcar_agendamento_cancelado(run, AGORA)
+    assert estado.publicar_em is None and estado.agendamento_cancelado_em == AGORA.isoformat()
+    assert ler_estado(run).agendamento_cancelado_em == AGORA.isoformat()

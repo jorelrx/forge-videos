@@ -1,29 +1,59 @@
 """Plano e execução da Mente: gera vídeo e Shorts derivados pela fila, dentro dos limites semanais."""
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from forge.domain.mente_canal_plano import SEMANA, NovaPautaMente
+from forge.domain.embalagem import Embalagem
+from forge.domain.formato import formato_da_run
+from forge.domain.mente_canal_experimentos import EstadoFluxo, TransicaoInvalida
+from forge.domain.mente_canal_plano import (
+    SEMANA,
+    AcaoDecisao,
+    AgendarPublicacao,
+    DecisaoInvalida,
+    EstadoDecisao,
+    NovaPautaMente,
+    PropostaPromocao,
+    cabe_no_limite_semanal,
+)
 from forge.infrastructure.logging import get_logger
 from forge.repositories.acesso_canais import AcessoCanais
 from forge.repositories.board_criativo import aprovar_pela_mente
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
+from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.repositories.mente_canal_experimentos import ExperimentosRepository
+from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
 from forge.services.board_criativo import snapshot_de_pauta
 from forge.services.control_plane import ControlPlaneService
 from forge.services.mente_canal_execucao import RecusaRegra
+from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
+from forge.services.publicacao import (
+    CanalDesconhecido,
+    JaPublicado,
+    OrdemDoShortRecusada,
+    PublicacaoEmAndamento,
+    PublicacaoRecusada,
+    ler_estado,
+    marcar_agendamento_cancelado,
+)
 from forge.services.shorts import ErroShorts, aprovar_propostas, elegivel, gerar_lote, sha_roteiro
+from forge.services.youtube import YouTubeAuthError, YouTubeError, YouTubeQuotaError
 
 log = get_logger(__name__)
 
 MARCA_MENTE = "mente_canal"
+_MOTIVO_MAX = 500
+_EM_PRODUCAO = ("queued", "preparing", "running", "pausing", "paused", "validating")
+# O limite semanal é conferido e consumido sem intervalo: dois pedidos simultâneos não furam o teto.
+_TRAVA_AGENDA = threading.Lock()
 
 
 @dataclass(frozen=True)
@@ -53,7 +83,6 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
         from forge.services.youtube import YouTubeClient
 
         credenciais = AcessoCanais(db, conta, settings).credenciais(canal)
-        # O método do cliente chega na Task 3.
         YouTubeClient(credenciais.access_token).cancelar_agendamento(video_id)
 
     return ExecutoresMente(gerar_lote=gerar, publicar=publicar, cancelar_agendamento=cancelar)
@@ -209,3 +238,274 @@ class PlanoMente:
         except ErroShorts as erro:
             raise RecusaRegra(erro.codigo, erro.mensagem) from None
         return {"run_id": aprovadas[proposta_id]}
+
+    # --- estado do fluxo e fila de decisões -------------------------------------
+    def estado_fluxo(self, snapshot: dict) -> tuple[str, str, EstadoFluxo]:
+        fluxo_id, versao = versao_da_run(snapshot)
+        linha = ExperimentosRepository(self.db).versao(self.canal, fluxo_id, versao)
+        return fluxo_id, versao, linha["estado"] if linha else "experimental"
+
+    def _runs_do_canal(self) -> list[dict]:
+        """Runs do canal com o que a fila e o calendário precisam; snapshot ilegível é pulado."""
+        with self.db.connection() as conn:
+            linhas = conn.execute(
+                "SELECT r.id, r.status, r.config_snapshot_json, v.tema FROM runs r "
+                "JOIN videos v ON v.id = r.video_id WHERE r.canal_id=? ORDER BY r.created_at, r.id",
+                (self.canal,),
+            ).fetchall()
+        saida = []
+        for linha in linhas:
+            try:
+                snapshot = json.loads(linha["config_snapshot_json"])
+            except ValueError:
+                log.warning("mente_canal_run_ilegivel", run_id=linha["id"])
+                continue
+            saida.append({
+                "id": linha["id"], "status": linha["status"], "snapshot": snapshot,
+                "tema": linha["tema"], "mente": MARCA_MENTE in snapshot,
+            })
+        return saida
+
+    def _publicacao(self, run_id: str):
+        try:
+            return ler_estado(self._run_dir(run_id))
+        except (OSError, ValueError):
+            log.warning("mente_canal_publicacao_ilegivel", run_id=run_id)
+            return None
+
+    def _embalagem(self, run_id: str) -> Embalagem | None:
+        try:
+            texto = (self._run_dir(run_id) / "video" / "embalagem.json").read_text(encoding="utf-8")
+            return Embalagem.model_validate_json(texto)
+        except (OSError, ValueError):
+            return None
+
+    def _fluxo_da_run(self, snapshot: dict, nomes: dict) -> dict:
+        try:
+            fluxo_id, versao, estado = self.estado_fluxo(snapshot)
+        except (ValueError, TypeError, AttributeError):
+            return {"id": None, "versao": None, "nome": None, "estado": None}
+        return {"id": fluxo_id, "versao": versao, "nome": nomes.get((fluxo_id, versao), fluxo_id),
+                "estado": estado}
+
+    def sincronizar_decisoes(self) -> int:
+        """Cria (idempotente) a fila das runs da Mente: reprovadas e vídeos sem fluxo aprovado."""
+        repo = PlanoRepository(self.db)
+        criadas = 0
+        for run in self._runs_do_canal():
+            if not run["mente"]:
+                continue
+            if run["status"] == "failed":
+                _, nova = repo.criar_decisao(
+                    self.canal, "run_reprovada", titulo=run["tema"], detalhe={"status": "failed"},
+                    quando=self.agora(), run_id=run["id"], sessao_id=self.sessao_id)
+                criadas += nova
+            elif run["status"] == "completed":
+                try:
+                    publicacao = ler_estado(self._run_dir(run["id"]))
+                    fluxo_id, versao, estado = self.estado_fluxo(run["snapshot"])
+                    formato = formato_da_run(run["snapshot"])
+                except (OSError, ValueError, TypeError, AttributeError):
+                    log.warning("mente_canal_run_ilegivel", run_id=run["id"])
+                    continue
+                if publicacao is not None and (publicacao.upload_uri or publicacao.video_id):
+                    continue
+                if estado == "aprovado":
+                    continue
+                embalagem = self._embalagem(run["id"])
+                titulo = embalagem.titulos[0].texto if embalagem and embalagem.titulos else run["tema"]
+                _, nova = repo.criar_decisao(
+                    self.canal, "video", titulo=titulo, quando=self.agora(), run_id=run["id"],
+                    fluxo_id=fluxo_id, versao=versao, sessao_id=self.sessao_id,
+                    detalhe={"fluxo_id": fluxo_id, "versao": versao, "estado_fluxo": estado,
+                             "formato": formato})
+                criadas += nova
+        if criadas:
+            log.info("mente_canal_decisoes_sincronizadas", canal=self.canal, criadas=criadas)
+        return criadas
+
+    def decisoes(self, estado: EstadoDecisao | None = None, limite: int = 50) -> list[dict]:
+        return PlanoRepository(self.db).decisoes(self.canal, estado, limite)
+
+    def recusas_recentes(self, limite: int = 10) -> list[dict]:
+        return PlanoRepository(self.db).recusas_recentes(self.canal, limite)
+
+    def resolver_decisao(
+        self, decisao_id: str, acao: AcaoDecisao, *, conta: str, motivo: str | None
+    ) -> dict:
+        motivo = (motivo or "").strip() or None
+        if motivo is not None and len(motivo) > _MOTIVO_MAX:
+            raise ValueError(f"motivo acima de {_MOTIVO_MAX} caracteres")
+        if acao == "recusar" and motivo is None:
+            raise ValueError("recusar exige motivo")
+        decisao = PlanoRepository(self.db).resolver(
+            self.canal, decisao_id, acao, conta=conta, motivo=motivo, quando=self.agora())
+        if decisao["tipo"] == "promocao" and decisao["estado"] == "aprovada":
+            try:
+                ExperimentosMente(self.db, self.settings, self.canal, agora=self.agora).decidir(
+                    decisao["fluxo_id"], decisao["versao"], "aprovar", conta=conta, motivo=None)
+            except (TransicaoInvalida, KeyError):
+                log.info("mente_canal_promocao_ja_decidida", canal=self.canal,
+                         fluxo_id=decisao["fluxo_id"], versao=decisao["versao"])
+        return decisao
+
+    # --- promoção ---------------------------------------------------------------
+    def propor_promocao(self, e: PropostaPromocao) -> dict:
+        placar = ExperimentosMente(self.db, self.settings, self.canal, agora=self.agora).placar_compacto()
+        versao = next((v for v in placar if v["fluxo_id"] == e.fluxo_id and v["versao"] == e.versao), None)
+        if versao is None:
+            raise RecusaRegra("fluxo_desconhecido", "Essa versão de fluxo não existe neste canal.")
+        if versao["estado"] == "aprovado":
+            raise RecusaRegra("ja_aprovado", "Essa versão já está aprovada.")
+        if sum(entrada["d7"]["amostra"] for entrada in versao["placar"]) == 0:
+            raise RecusaRegra("sem_amostra", "Nenhum vídeo desta versão tem a janela de 7 dias medida.")
+        decisao, nova = PlanoRepository(self.db).criar_decisao(
+            self.canal, "promocao", titulo=f"Promover {versao['nome']} ({e.versao})",
+            detalhe={"argumento": e.argumento, "placar": versao["placar"]}, quando=self.agora(),
+            fluxo_id=e.fluxo_id, versao=e.versao, sessao_id=self.sessao_id)
+        if not nova:
+            raise RecusaRegra("proposta_pendente", "Já existe uma proposta pendente para essa versão.")
+        return {"decisao_id": decisao["id"]}
+
+    # --- publicação ---------------------------------------------------------------
+    def _datas_publicadas(self) -> list[datetime]:
+        """`publicar_em` das publicações da Mente ainda de pé (agendamento cancelado não conta)."""
+        datas = []
+        for linha in PlanoRepository(self.db).publicacoes(self.canal):
+            estado = self._publicacao(linha["run_id"])
+            if estado is not None and estado.agendamento_cancelado_em:
+                continue
+            datas.append(datetime.fromisoformat(linha["publicar_em"]))
+        return datas
+
+    def agendar_publicacao(self, e: AgendarPublicacao) -> dict:
+        run = self._run_do_canal(e.run_id)
+        if MARCA_MENTE not in run.config_snapshot:
+            raise RecusaRegra("run_de_outro_autor", "A Mente só agenda runs que ela mesma gerou.")
+        if run.status.value != "completed":
+            raise RecusaRegra("run_nao_concluida", "Só uma run concluída é agendada.")
+        horas = self.settings.mente_canal_antecedencia_horas
+        if e.publicar_em < self.agora() + timedelta(hours=horas):
+            raise RecusaRegra("antecedencia_minima", f"A publicação precisa ficar a {horas} h ou mais.")
+        self.sincronizar_decisoes()
+        decisao = PlanoRepository(self.db).decisao_da_run(self.canal, e.run_id, "video")
+        if decisao is not None and decisao["estado"] == "recusada":
+            raise RecusaRegra(
+                "recusada_pelo_criador", f"O criador recusou este vídeo. Motivo: {decisao['motivo']}")
+        try:
+            estado_fluxo = self.estado_fluxo(run.config_snapshot)[2]
+        except (ValueError, TypeError, AttributeError):
+            estado_fluxo = "experimental"
+        if estado_fluxo != "aprovado" and not (decisao is not None and decisao["estado"] == "aprovada"):
+            onde = f" Decisão {decisao['id']} na fila." if decisao else ""
+            raise RecusaRegra(
+                "requer_aprovacao", f"O fluxo não está aprovado; o criador precisa decidir.{onde}")
+        with _TRAVA_AGENDA:
+            limite = self.settings.mente_canal_max_publicacoes_semana
+            if not cabe_no_limite_semanal(self._datas_publicadas(), e.publicar_em, limite):
+                raise RecusaRegra(
+                    "limite_semanal_publicacoes", f"Limite de {limite} publicações da Mente em 7 dias.")
+            embalagem = self._embalagem(e.run_id)
+            if embalagem is None:
+                raise RecusaRegra("publicacao_recusada", "Run sem embalagem válida.")
+            indice = e.titulo or 1
+            if indice > len(embalagem.titulos):
+                raise RecusaRegra("titulo_invalido", f"A embalagem tem {len(embalagem.titulos)} títulos.")
+            titulo = embalagem.titulos[indice - 1].texto
+            try:
+                self.executores.publicar(self._run_dir(e.run_id), titulo, e.publicar_em)
+            except OrdemDoShortRecusada as erro:
+                raise RecusaRegra("ordem_do_short", str(erro)) from None
+            except JaPublicado as erro:
+                raise RecusaRegra("ja_publicado", str(erro)) from None
+            except PublicacaoEmAndamento as erro:
+                raise RecusaRegra("publicacao_em_andamento", str(erro)) from None
+            except PublicacaoRecusada as erro:
+                raise RecusaRegra("publicacao_recusada", str(erro)) from None
+            except (YouTubeAuthError, CanalDesconhecido) as erro:
+                raise RecusaRegra("reconectar", str(erro)) from None
+            except YouTubeQuotaError as erro:
+                raise RecusaRegra("cota_youtube", str(erro)) from None
+            except YouTubeError as erro:
+                raise RecusaRegra("youtube_erro", str(erro)) from None
+            PlanoRepository(self.db).registrar_publicacao(
+                self.canal, e.run_id, sessao_id=self.sessao_id, publicar_em=e.publicar_em,
+                titulo=titulo, quando=self.agora())
+        log.info("mente_canal_publicacao_agendada", canal=self.canal, run_id=e.run_id,
+                 publicar_em=e.publicar_em.isoformat())
+        return {"run_id": e.run_id, "publicar_em": e.publicar_em.isoformat(), "titulo": titulo,
+                "estado": "enviando"}
+
+    # --- calendário e cancelamento ---------------------------------------------
+    def calendario(self) -> dict:
+        nomes = {(v["fluxo_id"], v["versao"]): v["nome"]
+                 for v in ExperimentosMente(self.db, self.settings, self.canal).versoes()}
+        decisoes = {d["run_id"]: d for d in PlanoRepository(self.db).decisoes(self.canal, limite=1000)
+                    if d["tipo"] == "video"}
+        agora = self.agora()
+        agendados, em_producao, prontos = [], [], []
+        for run in self._runs_do_canal():
+            snapshot = run["snapshot"]
+            try:
+                formato = formato_da_run(snapshot)
+            except ValueError:
+                formato = None
+            fluxo = self._fluxo_da_run(snapshot, nomes)
+            publicacao = self._publicacao(run["id"])
+            if publicacao is not None and publicacao.publicar_em and publicacao.etapa != "falhou":
+                quando = datetime.fromisoformat(publicacao.publicar_em.replace("Z", "+00:00"))
+                if quando > agora:
+                    agendados.append({
+                        "run_id": run["id"], "titulo": publicacao.titulo, "formato": formato,
+                        "publicar_em": publicacao.publicar_em, "video_id": publicacao.video_id,
+                        "etapa": publicacao.etapa, "origem": "mente" if run["mente"] else "criador",
+                        "fluxo": fluxo,
+                        "pode_cancelar": publicacao.etapa == "concluida" and bool(publicacao.video_id),
+                        "_quando": quando,
+                    })
+            if not run["mente"]:
+                continue
+            if run["status"] in _EM_PRODUCAO:
+                em_producao.append({"run_id": run["id"], "titulo": run["tema"], "formato": formato,
+                                    "status": run["status"], "fluxo": fluxo})
+            elif run["status"] == "completed" and (
+                publicacao is None or not (publicacao.upload_uri or publicacao.video_id)
+            ):
+                decisao = decisoes.get(run["id"])
+                prontos.append({
+                    "run_id": run["id"], "titulo": run["tema"], "formato": formato, "fluxo": fluxo,
+                    "decisao": {"id": decisao["id"], "estado": decisao["estado"]} if decisao else None,
+                })
+        agendados.sort(key=lambda a: a["_quando"])
+        for a in agendados:
+            del a["_quando"]
+        return {"agendados": agendados, "em_producao": em_producao, "prontos": prontos}
+
+    def cancelar_agendamento(self, run_id: str, *, conta: str) -> dict:
+        try:
+            self._run_do_canal(run_id)
+        except RecusaRegra:
+            raise DecisaoInvalida("sem_agendamento") from None
+        publicacao = self._publicacao(run_id)
+        if (
+            publicacao is None or publicacao.etapa != "concluida" or not publicacao.video_id
+            or not publicacao.publicar_em
+            or datetime.fromisoformat(publicacao.publicar_em.replace("Z", "+00:00")) <= self.agora()
+        ):
+            raise DecisaoInvalida("sem_agendamento")
+        self.executores.cancelar_agendamento(publicacao.video_id)
+        marcar_agendamento_cancelado(self._run_dir(run_id), self.agora())
+        detalhe = {"run_id": run_id, "video_id": publicacao.video_id, "publicar_em": publicacao.publicar_em}
+        MenteRepository(self.db).registrar_evento(
+            self.canal, conta, "agendamento_cancelado", json.dumps(detalhe, ensure_ascii=False))
+        log.info("mente_canal_agendamento_cancelado", canal=self.canal, **detalhe)
+        return detalhe
+
+    def uso_semana(self) -> dict:
+        agora = self.agora()
+        return {
+            "geracoes": self.geracoes_semana(),
+            "max_geracoes": self.settings.mente_canal_max_geracoes_semana,
+            "publicacoes_7_dias": sum(1 for d in self._datas_publicadas() if agora <= d < agora + SEMANA),
+            "max_publicacoes": self.settings.mente_canal_max_publicacoes_semana,
+        }

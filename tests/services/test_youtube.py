@@ -212,3 +212,28 @@ def test_situacao_video_inexistente_e_erro_claro():
     from forge.services.youtube import YouTubeError
     with pytest.raises(YouTubeError, match=r"Vídeo longo não encontrado no YouTube \(id zzz\); confira o link"):
         cliente(lambda r: httpx.Response(200, json={"items": []})).situacao_video("zzz")
+
+
+def test_cancelar_agendamento_preserva_status():
+    pedidos = []
+
+    def handler(request):
+        pedidos.append(request)
+        if request.method == "GET":
+            assert request.url.params["part"] == "status" and request.url.params["id"] == "vid1"
+            return httpx.Response(200, json={"items": [{"id": "vid1", "status": {
+                "privacyStatus": "private", "publishAt": "2026-12-01T18:00:00Z",
+                "selfDeclaredMadeForKids": False, "license": "youtube"}}]})
+        assert request.method == "PUT" and request.url.params["part"] == "status"
+        return httpx.Response(200, json={"id": "vid1"})
+
+    assert cliente(handler).cancelar_agendamento("vid1") is None
+    assert json.loads(pedidos[1].content) == {"id": "vid1", "status": {
+        "privacyStatus": "private", "selfDeclaredMadeForKids": False, "license": "youtube"}}
+
+
+def test_cancelar_agendamento_de_video_inexistente():
+    from forge.services.youtube import YouTubeError
+
+    with pytest.raises(YouTubeError):
+        cliente(lambda request: httpx.Response(200, json={"items": []})).cancelar_agendamento("x")

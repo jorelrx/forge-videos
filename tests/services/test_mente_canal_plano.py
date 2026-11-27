@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from forge.domain.board_criativo import Pauta, RascunhoBoard
-from forge.domain.mente_canal_plano import NovaPautaMente
+from forge.domain.mente_canal_plano import AgendarPublicacao, DecisaoInvalida, NovaPautaMente, PropostaPromocao
 from forge.domain.shorts import PropostaShort, TrechoBase
 from forge.infrastructure.config import Settings
 from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
@@ -19,7 +19,15 @@ from forge.repositories.shorts import ShortsRepository
 from forge.services.control_plane import ControlPlaneService
 from forge.services.mente_canal_execucao import RecusaRegra
 from forge.services.mente_canal_plano import MARCA_MENTE, ExecutoresMente, PlanoMente
+from forge.domain.fluxo_geracao import versao_fluxo
+from forge.repositories.mente_canal_experimentos import ExperimentosRepository
+from forge.repositories.mente_canal_plano import PlanoRepository
+from forge.services.publicacao import (
+    CanalDesconhecido, EstadoPublicacao, JaPublicado, OrdemDoShortRecusada, PublicacaoEmAndamento,
+    PublicacaoRecusada, _gravar, ler_estado,
+)
 from forge.services.shorts import sha_roteiro
+from forge.services.youtube import YouTubeAuthError, YouTubeError, YouTubeQuotaError
 
 C = "UC" + "c" * 22
 OUTRO = "UC" + "o" * 22
@@ -32,11 +40,17 @@ class Falsos:
     lotes: list = field(default_factory=list)
     publicacoes: list = field(default_factory=list)
     cancelamentos: list = field(default_factory=list)
+    erro_publicar: Exception | None = None
+
+    def _publicar(self, run_dir, titulo, quando) -> None:
+        if self.erro_publicar is not None:
+            raise self.erro_publicar
+        self.publicacoes.append((run_dir, titulo, quando))
 
     def executores(self) -> ExecutoresMente:
         return ExecutoresMente(
             gerar_lote=lambda lote, run_dir, sha: self.lotes.append((lote, run_dir, sha)),
-            publicar=lambda run_dir, titulo, quando: self.publicacoes.append((run_dir, titulo, quando)),
+            publicar=self._publicar,
             cancelar_agendamento=lambda video_id: self.cancelamentos.append(video_id),
         )
 
@@ -275,3 +289,260 @@ def test_limite_conferido_na_transacao_que_cria_a_run(db, settings, falsos):
     assert e.value.codigo == "limite_semanal_geracoes" and chamadas[-1] is not None
     with db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM aprovacoes_pauta").fetchone()[0] == 0
+
+
+# --- Task 3: publicação, fila, calendário, cancelamento --------------------
+VERSAO = versao_fluxo(None)
+
+
+def _run_pronta(db, settings, *, marca=True, status="completed", snapshot=None, titulos=3):
+    snap = dict(snapshot or {})
+    if marca:
+        snap[MARCA_MENTE] = {"sessao_id": "s1"}
+    run_id = _run(db, snapshot=snap, status=status)
+    video = Path(settings.studio_runs_dir) / run_id / "video"
+    video.mkdir(parents=True)
+    (video / "embalagem.json").write_text(json.dumps({
+        "titulos": [{"texto": f"Título {i}", "angulo": "pergunta"} for i in range(1, titulos + 1)],
+        "thumbnail": {"texto": "x", "prompt": "y"}, "descricao": "d", "tags": ["a"],
+        "comentario_fixado": "?",
+    }), encoding="utf-8")
+    return run_id
+
+
+def _estado_fluxo(db, estado, versao=VERSAO):
+    with db.transaction(immediate=True) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO mente_canal_fluxo_versoes (canal_id, fluxo_id, versao, estado, origem, "
+            "criada_em) VALUES (?, 'padrao', ?, ?, 'embutido', 'x')", (C, versao, estado))
+
+
+def _agendar(plano, run_id, horas=13, **kw):
+    return plano.agendar_publicacao(
+        AgendarPublicacao(run_id=run_id, publicar_em=AGORA + timedelta(hours=horas), **kw))
+
+
+def _eventos(db, acao):
+    with db.connection() as conn:
+        return conn.execute("SELECT * FROM mente_canal_eventos WHERE acao=?", (acao,)).fetchall()
+
+
+def test_fluxo_aprovado_agenda_sozinho(db, settings, falsos):
+    _estado_fluxo(db, "aprovado")
+    run_id = _run_pronta(db, settings)
+    r = _agendar(_plano(db, settings, falsos), run_id)
+    assert r == {"run_id": run_id, "publicar_em": (AGORA + timedelta(hours=13)).isoformat(),
+                 "titulo": "Título 1", "estado": "enviando"}
+    assert falsos.publicacoes == [(Path(settings.studio_runs_dir) / run_id, "Título 1",
+                                   AGORA + timedelta(hours=13))]
+    linhas = PlanoRepository(db).publicacoes(C)
+    assert [(x["run_id"], x["titulo"], x["sessao_id"]) for x in linhas] == [(run_id, "Título 1", "s1")]
+
+
+def test_experimental_vai_para_fila(db, settings, falsos):
+    run_id = _run_pronta(db, settings)
+    plano = _plano(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        _agendar(plano, run_id)
+    assert e.value.codigo == "requer_aprovacao" and falsos.publicacoes == []
+    decisao = PlanoRepository(db).decisao_da_run(C, run_id, "video")
+    assert decisao["estado"] == "pendente" and decisao["id"] in str(e.value)
+    assert decisao["detalhe"] == {"fluxo_id": "padrao", "versao": VERSAO,
+                                  "estado_fluxo": "experimental", "formato": "longo"}
+    assert decisao["titulo"] == "Título 1"
+    plano.resolver_decisao(decisao["id"], "aprovar", conta="X", motivo=None)
+    assert _agendar(plano, run_id)["estado"] == "enviando"
+    assert len(falsos.publicacoes) == 1
+
+
+def test_rebaixado_depois_de_gerar(db, settings, falsos):
+    _estado_fluxo(db, "aprovado")
+    run_id = _run_pronta(db, settings)
+    _estado_fluxo(db, "rebaixado")
+    with pytest.raises(RecusaRegra) as e:
+        _agendar(_plano(db, settings, falsos), run_id)
+    assert e.value.codigo == "requer_aprovacao" and falsos.publicacoes == []
+
+
+def test_recusas_de_agenda(db, settings, falsos):
+    _estado_fluxo(db, "aprovado")
+    plano = _plano(db, settings, falsos)
+
+    def recusa(run_id, **kw):
+        with pytest.raises(RecusaRegra) as e:
+            _agendar(plano, run_id, **kw)
+        return e.value
+
+    assert recusa("nao-existe").codigo == "run_desconhecida"
+    assert recusa(_run_pronta(db, settings, marca=False)).codigo == "run_de_outro_autor"
+    assert recusa(_run_pronta(db, settings, status="failed")).codigo == "run_nao_concluida"
+    pronta = _run_pronta(db, settings)
+    assert recusa(pronta, horas=11).codigo == "antecedencia_minima"
+    recusada = _run_pronta(db, settings)
+    d, _ = PlanoRepository(db).criar_decisao(
+        C, "video", titulo="t", detalhe={}, quando=AGORA, run_id=recusada)
+    PlanoRepository(db).resolver(C, d["id"], "recusar", conta="X", motivo="tema fraco", quando=AGORA)
+    erro = recusa(recusada)
+    assert erro.codigo == "recusada_pelo_criador" and "tema fraco" in str(erro)
+    assert recusa(pronta, titulo=9).codigo == "titulo_invalido"
+    falsos.erro_publicar = OrdemDoShortRecusada("antes do longo")
+    assert recusa(pronta).codigo == "ordem_do_short"
+    assert PlanoRepository(db).publicacoes(C) == []
+
+
+@pytest.mark.parametrize("erro, esperado", [
+    (YouTubeAuthError("x"), "reconectar"), (CanalDesconhecido("x"), "reconectar"),
+    (YouTubeQuotaError("x"), "cota_youtube"), (YouTubeError("x"), "youtube_erro"),
+    (JaPublicado("x"), "ja_publicado"), (PublicacaoEmAndamento("x"), "publicacao_em_andamento"),
+    (PublicacaoRecusada("x"), "publicacao_recusada"),
+])
+def test_erros_do_executor_viram_recusa(db, settings, falsos, erro, esperado):
+    _estado_fluxo(db, "aprovado")
+    falsos.erro_publicar = erro
+    with pytest.raises(RecusaRegra) as e:
+        _agendar(_plano(db, settings, falsos), _run_pronta(db, settings))
+    assert e.value.codigo == esperado and PlanoRepository(db).publicacoes(C) == []
+
+
+def test_limite_de_publicacoes_por_semana_de_publicacao(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_publicacoes_semana": 2})
+    _estado_fluxo(db, "aprovado")
+    plano = _plano(db, settings, falsos)
+    seg, qua = datetime(2026, 11, 30, 18, tzinfo=UTC), datetime(2026, 12, 2, 18, tzinfo=UTC)
+    for quando in (seg, qua):
+        PlanoRepository(db).registrar_publicacao(
+            C, _run_pronta(db, settings), sessao_id="s1", publicar_em=quando, titulo="t", quando=AGORA)
+    with pytest.raises(RecusaRegra) as e:
+        plano.agendar_publicacao(AgendarPublicacao(
+            run_id=_run_pronta(db, settings), publicar_em=datetime(2026, 12, 4, 18, tzinfo=UTC)))
+    assert e.value.codigo == "limite_semanal_publicacoes"
+    r = plano.agendar_publicacao(AgendarPublicacao(
+        run_id=_run_pronta(db, settings), publicar_em=datetime(2026, 12, 8, 18, tzinfo=UTC)))
+    assert r["estado"] == "enviando"
+
+
+def test_sincronizar_e_idempotente(db, settings, falsos):
+    _run_pronta(db, settings, status="failed")
+    _run_pronta(db, settings)  # completed, experimental
+    _run_pronta(db, settings, marca=False, status="failed")
+    plano = _plano(db, settings, falsos)
+    assert plano.sincronizar_decisoes() == 2
+    assert plano.sincronizar_decisoes() == 0
+    assert sorted(d["tipo"] for d in plano.decisoes()) == ["run_reprovada", "video"]
+    reprovada = next(d for d in plano.decisoes() if d["tipo"] == "run_reprovada")
+    assert reprovada["titulo"] == "t" and reprovada["detalhe"] == {"status": "failed"}
+
+
+def _medir(db, settings, *, views=100):
+    run_id = _run_pronta(db, settings)
+    _gravar(Path(settings.studio_runs_dir) / run_id, EstadoPublicacao(
+        etapa="concluida", titulo="t", video_id="vid1", canal_id=C))
+    ExperimentosRepository(db).salvar_janela(
+        C, "vid1", 7, views=views, pct=40.0, origem="analytics", quando=AGORA)
+    return run_id
+
+
+def test_propor_promocao(db, settings, falsos):
+    plano = _plano(db, settings, falsos)
+    proposta = PropostaPromocao(fluxo_id="padrao", versao=VERSAO, argumento="rende bem")
+    with pytest.raises(RecusaRegra) as e:
+        plano.propor_promocao(PropostaPromocao(fluxo_id="padrao", versao="0" * 12, argumento="x"))
+    assert e.value.codigo == "fluxo_desconhecido"
+    with pytest.raises(RecusaRegra) as e:
+        plano.propor_promocao(proposta)
+    assert e.value.codigo == "sem_amostra"
+    _medir(db, settings)
+    r = plano.propor_promocao(proposta)
+    decisao = PlanoRepository(db).decisao(C, r["decisao_id"])
+    assert decisao["tipo"] == "promocao" and decisao["detalhe"]["argumento"] == "rende bem"
+    assert decisao["detalhe"]["placar"][0]["d7"]["amostra"] == 1
+    with pytest.raises(RecusaRegra) as e:
+        plano.propor_promocao(proposta)
+    assert e.value.codigo == "proposta_pendente"
+    plano.resolver_decisao(r["decisao_id"], "aprovar", conta="X", motivo=None)
+    assert ExperimentosRepository(db).versao(C, "padrao", VERSAO)["estado"] == "aprovado"
+    assert [dict(x)["conta_id"] for x in _eventos(db, "fluxo_aprovado")] == ["X"]
+    with pytest.raises(RecusaRegra) as e:
+        plano.propor_promocao(proposta)
+    assert e.value.codigo == "ja_aprovado"
+
+
+def test_aprovar_promocao_ja_aprovada_por_outro_caminho_nao_falha(db, settings, falsos):
+    plano = _plano(db, settings, falsos)
+    _medir(db, settings)
+    r = plano.propor_promocao(PropostaPromocao(fluxo_id="padrao", versao=VERSAO, argumento="x"))
+    _estado_fluxo(db, "aprovado")
+    assert plano.resolver_decisao(r["decisao_id"], "aprovar", conta="X", motivo=None)["estado"] == "aprovada"
+
+
+def test_resolver_decisao_valida_motivo(db, settings, falsos):
+    plano = _plano(db, settings, falsos)
+    d, _ = PlanoRepository(db).criar_decisao(
+        C, "video", titulo="t", detalhe={}, quando=AGORA, run_id=_run_pronta(db, settings))
+    with pytest.raises(ValueError):
+        plano.resolver_decisao(d["id"], "recusar", conta="X", motivo="   ")
+    with pytest.raises(ValueError):
+        plano.resolver_decisao(d["id"], "aprovar", conta="X", motivo="a" * 501)
+    r = plano.resolver_decisao(d["id"], "recusar", conta="X", motivo="  não  ")
+    assert r["estado"] == "recusada" and r["motivo"] == "não"
+    assert [x["id"] for x in plano.recusas_recentes()] == [d["id"]]
+    with pytest.raises(DecisaoInvalida):
+        plano.resolver_decisao(d["id"], "aprovar", conta="X", motivo=None)
+
+
+def _agendada(db, settings, *, horas, marca=True, etapa="concluida", video_id="v1"):
+    run_id = _run_pronta(db, settings, marca=marca)
+    _gravar(Path(settings.studio_runs_dir) / run_id, EstadoPublicacao(
+        etapa=etapa, titulo="Agendado", video_id=video_id, canal_id=C,
+        publicar_em=(AGORA + timedelta(hours=horas)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+    return run_id
+
+
+def test_calendario(db, settings, falsos):
+    futuro = _agendada(db, settings, horas=30, marca=False)
+    _agendada(db, settings, horas=-5)
+    _agendada(db, settings, horas=40, etapa="falhou")
+    producao = _run_pronta(db, settings, status="queued")
+    pronta = _run_pronta(db, settings)
+    plano = _plano(db, settings, falsos)
+    plano.sincronizar_decisoes()
+    cal = plano.calendario()
+    assert [a["run_id"] for a in cal["agendados"]] == [futuro]
+    a = cal["agendados"][0]
+    assert a["origem"] == "criador" and a["pode_cancelar"] is True and a["video_id"] == "v1"
+    assert a["titulo"] == "Agendado" and a["etapa"] == "concluida" and a["formato"] == "longo"
+    assert a["fluxo"]["id"] == "padrao" and a["fluxo"]["estado"] == "experimental"
+    assert [r["run_id"] for r in cal["em_producao"]] == [producao]
+    assert [r["run_id"] for r in cal["prontos"]] == [pronta]
+    assert cal["prontos"][0]["decisao"]["estado"] == "pendente"
+
+
+def test_cancelar_agendamento(db, settings, falsos):
+    run_id = _agendada(db, settings, horas=30)
+    plano = _plano(db, settings, falsos)
+    r = plano.cancelar_agendamento(run_id, conta="X")
+    assert falsos.cancelamentos == ["v1"]
+    estado = ler_estado(Path(settings.studio_runs_dir) / run_id)
+    assert estado.publicar_em is None and estado.agendamento_cancelado_em == AGORA.isoformat()
+    ev = _eventos(db, "agendamento_cancelado")
+    assert len(ev) == 1 and ev[0]["conta_id"] == "X"
+    assert json.loads(ev[0]["detalhe"])["run_id"] == run_id and r["video_id"] == "v1"
+    assert plano.calendario()["agendados"] == []
+    with pytest.raises(DecisaoInvalida):
+        plano.cancelar_agendamento(run_id, conta="X")
+    with pytest.raises(DecisaoInvalida):
+        plano.cancelar_agendamento(_run_pronta(db, settings), conta="X")
+    assert falsos.cancelamentos == ["v1"]
+
+
+def test_uso_semana_ignora_cancelados(db, settings, falsos):
+    plano = _plano(db, settings, falsos)
+    ativa = _agendada(db, settings, horas=30)
+    cancelada = _agendada(db, settings, horas=40)
+    longe = _agendada(db, settings, horas=24 * 9)
+    for run_id, horas in ((ativa, 30), (cancelada, 40), (longe, 24 * 9)):
+        PlanoRepository(db).registrar_publicacao(
+            C, run_id, sessao_id="s1", publicar_em=AGORA + timedelta(hours=horas), titulo="t", quando=AGORA)
+    plano.cancelar_agendamento(cancelada, conta="X")
+    assert plano.uso_semana() == {"geracoes": 3, "max_geracoes": 3, "publicacoes_7_dias": 1,
+                                  "max_publicacoes": 3}

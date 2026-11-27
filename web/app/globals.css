@@ -2650,3 +2650,11 @@ button.nav-item {
 .mente-exp-rebaixar { display: grid; gap: var(--s-2); max-width: 32rem; }
 .mente-exp-erro { color: var(--fail); }
 .mente-estudos-aplicada { color: var(--accent); font-size: var(--text-sm); }
+
+/* Mente: Decisões, Calendário e plano na Visão geral */
+.mente-dec, .mente-cal { display: grid; gap: var(--s-4); min-width: 0; }
+.mente-dec-lista { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
+.mente-dec-item { display: grid; gap: var(--s-3); min-width: 0; padding-block: var(--s-4); }
+.mente-dec-item + .mente-dec-item { border-top: 1px solid var(--border); }
+.mente-dec-fluxo, .mente-dec-aviso { margin: 0; }
+.mente-precisa p, .mente-uso dl { margin: 0; }

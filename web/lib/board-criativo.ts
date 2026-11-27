@@ -93,6 +93,7 @@ export interface FluxoBoard {
   descricao: string;
   disponivel: boolean;
   motivo: string | null;
+  estado?: "experimental" | "aprovado" | "rebaixado";
 }
 
 export interface JanelaEpisodio {
@@ -103,6 +104,7 @@ export interface JanelaEpisodio {
 
 export interface EpisodioBoard {
   aprovacao_id: string;
+  origem?: "criador" | "mente";
   revisao: number;
   titulo: string;
   run_id: string;

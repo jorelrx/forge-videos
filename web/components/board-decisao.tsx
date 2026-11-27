@@ -1,3 +1,4 @@
+import { nomeComEstado } from "../lib/mente-plano";
 import type { Board, PautaBoard } from "../lib/board-criativo";
 
 export function DecisaoPauta({board, pauta, pendenteLocal, ocupado, escolherFluxo, criar}: {
@@ -24,7 +25,7 @@ export function DecisaoPauta({board, pauta, pendenteLocal, ocupado, escolherFlux
       <select value={board.fluxo_id ?? ""} disabled={ocupado} onChange={e => e.target.value && escolherFluxo(e.target.value)}>
         <option value="">Escolha um fluxo</option>
         {board.fluxos.map(item => <option key={item.id} value={item.id} disabled={!item.disponivel}>
-          {item.nome}{item.disponivel ? "" : ` — ${item.motivo ?? "indisponível"}`}
+          {nomeComEstado(item.nome, item.estado)}{item.disponivel ? "" : ` — ${item.motivo ?? "indisponível"}`}
         </option>)}
       </select>
     </label>

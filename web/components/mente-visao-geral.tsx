@@ -5,6 +5,7 @@ import {
   formatarDataHora, formatarUsd, rotuloAmostra, rotuloConfianca,
   type Confianca, type EstadoMente, type SessaoResumo,
 } from "../lib/mente";
+import { MenteVisaoPlano } from "./mente-visao-plano";
 import { VinculoCanal } from "./vinculo-canal";
 
 /** Erros de sessão que só se resolvem vinculando o canal de novo. */
@@ -33,13 +34,14 @@ function situacao(estado: EstadoMente): { rotulo: string; tom: string } {
   return { rotulo: "Ativa", tom: "badge-ok" };
 }
 
-export function MenteVisaoGeral({ estado, onAbrirSessao, ultimaSessao = null, canal, onReconectado }: {
+export function MenteVisaoGeral({ estado, onAbrirSessao, ultimaSessao = null, canal, onReconectado, onAbrirDecisoes }: {
   estado: EstadoMente;
   onAbrirSessao: (id: string) => void;
   /** Sessão mais recente; dela sai o aviso de conexão e a última falha. */
   ultimaSessao?: SessaoResumo | null;
   canal?: string;
   onReconectado?: () => void;
+  onAbrirDecisoes?: () => void;
 }) {
   const { rotulo, tom } = situacao(estado);
   const andamento = estado.sessao_em_andamento;
@@ -83,6 +85,9 @@ export function MenteVisaoGeral({ estado, onAbrirSessao, ultimaSessao = null, ca
         <button type="button" className="mente-link" onClick={() => onAbrirSessao(ultimaSessao.id)}>Ver no Log</button>
       </p>}
     </section>
+
+    {canal && onAbrirDecisoes && <MenteVisaoPlano canal={canal} pendentes={estado.decisoes_pendentes ?? 0}
+      uso={estado.uso_semana ?? null} onAbrirDecisoes={onAbrirDecisoes}/>}
 
     {!estado.ativa && !relatorio ? <section className="panel mente-relatorio mente-desligada" aria-label="Sobre a Mente">
       <h2>A Mente está desligada</h2>

@@ -138,4 +138,19 @@ describe("NewVideoForm", () => {
       tema: "Coragem", fluxo_geracao: fluxo.id,
     }));
   });
+
+  it("mostra o estado do fluxo ao lado do nome", async () => {
+    const fluxosApi = {
+      getGenerationFlows: vi.fn().mockResolvedValue([
+        { id: "padrao", nome: "Padrão", descricao: "Roteiro atual.", instrucoes: null, estado: "aprovado" },
+        { id: "p1", nome: "Dilemas", descricao: "x", instrucoes: "y", estado: "experimental" },
+        { id: "p2", nome: "Sem estado", descricao: "x", instrucoes: "y" },
+      ]),
+      createGenerationFlow: vi.fn(),
+    };
+    render(<NewVideoForm onSubmit={vi.fn()} fluxosApi={fluxosApi} />);
+    expect(await screen.findByRole("option", { name: "Padrão · Aprovado" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Dilemas · Experimental" })).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Sem estado" })).toBeTruthy();
+  });
 });

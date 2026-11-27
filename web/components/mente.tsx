@@ -3,16 +3,20 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fontesMente, mensagemDeErro, type AcaoMente, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
 import { IconClose, IconMente, IconPause, IconPlay, IconRefresh } from "./icons";
+import { MenteCalendario } from "./mente-calendario";
 import { MenteConversa } from "./mente-conversa";
+import { MenteDecisoes } from "./mente-decisoes";
 import { MenteEstudos } from "./mente-estudos";
 import { MenteExperimentos } from "./mente-experimentos";
 import { MenteLog } from "./mente-log";
 import { MenteVisaoGeral } from "./mente-visao-geral";
 
-export type AbaMente = "visao" | "experimentos" | "estudos" | "log";
+export type AbaMente = "visao" | "decisoes" | "calendario" | "experimentos" | "estudos" | "log";
 
 const ABAS: { id: AbaMente; rotulo: string }[] = [
   { id: "visao", rotulo: "Visão geral" },
+  { id: "decisoes", rotulo: "Decisões" },
+  { id: "calendario", rotulo: "Calendário" },
   { id: "experimentos", rotulo: "Experimentos" },
   { id: "estudos", rotulo: "Estudos" },
   { id: "log", rotulo: "Log" },
@@ -157,7 +161,9 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
         </div>
         <section id={`mente-painel-${aba}`} role="tabpanel" aria-labelledby={`mente-aba-${aba}`} className="mente-painel">
           {aba === "visao" ? <MenteVisaoGeral estado={estado} ultimaSessao={ultimaSessao} canal={canal}
-            onAbrirSessao={abrirSessao} onReconectado={recarregar}/>
+            onAbrirSessao={abrirSessao} onReconectado={recarregar} onAbrirDecisoes={() => setAba("decisoes")}/>
+            : aba === "decisoes" ? <MenteDecisoes key={canal} canal={canal} onMudou={recarregar}/>
+            : aba === "calendario" ? <MenteCalendario key={canal} canal={canal}/>
             : aba === "experimentos" ? <MenteExperimentos key={canal} canal={canal}/>
             : aba === "estudos" ? <MenteEstudos key={canal} canal={canal}/>
             : <MenteLog canal={canal} fontes={fontes} sessaoInicial={sessaoAberta ?? undefined}/>}

@@ -227,6 +227,8 @@ export interface NovoFluxoGeracao {
 export interface FluxoGeracao extends Omit<NovoFluxoGeracao, "instrucoes"> {
   id: string;
   instrucoes: string | null;
+  /** Estado da versão atual do fluxo (a trava de publicação é só da Mente). */
+  estado?: "experimental" | "aprovado" | "rebaixado";
 }
 
 export interface CreateVideoResponse {

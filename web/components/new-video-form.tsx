@@ -1,6 +1,7 @@
 "use client";
 import React, { forwardRef, useEffect, useRef, useState } from "react";
 import type { StudioApi } from "../lib/api";
+import { nomeComEstado } from "../lib/mente-plano";
 import type { CreateVideoRequest, FluxoGeracao } from "../lib/contracts";
 
 export interface NewVideoFormProps {
@@ -138,7 +139,7 @@ export const NewVideoForm = forwardRef<HTMLFormElement, NewVideoFormProps>(
                 onChange={(event) => setFluxoId(event.target.value)}
               >
                 {fluxos.length === 0 && <option value={FLUXO_PADRAO}>Padrão</option>}
-                {fluxos.map((item) => <option key={item.id} value={item.id}>{item.nome}</option>)}
+                {fluxos.map((item) => <option key={item.id} value={item.id}>{nomeComEstado(item.nome, item.estado)}</option>)}
               </select>
               <small id="fluxo-geracao-hint" className="field-hint">
                 {fluxo?.descricao ?? (

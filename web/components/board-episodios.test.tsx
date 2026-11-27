@@ -27,3 +27,12 @@ it("episódio agendado não mostra janelas nem resultado", () => {
   expect(screen.getByText(/Agendado no YouTube para 01\/12\/2026/)).toBeTruthy();
   expect(screen.queryByRole("link", {name: "Ver resultado"})).toBeNull();
 });
+
+it("episódio criado pela Mente leva o rótulo e o do criador não", () => {
+  render(<EpisodiosBoard canal="A" episodios={[
+    {...base, aprovacao_id: "a2", titulo: "Da Mente", origem: "mente"},
+    {...base, aprovacao_id: "a3", titulo: "Do criador", origem: "criador"},
+  ]}/>);
+  expect(screen.getAllByText("pela Mente").length).toBe(1);
+  expect(screen.getByText("Da Mente").closest("li")?.textContent).toContain("pela Mente");
+});

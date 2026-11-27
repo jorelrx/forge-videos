@@ -33,6 +33,13 @@ export interface RelatorioGravado {
   relatorio: Relatorio;
 }
 
+export interface UsoSemana {
+  geracoes: number;
+  max_geracoes: number;
+  publicacoes_7_dias: number;
+  max_publicacoes: number;
+}
+
 export interface EstadoMente {
   ativa: boolean;
   pausada: boolean;
@@ -44,6 +51,8 @@ export interface EstadoMente {
   limite_dia_usd: number;
   sessao_em_andamento: { id: string; tipo: TipoSessao } | null;
   ultimo_relatorio: RelatorioGravado | null;
+  uso_semana?: UsoSemana | null;
+  decisoes_pendentes?: number;
 }
 
 export interface SessaoResumo {

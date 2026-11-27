@@ -303,17 +303,20 @@ def test_ferramentas_de_estudo_validam_e_repassam(repo, sid):
     executar_ferramenta(repo, sid, fs, "registrar_licao",
                         {"regra": "r", "confianca": "alta", "videos": ["v1"], "amostra": 9})
     assert _ultimo_passo(repo, sid)["estado"] == "erro"
+    for invalido in ("v1", "dQw4w9WgXcQx", "dQw4w9WgX/Q", "../../etc/x"):
+        executar_ferramenta(repo, sid, fs, "estudar_video", {"video_id": invalido})
+        assert _ultimo_passo(repo, sid)["saida"]["erro"] == "argumentos_invalidos", invalido
     assert espiao.chamadas == []
 
     executar_ferramenta(repo, sid, fs, "estudar_canal", {"canal_id": REF})
     executar_ferramenta(repo, sid, fs, "buscar_canais", {"consulta": "astronomia"})
-    executar_ferramenta(repo, sid, fs, "estudar_video", {"video_id": "v1"})
+    executar_ferramenta(repo, sid, fs, "estudar_video", {"video_id": "dQw4w9WgXcQ"})
     executar_ferramenta(repo, sid, fs, "listar_estudos", {"formato": "short", "outlier_min": 2})
     executar_ferramenta(repo, sid, fs, "listar_referencias", {})
     assert espiao.chamadas == [
         ("estudar_canal", REF, None),
         ("buscar_canais", "astronomia", 10),
-        ("estudar_video", "v1"),
+        ("estudar_video", "dQw4w9WgXcQ"),
         ("listar_estudos", None, "short", 2.0, 20),
         ("listar_referencias",),
     ]

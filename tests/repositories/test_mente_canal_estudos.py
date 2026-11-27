@@ -87,6 +87,8 @@ def test_mudar_estado_e_remover_referencia(repo):
         repo.mudar_estado_referencia(C, "UCnada", "lista")
     repo.remover_referencia(C, "UCx")
     assert repo.referencia(C, "UCx") is None
+    with pytest.raises(KeyError):
+        repo.remover_referencia(C, "UCx")
 
 
 def test_video_upsert_nao_duplica_e_guarda_tags(repo):

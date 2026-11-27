@@ -1,8 +1,14 @@
 """Rotas de referências e estudos da Mente do canal, com coletor falso e sem rede."""
 from __future__ import annotations
 
+import json
+
+import pytest
+
 from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.services.catalogo_canal import ANALYTICS
 from forge.services.mente_canal_coleta import Coleta
+from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
 
 CANAL = "UC1"
 BASE = f"/api/canais/{CANAL}/mente"
@@ -10,19 +16,22 @@ REF = "UC" + "a" * 22
 
 
 class ColetorFalso:
-    def __init__(self, dados):
+    def __init__(self, dados, erro=None):
         self._dados = dados
+        self._erro = erro
         self.chamadas = 0
 
     def canal(self, *, canal_id=None, handle=None):
         self.chamadas += 1
-        return Coleta(self._dados, 1, [("channels.list", 1)])
+        if self._erro is not None:
+            raise self._erro
+        return Coleta(self._dados, 1, [("channels", 1)])
 
 
-def _coletor(client, dados="padrao"):
+def _coletor(client, dados="padrao", erro=None):
     if dados == "padrao":
-        dados = {"id": REF, "titulo": "Canal Ref", "handle": "@ref"}
-    coletor = ColetorFalso(dados)
+        dados = {"id": REF, "titulo": "Canal Ref", "handle": "ref"}
+    coletor = ColetorFalso(dados, erro)
     client.app.state.coletor_mente = coletor
     return coletor
 
@@ -85,6 +94,40 @@ def test_adicionar_referencia_sem_credencial_409_reconectar(client):
     assert _codigo(r) == "reconectar"
 
 
+@pytest.mark.parametrize("erro", [
+    YouTubeAuthError("Sessão Google recusada pela API"),
+    YouTubeSessaoExpirada("sessão expirada"),
+])
+def test_adicionar_referencia_com_token_recusado_409_reconectar(client, services, erro):
+    _coletor(client, erro=erro)
+    r = client.post(BASE + "/referencias", json={"entrada": "@ref"})
+    assert r.status_code == 409
+    assert _codigo(r) == "reconectar"
+    assert client.get(BASE + "/referencias").json()["referencias"] == []
+    assert _eventos(services) == []
+
+
+def test_adicionar_referencia_sem_cota_do_youtube_429(client, services):
+    _coletor(client, erro=YouTubeQuotaError("Cota da YouTube Data API esgotada"))
+    r = client.post(BASE + "/referencias", json={"entrada": "@ref"})
+    assert r.status_code == 429
+    assert _codigo(r) == "cota_youtube"
+    assert _eventos(services) == []
+
+
+def test_adicionar_referencia_sem_escopo_de_leitura_409_reconectar(client, services, tmp_path):
+    # Credencial válida, mas só com Analytics: não há como ler canais públicos.
+    token = tmp_path / "credencial-local"
+    token.write_text(json.dumps({"tokens": {"access_token": "t", "refresh_token": "t",
+                                            "scope": ANALYTICS}}))
+    with services.commands.db.transaction() as conn:
+        conn.execute("UPDATE acesso_canais SET escopos=?,credencial=? WHERE canal_id=?",
+                     (ANALYTICS, str(token), CANAL))
+    r = client.post(BASE + "/referencias", json={"entrada": "@ref"})
+    assert r.status_code == 409
+    assert _codigo(r) == "reconectar"
+
+
 def test_corpo_de_referencia_validado(client):
     assert client.post(BASE + "/referencias", json={"entrada": ""}).status_code == 422
     assert client.post(BASE + "/referencias", json={"entrada": "x" * 201}).status_code == 422
@@ -106,6 +149,9 @@ def test_aceitar_descartar_remover_referencia(client, services):
 
     assert client.delete(f"{BASE}/referencias/{REF}").status_code == 204
     assert client.get(BASE + "/referencias").json()["referencias"] == []
+    # Remover o que não existe: 404 e nenhum evento novo.
+    assert client.delete(f"{BASE}/referencias/{REF}").status_code == 404
+    assert client.delete(f"{BASE}/referencias/UCnada").status_code == 404
     assert [e[0] for e in _eventos(services)] == [
         "referencia_adicionada", "referencia_descartada", "referencia_aceita",
         "referencia_removida",

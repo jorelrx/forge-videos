@@ -468,7 +468,7 @@ class ColetorFalso:
                 "tags": [], "categoria": "27", "publicado_em": _publicado(dias),
                 "duracao_iso": "PT8M", "views": views, "likes": 1, "comentarios": 0,
                 "thumbnail_url": None}
-            for v, dias, views in (("v1", 40, 5000), ("v2", 60, 800))
+            for v, dias, views in (("videoUm0001", 40, 5000), ("videoDois02", 60, 800))
         }
 
     def _coleta(self, nome, operacao, dados):
@@ -477,12 +477,15 @@ class ColetorFalso:
         return Coleta(dados, unidades, [(operacao, unidades)] if unidades else [])
 
     def canal(self, *, canal_id=None, handle=None):
-        dados = {"id": REF, "titulo": "Referência", "handle": "@ref", "inscritos": 10,
+        dados = {"id": REF, "titulo": "Referência", "handle": "ref", "inscritos": 10,
                  "total_videos": 2, "playlist_uploads": "UUref"} if canal_id == REF else None
         return self._coleta("canal", "channels", dados)
 
+    def canais_publicos(self, ids):
+        return self._coleta("canal", "channels", [])
+
     def videos_recentes(self, playlist_id, maximo):
-        return self._coleta("videos_recentes", "playlistItems", ["v1", "v2"][:maximo])
+        return self._coleta("videos_recentes", "playlistItems", ["videoUm0001", "videoDois02"][:maximo])
 
     def videos(self, ids):
         return self._coleta(
@@ -522,10 +525,10 @@ def test_ciclo_estuda_canal_e_registra_licao(db, repo, settings_estudos, ativa):
         EstudosRepository(db), coletor, CANAL, sessao_id=sid, orcamento=None,
         settings=settings_estudos, agora=lambda: datetime.now(UTC),
     )
-    licao = {"regra": "Título com número concreto", "confianca": "alta", "videos": ["v1", "v2"]}
+    licao = {"regra": "Título com número concreto", "confianca": "alta", "videos": ["videoUm0001", "videoDois02"]}
     modelo = ModeloRoteirizado(respostas=[
         AIMessage(content="", tool_calls=[_chamada("estudar_canal", {"canal_id": REF})]),
-        AIMessage(content="", tool_calls=[_chamada("estudar_video", {"video_id": "v1"}, "c2")]),
+        AIMessage(content="", tool_calls=[_chamada("estudar_video", {"video_id": "videoUm0001"}, "c2")]),
         AIMessage(content="", tool_calls=[_chamada("registrar_licao", licao, "c3")]),
         AIMessage(content="", tool_calls=[_chamada("emitir_relatorio", RELATORIO, "c4")]),
         "feito",
@@ -543,9 +546,9 @@ def test_ciclo_estuda_canal_e_registra_licao(db, repo, settings_estudos, ativa):
     assert {"estudar_canal", "estudar_video", "registrar_licao", "listar_estudos"} <= nomes
     gravadas = EstudosRepository(db).licoes(CANAL)
     assert [(lc["sessao_id"], lc["amostra"], lc["confianca"], lc["videos"]) for lc in gravadas] == [
-        (sid, 2, "baixa", ["v1", "v2"])
+        (sid, 2, "baixa", ["videoUm0001", "videoDois02"])
     ]
-    assert EstudosRepository(db).video(CANAL, "v1")["transcricao_estado"] == "sem_transcricao"
+    assert EstudosRepository(db).video(CANAL, "videoUm0001")["transcricao_estado"] == "sem_transcricao"
 
 
 def test_cota_do_ciclo_esgotada_encerra_sessao(db, repo, tmp_path, ativa, monkeypatch):

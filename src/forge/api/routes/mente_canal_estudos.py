@@ -1,7 +1,9 @@
 """Mente do canal, estudos: lista de referências, canais e vídeos estudados, lições.
 
 Toda rota passa primeiro por `exigir_canal`. Só a adição de referência gasta cota
-(1 unidade por `channels.list`); o resto lê o que já foi coletado.
+(1 unidade por `channels.list`); o resto lê o que já foi coletado. Credencial
+ausente, sem escopo de leitura ou recusada pelo Google vira 409 `reconectar`;
+cota do YouTube esgotada vira 429 `cota_youtube`.
 """
 from __future__ import annotations
 
@@ -20,6 +22,7 @@ from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.services.catalogo_canal import ContextoCanal
 from forge.services.mente_canal_coleta import coletor_real
 from forge.services.mente_canal_estudos import EstudosMente
+from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
 
 mente_canal_estudos_router = APIRouter(prefix="/canais/{canal_id}/mente")
 
@@ -39,7 +42,10 @@ def _erro_http(status: int, codigo: str, mensagem: str) -> JSONResponse:
 
 
 def _coletor(request: Request, canal_id: str):
-    """Coletor injetado (testes) ou o real, com a credencial da conta atual; None sem credencial."""
+    """Coletor injetado (testes) ou o real, com a credencial da conta atual.
+
+    None quando não há credencial ou ela não tem escopo de leitura do YouTube.
+    """
     injetado = getattr(request.app.state, "coletor_mente", None)
     if injetado is not None:
         return injetado
@@ -50,7 +56,7 @@ def _coletor(request: Request, canal_id: str):
         canal_id,
         agendar=lambda f, *a, **k: f(*a, **k),
     )
-    if not ctx.conectado:
+    if not ctx.pode_ler():
         return None
     return coletor_real(ctx.youtube)
 
@@ -65,9 +71,10 @@ def listar_referencias(request: Request, canal_id: str) -> dict:
 def adicionar_referencia(request: Request, canal_id: str, corpo: NovaReferencia):
     exigir_canal(request, canal_id)
     conta = conta_atual(request)
+    reconectar = "Reconecte o canal ao YouTube para estudar referências."
     coletor = _coletor(request, canal_id)
     if coletor is None:
-        return _erro("reconectar", "Reconecte o canal ao YouTube para estudar referências.")
+        return _erro("reconectar", reconectar)
     estudos = EstudosMente(
         _estudos_repo(request), coletor, canal_id, sessao_id=None, orcamento=None,
         settings=_settings(request), agora=lambda: datetime.now(UTC),
@@ -78,6 +85,11 @@ def adicionar_referencia(request: Request, canal_id: str, corpo: NovaReferencia)
         return _erro_http(422, "referencia_invalida", "Informe um @handle, id de canal ou URL do YouTube.")
     except KeyError:
         return _erro_http(404, "canal_nao_encontrado", "Canal não encontrado no YouTube.")
+    except (YouTubeAuthError, YouTubeSessaoExpirada):
+        return _erro("reconectar", reconectar)
+    except YouTubeQuotaError:
+        return _erro_http(429, "cota_youtube",
+                          "Cota diária da YouTube Data API esgotada; tente de novo amanhã.")
     _repo(request).registrar_evento(canal_id, conta, "referencia_adicionada", ref["ref_canal_id"])
     return JSONResponse(status_code=201, content=ref)
 
@@ -102,7 +114,7 @@ def descartar_referencia(request: Request, canal_id: str, ref: str) -> dict:
 @mente_canal_estudos_router.delete("/referencias/{ref}", status_code=204)
 def remover_referencia(request: Request, canal_id: str, ref: str) -> Response:
     exigir_canal(request, canal_id)
-    _estudos_repo(request).remover_referencia(canal_id, ref)
+    _estudos_repo(request).remover_referencia(canal_id, ref)  # KeyError -> 404, sem evento
     _repo(request).registrar_evento(canal_id, conta_atual(request), "referencia_removida", ref)
     return Response(status_code=204)
 

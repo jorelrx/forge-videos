@@ -106,12 +106,14 @@ class EstudosRepository:
         return self.referencia(canal, ref)  # type: ignore[return-value]
 
     def remover_referencia(self, canal: str, ref: str) -> None:
-        """Apaga só a linha da lista; os dados já estudados ficam."""
+        """Apaga só a linha da lista; os dados já estudados ficam. Sem a linha, KeyError."""
         with self.db.transaction(immediate=True) as conn:
-            conn.execute(
+            n = conn.execute(
                 "DELETE FROM mente_canal_referencias WHERE canal_id=? AND ref_canal_id=?",
                 (canal, ref),
-            )
+            ).rowcount
+        if not n:
+            raise KeyError(ref)
 
     # --- canais estudados ------------------------------------------------
     def salvar_canal_estudado(self, canal: str, dados: dict) -> None:

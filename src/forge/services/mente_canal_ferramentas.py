@@ -127,7 +127,10 @@ class EntradaBuscarCanais(_Entrada):
 
 
 class EntradaEstudarVideo(_Entrada):
-    video_id: _Identificador
+    # Id de vídeo do YouTube: 11 caracteres; o resto nem chega à Data API.
+    video_id: Annotated[
+        str, StringConstraints(strip_whitespace=True, pattern=r"^[A-Za-z0-9_-]{11}$")
+    ]
 
 
 # --- montagem -----------------------------------------------------------------

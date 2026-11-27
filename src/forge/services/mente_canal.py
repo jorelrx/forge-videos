@@ -81,7 +81,7 @@ def preparar_ciclo(
     repo: MenteRepository,
     settings,
     canal: str,
-    tipo: Literal["ciclo_diario", "ciclo_manual"],
+    tipo: Literal["ciclo_diario", "ciclo_manual", "ciclo_semanal"],
     conta: str | None,
 ) -> str:
     estado = _exigir_ativa(repo, canal)

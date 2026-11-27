@@ -154,7 +154,9 @@ Quatro entregas, cada uma útil sozinha. **Cada fase passa por plano próprio**;
 - Página: Visão geral (parcial: canal, relatório, estado, pausar), Log, Perguntar à Mente.
 - Aceite: ciclo com modelo falso roteirizado chama ferramentas, grava cada passo, respeita orçamento e pausa; conversa grava pergunta, resposta e passos; sessão órfã vira `falhou`; página mostra o log.
 
-### Fase 2 — Estudos
+### Fase 2 — Estudos (entregue)
+
+Entregue; ver o plano [2026-11-26-mente-fase2-estudos.md](../plans/2026-11-26-mente-fase2-estudos.md) e a seção "Mente do canal, Fase 2: Estudos" do CLAUDE.md.
 
 Canais de referência (lista + descoberta), coleta, retratos, outliers, transcrição, thumbnail, análise, lições, aba Estudos. Ferramentas novas: `estudar_canal`, `buscar_canais`, `estudar_video`, `registrar_licao`.
 

@@ -122,6 +122,25 @@ class _RunLida:
         }
 
 
+def compactar_versao(v: dict) -> dict:
+    """Uma versão do `placar()` em forma enxuta (sem instruções, descrição, raciocínio, runs)."""
+
+    def janela(b: dict) -> dict:
+        return {k: b[k] for k in ("amostra", "mediana", "mediana_canal", "razao", "pct_mediana")}
+
+    return {
+        **{k: v[k] for k in ("fluxo_id", "versao", "nome", "estado", "origem",
+                             "base_fluxo_id", "licoes", "atual")},
+        "runs": len(v["runs"]),
+        "runs_com_video": sum(1 for r in v["runs"] if r["video_id"]),
+        "placar": [
+            {"formato": e["formato"], "confianca_maxima": e["confianca_maxima"],
+             "d7": janela(e["d7"]), "d28": janela(e["d28"])}
+            for e in v["placar"]
+        ],
+    }
+
+
 def _instante(iso: str) -> datetime:
     dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
     return dt if dt.tzinfo else dt.replace(tzinfo=UTC)
@@ -238,13 +257,18 @@ class ExperimentosMente:
         if self.orcamento is not None:
             self.orcamento.registrar_cota(coleta.unidades)
 
-    def _completar_formatos(self, fonte: FonteJanelas, catalogo: list[dict], runs: list[_RunLida]) -> int:
+    def _completar_formatos(
+        self, fonte: FonteJanelas, catalogo: list[dict], runs: list[_RunLida],
+        esgotado: Callable[[], bool] = lambda: False,
+    ) -> int:
         conhecidos = set(self._repo.formatos(self.canal)) | {
             r.video_id for r in runs if r.video_id
         }
         faltam = [v["video_id"] for v in catalogo if v["video_id"] not in conhecidos]
         unidades = 0
         for i in range(0, len(faltam), LOTE_VIDEOS):
+            if esgotado():
+                break  # os vídeos sem formato ficam para a próxima chamada
             coleta = fonte.videos(faltam[i : i + LOTE_VIDEOS])
             self._gastar(coleta)
             unidades += coleta.unidades
@@ -285,12 +309,16 @@ class ExperimentosMente:
         self, fonte: FonteJanelas, *, prazo_s: float | None = None,
         relogio: Callable[[], float] = time.monotonic,
     ) -> dict:
+        inicio = relogio()  # o prazo vale para a chamada toda, não só para a leitura
+
+        def esgotado() -> bool:
+            return prazo_s is not None and relogio() - inicio >= prazo_s
+
         runs = self._varrer()
         catalogo = fonte.catalogo()
-        unidades = self._completar_formatos(fonte, catalogo, runs)
+        unidades = self._completar_formatos(fonte, catalogo, runs, esgotado)
         self._gravar_manuais(runs)
 
-        inicio_leitura = relogio()
         hoje = self.agora().astimezone(insights_canal.FUSO).date()
         limite = hoje - timedelta(days=ATRASO_ANALYTICS_DIAS)
         lidas_db = self._repo.janelas(self.canal)
@@ -304,11 +332,13 @@ class ExperimentosMente:
                 existente = lidas_db.get((video["video_id"], n))
                 if ultimo < limite and (existente is None or existente["origem"] != "analytics"):
                     candidatas.append((video["publicado_em"], n, video["video_id"], primeiro, ultimo))
-        candidatas.sort(key=lambda c: (_instante(c[0]), c[2], c[1]))
+        # Vídeos de runs primeiro: são os que o placar precisa; depois o resto, do mais antigo.
+        de_run = {r.video_id for r in runs if r.video_id}
+        candidatas.sort(key=lambda c: (c[2] not in de_run, _instante(c[0]), c[2], c[1]))
 
         lidas = gravadas = 0
         for _, n, video_id, primeiro, ultimo in candidatas[: self.settings.mente_canal_max_janelas_atualizacao]:
-            if prazo_s is not None and relogio() - inicio_leitura >= prazo_s:
+            if esgotado():
                 break
             lidas += 1
             try:
@@ -387,6 +417,10 @@ class ExperimentosMente:
             })
         return saida
 
+    def placar_compacto(self) -> list[dict]:
+        """O placar sem instruções, raciocínio nem listas de runs: o que cabe numa saída de ferramenta."""
+        return [compactar_versao(v) for v in self.placar()]
+
     # --- criação e decisão ------------------------------------------------
     def criar_fluxo(self, entrada: NovoFluxoMente) -> dict:
         existentes = FluxosGeracaoRepository(self.db).listar(canal_id=self.canal)
@@ -398,6 +432,9 @@ class ExperimentosMente:
                 raise RecusaRegra("licao_desconhecida", "lição não existe neste canal")
         if entrada.base_fluxo_id is not None and entrada.base_fluxo_id not in {f.id for f in existentes}:
             raise RecusaRegra("fluxo_desconhecido", "fluxo base não existe neste canal")
+        nome = entrada.nome.strip().casefold()
+        if any(f.nome.strip().casefold() == nome for f in existentes):
+            raise RecusaRegra("nome_duplicado", "já existe um fluxo com esse nome neste canal")
         versao = versao_fluxo(entrada.instrucoes)
         if any(f.versao == versao for f in existentes):
             raise RecusaRegra("fluxo_duplicado", "já existe um fluxo com essas instruções")

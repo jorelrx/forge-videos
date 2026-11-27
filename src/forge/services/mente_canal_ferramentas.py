@@ -216,17 +216,29 @@ def _ferramentas_de_estudo(
     return lista
 
 
+def _atualizar_placar(experimentos: ExperimentosMente, leitores: LeitoresMente) -> dict:
+    estado = leitores.conexao()
+    if estado != "ok":
+        raise RecusaRegra(
+            estado,
+            "O canal não está conectado com permissão de leitura e Analytics; "
+            "o criador precisa reconectar o canal.",
+        )
+    return experimentos.atualizar_janelas(leitores.janelas())
+
+
 def _ferramentas_de_experimento(
     experimentos: ExperimentosMente, leitores: LeitoresMente, *, pausada: bool
 ) -> list[Ferramenta]:
     """O placar é leitura; atualizar e criar só sem pausa. Nada aprova, rebaixa ou edita."""
     lista = [Ferramenta(
         "placar_experimentos",
-        "Placar dos fluxos de geração por versão e formato: runs, janelas de 7 e 28 dias, "
-        "razão contra a mediana do canal no mesmo formato e a confiança máxima permitida pela "
-        "amostra. Não gasta cota." + AVISO_DADOS,
+        "Placar compacto dos fluxos de geração por versão e formato: estado, origem, número de "
+        "runs, janelas de 7 e 28 dias (amostra, mediana, mediana do canal, razão, % assistido) "
+        "e a confiança máxima permitida pela amostra. Sem instruções: use listar_fluxos. "
+        "Não gasta cota." + AVISO_DADOS,
         EntradaVazia,
-        lambda e: {"versoes": experimentos.placar()},
+        lambda e: {"versoes": experimentos.placar_compacto()},
     )]
     if pausada:
         return lista
@@ -237,16 +249,18 @@ def _ferramentas_de_experimento(
             "Gasta cota do YouTube (1 unidade por lote de até 50 vídeos); use antes de "
             "consultar o placar." + AVISO_DADOS,
             EntradaVazia,
-            lambda e: experimentos.atualizar_janelas(leitores.janelas()),
+            lambda e: _atualizar_placar(experimentos, leitores),
         ))
     lista.append(Ferramenta(
         "criar_fluxo",
         "Cria um fluxo de geração de roteiro novo como experimento: ele nasce experimental e "
-        "só o criador aprova ou rebaixa; fluxo experimental não publica sem aprovação. "
+        "só o criador aprova ou rebaixa; a Mente não gera nem publica vídeo, o criador decide "
+        "se roda o experimento. "
         "Informe nome, descrição, instruções, o raciocínio, as lições (ids) que o sustentam "
         "e, se for variação, o fluxo base. Recusas: licao_desconhecida (lição inexistente "
         "neste canal), fluxo_desconhecido (base inexistente), fluxo_duplicado (já existe "
-        "fluxo com essas instruções) e limite_experimentos (já há o máximo de experimentos "
+        "fluxo com essas instruções), nome_duplicado (já existe fluxo com esse nome) e "
+        "limite_experimentos (já há o máximo de experimentos "
         "abertos)." + AVISO_DADOS,
         NovoFluxoMente,
         experimentos.criar_fluxo,

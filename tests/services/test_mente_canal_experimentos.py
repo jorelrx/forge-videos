@@ -258,7 +258,7 @@ def test_criar_fluxo_recusas_e_sucesso(db, settings):
     svc = _svc(db, settings, sessao_id=None)
 
     def novo(instrucoes="Instruções novas do experimento.", **kw):
-        return NovoFluxoMente(nome="Exp", descricao="d", instrucoes=instrucoes,
+        return NovoFluxoMente(nome=f"Exp {instrucoes[:6]}", descricao="d", instrucoes=instrucoes,
                               raciocinio="porque sim", **kw)
 
     with pytest.raises(RecusaRegra) as e:
@@ -270,6 +270,10 @@ def test_criar_fluxo_recusas_e_sucesso(db, settings):
     with pytest.raises(RecusaRegra) as e:
         svc.criar_fluxo(novo(instrucoes=COMENTARIOS.instrucoes))
     assert e.value.codigo == "fluxo_duplicado"
+    with pytest.raises(RecusaRegra) as e:
+        svc.criar_fluxo(novo(instrucoes="Outro texto qualquer.", ).model_copy(
+            update={"nome": f"  {COMENTARIOS.nome.upper()} "}))
+    assert e.value.codigo == "nome_duplicado"
 
     licao = EstudosRepository(db).gravar_licao(C, None, "regra", "baixa", 1, [])
     r = svc.criar_fluxo(novo(licoes=[licao], base_fluxo_id="comentarios"))
@@ -366,3 +370,42 @@ def test_atualizar_prazo_para_leituras_e_conta_pendentes(db, settings):
     # leituras começam em 0, 10 e 20 s; a 4a começaria em 30 s >= 25
     assert r["lidas"] == 3 and r["gravadas"] == 3
     assert r["pendentes"] == 2  # só d7 está fechada (5 vídeos): 5 - 3 lidas
+
+
+def test_atualizar_prazo_vale_para_a_chamada_toda(db, settings):
+    cat = _catalogo(db, [(f"v{i:02d}", 2) for i in range(120)])
+    tempo = [0.0]
+
+    class Lenta(Fonte):
+        def catalogo(self):
+            tempo[0] += 30  # catálogo frio estoura o prazo antes de tudo
+            return super().catalogo()
+
+    fonte = Lenta(cat)
+    r = _svc(db, settings).atualizar_janelas(fonte, prazo_s=25, relogio=lambda: tempo[0])
+    assert fonte.lotes == [] and fonte.lidas == []
+    assert r["lidas"] == 0 and r["unidades"] == 0
+
+
+def test_atualizar_prazo_interrompe_lotes_de_formato(db, settings):
+    cat = _catalogo(db, [(f"v{i:03d}", 2) for i in range(120)])
+    tempo = [0.0]
+
+    class Lenta(Fonte):
+        def videos(self, ids):
+            tempo[0] += 10
+            return super().videos(ids)
+
+    fonte = Lenta(cat)
+    _svc(db, settings).atualizar_janelas(fonte, prazo_s=15, relogio=lambda: tempo[0])
+    assert len(fonte.lotes) == 2  # 0 s e 10 s; o terceiro começaria em 20 s
+
+
+def test_atualizar_le_primeiro_janelas_de_videos_de_run(db, settings):
+    cat = _catalogo(db, [("antigo", 20), ("meio", 15), ("daRun", 10)])
+    _run(db, settings, video_id="daRun")
+    fonte = Fonte(cat)
+    _svc(db, settings).atualizar_janelas(fonte)
+    # daRun tem 10 dias: só D+7 fechou; vem antes de antigo e meio, que são mais velhos (D+28 ainda aberta)
+    assert fonte.lidas == [
+        ("daRun", 7), ("antigo", 7), ("meio", 7)]

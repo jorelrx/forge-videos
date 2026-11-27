@@ -11,6 +11,7 @@ import {
 
 const STATUS_RUN: Record<string, string> = {
   completed: "Concluída", failed: "Falhou", running: "Em andamento", queued: "Na fila", cancelled: "Cancelada",
+  preparing: "Preparando", pausing: "Pausando", paused: "Pausada", validating: "Validando", interrupted: "Interrompida",
 };
 
 /** Corpo que não é JSON (proxy, timeout) ou rede fora: mensagem legível com o código HTTP quando há. */

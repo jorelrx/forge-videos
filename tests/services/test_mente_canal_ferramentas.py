@@ -341,6 +341,9 @@ class ExperimentosEspiao:
     def placar(self):
         return [{"fluxo_id": "padrao"}]
 
+    def placar_compacto(self):
+        return [{"fluxo_id": "padrao"}]
+
     def versoes(self):
         return [
             {"fluxo_id": "padrao", "versao": "v1", "nome": "Padrão", "descricao": "d",
@@ -379,6 +382,40 @@ def test_atualizar_placar_usa_a_fonte_dos_leitores(repo, sid):
     fs = _montar_exp(repo, sid)
     executar_ferramenta(repo, sid, fs, "atualizar_placar", {})
     assert _ultimo_passo(repo, sid)["saida"] == {"lidas": 1}
+
+
+def test_atualizar_placar_sem_conexao_recusa_com_reconectar(repo, sid):
+    for estado in ("reconectar", "sem_autorizacao"):
+        leitores = _leitores(janelas=lambda: "fonte", conexao=lambda e=estado: e)
+        fs = _montar_exp(repo, sid, leitores=leitores)
+        executar_ferramenta(repo, sid, fs, "atualizar_placar", {})
+        passo = _ultimo_passo(repo, sid)
+        assert passo["estado"] == "recusado" and passo["saida"]["recusado"] == estado
+
+
+def test_placar_experimentos_compacto_cabe_no_limite(tmp_path, repo, sid):
+    import json as _json
+    from forge.infrastructure.config import Settings
+    from forge.services.mente_canal_execucao import LIMITE_SAIDA
+    from forge.services.mente_canal_experimentos import ExperimentosMente
+
+    settings = Settings(_env_file=None, studio_runs_dir=tmp_path / "runs",
+                        mente_canal_estudos_dir=tmp_path / "estudos",
+                        mente_canal_max_fluxos_experimentais=20)
+    real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
+    from forge.domain.mente_canal_experimentos import NovoFluxoMente
+    for i in range(12):
+        real.criar_fluxo(NovoFluxoMente(
+            nome=f"Exp {i}", descricao="d" * 200, instrucoes=("instrução longa " * 200) + str(i),
+            raciocinio="r" * 1500))
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+                            experimentos=real)
+    executar_ferramenta(repo, sid, fs, "placar_experimentos", {})
+    saida = _ultimo_passo(repo, sid)["saida"]
+    texto = _json.dumps(saida, ensure_ascii=False)
+    assert len(texto) < LIMITE_SAIDA // 2
+    assert sum(1 for v in saida["versoes"] if v["origem"] == "mente") == 12
+    assert "instrucoes" not in texto and "raciocinio" not in texto
 
 
 def test_criar_fluxo_valida_a_entrada(repo, sid):

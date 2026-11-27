@@ -147,27 +147,10 @@ def _sistema(repo: MenteRepository, canal: str, dono: str) -> SystemMessage:
 
 
 def _resumo_experimentos(experimentos: ExperimentosMente | None) -> list[dict]:
-    """Versões atuais ou com run, com o placar enxuto: sem instruções, só o que orienta."""
+    """Versões atuais ou com run, no mesmo formato enxuto da ferramenta `placar_experimentos`."""
     if experimentos is None:
         return []
-    saida = []
-    for v in experimentos.placar():
-        if not v["atual"] and not v["runs"]:
-            continue
-        saida.append({
-            **{k: v[k] for k in ("fluxo_id", "versao", "nome", "estado", "origem")},
-            "placar": [
-                {
-                    "formato": e["formato"],
-                    "d7_amostra": e["d7"]["amostra"],
-                    "d7_razao": e["d7"]["razao"],
-                    "d28_razao": e["d28"]["razao"],
-                    "confianca_maxima": e["confianca_maxima"],
-                }
-                for e in v["placar"]
-            ],
-        })
-    return saida
+    return [v for v in experimentos.placar_compacto() if v["atual"] or v["runs"]]
 
 
 def _mensagens(

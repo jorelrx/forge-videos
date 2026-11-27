@@ -1,0 +1,140 @@
+"""Rotas de experimentos da Mente do canal, com fonte falsa e sem rede."""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from forge.services.catalogo_canal import ANALYTICS, LEITURA
+from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
+
+CANAL = "UC1"
+BASE = f"/api/canais/{CANAL}/mente"
+
+
+class FonteVazia:
+    def __init__(self, erro=None):
+        self.erro = erro
+
+    def catalogo(self):
+        if self.erro:
+            raise self.erro
+        return []
+
+    def janela(self, video_id, inicio, fim):
+        return None
+
+    def videos(self, ids):
+        raise AssertionError("sem vídeos")
+
+
+def _codigo(r):
+    return r.json()["error"]["code"]
+
+
+def _versoes(client):
+    return client.get(BASE + "/experimentos").json()["versoes"]
+
+
+def _conectar(services, tmp_path, escopos):
+    token = tmp_path / "credencial-local"
+    token.write_text(json.dumps({"tokens": {"access_token": "t", "refresh_token": "t",
+                                            "scope": " ".join(escopos)}}))
+    with services.commands.db.transaction() as conn:
+        conn.execute("UPDATE acesso_canais SET escopos=?,credencial=? WHERE canal_id=?",
+                     (" ".join(escopos), str(token), CANAL))
+
+
+def test_get_experimentos_lista_embutidos_como_experimental(client):
+    r = client.get(BASE + "/experimentos")
+    assert r.status_code == 200
+    embutidos = [v for v in r.json()["versoes"] if v["origem"] == "embutido"]
+    assert len(embutidos) == 3
+    assert {v["estado"] for v in embutidos} == {"experimental"}
+
+
+def test_aprovar_e_rebaixar_registram_evento_com_conta(client):
+    v = _versoes(client)[0]
+    url = f"{BASE}/experimentos/{v['fluxo_id']}/{v['versao']}"
+    r = client.post(url + "/aprovar")
+    assert r.status_code == 200, r.text
+    assert r.json()["estado"] == "aprovado"
+    r = client.post(url + "/rebaixar", json={"motivo": "  piorou  "})
+    assert r.status_code == 200, r.text
+    assert r.json()["estado"] == "rebaixado"
+    assert r.json()["motivo"] == "piorou"
+    eventos = client.get(BASE + "/eventos").json()
+    texto = json.dumps(eventos)
+    assert "fluxo_aprovado" in texto and "fluxo_rebaixado" in texto
+
+
+def test_rebaixar_sem_motivo_422(client):
+    v = _versoes(client)[0]
+    url = f"{BASE}/experimentos/{v['fluxo_id']}/{v['versao']}/rebaixar"
+    assert client.post(url, json={}).status_code == 422
+    assert client.post(url, json={"motivo": "   "}).status_code == 422
+    assert client.post(url, json={"motivo": "x" * 501}).status_code == 422
+
+
+def test_transicao_invalida_409(client):
+    v = _versoes(client)[0]
+    url = f"{BASE}/experimentos/{v['fluxo_id']}/{v['versao']}"
+    assert client.post(url + "/aprovar").status_code == 200
+    r = client.post(url + "/aprovar")
+    assert r.status_code == 409
+    assert _codigo(r) == "transicao_invalida"
+
+
+def test_versao_desconhecida_404(client):
+    v = _versoes(client)[0]
+    r = client.post(f"{BASE}/experimentos/{v['fluxo_id']}/{'0' * 12}/aprovar")
+    assert r.status_code == 404
+
+
+def test_versao_malformada_422(client):
+    v = _versoes(client)[0]
+    assert client.post(f"{BASE}/experimentos/{v['fluxo_id']}/XYZ/aprovar").status_code == 422
+    assert client.post(f"{BASE}/experimentos/Fluxo_Mau/{'0' * 12}/aprovar").status_code == 422
+
+
+def test_atualizar_sem_credencial_409_reconectar(client):
+    r = client.post(BASE + "/experimentos/atualizar")
+    assert r.status_code == 409
+    assert _codigo(r) == "reconectar"
+
+
+def test_atualizar_com_fonte_falsa(client, services, tmp_path, monkeypatch):
+    _conectar(services, tmp_path, [LEITURA, ANALYTICS])
+    monkeypatch.setattr("forge.api.routes.mente_canal_experimentos.fonte_real", lambda ctx: FonteVazia())
+    r = client.post(BASE + "/experimentos/atualizar")
+    assert r.status_code == 200, r.text
+    assert set(r.json()) == {"lidas", "gravadas", "pendentes", "unidades"}
+
+
+def test_atualizar_sem_escopo_de_analytics_409(client, services, tmp_path):
+    _conectar(services, tmp_path, [LEITURA])
+    assert _codigo(client.post(BASE + "/experimentos/atualizar")) == "reconectar"
+
+
+@pytest.mark.parametrize("erro,status,codigo", [
+    (YouTubeAuthError("recusada"), 409, "reconectar"),
+    (YouTubeSessaoExpirada("expirou"), 409, "reconectar"),
+    (YouTubeQuotaError("cota"), 429, "cota_youtube"),
+])
+def test_atualizar_erros_do_youtube(client, services, tmp_path, monkeypatch, erro, status, codigo):
+    _conectar(services, tmp_path, [LEITURA, ANALYTICS])
+    monkeypatch.setattr("forge.api.routes.mente_canal_experimentos.fonte_real",
+                        lambda ctx: FonteVazia(erro))
+    r = client.post(BASE + "/experimentos/atualizar")
+    assert (r.status_code, _codigo(r)) == (status, codigo)
+
+
+def test_escrita_exige_origem_do_studio(client):
+    v = _versoes(client)[0]
+    del client.headers["Origin"]
+    assert client.post(f"{BASE}/experimentos/{v['fluxo_id']}/{v['versao']}/aprovar").status_code == 403
+    assert client.post(BASE + "/experimentos/atualizar").status_code == 403
+
+
+def test_canal_alheio_404(client):
+    assert client.get("/api/canais/UCX/mente/experimentos").status_code == 404

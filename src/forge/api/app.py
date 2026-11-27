@@ -11,6 +11,7 @@ from forge.api.routes.board import board_router
 from forge.api.routes.shorts import shorts_router
 from forge.api.routes.mente_canal import mente_canal_router
 from forge.api.routes.mente_canal_estudos import mente_canal_estudos_router
+from forge.api.routes.mente_canal_experimentos import mente_canal_experimentos_router
 from forge.api.routes import insights
 from forge.api.routes import runs
 from forge.api.routes import events
@@ -135,6 +136,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     app.include_router(shorts_router, prefix="/api")
     app.include_router(mente_canal_router, prefix="/api")
     app.include_router(mente_canal_estudos_router, prefix="/api")
+    app.include_router(mente_canal_experimentos_router, prefix="/api")
     app.include_router(events.events_router, prefix="/api")
     app.include_router(artifacts.artifacts_router, prefix="/api")
     app.include_router(system.system_router, prefix="/api")

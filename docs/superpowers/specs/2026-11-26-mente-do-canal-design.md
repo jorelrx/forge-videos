@@ -160,7 +160,9 @@ Entregue; ver o plano [2026-11-26-mente-fase2-estudos.md](../plans/2026-11-26-me
 
 Canais de referência (lista + descoberta), coleta, retratos, outliers, transcrição, thumbnail, análise, lições, aba Estudos. Ferramentas novas: `estudar_canal`, `buscar_canais`, `estudar_video`, `registrar_licao`.
 
-### Fase 3 — Experimentos
+### Fase 3 — Experimentos (entregue)
+
+Entregue; ver o plano [2026-11-27-mente-fase3-experimentos.md](../plans/2026-11-27-mente-fase3-experimentos.md) e a seção "Mente do canal, Fase 3: Experimentos" do CLAUDE.md.
 
 Versão e estado de fluxo, placar, `criar_fluxo` (nasce experimental), promoção/rebaixamento pelo criador, aba Experimentos.
 

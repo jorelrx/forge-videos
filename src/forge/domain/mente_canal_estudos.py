@@ -62,8 +62,16 @@ def _idade_dias(publicado_em: str, agora: datetime) -> float:
 
 
 def mediana_views(videos: list[dict], agora: datetime) -> float | None:
-    """Mediana de views dos vídeos com 7+ dias; com menos de 3 deles, de todos."""
+    """Mediana de views do canal.
+
+    Só os longos quando há 3+ longos com views (Shorts têm outra escala e
+    puxariam a mediana); senão todos. Dentro desse conjunto, vídeos com 7+
+    dias; com menos de 3 deles, todos.
+    """
     com_views = [v for v in videos if v.get("views") is not None]
+    longos = [v for v in com_views if v.get("formato") == "longo"]
+    if len(longos) >= AMOSTRA_MINIMA_CALCULO:
+        com_views = longos
     maduros = [
         v["views"]
         for v in com_views
@@ -84,17 +92,29 @@ def frequencia_dias(publicacoes: list[datetime]) -> float | None:
 
 
 def pontuacoes_outlier(videos: list[dict], agora: datetime) -> dict[str, float | None]:
-    """views/sqrt(idade) de cada vídeo dividido pela mediana dessa taxa no canal."""
+    """views/sqrt(idade) de cada vídeo dividido pela mediana dessa taxa no canal.
+
+    A mediana é por formato: longo se compara com longo e Short com Short, senão
+    todo Short viraria outlier só pela escala. Formato com menos de 3 vídeos com
+    views fica sem pontuação.
+    """
     taxas: dict[str, float] = {}
+    grupos: dict[str | None, list[float]] = {}
     for v in videos:
         if v.get("views") is None:
             continue
         idade = max(1.0, _idade_dias(v["publicado_em"], agora))
-        taxas[v["video_id"]] = v["views"] / math.sqrt(idade)
-    base = mediana(list(taxas.values())) if len(taxas) >= AMOSTRA_MINIMA_CALCULO else None
+        taxa = v["views"] / math.sqrt(idade)
+        taxas[v["video_id"]] = taxa
+        grupos.setdefault(v.get("formato"), []).append(taxa)
+    bases = {
+        formato: mediana(valores) if len(valores) >= AMOSTRA_MINIMA_CALCULO else None
+        for formato, valores in grupos.items()
+    }
     resultado: dict[str, float | None] = {}
     for v in videos:
         taxa = taxas.get(v["video_id"])
+        base = bases.get(v.get("formato"))
         resultado[v["video_id"]] = taxa / base if taxa is not None and base else None
     return resultado
 
@@ -117,7 +137,7 @@ def interpretar_referencia(texto: str) -> tuple[Literal["id", "handle"], str]:
     raise ValueError("referencia_invalida")
 
 
-_Texto = Annotated[str, StringConstraints(min_length=1, max_length=1200)]
+_Texto = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
 
 
 class Analise(BaseModel):
@@ -128,14 +148,16 @@ class Analise(BaseModel):
     estrutura: _Texto
     padrao_titulo: _Texto
     por_que_funcionou: _Texto
-    elementos_thumbnail: str | None = Field(default=None, max_length=600)
+    elementos_thumbnail: (
+        Annotated[str, StringConstraints(strip_whitespace=True, max_length=600)] | None
+    ) = None
 
 
 class Licao(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    regra: str = Field(min_length=1, max_length=600)
+    regra: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=600)]
     confianca: Confianca
-    videos: list[Annotated[str, StringConstraints(min_length=1)]] = Field(
+    videos: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]] = Field(
         min_length=1, max_length=20
     )

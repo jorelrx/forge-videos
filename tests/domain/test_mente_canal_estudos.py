@@ -17,12 +17,15 @@ AGORA = datetime(2026, 11, 26, 12, 0, tzinfo=timezone.utc)
 ID_CANAL = "UC" + "a" * 22
 
 
-def _video(video_id, views, dias):
-    return {
+def _video(video_id, views, dias, formato=None):
+    video = {
         "video_id": video_id,
         "views": views,
         "publicado_em": (AGORA - timedelta(days=dias)).isoformat(),
     }
+    if formato is not None:
+        video["formato"] = formato
+    return video
 
 
 @pytest.mark.parametrize(
@@ -66,6 +69,50 @@ def test_outlier_none_com_poucos_videos_ou_sem_views():
 def test_outlier_idade_minima_de_um_dia():
     videos = [_video("A", 100, 0), _video("B", 100, 1), _video("C", 100, 1)]
     assert pontuacoes_outlier(videos, AGORA)["A"] == pytest.approx(1.0)
+
+
+def test_outlier_compara_short_com_short_e_longo_com_longo():
+    # Shorts com muitas views e longos com poucas: nenhum Short vira outlier só por ser Short.
+    videos = [
+        _video("S1", 10_000, 10, "short"), _video("S2", 12_000, 10, "short"),
+        _video("S3", 11_000, 10, "short"),
+        _video("L1", 100, 10, "longo"), _video("L2", 120, 10, "longo"),
+        _video("L3", 110, 10, "longo"),
+    ]
+    p = pontuacoes_outlier(videos, AGORA)
+    assert all(p[v] < 1.2 for v in ("S1", "S2", "S3", "L1", "L2", "L3"))
+    assert p["S1"] == pytest.approx(10_000 / 11_000)
+    assert p["L1"] == pytest.approx(100 / 110)
+
+
+def test_outlier_none_no_formato_com_menos_de_tres_videos():
+    videos = [
+        _video("L1", 100, 10, "longo"), _video("L2", 200, 10, "longo"),
+        _video("L3", 300, 10, "longo"),
+        _video("S1", 9_000, 10, "short"), _video("S2", 50, 10, "short"),
+    ]
+    p = pontuacoes_outlier(videos, AGORA)
+    assert p["S1"] is None and p["S2"] is None
+    assert p["L1"] == pytest.approx(0.5)
+
+
+def test_mediana_views_do_canal_usa_os_longos_quando_ha_tres():
+    videos = [
+        _video("L1", 100, 10, "longo"), _video("L2", 200, 10, "longo"),
+        _video("L3", 300, 10, "longo"),
+        _video("S1", 9_000, 10, "short"), _video("S2", 8_000, 10, "short"),
+        _video("S3", 7_000, 10, "short"),
+    ]
+    assert mediana_views(videos, AGORA) == 200
+
+
+def test_mediana_views_usa_todos_com_menos_de_tres_longos():
+    videos = [
+        _video("L1", 100, 10, "longo"), _video("L2", 200, 10, "longo"),
+        _video("S1", 9_000, 10, "short"), _video("S2", 8_000, 10, "short"),
+        _video("S3", 7_000, 10, "short"),
+    ]
+    assert mediana_views(videos, AGORA) == 7_000
 
 
 def test_mediana_views_ignora_recentes_quando_ha_tres_antigos():
@@ -157,3 +204,20 @@ def test_modelos_rejeitam_extras_e_limites():
         Analise(**{**base, "abertura": ""})
     with pytest.raises(ValidationError):
         Analise(**base, elementos_thumbnail="x" * 601)
+
+
+def test_textos_so_com_espacos_sao_recusados_e_aparados():
+    from pydantic import ValidationError
+
+    from forge.domain.mente_canal_estudos import Analise, Licao
+
+    with pytest.raises(ValidationError):
+        Licao(regra="   ", confianca="baixa", videos=["a"])
+    with pytest.raises(ValidationError):
+        Licao(regra="r", confianca="baixa", videos=["  "])
+    assert Licao(regra="  regra  ", confianca="baixa", videos=[" a "]).regra == "regra"
+    base = dict(video_id="v", abertura="a", estrutura="e", padrao_titulo="p", por_que_funcionou="x")
+    with pytest.raises(ValidationError):
+        Analise(**{**base, "por_que_funcionou": " 	 "})
+    assert Analise(**{**base, "abertura": "  a  "}).abertura == "a"
+    assert Analise(**base, elementos_thumbnail="  t ").elementos_thumbnail == "t"

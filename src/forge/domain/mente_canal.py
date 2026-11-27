@@ -17,6 +17,8 @@ AcaoEvento = Literal[
     "referencia_aceita",
     "referencia_descartada",
     "referencia_removida",
+    "fluxo_aprovado",
+    "fluxo_rebaixado",
 ]
 
 TituloAchado = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]

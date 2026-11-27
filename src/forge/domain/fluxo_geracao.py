@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated
 
@@ -14,6 +15,11 @@ DescricaoFluxo = Annotated[str, StringConstraints(strip_whitespace=True, min_len
 InstrucoesFluxo = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)]
 
 FLUXO_PADRAO = "padrao"
+
+
+def versao_fluxo(instrucoes: str | None) -> str:
+    """Identidade de uma versão do fluxo: hash das instruções sem as bordas em branco."""
+    return hashlib.sha256((instrucoes or "").strip().encode("utf-8")).hexdigest()[:12]
 
 
 class NovoFluxoGeracao(BaseModel):
@@ -31,6 +37,11 @@ class FluxoGeracao(BaseModel):
     nome: NomeFluxo
     descricao: DescricaoFluxo
     instrucoes: InstrucoesFluxo | None = None
+
+    # Propriedade comum, não campo: snapshots de runs validam com extra="forbid".
+    @property
+    def versao(self) -> str:
+        return versao_fluxo(self.instrucoes)
 
 
 FLUXOS_INICIAIS = (

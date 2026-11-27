@@ -1,0 +1,185 @@
+"""Experimentos da Mente: versões de fluxo, janelas de views e formato dos vídeos."""
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Literal
+
+from forge.domain.fluxo_geracao import FluxoGeracao
+from forge.domain.mente_canal_experimentos import (
+    AcaoFluxo,
+    EstadoFluxo,
+    OrigemFluxo,
+    proximo_estado,
+)
+from forge.repositories.mente_canal import MenteRepository, _instante, _json
+from forge.repositories.mente_canal_estudos import EstudosRepository
+
+
+def _versao(row) -> dict:
+    d = dict(row)
+    d["licoes"] = json.loads(d.pop("licoes_json"))
+    return d
+
+
+class ExperimentosRepository:
+    def __init__(self, db) -> None:
+        self.db = db
+
+    # --- versões de fluxo ------------------------------------------------
+    def versao(self, canal: str, fluxo_id: str, versao: str) -> dict | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM mente_canal_fluxo_versoes WHERE canal_id=? AND fluxo_id=? AND versao=?",
+                (canal, fluxo_id, versao),
+            ).fetchone()
+        return _versao(row) if row else None
+
+    def versoes(self, canal: str) -> list[dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mente_canal_fluxo_versoes WHERE canal_id=? "
+                "ORDER BY criada_em, fluxo_id, versao",
+                (canal,),
+            ).fetchall()
+        return [_versao(r) for r in rows]
+
+    def criar_fluxo_mente(
+        self,
+        canal: str,
+        fluxo: FluxoGeracao,
+        *,
+        sessao_id: str | None,
+        raciocinio: str,
+        licoes: list[int],
+        base_fluxo_id: str | None,
+        quando: datetime,
+    ) -> None:
+        """Fluxo, versão experimental e aplicações das lições: tudo ou nada."""
+        estudos = EstudosRepository(self.db)
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO fluxos_geracao (id, nome, descricao, instrucoes, canal_id) "
+                "VALUES (:id, :nome, :descricao, :instrucoes, :canal_id)",
+                {**fluxo.model_dump(), "canal_id": canal},
+            )
+            conn.execute(
+                "INSERT INTO mente_canal_fluxo_versoes (canal_id, fluxo_id, versao, estado, origem, "
+                "sessao_id, raciocinio, licoes_json, base_fluxo_id, criada_em) "
+                "VALUES (?, ?, ?, 'experimental', 'mente', ?, ?, ?, ?, ?)",
+                (canal, fluxo.id, fluxo.versao, sessao_id, raciocinio, _json(licoes),
+                 base_fluxo_id, _instante(quando)),
+            )
+            for licao_id in licoes:
+                estudos.registrar_aplicacao(
+                    canal,
+                    licao_id,
+                    {"fluxo_id": fluxo.id, "versao": fluxo.versao, "quando": _instante(quando)},
+                    conn=conn,
+                )
+
+    def decidir(
+        self,
+        canal: str,
+        fluxo_id: str,
+        versao: str,
+        acao: AcaoFluxo,
+        *,
+        conta: str,
+        motivo: str | None,
+        origem_padrao: OrigemFluxo,
+        quando: datetime,
+    ) -> EstadoFluxo:
+        instante = _instante(quando)
+        with self.db.transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT estado FROM mente_canal_fluxo_versoes "
+                "WHERE canal_id=? AND fluxo_id=? AND versao=?",
+                (canal, fluxo_id, versao),
+            ).fetchone()
+            novo = proximo_estado(row["estado"] if row else "experimental", acao)
+            conn.execute(
+                "INSERT INTO mente_canal_fluxo_versoes (canal_id, fluxo_id, versao, estado, origem, "
+                "criada_em, decidido_por, decidido_em, motivo) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(canal_id, fluxo_id, versao) DO UPDATE SET estado=excluded.estado, "
+                "decidido_por=excluded.decidido_por, decidido_em=excluded.decidido_em, "
+                "motivo=excluded.motivo",
+                (canal, fluxo_id, versao, novo, origem_padrao, instante, conta, instante, motivo),
+            )
+            MenteRepository._evento(
+                conn,
+                canal,
+                conta,
+                "fluxo_aprovado" if acao == "aprovar" else "fluxo_rebaixado",
+                json.dumps({"fluxo_id": fluxo_id, "versao": versao, "motivo": motivo},
+                           ensure_ascii=False),
+            )
+        return novo
+
+    def experimentais_da_mente(self, canal: str) -> int:
+        with self.db.connection() as conn:
+            return conn.execute(
+                "SELECT COUNT(*) FROM mente_canal_fluxo_versoes "
+                "WHERE canal_id=? AND estado='experimental' AND origem='mente'",
+                (canal,),
+            ).fetchone()[0]
+
+    def rebaixamentos(self, canal: str, limite: int) -> list[dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mente_canal_fluxo_versoes WHERE canal_id=? AND estado='rebaixado' "
+                "ORDER BY decidido_em DESC LIMIT ?",
+                (canal, limite),
+            ).fetchall()
+        return [_versao(r) for r in rows]
+
+    # --- janelas e formatos ----------------------------------------------
+    def salvar_janela(
+        self,
+        canal: str,
+        video_id: str,
+        janela: Literal[7, 28],
+        *,
+        views: int | None,
+        pct: float | None,
+        origem: Literal["analytics", "manual"],
+        quando: datetime,
+    ) -> None:
+        """Leitura manual nunca sobrescreve a do Analytics."""
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO mente_canal_janelas (canal_id, video_id, janela, views, "
+                "percentual_assistido, origem, lido_em) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(canal_id, video_id, janela) DO UPDATE SET views=excluded.views, "
+                "percentual_assistido=excluded.percentual_assistido, origem=excluded.origem, "
+                "lido_em=excluded.lido_em "
+                "WHERE excluded.origem='analytics' OR mente_canal_janelas.origem='manual'",
+                (canal, video_id, janela, views, pct, origem, _instante(quando)),
+            )
+
+    def janelas(self, canal: str) -> dict[tuple[str, int], dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM mente_canal_janelas WHERE canal_id=?", (canal,)
+            ).fetchall()
+        return {(r["video_id"], r["janela"]): dict(r) for r in rows}
+
+    def salvar_formato(
+        self, canal: str, video_id: str, duracao_s: int | None,
+        formato: Literal["longo", "short"], quando: datetime,
+    ) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO mente_canal_formatos_video (canal_id, video_id, duracao_s, formato, "
+                "lido_em) VALUES (?, ?, ?, ?, ?) ON CONFLICT(canal_id, video_id) DO UPDATE SET "
+                "duracao_s=excluded.duracao_s, formato=excluded.formato, lido_em=excluded.lido_em",
+                (canal, video_id, duracao_s, formato, _instante(quando)),
+            )
+
+    def formatos(self, canal: str) -> dict[str, str]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT video_id, formato FROM mente_canal_formatos_video WHERE canal_id=?",
+                (canal,),
+            ).fetchall()
+        return {r["video_id"]: r["formato"] for r in rows}

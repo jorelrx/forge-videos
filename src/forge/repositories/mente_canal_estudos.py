@@ -351,6 +351,26 @@ class EstudosRepository:
                 (canal, sessao_id, regra, confianca, amostra, _json(videos), _agora()),
             ).lastrowid
 
+    def registrar_aplicacao(
+        self, canal: str, licao_id: int, aplicacao: dict, *, conn=None
+    ) -> None:
+        """Anexa uma aplicação à lição. Com `conn`, a transação é de quem chamou."""
+        if conn is None:
+            with self.db.transaction(immediate=True) as own:
+                self.registrar_aplicacao(canal, licao_id, aplicacao, conn=own)
+            return
+        row = conn.execute(
+            "SELECT aplicacoes_json FROM mente_canal_licoes WHERE id=? AND canal_id=?",
+            (licao_id, canal),
+        ).fetchone()
+        if row is None:
+            raise KeyError(licao_id)
+        aplicacoes = [*json.loads(row["aplicacoes_json"]), aplicacao]
+        conn.execute(
+            "UPDATE mente_canal_licoes SET aplicacoes_json=? WHERE id=?",
+            (_json(aplicacoes), licao_id),
+        )
+
     def licoes(self, canal: str, limite: int = 50, video_id: str | None = None) -> list[dict]:
         sql = "SELECT * FROM mente_canal_licoes WHERE canal_id=?"
         args: list[object] = [canal]

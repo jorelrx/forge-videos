@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 12
+LATEST_SCHEMA_VERSION = 13
 
 SCHEMA_SQL = (
     """
@@ -435,6 +435,28 @@ def _upgrade_v11_to_v12(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX idx_mente_canal_cota_canal ON mente_canal_cota(canal_id, criado_em)")
 
 
+def _upgrade_v12_to_v13(conn: sqlite3.Connection) -> None:
+    """Experimentos da Mente (Fase 3): versões de fluxo, janelas de views e formato dos vídeos."""
+    conn.execute("""CREATE TABLE mente_canal_fluxo_versoes (
+        canal_id TEXT NOT NULL, fluxo_id TEXT NOT NULL, versao TEXT NOT NULL,
+        estado TEXT NOT NULL CHECK(estado IN ('experimental','aprovado','rebaixado')),
+        origem TEXT NOT NULL CHECK(origem IN ('embutido','criador','mente')),
+        sessao_id TEXT REFERENCES mente_canal_sessoes(id),
+        raciocinio TEXT, licoes_json TEXT NOT NULL DEFAULT '[]', base_fluxo_id TEXT,
+        criada_em TEXT NOT NULL, decidido_por TEXT, decidido_em TEXT, motivo TEXT,
+        PRIMARY KEY (canal_id, fluxo_id, versao))""")
+    conn.execute("""CREATE TABLE mente_canal_janelas (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        janela INTEGER NOT NULL CHECK(janela IN (7,28)),
+        views INTEGER, percentual_assistido REAL,
+        origem TEXT NOT NULL CHECK(origem IN ('analytics','manual')),
+        lido_em TEXT NOT NULL, PRIMARY KEY (canal_id, video_id, janela))""")
+    conn.execute("""CREATE TABLE mente_canal_formatos_video (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL, duracao_s INTEGER,
+        formato TEXT NOT NULL CHECK(formato IN ('longo','short')),
+        lido_em TEXT NOT NULL, PRIMARY KEY (canal_id, video_id))""")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -447,6 +469,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     9: _upgrade_v9_to_v10,
     10: _upgrade_v10_to_v11,
     11: _upgrade_v11_to_v12,
+    12: _upgrade_v12_to_v13,
 }
 
 

@@ -19,6 +19,15 @@ log = get_logger(__name__)
 LIMITE_CONVERSA = 60
 
 
+def snapshot_de_pauta(fluxo, pauta, aprovacao_id: str, revisao: int) -> dict:
+    """Snapshot da run criada por uma pauta aprovada (pelo criador ou pela Mente)."""
+    return {
+        "preset": "local-recomendado-v1",
+        "fluxo_geracao": fluxo.model_dump(mode="json"),
+        "pauta_aprovada": {"aprovacao_id": aprovacao_id, "revisao": revisao, **pauta.model_dump()},
+    }
+
+
 def _agora() -> str:
     return datetime.now(UTC).isoformat()
 

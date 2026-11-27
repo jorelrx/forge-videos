@@ -7,14 +7,14 @@ from fastapi.responses import JSONResponse
 from forge.api.errors import validation_error
 from forge.api.routes.insights import contexto
 from forge.domain.board_criativo import Analise, AprovarPauta, Comando, EscolhaFluxo
-from forge.domain.fluxo_geracao import FluxoGeracao
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
 from forge.services.control_plane import ControlPlaneService
 from forge.services.episodios_board import episodios
 from forge.repositories.board_criativo import BoardRepository, ConflitoBoard
 from forge.services.board_contexto import ler_contexto
 from forge.services.board_criativo import (
-    aplicar_comando, executar_analise, expor_board, fluxos_compativeis, pendencias, preparar_analise, validar_fluxo,
+    aplicar_comando, executar_analise, expor_board, fluxos_compativeis, pendencias, preparar_analise, snapshot_de_pauta,
+    validar_fluxo,
 )
 
 board_router = APIRouter(prefix="/canais/{canal_id}/board")
@@ -78,14 +78,6 @@ def analisar_board(canal_id: str, pedido: Analise, request: Request, tarefas: Ba
     return expor_board(board, operacao, editorial, fluxos_compativeis(ctx.db, ctx.canal), episodios(ctx))
 
 
-def _snapshot_aprovado(fluxo: FluxoGeracao, board, revisao: int, aprovacao_id: str) -> dict:
-    return {
-        "preset": "local-recomendado-v1",
-        "fluxo_geracao": fluxo.model_dump(mode="json"),
-        "pauta_aprovada": {"aprovacao_id": aprovacao_id, "revisao": revisao, **board.pauta.model_dump()},
-    }
-
-
 @board_router.post("/aprovacoes", status_code=201)
 def aprovar_pauta(canal_id: str, pedido: AprovarPauta, request: Request, tarefas: BackgroundTasks):
     ctx = contexto(request, canal_id, tarefas)
@@ -104,7 +96,7 @@ def aprovar_pauta(canal_id: str, pedido: AprovarPauta, request: Request, tarefas
     def criar_run(conn, board, aprovacao_id):
         _, run = ControlPlaneService.enfileirar(
             conn, tema=board.pauta.tema, tese=board.pauta.promessa, priority=50,
-            config_snapshot=_snapshot_aprovado(fluxo, board, pedido.revisao, aprovacao_id),
+            config_snapshot=snapshot_de_pauta(fluxo, board.pauta, aprovacao_id, pedido.revisao),
             workflow_version=services.workflow_version, git_commit=services.git_commit, canal_id=ctx.canal,
         )
         return run.id

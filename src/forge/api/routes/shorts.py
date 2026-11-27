@@ -9,11 +9,10 @@ from pydantic import BaseModel, Field
 from forge.api.acesso import autorizar_producao
 from forge.api.errors import not_found, validation_error
 from forge.domain.operacao import Run, Video
-from forge.domain.shorts import PropostaShort
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
-from forge.services.control_plane import ControlPlaneService
-from forge.services.shorts import elegivel, gerar_lote, sha_roteiro, snapshot_do_short
+from forge.services.shorts import ErroShorts, elegivel, gerar_lote, sha_roteiro
+from forge.services.shorts import aprovar_propostas as servico_aprovar_propostas
 
 shorts_router = APIRouter(dependencies=[Depends(autorizar_producao)])
 
@@ -92,42 +91,20 @@ def gerar_propostas(run_id: str, request: Request, tarefas: BackgroundTasks) -> 
 
 @shorts_router.post("/runs/{run_id}/shorts/propostas/aprovar")
 def aprovar_propostas(run_id: str, payload: PropostasIds, request: Request) -> dict:
-    run, video, canal = _run_e_video(request, run_id)
+    run, _, _ = _run_e_video(request, run_id)
     if not elegivel(run):
         raise _inelegivel()
     services = request.app.state.services
-    sha = _sha_atual(_run_dir(request, run_id))
-    repo = ShortsRepository(services.commands.db)
-
-    def criar_run(conn, proposta: PropostaShort) -> str:
-        _, nova = ControlPlaneService.enfileirar(
-            # O tema é o rótulo da run nas listas do Studio; o gancho cabe numa linha.
-            # A ideia chega ao roteiro pelas diretrizes do derivado.
-            conn, tema=proposta.gancho, tese=None, priority=run.priority,
-            config_snapshot=snapshot_do_short(run, video, proposta),
+    try:
+        aprovadas = servico_aprovar_propostas(
+            services.commands.db, run_id, payload.proposta_ids,
+            runs_dir=Path(services.settings.studio_runs_dir),
             workflow_version=services.workflow_version, git_commit=services.git_commit,
-            canal_id=canal,
         )
-        return nova.id
-
-    with services.commands.db.transaction(immediate=True) as conn:
-        for proposta_id in payload.proposta_ids:
-            linha = conn.execute(
-                "SELECT p.status, l.run_id, l.roteiro_sha256 FROM shorts_propostas p "
-                "JOIN shorts_lotes l ON l.id = p.lote_id WHERE p.id = ?",
-                (proposta_id,),
-            ).fetchone()
-            if linha is None or linha["run_id"] != run_id:
-                validation_error(f"Proposta desconhecida para este vídeo: {proposta_id}")
-            if linha["status"] == "descartada":
-                raise _erro(409, "proposta_descartada", f"A proposta {proposta_id} foi descartada.")
-            if linha["status"] == "proposta" and linha["roteiro_sha256"] != sha:
-                raise _erro(409, "lote_desatualizado",
-                            "O roteiro mudou depois deste lote; gere um novo lote de propostas.")
-        aprovadas = repo.aprovar(
-            conn, payload.proposta_ids,
-            lambda proposta: criar_run(conn, proposta),
-        )
+    except ErroShorts as erro:
+        if erro.status == 422:
+            validation_error(erro.mensagem)
+        raise _erro(erro.status, erro.codigo, erro.mensagem)
     return {"aprovadas": aprovadas}
 
 

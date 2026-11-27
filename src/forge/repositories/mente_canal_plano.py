@@ -83,6 +83,22 @@ class PlanoRepository:
             rows = conn.execute(sql, args).fetchall()
         return [_decisao(r) for r in rows]
 
+    def painel(self, canal: str, estado: EstadoDecisao | None = None, historico: int = 50) -> list[dict]:
+        """Toda decisão pendente (nunca cortada) e só as `historico` resolvidas mais recentes."""
+        if estado == "pendente":
+            return self.decisoes(canal, "pendente", limite=-1)
+        if estado is not None:
+            return self.decisoes(canal, estado, limite=historico)
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM (SELECT * FROM mente_canal_decisoes WHERE canal_id=? AND estado='pendente' "
+                "UNION ALL SELECT * FROM (SELECT * FROM mente_canal_decisoes WHERE canal_id=? "
+                "AND estado<>'pendente' ORDER BY criada_em DESC, rowid DESC LIMIT ?)) "
+                "ORDER BY criada_em DESC",
+                (canal, canal, historico),
+            ).fetchall()
+        return [_decisao(r) for r in rows]
+
     def decisao_da_run(self, canal: str, run_id: str, tipo: TipoDecisao) -> dict | None:
         with self.db.connection() as conn:
             row = conn.execute(

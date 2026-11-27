@@ -41,6 +41,12 @@ class Falsos:
     publicacoes: list = field(default_factory=list)
     cancelamentos: list = field(default_factory=list)
     erro_publicar: Exception | None = None
+    cancelar_erro: Exception | None = None
+
+    def _cancelar(self, video_id) -> None:
+        if self.cancelar_erro is not None:
+            raise self.cancelar_erro
+        self.cancelamentos.append(video_id)
 
     def _publicar(self, run_dir, titulo, quando) -> None:
         if self.erro_publicar is not None:
@@ -51,7 +57,7 @@ class Falsos:
         return ExecutoresMente(
             gerar_lote=lambda lote, run_dir, sha: self.lotes.append((lote, run_dir, sha)),
             publicar=self._publicar,
-            cancelar_agendamento=lambda video_id: self.cancelamentos.append(video_id),
+            cancelar_agendamento=self._cancelar,
         )
 
 
@@ -566,3 +572,38 @@ def test_promocao_de_versao_inexistente_nao_resolve_a_decisao(db, settings, fals
     with pytest.raises(KeyError):
         plano.resolver_decisao(d["id"], "aprovar", conta="X", motivo=None)
     assert PlanoRepository(db).decisao(C, d["id"])["estado"] == "pendente"
+
+
+def test_cancelar_video_ja_publico_recusa_sem_marcar(db, settings, falsos):
+    from forge.services.youtube import VideoJaPublico
+
+    run_id = _agendada(db, settings, horas=30)
+    falsos.cancelar_erro = VideoJaPublico("público")
+    with pytest.raises(DecisaoInvalida, match="ja_publico"):
+        _plano(db, settings, falsos).cancelar_agendamento(run_id, conta="X")
+    estado = ler_estado(Path(settings.studio_runs_dir) / run_id)
+    assert estado.publicar_em is not None and estado.agendamento_cancelado_em is None
+    assert _eventos(db, "agendamento_cancelado") == []
+
+
+def test_envio_iniciado_sem_upload_uri_nao_e_reagendado(db, settings, falsos):
+    _estado_fluxo(db, "aprovado")
+    run_id = _run_pronta(db, settings)
+    _gravar(Path(settings.studio_runs_dir) / run_id, EstadoPublicacao(
+        etapa="enviando", titulo="Começando", publicar_em="2026-11-30T10:00:00Z"))
+    with pytest.raises(RecusaRegra) as e:
+        _agendar(_plano(db, settings, falsos), run_id)
+    assert e.value.codigo == "publicacao_em_andamento"
+    assert falsos.publicacoes == []
+
+
+def test_publicar_em_ilegivel_nao_quebra_calendario_nem_cancelamento(db, settings, falsos):
+    bom = _agendada(db, settings, horas=30)
+    ruim = _agendada(db, settings, horas=30)
+    arquivo = Path(settings.studio_runs_dir) / ruim / "video" / "publicacao.json"
+    arquivo.write_text(arquivo.read_text(encoding="utf-8").replace(
+        ler_estado(arquivo.parent.parent).publicar_em, "lixo"), encoding="utf-8")
+    plano = _plano(db, settings, falsos)
+    assert [a["run_id"] for a in plano.calendario()["agendados"]] == [bom]
+    with pytest.raises(DecisaoInvalida, match="sem_agendamento"):
+        plano.cancelar_agendamento(ruim, conta="X")

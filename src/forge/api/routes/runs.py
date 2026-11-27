@@ -80,6 +80,10 @@ def list_generation_flows(request: Request) -> list[dict]:
     experimentos = ExperimentosRepository(db)
     resposta = []
     for fluxo in FluxosGeracaoRepository(db).listar(canal_id=canal):
+        if not canal:
+            # Sem canal não há placar a consultar: omitir é mais honesto que rotular tudo "experimental".
+            resposta.append(fluxo.model_dump(mode="json"))
+            continue
         linha = experimentos.versao(canal, fluxo.id, fluxo.versao)
         resposta.append({**fluxo.model_dump(mode="json"), "estado": linha["estado"] if linha else "experimental"})
     return resposta

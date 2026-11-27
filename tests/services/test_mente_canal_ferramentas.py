@@ -530,3 +530,13 @@ def test_ferramentas_de_plano_validam_e_repassam(repo, sid):
     assert _ultimo_passo(repo, sid)["saida"] == {"ok": True}
     executar_ferramenta(repo, sid, fs, "propostas_short", {"run_id": "../x"})
     assert _ultimo_passo(repo, sid)["estado"] == "erro"
+
+
+def test_escrita_recusada_se_a_mente_for_pausada_depois_da_montagem(repo, sid):
+    fs = _montar(repo, sid, tipo="conversa")
+    repo.pausar("UC1", "pessoa")
+    executar_ferramenta(repo, sid, fs, "gravar_nota", {"texto": "tarde demais"})
+    passo = _ultimo_passo(repo, sid)
+    assert passo["estado"] == "recusado"
+    assert passo["saida"]["recusado"] == "mente_pausada"
+    assert repo.notas("UC1") == []

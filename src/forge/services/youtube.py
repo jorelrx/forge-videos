@@ -11,6 +11,7 @@ import json
 import secrets
 import time
 from contextlib import nullcontext
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable
 
@@ -46,6 +47,12 @@ class YouTubeQuotaError(YouTubeError):
     """Cota diária da API esgotada; renova à meia-noite do Pacífico."""
 
     codigo = "youtube_quota"
+
+
+class VideoJaPublico(YouTubeError):
+    """O vídeo não está mais agendado (público, não listado ou data vencida): nada a cancelar."""
+
+    codigo = "video_ja_publico"
 
 
 class YouTubeApiDesativada(YouTubeError):
@@ -237,6 +244,19 @@ class YouTubeClient:
         if not itens:
             raise YouTubeError(f"Vídeo não encontrado no YouTube (id {video_id})")
         status = dict(itens[0].get("status") or {})
+        if status.get("privacyStatus") != "private":
+            raise VideoJaPublico("O vídeo já está publicado ou não listado no YouTube; nada a cancelar.")
+        publicar_em = status.get("publishAt")
+        if not publicar_em:
+            return  # já cancelado: o PUT seria inútil e a marca local pode seguir
+        try:
+            quando = datetime.fromisoformat(str(publicar_em).replace("Z", "+00:00"))
+        except ValueError:
+            raise VideoJaPublico("Data de publicação ilegível no YouTube; confira no Studio.") from None
+        if quando.tzinfo is None:
+            quando = quando.replace(tzinfo=UTC)
+        if quando <= datetime.now(UTC):
+            raise VideoJaPublico("O horário agendado já passou; o vídeo está público ou prestes a ser.")
         status.pop("publishAt", None)
         status["privacyStatus"] = "private"
         self._com_tentativas(lambda: self._pedir(

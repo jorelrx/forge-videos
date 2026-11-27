@@ -274,8 +274,8 @@ def _ferramentas_de_experimento(
     lista.append(Ferramenta(
         "criar_fluxo",
         "Cria um fluxo de geração de roteiro novo como experimento: ele nasce experimental e "
-        "só o criador aprova ou rebaixa; a Mente não gera nem publica vídeo, o criador decide "
-        "se roda o experimento. "
+        "só o criador aprova ou rebaixa; vídeos gerados com ele vão à fila do criador antes de "
+        "qualquer publicação. "
         "Informe nome, descrição, instruções, o raciocínio, as lições (ids) que o sustentam "
         "e, se for variação, o fluxo base. Recusas: licao_desconhecida (lição inexistente "
         "neste canal), fluxo_desconhecido (base inexistente), fluxo_duplicado (já existe "
@@ -370,6 +370,28 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
         ),
     ]
     return lista
+
+
+# Ferramentas que escrevem, gastam cota ou geram trabalho. A montagem já as omite com a Mente
+# pausada, mas uma conversa em andamento monta o conjunto uma vez: a pausa pode chegar depois.
+ESCRITA = frozenset({
+    "gravar_nota", "registrar_analise", "registrar_licao", "estudar_canal", "buscar_canais",
+    "estudar_video", "atualizar_placar", "criar_fluxo", "gerar_video", "gerar_shorts_derivados",
+    "aprovar_short", "agendar_publicacao", "propor_promocao",
+})
+
+
+def _com_trava_de_pausa(f: Ferramenta, repo: MenteRepository, canal: str) -> Ferramenta:
+    if f.nome not in ESCRITA:
+        return f
+
+    def executar(entrada):
+        atual = repo.estado(canal)
+        if atual is not None and atual.pausada:
+            raise RecusaRegra("mente_pausada", "A Mente foi pausada; nada é gravado nem gerado.")
+        return f.executar(entrada)
+
+    return Ferramenta(f.nome, f.descricao, f.entrada, executar)
 
 
 def montar_ferramentas(
@@ -501,7 +523,7 @@ def montar_ferramentas(
         lista += _ferramentas_de_experimento(experimentos, leitores, pausada=pausada)
     if plano is not None:
         lista += _ferramentas_de_plano(plano, pausada=pausada)
-    return {f.nome: f for f in lista}
+    return {f.nome: _com_trava_de_pausa(f, repo, canal) for f in lista}
 
 
 # --- leitores reais -----------------------------------------------------------

@@ -45,7 +45,12 @@ from forge.services.publicacao import (
     marcar_agendamento_cancelado,
 )
 from forge.services.shorts import ErroShorts, aprovar_propostas, elegivel, gerar_lote, sha_roteiro
-from forge.services.youtube import YouTubeAuthError, YouTubeError, YouTubeQuotaError
+from forge.services.youtube import (
+    VideoJaPublico,
+    YouTubeAuthError,
+    YouTubeError,
+    YouTubeQuotaError,
+)
 
 log = get_logger(__name__)
 
@@ -54,6 +59,15 @@ _MOTIVO_MAX = 500
 _EM_PRODUCAO = ("queued", "preparing", "running", "pausing", "paused", "validating")
 # O limite semanal é conferido e consumido sem intervalo: dois pedidos simultâneos não furam o teto.
 _TRAVA_AGENDA = threading.Lock()
+
+
+def _quando(publicar_em: str) -> datetime | None:
+    """`publicar_em` do `publicacao.json` como data com fuso; ilegível devolve `None`."""
+    try:
+        quando = datetime.fromisoformat(publicar_em.replace("Z", "+00:00"))
+    except (ValueError, AttributeError):
+        return None
+    return quando if quando.tzinfo else quando.replace(tzinfo=UTC)
 
 
 @dataclass(frozen=True)
@@ -409,7 +423,9 @@ class PlanoMente:
             raise RecusaRegra(
                 "requer_aprovacao", f"O fluxo não está aprovado; o criador precisa decidir.{onde}")
         iniciada = self._publicacao(e.run_id)
-        if iniciada is not None and (iniciada.upload_uri or iniciada.video_id):
+        if iniciada is not None and (
+            iniciada.upload_uri or iniciada.video_id or iniciada.etapa != "falhou"
+        ):
             if iniciada.etapa == "concluida":
                 raise RecusaRegra("ja_publicado", "Esta run já foi publicada.")
             raise RecusaRegra(
@@ -469,8 +485,10 @@ class PlanoMente:
             fluxo = self._fluxo_da_run(snapshot, nomes)
             publicacao = self._publicacao(run["id"])
             if publicacao is not None and publicacao.publicar_em and publicacao.etapa != "falhou":
-                quando = datetime.fromisoformat(publicacao.publicar_em.replace("Z", "+00:00"))
-                if quando > agora:
+                quando = _quando(publicacao.publicar_em)
+                if quando is None:
+                    log.warning("mente_canal_publicacao_ilegivel", run_id=run["id"])
+                elif quando > agora:
                     agendados.append({
                         "run_id": run["id"], "titulo": publicacao.titulo, "formato": formato,
                         "publicar_em": publicacao.publicar_em, "video_id": publicacao.video_id,
@@ -503,13 +521,18 @@ class PlanoMente:
         except RecusaRegra:
             raise DecisaoInvalida("sem_agendamento") from None
         publicacao = self._publicacao(run_id)
+        quando = _quando(publicacao.publicar_em) if publicacao and publicacao.publicar_em else None
+        if quando is None and publicacao is not None and publicacao.publicar_em:
+            log.warning("mente_canal_publicacao_ilegivel", run_id=run_id)
         if (
             publicacao is None or publicacao.etapa != "concluida" or not publicacao.video_id
-            or not publicacao.publicar_em
-            or datetime.fromisoformat(publicacao.publicar_em.replace("Z", "+00:00")) <= self.agora()
+            or quando is None or quando <= self.agora()
         ):
             raise DecisaoInvalida("sem_agendamento")
-        self.executores.cancelar_agendamento(publicacao.video_id)
+        try:
+            self.executores.cancelar_agendamento(publicacao.video_id)
+        except VideoJaPublico:
+            raise DecisaoInvalida("ja_publico") from None
         marcar_agendamento_cancelado(self._run_dir(run_id), self.agora())
         detalhe = {"run_id": run_id, "video_id": publicacao.video_id, "publicar_em": publicacao.publicar_em}
         MenteRepository(self.db).registrar_evento(

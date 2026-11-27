@@ -222,7 +222,7 @@ def test_cancelar_agendamento_preserva_status():
         if request.method == "GET":
             assert request.url.params["part"] == "status" and request.url.params["id"] == "vid1"
             return httpx.Response(200, json={"items": [{"id": "vid1", "status": {
-                "privacyStatus": "private", "publishAt": "2026-12-01T18:00:00Z",
+                "privacyStatus": "private", "publishAt": "2099-12-01T18:00:00Z",
                 "selfDeclaredMadeForKids": False, "license": "youtube"}}]})
         assert request.method == "PUT" and request.url.params["part"] == "status"
         return httpx.Response(200, json={"id": "vid1"})
@@ -237,3 +237,41 @@ def test_cancelar_agendamento_de_video_inexistente():
 
     with pytest.raises(YouTubeError):
         cliente(lambda request: httpx.Response(200, json={"items": []})).cancelar_agendamento("x")
+
+
+def _cancelar_com(status):
+    pedidos = []
+
+    def handler(request):
+        pedidos.append(request.method)
+        if request.method == "GET":
+            return httpx.Response(200, json={"items": [{"id": "v", "status": status}]})
+        return httpx.Response(200, json={"id": "v"})
+
+    return pedidos, handler
+
+
+def test_cancelar_agendamento_de_video_publico_recusa_sem_put():
+    from forge.services.youtube import VideoJaPublico
+
+    pedidos, handler = _cancelar_com({"privacyStatus": "public"})
+    with pytest.raises(VideoJaPublico):
+        cliente(handler).cancelar_agendamento("v")
+    assert pedidos == ["GET"]
+
+
+def test_cancelar_agendamento_de_nao_listado_ou_data_passada_recusa_sem_put():
+    from forge.services.youtube import VideoJaPublico
+
+    for status in ({"privacyStatus": "unlisted"},
+                   {"privacyStatus": "private", "publishAt": "2020-01-01T00:00:00Z"}):
+        pedidos, handler = _cancelar_com(status)
+        with pytest.raises(VideoJaPublico):
+            cliente(handler).cancelar_agendamento("v")
+        assert pedidos == ["GET"]
+
+
+def test_cancelar_agendamento_privado_sem_data_nao_faz_put():
+    pedidos, handler = _cancelar_com({"privacyStatus": "private"})
+    assert cliente(handler).cancelar_agendamento("v") is None
+    assert pedidos == ["GET"]

@@ -72,7 +72,7 @@ function CartaoDecisao({ canal, d, ocupado, erro, onResolver }: {
     {d.tipo === "run_reprovada" && <p className="mente-dec-aviso">A execução não passou nos gates e não será publicada.</p>}
     {d.run_id && <Link className="mente-link" href={urlRunPlano(canal, d.run_id)}>Ver a execução</Link>}
     {!pendente && <small className="mente-exp-decisao">
-      {d.decidido_por ? `Por ${d.decidido_por}` : "Sem registro de quem decidiu"}
+      {d.decidido_por ? `Por ${d.decidido_por_nome ?? d.decidido_por}` : "Sem registro de quem decidiu"}
       {d.decidido_em && <> em <time dateTime={d.decidido_em}>{formatarDataHora(d.decidido_em)}</time></>}
       {d.motivo ? ` — ${d.motivo}` : ""}</small>}
 

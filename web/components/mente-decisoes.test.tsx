@@ -128,12 +128,12 @@ describe("aba Decisões da Mente", () => {
 
   it("histórico mostra quem decidiu e o motivo", async () => {
     instalar({ "GET /decisoes": () => lista([
-      decisao({ id: "d9", estado: "recusada", titulo: "Antigo", motivo: "Roteiro fraco", decidido_por: "ana@x.com", decidido_em: "2026-11-26T12:00:00+00:00" }),
+      decisao({ id: "d9", estado: "recusada", titulo: "Antigo", motivo: "Roteiro fraco", decidido_por: "ana@x.com", decidido_por_nome: "Ana Souza", decidido_em: "2026-11-26T12:00:00+00:00" }),
     ]) });
     render(<MenteDecisoes canal="UC1" />);
     const hist = await screen.findByRole("region", { name: "Resolvidas" });
     expect(within(hist).getByText("Antigo")).not.toBeNull();
-    expect(within(hist).getByText(/ana@x.com/)).not.toBeNull();
+    expect(within(hist).getByText(/Por Ana Souza/)).not.toBeNull();
     expect(within(hist).getByText(/Roteiro fraco/)).not.toBeNull();
     expect(screen.getByText("Nenhuma decisão pendente.")).not.toBeNull();
   });

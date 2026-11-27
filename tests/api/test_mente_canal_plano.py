@@ -241,3 +241,46 @@ def test_conta_sem_acesso_ao_canal_recusada_sem_gravar(api_factory, services):
     from forge.services.publicacao import ler_estado
     assert ler_estado(services.settings.studio_runs_dir / run_id).agendamento_cancelado_em is None
     assert falso.ids == []
+
+
+def test_cancelar_video_ja_publico_409(client, services):
+    from forge.services.youtube import VideoJaPublico
+
+    client.app.state.executores_mente = Cancelamentos(VideoJaPublico("já público")).executores()
+    run_id = _agendada(services)
+    r = client.post(f"{BASE}/calendario/{run_id}/cancelar")
+    assert r.status_code == 409 and _codigo(r) == "ja_publico"
+    assert "publicado" in r.json()["error"]["message"].lower()
+
+
+def test_cancelar_membro_sem_credencial_vira_reconectar(client, services):
+    client.app.state.executores_mente = Cancelamentos(KeyError("UC1")).executores()
+    run_id = _agendada(services)
+    r = client.post(f"{BASE}/calendario/{run_id}/cancelar")
+    assert r.status_code == 409 and _codigo(r) == "reconectar"
+
+
+def test_lista_traz_todas_as_pendentes_e_limita_o_historico(client, services):
+    repo = PlanoRepository(services.commands.db)
+    antiga, _ = _promocao(services, client)
+    for i in range(55):
+        d, _ = repo.criar_decisao(
+            CANAL, "run_reprovada", titulo=f"r{i}", detalhe={}, quando=_agora() + timedelta(minutes=i + 1),
+            run_id=_run(services))
+        repo.resolver(CANAL, d["id"], "dispensar", conta="pessoa", motivo=None, quando=_agora())
+    corpo = client.get(BASE + "/decisoes").json()
+    ids = [d["id"] for d in corpo["decisoes"]]
+    assert antiga["id"] in ids and corpo["pendentes"] == 1
+    assert len([d for d in corpo["decisoes"] if d["estado"] != "pendente"]) == 50
+
+
+def test_decisao_traz_nome_de_quem_decidiu(client, services):
+    with services.commands.db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE contas SET nome='Ana Souza' WHERE id='pessoa'")
+    d, _ = _promocao(services, client)
+    client.post(f"{BASE}/decisoes/{d['id']}/recusar", json={"motivo": "não agora"})
+    [feita] = [x for x in client.get(BASE + "/decisoes").json()["decisoes"] if x["id"] == d["id"]]
+    assert feita["decidido_por"] == "pessoa" and feita["decidido_por_nome"] == "Ana Souza"
+    pendente, _ = _promocao(services, client, versao="f" * 12)
+    [x] = [x for x in client.get(BASE + "/decisoes?estado=pendente").json()["decisoes"] if x["id"] == pendente["id"]]
+    assert x["decidido_por_nome"] is None

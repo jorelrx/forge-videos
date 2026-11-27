@@ -2653,6 +2653,7 @@ button.nav-item {
 
 /* Mente: Decisões, Calendário e plano na Visão geral */
 .mente-dec, .mente-cal { display: grid; gap: var(--s-4); min-width: 0; }
+.mente-dec > .panel, .mente-cal > .panel { padding: var(--s-4); }
 .mente-dec-lista { display: grid; gap: 0; margin: 0; padding: 0; list-style: none; }
 .mente-dec-item { display: grid; gap: var(--s-3); min-width: 0; padding-block: var(--s-4); }
 .mente-dec-item + .mente-dec-item { border-top: 1px solid var(--border); }

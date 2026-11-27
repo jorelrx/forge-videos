@@ -210,3 +210,9 @@ def test_list_and_detail_carry_the_youtube_publication(client: TestClient, setti
     assert por_id[nova]["publicacao"] is None
     assert por_id[quebrada]["publicacao"] is None
     assert client.get(f"/api/runs/{enviada}").json()["publicacao"]["video_id"] == "abc123def45"
+
+
+def test_fluxos_sem_canal_omitem_o_estado(client: TestClient, monkeypatch) -> None:
+    monkeypatch.setattr("forge.api.routes.runs.canal_da_consulta", lambda request: None)
+    fluxos = client.get("/api/fluxos-geracao").json()
+    assert fluxos and all("estado" not in f for f in fluxos)

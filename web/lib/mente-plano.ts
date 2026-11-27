@@ -37,6 +37,7 @@ export interface Decisao {
   detalhe: DetalheDecisao;
   motivo: string | null;
   decidido_por: string | null;
+  decidido_por_nome?: string | null;
   decidido_em: string | null;
   criada_em: string;
 }
@@ -115,6 +116,7 @@ const FRASES: Record<string, string> = {
   reconectar: "A conexão do YouTube expirou. Reconecte o canal e tente de novo.",
   cota_youtube: "A cota do YouTube acabou por hoje. Tente de novo amanhã.",
   youtube_erro: "O YouTube recusou o pedido. Tente de novo em instantes.",
+  ja_publico: "O vídeo já foi publicado no YouTube; não há agendamento para cancelar.",
   sem_agendamento: "Este vídeo não tem mais um agendamento para cancelar.",
   run_desconhecida: "Execução não encontrada neste canal.",
   decisao_desconhecida: "Esta decisão não existe mais.",

@@ -36,6 +36,20 @@ def _erro_http(status: int, codigo: str, mensagem: str) -> JSONResponse:
     return JSONResponse(status_code=status, content={"error": {"code": codigo, "message": mensagem}})
 
 
+def _com_nomes(db, decisoes: list[dict]) -> list[dict]:
+    """Acrescenta `decidido_por_nome` (nome da conta; sem cadastro, o próprio id)."""
+    ids = {d["decidido_por"] for d in decisoes if d.get("decidido_por")}
+    nomes: dict[str, str] = {}
+    if ids:
+        with db.connection() as conn:
+            marcas = ",".join("?" * len(ids))
+            for linha in conn.execute(f"SELECT id, nome FROM contas WHERE id IN ({marcas})", tuple(ids)):
+                if linha["nome"]:
+                    nomes[linha["id"]] = linha["nome"]
+    return [{**d, "decidido_por_nome": nomes.get(d["decidido_por"], d["decidido_por"])
+             if d.get("decidido_por") else None} for d in decisoes]
+
+
 def plano_do_canal(request: Request, canal_id: str, conta: str) -> PlanoMente:
     services = request.app.state.services
     db = services.commands.db
@@ -58,7 +72,9 @@ def listar_decisoes(request: Request, canal_id: str,
         plano.sincronizar_decisoes()
     except Exception as exc:  # a fila antiga continua legível mesmo com a sincronização falhando
         log.warning("mente_canal_sincronizacao_falhou", canal=canal_id, erro=str(exc))
-    return {"decisoes": plano.decisoes(estado), "pendentes": PlanoRepository(plano.db).pendentes(canal_id)}
+    repo = PlanoRepository(plano.db)
+    return {"decisoes": _com_nomes(plano.db, repo.painel(canal_id, estado)),
+            "pendentes": repo.pendentes(canal_id)}
 
 
 def _resolver(request: Request, canal_id: str, decisao_id: str, acao, corpo: Resolucao | None):
@@ -69,7 +85,8 @@ def _resolver(request: Request, canal_id: str, decisao_id: str, acao, corpo: Res
     if previa is None:
         return _erro_http(404, "decisao_desconhecida", "Decisão não encontrada neste canal.")
     try:
-        return plano.resolver_decisao(decisao_id, acao, conta=conta, motivo=corpo.motivo if corpo else None)
+        resolvida = plano.resolver_decisao(decisao_id, acao, conta=conta, motivo=corpo.motivo if corpo else None)
+        return _com_nomes(plano.db, [resolvida])[0]
     except KeyError:
         if PlanoRepository(plano.db).decisao(canal_id, decisao_id) is None:
             return _erro_http(404, "decisao_desconhecida", "Decisão não encontrada neste canal.")
@@ -115,8 +132,11 @@ def cancelar(request: Request, canal_id: str, run_id: str):
     try:
         plano.cancelar_agendamento(run_id, conta=conta)
     except DecisaoInvalida as exc:
+        if str(exc) == "ja_publico":
+            return _erro_http(409, "ja_publico",
+                              "O vídeo já foi publicado no YouTube; não há agendamento para cancelar.")
         return _erro_http(409, str(exc), "Esta run não tem agendamento futuro para cancelar.")
-    except (YouTubeAuthError, YouTubeSessaoExpirada, CanalDesconhecido):
+    except (YouTubeAuthError, YouTubeSessaoExpirada, CanalDesconhecido, KeyError):
         return _erro("reconectar", _RECONECTAR)
     except YouTubeQuotaError:
         return _erro_http(429, "cota_youtube",

@@ -36,3 +36,12 @@ it("episódio criado pela Mente leva o rótulo e o do criador não", () => {
   expect(screen.getAllByText("pela Mente").length).toBe(1);
   expect(screen.getByText("Da Mente").closest("li")?.textContent).toContain("pela Mente");
 });
+
+it("episódio da Mente não mostra revisão do rascunho; o do criador mostra", () => {
+  render(<EpisodiosBoard canal="A" episodios={[
+    {...base, aprovacao_id: "a2", titulo: "Da Mente", origem: "mente", revisao: 0},
+    {...base, aprovacao_id: "a3", titulo: "Do criador", origem: "criador", revisao: 2},
+  ]}/>);
+  expect(screen.getByText("Da Mente").closest("li")?.textContent).not.toContain("revisão");
+  expect(screen.getByText("Do criador").closest("li")?.textContent).toContain("revisão 2");
+});

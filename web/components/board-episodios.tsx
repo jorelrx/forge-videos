@@ -24,7 +24,7 @@ export function EpisodiosBoard({canal, episodios}: {canal: string; episodios: Ep
     <h2 id="board-episodes-title">Episódios do Board</h2>
     <ul>
       {episodios.map(item => <li key={item.aprovacao_id}>
-        <div><strong>{item.titulo}</strong> <small>revisão {item.revisao}</small>
+        <div><strong>{item.titulo}</strong> {item.origem !== "mente" && <small>revisão {item.revisao}</small>}
           {item.origem === "mente" && <> <span className="badge badge-neutral">pela Mente</span></>}</div>
         <p>{momentos[item.momento]}
           {item.momento === "agendado" && item.publicar_em ? ` para ${dataPublicacao(item.publicar_em)}` : ""}

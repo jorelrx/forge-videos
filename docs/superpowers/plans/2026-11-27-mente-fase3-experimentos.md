@@ -22,7 +22,7 @@
 - Mente pausada: sem `criar_fluxo` e sem `atualizar_placar`. `placar_experimentos` e `listar_fluxos` seguem oferecidas.
 - Confiança do placar limitada pela amostra com `limitar_confianca` (menos de 3 = `baixa`; 3 a 5 = no máximo `media`; `alta` com 6 ou mais).
 - Comparação sempre dentro do mesmo formato (`longo` com `longo`, `short` com `short`), como o outlier da Fase 2. Mediana do canal com menos de 3 vídeos no formato e janela = sem base (`None`).
-- Janelas no fuso dos insights (`insights_canal.FUSO`, America/Los_Angeles): início = data de publicação nesse fuso, fim = início + n − 1; só se lê janela com fim < hoje e só se grava janela completa (todos os dias com dado). Janela parcial nunca é gravada.
+- Janelas no fuso dos insights (`insights_canal.FUSO`, America/Los_Angeles): início = data de publicação nesse fuso, fim = início + n − 1; só se lê janela com fim < hoje − 3 dias (atraso do Analytics) e os totais lidos valem como finais. Decisão 12 (depois do teste ao vivo): o Analytics omite dias sem view, então exigir todos os dias deixava vídeo pequeno pendente para sempre.
 - Toda rota sob `exigir_canal`; escrita exige origem do Studio (middleware existente).
 - Texto vindo do YouTube que volta ao modelo leva `AVISO_DADOS` e passa por `LIMITE_SAIDA`.
 

@@ -1,23 +1,40 @@
 "use client";
 
+import Link from "next/link";
 import React, { useCallback, useEffect, useState } from "react";
+import { ApiError } from "../lib/api";
 import { formatarDataHora, mensagemDeErro, rotuloConfianca } from "../lib/mente";
 import {
   agruparPorFluxo, fontesExperimentos, ROTULO_ESTADO, ROTULO_FORMATO, ROTULO_ORIGEM, rotuloPct, rotuloRazao,
   urlRun, urlVideo, type BlocoPlacar, type Experimentos, type PlacarFormato, type ResultadoAtualizacao, type VersaoFluxo,
 } from "../lib/mente-experimentos";
 
+const STATUS_RUN: Record<string, string> = {
+  completed: "Concluída", failed: "Falhou", running: "Em andamento", queued: "Na fila", cancelled: "Cancelada",
+};
+
+/** Corpo que não é JSON (proxy, timeout) ou rede fora: mensagem legível com o código HTTP quando há. */
+function mensagemFalha(erro: unknown, padrao: string): string {
+  if (erro instanceof ApiError && erro.failure.code === "http_error" && /^Falha HTTP \d+$/.test(erro.failure.message)) {
+    return `${padrao} (HTTP ${erro.failure.status}). Tente de novo.`;
+  }
+  if (!(erro instanceof ApiError)) return `${padrao}. Tente de novo.`;
+  return mensagemDeErro(erro, padrao);
+}
+
 const SEM_BASE = "sem base de comparação (menos de 3 vídeos no formato)";
 
 function Janela({ rotulo, bloco }: { rotulo: string; bloco: BlocoPlacar }) {
   const razao = rotuloRazao(bloco.razao);
+  const amostra = bloco.amostra ?? 0;
   return <div className="mente-exp-janela">
     <dt>{rotulo}</dt>
-    <dd>{razao ? <>
-      <strong>{razao}</strong>
-      <small>amostra: {bloco.amostra ?? 0}</small>
-      <small>% assistido: {rotuloPct(bloco.pct_mediana)}</small>
-    </> : <small>{SEM_BASE}</small>}</dd>
+    <dd>
+      {razao ? <strong>{razao}</strong>
+        : <small>{amostra > 0 ? SEM_BASE : "ainda sem medição"}</small>}
+      {amostra > 0 && <small>amostra: {amostra}</small>}
+      {bloco.pct_mediana !== null && <small>% assistido: {rotuloPct(bloco.pct_mediana)}</small>}
+    </dd>
   </div>;
 }
 
@@ -34,13 +51,14 @@ function Placar({ placar }: { placar: PlacarFormato }) {
   </div>;
 }
 
-function CartaoVersao({ canal, v, anterior, ocupado, onAprovar, onRebaixar }: {
-  canal: string; v: VersaoFluxo; anterior: boolean; ocupado: boolean;
+function CartaoVersao({ canal, v, anterior, ocupado, erro, onAprovar, onRebaixar }: {
+  canal: string; v: VersaoFluxo; anterior: boolean; ocupado: boolean; erro: string;
   onAprovar: (v: VersaoFluxo) => void; onRebaixar: (v: VersaoFluxo, motivo: string) => Promise<boolean>;
 }) {
   const [rebaixando, setRebaixando] = useState(false);
   const [motivo, setMotivo] = useState("");
   const [faltaMotivo, setFaltaMotivo] = useState(false);
+  const alvo = `${v.nome} versão ${v.versao}`;
   const podeAprovar = v.estado === "experimental" || v.estado === "rebaixado";
   const podeRebaixar = v.estado === "experimental" || v.estado === "aprovado";
 
@@ -76,25 +94,27 @@ function CartaoVersao({ canal, v, anterior, ocupado, onAprovar, onRebaixar }: {
 
     {v.runs.length > 0 && <ul className="mente-exp-runs" aria-label="Execuções">
       {v.runs.map((r) => <li key={r.run_id}>
-        <a href={urlRun(canal, r.run_id)}>{r.run_id}</a>
-        <small>{ROTULO_FORMATO[r.formato]} · {r.status}</small>
+        <Link href={urlRun(canal, r.run_id)}>{r.run_id}</Link>
+        <small>{ROTULO_FORMATO[r.formato]} · {STATUS_RUN[r.status] ?? r.status}</small>
         {r.video_id && <a href={urlVideo(r.video_id)} target="_blank" rel="noreferrer noopener">Vídeo</a>}
       </li>)}
     </ul>}
 
     {(podeAprovar || podeRebaixar) && !rebaixando && <div className="mente-exp-acoes">
-      {podeAprovar && <button type="button" className="btn btn-primary btn-sm" disabled={ocupado} onClick={() => onAprovar(v)}>Aprovar</button>}
-      {podeRebaixar && <button type="button" className="btn btn-sm" disabled={ocupado} onClick={() => setRebaixando(true)}>Rebaixar</button>}
+      {podeAprovar && <button type="button" className="btn btn-primary btn-sm" disabled={ocupado} aria-label={`Aprovar ${alvo}`} onClick={() => onAprovar(v)}>Aprovar</button>}
+      {podeRebaixar && <button type="button" className="btn btn-sm" disabled={ocupado} aria-label={`Rebaixar ${alvo}`} onClick={() => setRebaixando(true)}>Rebaixar</button>}
     </div>}
     {rebaixando && <form className="mente-exp-rebaixar" onSubmit={(e) => void confirmar(e)}>
       <label className="field">Motivo do rebaixamento
-        <input value={motivo} onChange={(e) => { setMotivo(e.target.value); setFaltaMotivo(false); }}/></label>
-      {faltaMotivo && <small className="mente-exp-erro" role="status">Explique o motivo do rebaixamento.</small>}
+        <input value={motivo} aria-invalid={faltaMotivo || undefined}
+          aria-describedby={faltaMotivo ? `motivo-erro-${v.versao}` : undefined} onChange={(e) => { setMotivo(e.target.value); setFaltaMotivo(false); }}/></label>
+      {faltaMotivo && <small id={`motivo-erro-${v.versao}`} className="mente-exp-erro" role="alert">Explique o motivo do rebaixamento.</small>}
       <div className="mente-exp-acoes">
-        <button type="submit" className="btn btn-primary btn-sm" disabled={ocupado}>Confirmar rebaixamento</button>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={ocupado} aria-label={`Confirmar rebaixamento de ${alvo}`}>Confirmar rebaixamento</button>
         <button type="button" className="btn btn-sm" onClick={() => { setRebaixando(false); setMotivo(""); setFaltaMotivo(false); }}>Cancelar</button>
       </div>
     </form>}
+    {erro && <div className="insight-alert" role="alert">{erro}</div>}
   </li>;
 }
 
@@ -103,6 +123,8 @@ export function MenteExperimentos({ canal }: { canal: string }) {
   const [erroCarga, setErroCarga] = useState("");
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
+  const [erroVersao, setErroVersao] = useState<{ chave: string; texto: string } | null>(null);
+  const [atualizando, setAtualizando] = useState(false);
   const [resultado, setResultado] = useState<ResultadoAtualizacao | null>(null);
 
   const carregar = useCallback(async () => {
@@ -116,27 +138,35 @@ export function MenteExperimentos({ canal }: { canal: string }) {
 
   useEffect(() => { void carregar(); }, [carregar]);
 
-  async function agir(tarefa: () => Promise<unknown>, padrao: string): Promise<boolean> {
+  async function agir(tarefa: () => Promise<unknown>, padrao: string, chave?: string): Promise<boolean> {
     setOcupado(true);
     setErro("");
+    setErroVersao(null);
     try {
       await tarefa();
       await carregar();
       return true;
     } catch (e) {
-      setErro(mensagemDeErro(e, padrao));
+      const texto = mensagemFalha(e, padrao);
+      if (chave) { setErroVersao({ chave, texto }); await carregar(); } else setErro(texto);
       return false;
     } finally {
       setOcupado(false);
     }
   }
 
-  const atualizar = () => agir(async () => setResultado(await fontesExperimentos.atualizar(canal)),
-    "Não foi possível atualizar os números.");
+  const atualizar = async () => {
+    setResultado(null);
+    setAtualizando(true);
+    try {
+      await agir(async () => setResultado(await fontesExperimentos.atualizar(canal)), "Falha ao atualizar os números");
+    } finally { setAtualizando(false); }
+  };
+  const chaveDe = (v: VersaoFluxo) => `${v.fluxo_id}/${v.versao}`;
   const aprovar = (v: VersaoFluxo) => agir(() => fontesExperimentos.aprovar(canal, v.fluxo_id, v.versao),
-    "Não foi possível aprovar a versão.");
+    "Falha ao aprovar a versão", chaveDe(v));
   const rebaixar = (v: VersaoFluxo, motivo: string) => agir(() => fontesExperimentos.rebaixar(canal, v.fluxo_id, v.versao, motivo),
-    "Não foi possível rebaixar a versão.");
+    "Falha ao rebaixar a versão", chaveDe(v));
 
   if (!dados) {
     return erroCarga ? <div className="insight-alert" role="alert">{erroCarga}
@@ -147,7 +177,7 @@ export function MenteExperimentos({ canal }: { canal: string }) {
   return <div className="mente-exp">
     <div className="mente-exp-topo">
       <div>
-        <button type="button" className="btn" disabled={ocupado} onClick={() => void atualizar()}>Atualizar números</button>
+        <button type="button" className="btn" disabled={ocupado} aria-busy={ocupado || undefined} onClick={() => void atualizar()}>{atualizando ? "Atualizando…" : "Atualizar números"}</button>
         {dados.atualizado_em && <small className="mente-exp-atualizado">Atualizado em{" "}
           <time dateTime={dados.atualizado_em}>{formatarDataHora(dados.atualizado_em)}</time></small>}
       </div>
@@ -155,8 +185,8 @@ export function MenteExperimentos({ canal }: { canal: string }) {
     </div>
     {erro && <div className="insight-alert" role="alert">{erro}</div>}
     {agruparPorFluxo(dados.versoes).map((g) => <section key={g.fluxo_id} className="panel mente-exp-grupo" aria-label={`Fluxo ${g.fluxo_id}`}>
-      <ul>{g.versoes.map((v, i) => <CartaoVersao key={v.versao} canal={canal} v={v} anterior={i > 0 && !v.atual}
-        ocupado={ocupado} onAprovar={(x) => void aprovar(x)} onRebaixar={rebaixar}/>)}</ul>
+      <ul>{g.versoes.map((v) => <CartaoVersao key={v.versao} canal={canal} v={v} anterior={!v.atual}
+        ocupado={ocupado} erro={erroVersao?.chave === chaveDe(v) ? erroVersao.texto : ""} onAprovar={(x) => void aprovar(x)} onRebaixar={rebaixar}/>)}</ul>
     </section>)}
   </div>;
 }

@@ -27,7 +27,7 @@ function instalar(cenario: Record<string, Tratador>) {
     const chave = `${init?.method ?? "GET"} ${decodeURIComponent(url.pathname.replace(BASE, ""))}`;
     const t = cenario[chave];
     if (!t) throw new Error("rota não prevista: " + chave);
-    const saida = t(url, init);
+    const saida = await t(url, init);
     return saida instanceof Response ? saida : resposta(saida);
   });
   vi.stubGlobal("fetch", f);
@@ -81,7 +81,7 @@ describe("aba Experimentos da Mente", () => {
   it("sem base de comparação mostra o texto", async () => {
     instalar({ "GET /experimentos": () => lista([versao({
       placar: [{ fluxo_id: "padrao", versao: "aaaaaaaaaaaa", formato: "short", videos: ["v"],
-        d7: vazio, d28: vazio, confianca_maxima: "baixa" }],
+        d7: bloco({ razao: null, amostra: 2 }), d28: bloco({ razao: null, amostra: 1 }), confianca_maxima: "baixa" }],
     })]) });
     render(<MenteExperimentos canal="UC1" />);
     expect((await screen.findAllByText("sem base de comparação (menos de 3 vídeos no formato)")).length).toBe(2);
@@ -91,10 +91,11 @@ describe("aba Experimentos da Mente", () => {
     const user = userEvent.setup();
     const f = instalar({ "GET /experimentos": () => lista([versao({ estado: "aprovado" })]) });
     render(<MenteExperimentos canal="UC1" />);
-    await user.click(await screen.findByRole("button", { name: "Rebaixar" }));
-    await user.click(screen.getByRole("button", { name: "Confirmar rebaixamento" }));
+    await user.click(await screen.findByRole("button", { name: /^Rebaixar / }));
+    await user.click(screen.getByRole("button", { name: /^Confirmar rebaixamento/ }));
     expect(f.mock.calls.some(([, i]) => i?.method === "POST")).toBe(false);
-    expect(screen.getByText("Explique o motivo do rebaixamento.")).not.toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("Explique o motivo do rebaixamento.");
+    expect(screen.getByLabelText("Motivo do rebaixamento").getAttribute("aria-invalid")).toBe("true");
   });
 
   it("Rebaixar com motivo envia e recarrega", async () => {
@@ -109,9 +110,9 @@ describe("aba Experimentos da Mente", () => {
       },
     });
     render(<MenteExperimentos canal="UC1" />);
-    await user.click(await screen.findByRole("button", { name: "Rebaixar" }));
+    await user.click(await screen.findByRole("button", { name: /^Rebaixar / }));
     await user.type(screen.getByLabelText("Motivo do rebaixamento"), "piorou");
-    await user.click(screen.getByRole("button", { name: "Confirmar rebaixamento" }));
+    await user.click(screen.getByRole("button", { name: /^Confirmar rebaixamento/ }));
     expect(await screen.findByText("Rebaixado", { selector: ".badge" })).not.toBeNull();
     expect(f.mock.calls.filter(([, i]) => i?.method === "POST").length).toBe(1);
   });
@@ -124,22 +125,26 @@ describe("aba Experimentos da Mente", () => {
       "POST /experimentos/padrao/aaaaaaaaaaaa/aprovar": () => { estado = "aprovado"; return versao({ estado }); },
     });
     render(<MenteExperimentos canal="UC1" />);
-    expect(screen.queryByRole("button", { name: "Rebaixar" })).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "Aprovar" }));
+    expect(screen.queryByRole("button", { name: /^Rebaixar / })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: /^Aprovar / }));
     expect(await screen.findByText("Aprovado", { selector: ".badge" })).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "Aprovar" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Aprovar / })).toBeNull();
   });
 
   it("409 de transição mostra a mensagem do servidor", async () => {
     const user = userEvent.setup();
-    instalar({
+    const f = instalar({
       "GET /experimentos": () => lista([versao()]),
       "POST /experimentos/padrao/aaaaaaaaaaaa/aprovar": () =>
         resposta({ error: { code: "transicao_invalida", message: "Versão já decidida." } }, 409),
     });
     render(<MenteExperimentos canal="UC1" />);
-    await user.click(await screen.findByRole("button", { name: "Aprovar" }));
-    expect((await screen.findByRole("alert")).textContent).toContain("Versão já decidida.");
+    await user.click(await screen.findByRole("button", { name: /^Aprovar / }));
+    const alerta = await screen.findByRole("alert");
+    expect(alerta.textContent).toContain("Versão já decidida.");
+    // O erro fica no cartão da versão, e a lista foi relida.
+    expect(alerta.closest("li")).not.toBeNull();
+    expect(f.mock.calls.filter(([, i]) => !i?.method || i.method === "GET").length).toBe(2);
   });
 
   it("Atualizar números mostra gravadas, pendentes e recarrega", async () => {
@@ -154,6 +159,57 @@ describe("aba Experimentos da Mente", () => {
     expect(screen.getByText(/2 pendentes/)).not.toBeNull();
     expect(f.mock.calls.filter(([, i]) => !i?.method || i.method === "GET").length).toBe(2);
     expect(screen.getByText(/Atualizado em/)).not.toBeNull();
+  });
+
+  it("mostra resultado mesmo com 0 gravadas", async () => {
+    const user = userEvent.setup();
+    instalar({
+      "GET /experimentos": () => lista([versao()]),
+      "POST /experimentos/atualizar": () => ({ lidas: 0, gravadas: 0, pendentes: 5, unidades: 0 }),
+    });
+    render(<MenteExperimentos canal="UC1" />);
+    await user.click(await screen.findByRole("button", { name: "Atualizar números" }));
+    expect(await screen.findByText("0 gravadas, 5 pendentes")).not.toBeNull();
+  });
+
+  it("falha 500 com corpo de texto mostra erro legível e botão ocupado enquanto roda", async () => {
+    const user = userEvent.setup();
+    let soltar: (r: Response) => void = () => {};
+    instalar({
+      "GET /experimentos": () => lista([versao()]),
+      "POST /experimentos/atualizar": () => new Promise<Response>((res) => { soltar = res; }) as unknown as Response,
+    });
+    render(<MenteExperimentos canal="UC1" />);
+    await user.click(await screen.findByRole("button", { name: "Atualizar números" }));
+    const ocupado = await screen.findByRole("button", { name: "Atualizando…" });
+    expect((ocupado as HTMLButtonElement).disabled).toBe(true);
+    soltar(new Response("Internal Server Error", { status: 500 }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Falha ao atualizar os números (HTTP 500). Tente de novo.");
+    expect(screen.getByRole("button", { name: "Atualizar números" })).not.toBeNull();
+  });
+
+  it("erro de rede também mostra mensagem", async () => {
+    const user = userEvent.setup();
+    instalar({
+      "GET /experimentos": () => lista([versao()]),
+      "POST /experimentos/atualizar": () => { throw new TypeError("fetch failed"); },
+    });
+    render(<MenteExperimentos canal="UC1" />);
+    await user.click(await screen.findByRole("button", { name: "Atualizar números" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Falha ao atualizar os números. Tente de novo.");
+  });
+
+  it("janela sem medição, com amostra e sem razão, e status da run em português", async () => {
+    instalar({ "GET /experimentos": () => lista([versao({
+      runs: [{ run_id: "r1", formato: "longo", status: "failed", video_id: null }],
+      placar: [{ fluxo_id: "padrao", versao: "aaaaaaaaaaaa", formato: "longo", videos: ["v"],
+        d7: bloco({ razao: null, amostra: 2, pct_mediana: null }), d28: vazio, confianca_maxima: "baixa" }],
+    })]) });
+    render(<MenteExperimentos canal="UC1" />);
+    expect(await screen.findByText("sem base de comparação (menos de 3 vídeos no formato)")).not.toBeNull();
+    expect(screen.getByText("ainda sem medição")).not.toBeNull();
+    expect(screen.getByText("amostra: 2")).not.toBeNull();
+    expect(screen.getByText(/Falhou/)).not.toBeNull();
   });
 
   it("erro de carga mostra alerta com tentar novamente", async () => {

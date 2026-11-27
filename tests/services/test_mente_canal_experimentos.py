@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, FLUXOS_INICIAIS, versao_fluxo
-from forge.domain.mente_canal_experimentos import NovoFluxoMente
+from forge.domain.mente_canal_experimentos import NovoFluxoMente, TransicaoInvalida
 from forge.infrastructure.config import Settings
 from forge.repositories.connection import Database
 from forge.repositories.mente_canal_estudos import EstudosRepository
@@ -17,6 +17,7 @@ from forge.services.mente_canal_coleta import Coleta
 from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento, RecusaRegra
 from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
 from forge.services.publicacao import EstadoPublicacao, _gravar
+from forge.services.youtube import YouTubeAuthError, YouTubeError
 
 C = "UC" + "c" * 22
 AGORA = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
@@ -295,3 +296,33 @@ def test_decidir_valida(db, settings):
     assert v["estado"] == "aprovado" and v["origem"] == "embutido" and v["decidido_por"] == "a"
     v = svc.decidir("comentarios", COMENTARIOS.versao, "rebaixar", conta="a", motivo="piorou")
     assert v["estado"] == "rebaixado" and v["motivo"] == "piorou"
+    with pytest.raises(TransicaoInvalida):
+        svc.decidir("comentarios", COMENTARIOS.versao, "rebaixar", conta="a", motivo="de novo")
+
+
+def test_atualizar_janela_com_falha_nao_trava_as_novas(db, settings):
+    cat = _catalogo(db, [("velho", 20), ("novo", 10)])
+
+    class Falha(Fonte):
+        def janela(self, video_id, inicio, fim):
+            if video_id == "velho":
+                raise YouTubeError("404", status=404)
+            return super().janela(video_id, inicio, fim)
+
+    svc = _svc(db, settings)
+    r = svc.atualizar_janelas(Falha(cat))
+    janelas = svc._repo.janelas(C)
+    assert ("novo", 7) in janelas and ("velho", 7) not in janelas
+    # velho: d7 e d28 pendentes (falham); novo d7 gravada
+    assert r["gravadas"] == 1 and r["pendentes"] == 1
+
+
+def test_atualizar_erro_de_auth_propaga(db, settings):
+    cat = _catalogo(db, [("v1", 10)])
+
+    class Auth(Fonte):
+        def janela(self, video_id, inicio, fim):
+            raise YouTubeAuthError("expirou", status=401)
+
+    with pytest.raises(YouTubeAuthError):
+        _svc(db, settings).atualizar_janelas(Auth(cat))

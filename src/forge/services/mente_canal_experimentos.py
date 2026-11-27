@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
 
+from httpx import RequestError
 from pydantic import ValidationError
 
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, FLUXOS_INICIAIS, FluxoGeracao, versao_fluxo
@@ -30,7 +31,13 @@ from forge.services.desempenho import ler_desempenho
 from forge.services.mente_canal_coleta import Coleta, coletor_real
 from forge.services.mente_canal_execucao import Orcamento, RecusaRegra
 from forge.services.publicacao import ler_estado
-from forge.services.youtube import YouTubeError
+from forge.services.youtube import (
+    YouTubeApiDesativada,
+    YouTubeAuthError,
+    YouTubeError,
+    YouTubeQuotaError,
+    YouTubeSessaoExpirada,
+)
 from forge.services.youtube_analytics import UNIDADES
 
 log = get_logger(__name__)
@@ -38,6 +45,7 @@ log = get_logger(__name__)
 LOTE_VIDEOS = 50
 _IDS_EMBUTIDOS = {f.id for f in FLUXOS_INICIAIS}
 _MOTIVO_MAX = 500
+_FATAIS = (YouTubeAuthError, YouTubeQuotaError, YouTubeApiDesativada, YouTubeSessaoExpirada)
 
 
 def versao_da_run(snapshot: dict) -> tuple[str, str]:
@@ -72,7 +80,7 @@ class _FonteReal:
     def janela(self, video_id: str, inicio: date, fim: date) -> dict | None:
         ctx = self._ctx
         atividade = insights_canal.atividade(ctx.analytics, ctx.canal, inicio, fim, video_id)
-        if not atividade["completo"]:
+        if not atividade["completo"] or atividade["views"] is None:
             return None
         pct = None
         try:
@@ -294,7 +302,17 @@ class ExperimentosMente:
         lidas = gravadas = 0
         for _, n, video_id, primeiro, ultimo in candidatas[: self.settings.mente_canal_max_janelas_atualizacao]:
             lidas += 1
-            leitura = fonte.janela(video_id, primeiro, ultimo)
+            try:
+                leitura = fonte.janela(video_id, primeiro, ultimo)
+            except _FATAIS:
+                raise
+            except (YouTubeError, ValueError, KeyError, TypeError, RequestError) as erro:
+                # Um vídeo que falha não pode travar as janelas mais novas.
+                log.warning(
+                    "mente_canal_janela_falhou", video_id=video_id, janela=n,
+                    erro=type(erro).__name__,
+                )
+                continue
             if leitura is None:
                 continue
             self._repo.salvar_janela(

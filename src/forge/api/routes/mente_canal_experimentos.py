@@ -61,7 +61,8 @@ def atualizar_experimentos(request: Request, canal_id: str):
     if not ctx.conectado or not {LEITURA, ANALYTICS} <= ctx.escopos:
         return _erro("reconectar", _RECONECTAR)
     try:
-        return _experimentos(request, canal_id).atualizar_janelas(fonte_real(ctx))
+        return _experimentos(request, canal_id).atualizar_janelas(
+            fonte_real(ctx), prazo_s=_settings(request).mente_canal_prazo_atualizacao_s)
     except (YouTubeAuthError, YouTubeSessaoExpirada):
         return _erro("reconectar", _RECONECTAR)
     except YouTubeQuotaError:

@@ -326,3 +326,43 @@ def test_atualizar_erro_de_auth_propaga(db, settings):
 
     with pytest.raises(YouTubeAuthError):
         _svc(db, settings).atualizar_janelas(Auth(cat))
+
+
+def test_janela_so_e_lida_depois_do_atraso_do_analytics(db, settings):
+    # d7 fecha em publicado + 6 dias; só lê com fim < hoje - 3
+    cat = _catalogo(db, [("limite", 9), ("passou", 10)])
+    fonte = Fonte(cat)
+    _svc(db, settings).atualizar_janelas(fonte)
+    assert ("limite", 7) not in fonte.lidas  # fim = hoje - 3
+    assert ("passou", 7) in fonte.lidas  # fim = hoje - 4
+
+
+def test_fonte_real_sem_linha_de_total_grava_zero_views():
+    from forge.services.mente_canal_experimentos import _FonteReal
+
+    class Analytics:
+        def consultar(self, canal, inicio, fim, metricas, **kw):
+            return []
+
+    class Ctx:
+        analytics, canal = Analytics(), C
+
+    from datetime import date
+    r = _FonteReal(Ctx()).janela("v", date(2026, 11, 1), date(2026, 11, 7))
+    assert r == {"views": 0, "percentual_assistido": None}
+
+
+def test_atualizar_prazo_para_leituras_e_conta_pendentes(db, settings):
+    cat = _catalogo(db, [(f"v{i}", 10 + i) for i in range(5)])
+    tempo = [0.0]
+
+    class Lenta(Fonte):
+        def janela(self, video_id, inicio, fim):
+            tempo[0] += 10
+            return super().janela(video_id, inicio, fim)
+
+    fonte = Lenta(cat)
+    r = _svc(db, settings).atualizar_janelas(fonte, prazo_s=25, relogio=lambda: tempo[0])
+    # leituras começam em 0, 10 e 20 s; a 4a começaria em 30 s >= 25
+    assert r["lidas"] == 3 and r["gravadas"] == 3
+    assert r["pendentes"] == 2  # só d7 está fechada (5 vídeos): 5 - 3 lidas

@@ -6,6 +6,7 @@ experimentais; quem promove ou rebaixa uma versão é o criador (`decidir`).
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
@@ -45,6 +46,7 @@ log = get_logger(__name__)
 LOTE_VIDEOS = 50
 _IDS_EMBUTIDOS = {f.id for f in FLUXOS_INICIAIS}
 _MOTIVO_MAX = 500
+ATRASO_ANALYTICS_DIAS = 3  # o Analytics só fecha os totais de um dia depois disso
 _FATAIS = (YouTubeAuthError, YouTubeQuotaError, YouTubeApiDesativada, YouTubeSessaoExpirada)
 
 
@@ -78,10 +80,10 @@ class _FonteReal:
         return [dict(r) for r in rows]
 
     def janela(self, video_id: str, inicio: date, fim: date) -> dict | None:
+        """Totais da janela. O Analytics omite dias sem views: sem linha = 0 views."""
         ctx = self._ctx
-        atividade = insights_canal.atividade(ctx.analytics, ctx.canal, inicio, fim, video_id)
-        if not atividade["completo"] or atividade["views"] is None:
-            return None
+        total = ctx.analytics.consultar(ctx.canal, inicio, fim, ("views",), video=video_id)
+        views = next(iter(total), {}).get(UNIDADES["views"][0]) or 0
         pct = None
         try:
             total = ctx.analytics.consultar(
@@ -91,7 +93,7 @@ class _FonteReal:
         except YouTubeError as erro:
             if erro.status != 400:
                 raise
-        return {"views": atividade["views"], "percentual_assistido": pct}
+        return {"views": views, "percentual_assistido": pct}
 
     def videos(self, ids: list[str]) -> Coleta[list[dict]]:
         return coletor_real(self._ctx.youtube).videos(ids)
@@ -279,13 +281,18 @@ class ExperimentosMente:
                     pct=m.percentual_assistido, origem="manual", quando=self.agora(),
                 )
 
-    def atualizar_janelas(self, fonte: FonteJanelas) -> dict:
+    def atualizar_janelas(
+        self, fonte: FonteJanelas, *, prazo_s: float | None = None,
+        relogio: Callable[[], float] = time.monotonic,
+    ) -> dict:
         runs = self._varrer()
         catalogo = fonte.catalogo()
         unidades = self._completar_formatos(fonte, catalogo, runs)
         self._gravar_manuais(runs)
 
+        inicio_leitura = relogio()
         hoje = self.agora().astimezone(insights_canal.FUSO).date()
+        limite = hoje - timedelta(days=ATRASO_ANALYTICS_DIAS)
         lidas_db = self._repo.janelas(self.canal)
         candidatas = []
         for video in catalogo:
@@ -295,12 +302,14 @@ class ExperimentosMente:
             for n in (7, 28):
                 ultimo = primeiro + timedelta(days=n - 1)
                 existente = lidas_db.get((video["video_id"], n))
-                if ultimo < hoje and (existente is None or existente["origem"] != "analytics"):
+                if ultimo < limite and (existente is None or existente["origem"] != "analytics"):
                     candidatas.append((video["publicado_em"], n, video["video_id"], primeiro, ultimo))
         candidatas.sort(key=lambda c: (_instante(c[0]), c[2], c[1]))
 
         lidas = gravadas = 0
         for _, n, video_id, primeiro, ultimo in candidatas[: self.settings.mente_canal_max_janelas_atualizacao]:
+            if prazo_s is not None and relogio() - inicio_leitura >= prazo_s:
+                break
             lidas += 1
             try:
                 leitura = fonte.janela(video_id, primeiro, ultimo)

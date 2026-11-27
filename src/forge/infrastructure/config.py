@@ -129,6 +129,7 @@ class Settings(BaseSettings):
     mente_canal_videos_por_canal: int = Field(30, ge=1, le=200)
     mente_canal_max_fluxos_experimentais: int = Field(3, ge=1)
     mente_canal_max_janelas_atualizacao: int = Field(20, ge=1)
+    mente_canal_prazo_atualizacao_s: float = Field(20, gt=0)
     lm_studio_base_url: str = "http://localhost:1234/v1"
     # Nativo: HTTP/OAuth próprio, sem Hermes nem CLI em execução.
     codex_transport: Literal["native", "cli"] = "native"

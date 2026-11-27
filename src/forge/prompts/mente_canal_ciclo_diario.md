@@ -10,6 +10,8 @@ Responda, com base nos dados que as ferramentas devolverem nesta sessão:
 
 Olhe também o que está em produção (execuções, publicações agendadas, Board) quando isso ajudar a recomendar o próximo passo.
 
+Antes de olhar o placar dos experimentos (`placar_experimentos`), chame `atualizar_placar` para trazer as janelas de 7 e 28 dias mais recentes. O contexto do pedido traz os experimentos e os rebaixamentos recentes. Não crie fluxo no ciclo diário: o placar só entra no relatório quando algo mudou.
+
 ## Como terminar
 
 - Termine chamando `emitir_relatorio` **exatamente uma vez**, com o resumo, os achados (cada um com evidência, confiança e amostra) e as recomendações. Não chame `emitir_relatorio` mais de uma vez nem deixe de chamá-lo.

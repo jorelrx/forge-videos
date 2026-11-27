@@ -10,6 +10,8 @@ Responda, com base nos dados que as ferramentas devolverem nesta sessão:
 4. **Estude os outliers**: nos canais estudados, escolha os vídeos que mais se destacaram da média do próprio canal e estude cada um, com o vídeo e a transcrição. Registre a análise de cada vídeo estudado.
 5. **Revise as lições**: à luz do que coletou nesta semana, confirme, corrija ou registre lições. Uma lição cita os vídeos estudados que a sustentam; sem vídeos estudados não há lição.
 6. **Olhe também o próprio canal**: como o canal está, o que funcionou e o que falhou, e o que mudou desde o último relatório, sempre com a medida, o vídeo, o período e a amostra.
+7. **Revise o placar dos experimentos**: chame `atualizar_placar` e depois `placar_experimentos`. Para cada versão com amostra, veja a razão contra a mediana do canal no mesmo formato e a confiança máxima permitida. Recomende promoção ou rebaixamento no relatório, sempre com a amostra e a razão; a decisão é do criador, nunca sua.
+8. **Crie no máximo um fluxo por semana**, e só se uma lição registrada o sustentar: cite os ids das lições em `criar_fluxo`. Ele nasce experimental e não publica sem aprovação do criador. Não repita um fluxo que o criador rebaixou (veja `rebaixamentos_recentes` no contexto e o motivo) e não crie fluxo sem lição.
 
 Lembre que retenção, tempo de exibição e taxa de cliques de vídeos de outros canais não existem; nunca os afirme nem os estime. Se a transcrição de um vídeo falhar, siga em frente com os dados públicos e diga isso.
 

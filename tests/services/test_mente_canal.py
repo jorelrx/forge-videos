@@ -144,7 +144,10 @@ def test_ciclo_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, at
     prompt = load_prompt("mente_canal_ciclo_manual")
     assert primeira[1].content.startswith(prompt + "\n\n")
     contexto = json.loads(primeira[1].content[len(prompt) + 2:])
-    assert set(contexto) == {"hoje", "notas", "ultimo_relatorio", "licoes", "referencias"}
+    assert set(contexto) == {
+        "hoje", "notas", "ultimo_relatorio", "licoes", "referencias",
+        "experimentos", "rebaixamentos_recentes",
+    }
     assert [n["texto"] for n in contexto["notas"]] == ["nota antiga"]
     assert contexto["ultimo_relatorio"] is None
     nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
@@ -608,3 +611,37 @@ def test_prompt_de_sistema_fala_de_estudos():
     sistema = load_prompt("mente_canal_sistema")
     assert "terceiros" in sistema
     assert "retenção de vídeo de outro canal" in sistema.lower()
+
+
+def test_contexto_do_ciclo_traz_experimentos_e_rebaixamentos(db, repo, settings, ativa):
+    from forge.domain.mente_canal_experimentos import NovoFluxoMente
+    from forge.services.mente_canal_experimentos import ExperimentosMente
+
+    svc = ExperimentosMente(db, settings, CANAL)
+    novo = svc.criar_fluxo(NovoFluxoMente(
+        nome="Gancho curto", descricao="d", instrucoes="Abra com uma pergunta curta.",
+        raciocinio="porque sim",
+    ))
+    svc.decidir(novo["fluxo_id"], novo["versao"], "rebaixar", conta=DONO, motivo="piorou a retenção")
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_semanal", DONO)
+    modelo = ModeloRoteirizado(respostas=["sem relatório"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+
+    texto = modelo.recebidas[0][1].content
+    contexto = _contexto_do_ciclo(modelo, "mente_canal_ciclo_semanal")
+    assert "piorou a retenção" in texto and novo["fluxo_id"] in texto
+    assert [(r["fluxo_id"], r["motivo"]) for r in contexto["rebaixamentos_recentes"]] == [
+        (novo["fluxo_id"], "piorou a retenção")
+    ]
+    versoes = {(e["fluxo_id"], e["versao"]): e for e in contexto["experimentos"]}
+    entrada = versoes[(novo["fluxo_id"], novo["versao"])]
+    assert entrada["estado"] == "rebaixado" and entrada["origem"] == "mente"
+    assert "instrucoes" not in entrada
+
+
+def test_prompts_falam_de_experimentos():
+    assert "nunca aprova, rebaixa nem promove" in load_prompt("mente_canal_sistema")
+    assert "atualizar_placar" in load_prompt("mente_canal_ciclo_diario")
+    semanal = load_prompt("mente_canal_ciclo_semanal")
+    assert "no máximo um fluxo por semana" in semanal and "rebaixou" in semanal

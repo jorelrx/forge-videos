@@ -327,3 +327,98 @@ def test_ferramentas_de_estudo_validam_e_repassam(repo, sid):
                         {"regra": "r", "confianca": "alta", "videos": ["v1"]})
     assert [c[0] for c in espiao.chamadas[-2:]] == ["registrar_analise", "registrar_licao"]
     assert espiao.chamadas[-1][1].videos == ["v1"]
+
+
+# --- experimentos (Fase 3) ----------------------------------------------------
+
+EXPERIMENTO = {"placar_experimentos", "atualizar_placar", "criar_fluxo"}
+
+
+class ExperimentosEspiao:
+    def __init__(self):
+        self.chamadas: list[tuple] = []
+
+    def placar(self):
+        return [{"fluxo_id": "padrao"}]
+
+    def versoes(self):
+        return [
+            {"fluxo_id": "padrao", "versao": "v1", "nome": "Padrão", "descricao": "d",
+             "instrucoes": None, "estado": "aprovado", "origem": "embutido", "atual": True},
+            {"fluxo_id": "velho", "versao": "v0", "nome": "Velho", "descricao": "d",
+             "instrucoes": "x", "estado": "rebaixado", "origem": "mente", "atual": False},
+        ]
+
+    def atualizar_janelas(self, fonte):
+        self.chamadas.append(("atualizar_janelas", fonte))
+        return {"lidas": 1}
+
+    def criar_fluxo(self, entrada):
+        self.chamadas.append(("criar_fluxo", entrada))
+        return {"fluxo_id": "f"}
+
+
+def _montar_exp(repo, sid, *, tipo="ciclo_manual", pausada=False, leitores=None, experimentos=True):
+    return montar_ferramentas(
+        leitores or _leitores(janelas=lambda: "fonte"), repo, "UC1", sid, tipo=tipo,
+        pausada=pausada, experimentos=ExperimentosEspiao() if experimentos else None,
+    )
+
+
+def test_ferramentas_de_experimento_por_estado(repo, sid):
+    assert EXPERIMENTO <= set(_montar_exp(repo, sid))
+    assert set(_montar_exp(repo, sid, pausada=True)) & EXPERIMENTO == {"placar_experimentos"}
+    assert "criar_fluxo" in _montar_exp(repo, sid, tipo="conversa")
+    assert not set(_montar_exp(repo, sid, experimentos=False)) & EXPERIMENTO
+    # sem fonte de janelas não há atualizar_placar
+    sem_fonte = _montar_exp(repo, sid, leitores=_leitores())
+    assert "atualizar_placar" not in sem_fonte and "criar_fluxo" in sem_fonte
+
+
+def test_atualizar_placar_usa_a_fonte_dos_leitores(repo, sid):
+    fs = _montar_exp(repo, sid)
+    executar_ferramenta(repo, sid, fs, "atualizar_placar", {})
+    assert _ultimo_passo(repo, sid)["saida"] == {"lidas": 1}
+
+
+def test_criar_fluxo_valida_a_entrada(repo, sid):
+    fs = _montar_exp(repo, sid)
+    executar_ferramenta(repo, sid, fs, "criar_fluxo", {"nome": "x"})
+    assert _ultimo_passo(repo, sid)["saida"]["erro"] == "argumentos_invalidos"
+
+
+def test_criar_fluxo_recusa_vira_passo_recusado(tmp_path, repo, sid):
+    from forge.infrastructure.config import Settings
+    from forge.services.mente_canal_experimentos import ExperimentosMente
+
+    settings = Settings(_env_file=None, studio_runs_dir=tmp_path / "runs",
+                        mente_canal_estudos_dir=tmp_path / "estudos")
+    real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+                            experimentos=real)
+    executar_ferramenta(repo, sid, fs, "criar_fluxo", {
+        "nome": "N", "descricao": "d", "instrucoes": "Abra com uma pergunta curta.",
+        "raciocinio": "r", "licoes": [999],
+    })
+    passo = _ultimo_passo(repo, sid)
+    assert passo["estado"] == "recusado"
+    assert passo["saida"]["recusado"] == "licao_desconhecida"
+
+
+def test_listar_fluxos_traz_estado_e_versao(repo, sid):
+    fs = _montar_exp(repo, sid)
+    executar_ferramenta(repo, sid, fs, "listar_fluxos", {})
+    fluxos = _ultimo_passo(repo, sid)["saida"]["fluxos"]
+    assert [(f["id"], f["versao"], f["estado"], f["origem"]) for f in fluxos] == [
+        ("padrao", "v1", "aprovado", "embutido")
+    ]
+    assert fluxos[0]["nome"] == "Padrão"  # campos de leitores.fluxos() preservados
+
+
+def test_nenhuma_ferramenta_muda_estado_de_fluxo(repo, sid):
+    import re
+
+    nomes = set(_montar_exp(repo, sid, tipo="ciclo_diario"))
+    assert not [n for n in nomes if re.search(r"aprovar|rebaixar|promover|editar_fluxo", n)]
+    for f in _montar_exp(repo, sid, tipo="ciclo_diario").values():
+        assert not hasattr(f, "decidir")

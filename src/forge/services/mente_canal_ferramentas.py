@@ -21,6 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from forge.domain.mente_canal import Relatorio, TipoSessao, relatorio_limitado
 from forge.domain.mente_canal_estudos import Analise, Licao
+from forge.domain.mente_canal_experimentos import NovoFluxoMente
 from forge.infrastructure.logging import get_logger
 from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
 from forge.repositories.catalogo_canal import obter, pagina
@@ -31,6 +32,7 @@ from forge.services.catalogo_canal import ANALYTICS, LEITURA, ContextoCanal
 from forge.services.insights_canal import incluir_manuais, periodo
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import Ferramenta, RecusaRegra
+from forge.services.mente_canal_experimentos import ExperimentosMente, FonteJanelas, fonte_real
 from forge.services.publicacao import ler_estado
 from forge.services.studio_query import StudioQueryService
 from forge.services.youtube import YouTubeClient
@@ -59,6 +61,8 @@ class LeitoresMente:
     # Cliente da Data API do mesmo contexto do canal, para o coletor dos estudos.
     # Sem ele (leitores de teste da Fase 1) a sessão não oferece ferramentas de estudo.
     youtube: Callable[[], YouTubeClient] | None = None
+    # Fonte das janelas de 7 e 28 dias do placar; sem ela `atualizar_placar` não existe.
+    janelas: Callable[[], FonteJanelas] | None = None
 
 
 # --- entradas das ferramentas -------------------------------------------------
@@ -212,6 +216,44 @@ def _ferramentas_de_estudo(
     return lista
 
 
+def _ferramentas_de_experimento(
+    experimentos: ExperimentosMente, leitores: LeitoresMente, *, pausada: bool
+) -> list[Ferramenta]:
+    """O placar é leitura; atualizar e criar só sem pausa. Nada aprova, rebaixa ou edita."""
+    lista = [Ferramenta(
+        "placar_experimentos",
+        "Placar dos fluxos de geração por versão e formato: runs, janelas de 7 e 28 dias, "
+        "razão contra a mediana do canal no mesmo formato e a confiança máxima permitida pela "
+        "amostra. Não gasta cota." + AVISO_DADOS,
+        EntradaVazia,
+        lambda e: {"versoes": experimentos.placar()},
+    )]
+    if pausada:
+        return lista
+    if leitores.janelas is not None:
+        lista.append(Ferramenta(
+            "atualizar_placar",
+            "Lê as janelas de 7 e 28 dias dos vídeos publicados por fluxo e atualiza o placar. "
+            "Gasta cota do YouTube (1 unidade por lote de até 50 vídeos); use antes de "
+            "consultar o placar." + AVISO_DADOS,
+            EntradaVazia,
+            lambda e: experimentos.atualizar_janelas(leitores.janelas()),
+        ))
+    lista.append(Ferramenta(
+        "criar_fluxo",
+        "Cria um fluxo de geração de roteiro novo como experimento: ele nasce experimental e "
+        "só o criador aprova ou rebaixa; fluxo experimental não publica sem aprovação. "
+        "Informe nome, descrição, instruções, o raciocínio, as lições (ids) que o sustentam "
+        "e, se for variação, o fluxo base. Recusas: licao_desconhecida (lição inexistente "
+        "neste canal), fluxo_desconhecido (base inexistente), fluxo_duplicado (já existe "
+        "fluxo com essas instruções) e limite_experimentos (já há o máximo de experimentos "
+        "abertos)." + AVISO_DADOS,
+        NovoFluxoMente,
+        experimentos.criar_fluxo,
+    ))
+    return lista
+
+
 def montar_ferramentas(
     leitores: LeitoresMente,
     repo: MenteRepository,
@@ -221,7 +263,23 @@ def montar_ferramentas(
     tipo: TipoSessao,
     pausada: bool,
     estudos: EstudosMente | None = None,
+    experimentos: ExperimentosMente | None = None,
 ) -> dict[str, Ferramenta]:
+    def fluxos_com_versao() -> dict:
+        if experimentos is None:
+            return {"fluxos": leitores.fluxos()}
+        por_id = {f["id"]: f for f in leitores.fluxos()}
+        saida = []
+        for v in experimentos.versoes():
+            if not v["atual"]:
+                continue
+            base = por_id.get(v["fluxo_id"], {
+                "id": v["fluxo_id"], "nome": v["nome"], "descricao": v["descricao"],
+                "instrucoes": v["instrucoes"],
+            })
+            saida.append({**base, "versao": v["versao"], "estado": v["estado"], "origem": v["origem"]})
+        return {"fluxos": saida}
+
     def detalhe(e: EntradaDetalhe) -> dict:
         dados = leitores.detalhe_video(e.video_id, e.inicio, e.fim)
         if dados is None:
@@ -281,9 +339,10 @@ def montar_ferramentas(
         Ferramenta(
             "listar_fluxos",
             "Fluxos de geração de roteiro disponíveis para o canal: id, nome, descrição "
-            "e instruções.",
+            "e instruções; com experimentos, também versão, estado (experimental, aprovado ou "
+            "rebaixado) e origem de cada fluxo atual.",
             EntradaVazia,
-            lambda e: {"fluxos": leitores.fluxos()},
+            lambda e: fluxos_com_versao(),
         ),
         Ferramenta(
             "estado_board",
@@ -319,6 +378,8 @@ def montar_ferramentas(
         ))
     if estudos is not None:
         lista += _ferramentas_de_estudo(estudos, tipo=tipo, pausada=pausada)
+    if experimentos is not None:
+        lista += _ferramentas_de_experimento(experimentos, leitores, pausada=pausada)
     return {f.nome: f for f in lista}
 
 
@@ -447,4 +508,5 @@ def leitores_reais(db, settings, canal: str, dono: str) -> LeitoresMente:
         fluxos=fluxos,
         board=board,
         youtube=lambda: ctx().youtube,
+        janelas=lambda: fonte_real(ctx()),
     )

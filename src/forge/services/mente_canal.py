@@ -31,9 +31,11 @@ from forge.llms.mente_canal import build_mente_canal_model
 from forge.prompts.loader import load_prompt
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.services.mente_canal_coleta import coletor_real
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento
+from forge.services.mente_canal_experimentos import ExperimentosMente
 from forge.services.mente_canal_ferramentas import (
     LeitoresMente,
     leitores_reais,
@@ -144,6 +146,30 @@ def _sistema(repo: MenteRepository, canal: str, dono: str) -> SystemMessage:
     )
 
 
+def _resumo_experimentos(experimentos: ExperimentosMente | None) -> list[dict]:
+    """Versões atuais ou com run, com o placar enxuto: sem instruções, só o que orienta."""
+    if experimentos is None:
+        return []
+    saida = []
+    for v in experimentos.placar():
+        if not v["atual"] and not v["runs"]:
+            continue
+        saida.append({
+            **{k: v[k] for k in ("fluxo_id", "versao", "nome", "estado", "origem")},
+            "placar": [
+                {
+                    "formato": e["formato"],
+                    "d7_amostra": e["d7"]["amostra"],
+                    "d7_razao": e["d7"]["razao"],
+                    "d28_razao": e["d28"]["razao"],
+                    "confianca_maxima": e["confianca_maxima"],
+                }
+                for e in v["placar"]
+            ],
+        })
+    return saida
+
+
 def _mensagens(
     repo: MenteRepository,
     estudos_repo: EstudosRepository,
@@ -152,6 +178,7 @@ def _mensagens(
     sessao_id: str,
     tipo: TipoSessao,
     hoje,
+    experimentos: ExperimentosMente | None = None,
 ) -> list[BaseMessage]:
     sistema = _sistema(repo, canal, dono)
     if tipo == "conversa":
@@ -162,6 +189,8 @@ def _mensagens(
         "ultimo_relatorio": repo.ultimo_relatorio(canal),
         "licoes": estudos_repo.licoes(canal, 20),
         "referencias": estudos_repo.referencias(canal, "lista"),
+        "experimentos": _resumo_experimentos(experimentos),
+        "rebaixamentos_recentes": ExperimentosRepository(estudos_repo.db).rebaixamentos(canal, 10),
     }
     texto = load_prompt(PROMPT_CICLO[tipo]) + "\n\n" + json.dumps(
         contexto, ensure_ascii=False, default=str
@@ -229,8 +258,12 @@ def _executar(
             estudos_repo, coletor_real(leitores.youtube()), canal,
             sessao_id=sessao_id, orcamento=orcamento, settings=settings, agora=agora,
         )
+    experimentos = ExperimentosMente(
+        db, settings, canal, sessao_id=sessao_id, orcamento=orcamento, agora=agora
+    )
     ferramentas = montar_ferramentas(
-        leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada, estudos=estudos
+        leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada,
+        estudos=estudos, experimentos=experimentos,
     )
 
     def pausada() -> bool:
@@ -244,7 +277,7 @@ def _executar(
     resultado = executar_loop(
         modelo,
         ferramentas,
-        _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje),
+        _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos),
         repo=repo,
         sessao_id=sessao_id,
         orcamento=orcamento,

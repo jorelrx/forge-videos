@@ -338,13 +338,21 @@ class PlanoMente:
             raise ValueError(f"motivo acima de {_MOTIVO_MAX} caracteres")
         if acao == "recusar" and motivo is None:
             raise ValueError("recusar exige motivo")
-        decisao = PlanoRepository(self.db).resolver(
+        repo = PlanoRepository(self.db)
+        previa = repo.decisao(self.canal, decisao_id)
+        if previa is not None and previa["tipo"] == "promocao" and acao == "aprovar":
+            # Confere antes de resolver: versão sumida não deixa a decisão aprovada pela metade.
+            versoes = ExperimentosMente(self.db, self.settings, self.canal, agora=self.agora).versoes()
+            if not any(v["fluxo_id"] == previa["fluxo_id"] and v["versao"] == previa["versao"]
+                       for v in versoes):
+                raise KeyError((previa["fluxo_id"], previa["versao"]))
+        decisao = repo.resolver(
             self.canal, decisao_id, acao, conta=conta, motivo=motivo, quando=self.agora())
         if decisao["tipo"] == "promocao" and decisao["estado"] == "aprovada":
             try:
                 ExperimentosMente(self.db, self.settings, self.canal, agora=self.agora).decidir(
                     decisao["fluxo_id"], decisao["versao"], "aprovar", conta=conta, motivo=None)
-            except (TransicaoInvalida, KeyError):
+            except TransicaoInvalida:
                 log.info("mente_canal_promocao_ja_decidida", canal=self.canal,
                          fluxo_id=decisao["fluxo_id"], versao=decisao["versao"])
         return decisao
@@ -400,6 +408,14 @@ class PlanoMente:
             onde = f" Decisão {decisao['id']} na fila." if decisao else ""
             raise RecusaRegra(
                 "requer_aprovacao", f"O fluxo não está aprovado; o criador precisa decidir.{onde}")
+        iniciada = self._publicacao(e.run_id)
+        if iniciada is not None and (iniciada.upload_uri or iniciada.video_id):
+            if iniciada.etapa == "concluida":
+                raise RecusaRegra("ja_publicado", "Esta run já foi publicada.")
+            raise RecusaRegra(
+                "publicacao_em_andamento",
+                f"O envio já começou com publicar_em {iniciada.publicar_em}; "
+                "o criador o retoma na aba Publicação.")
         with _TRAVA_AGENDA:
             limite = self.settings.mente_canal_max_publicacoes_semana
             if not cabe_no_limite_semanal(self._datas_publicadas(), e.publicar_em, limite):

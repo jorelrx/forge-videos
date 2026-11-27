@@ -546,3 +546,23 @@ def test_uso_semana_ignora_cancelados(db, settings, falsos):
     plano.cancelar_agendamento(cancelada, conta="X")
     assert plano.uso_semana() == {"geracoes": 3, "max_geracoes": 3, "publicacoes_7_dias": 1,
                                   "max_publicacoes": 3}
+
+
+def test_upload_ja_iniciado_nao_e_reagendado(db, settings, falsos):
+    _estado_fluxo(db, "aprovado")
+    run_id = _run_pronta(db, settings)
+    _gravar(Path(settings.studio_runs_dir) / run_id, EstadoPublicacao(
+        etapa="falhou", titulo="Antigo", upload_uri="https://up/1", publicar_em="2026-11-26T10:00:00Z"))
+    with pytest.raises(RecusaRegra) as e:
+        _agendar(_plano(db, settings, falsos), run_id)
+    assert e.value.codigo == "publicacao_em_andamento" and "2026-11-26T10:00:00Z" in str(e.value)
+    assert falsos.publicacoes == [] and PlanoRepository(db).publicacoes(C) == []
+
+
+def test_promocao_de_versao_inexistente_nao_resolve_a_decisao(db, settings, falsos):
+    plano = _plano(db, settings, falsos)
+    d, _ = PlanoRepository(db).criar_decisao(
+        C, "promocao", titulo="p", detalhe={}, quando=AGORA, fluxo_id="padrao", versao="0" * 12)
+    with pytest.raises(KeyError):
+        plano.resolver_decisao(d["id"], "aprovar", conta="X", motivo=None)
+    assert PlanoRepository(db).decisao(C, d["id"])["estado"] == "pendente"

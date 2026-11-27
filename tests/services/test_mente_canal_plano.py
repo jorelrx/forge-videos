@@ -11,7 +11,7 @@ from forge.domain.board_criativo import Pauta, RascunhoBoard
 from forge.domain.mente_canal_plano import NovaPautaMente
 from forge.domain.shorts import PropostaShort, TrechoBase
 from forge.infrastructure.config import Settings
-from forge.repositories.board_criativo import aprovacoes_do_canal
+from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
 from forge.repositories.connection import Database
 from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.repositories.schema import init_db
@@ -213,3 +213,65 @@ def test_aprovar_short_marca_e_conta(db, settings, falsos):
     with pytest.raises(RecusaRegra) as e:
         plano.aprovar_short(outro_ids[0])
     assert e.value.codigo == "proposta_desconhecida"
+
+
+def test_aprovacao_do_criador_na_revisao_0_apos_a_mente(db, settings, falsos):
+    mente = _plano(db, settings, falsos).gerar_video(_pauta())
+    board = RascunhoBoard(revisao=0, pauta=Pauta(tema="C", promessa="P", blocos=["b"]), fluxo_id="padrao")
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO boards_criativos (conta_id, canal_id, dados) VALUES (?, ?, ?)",
+                     (CONTA, C, board.model_dump_json()))
+    runs = []
+
+    def criar_run(conn, _board, _id):
+        runs.append(_run_na(conn))
+        return runs[-1]
+
+    repo = BoardRepository(db, CONTA, C)
+    ap, criada = repo.aprovar(0, lambda b: None, criar_run)
+    assert criada and ap["id"] != mente["aprovacao_id"] and ap["run_id"] != mente["run_id"]
+    ap2, criada2 = repo.aprovar(0, lambda b: None, criar_run)
+    assert not criada2 and ap2["id"] == ap["id"] and len(runs) == 1
+
+
+def _run_na(conn):
+    _, run = ControlPlaneService.enfileirar(
+        conn, tema="t", tese=None, priority=50, config_snapshot={},
+        workflow_version=1, git_commit="x", canal_id=C)
+    return run.id
+
+
+def test_aprovar_short_repetido_no_limite_devolve_a_mesma_run(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_geracoes_semana": 1})
+    ids = _lote_pronto(db, settings, _longo(db, settings))
+    plano = _plano(db, settings, falsos)
+    primeira = plano.aprovar_short(ids[0])
+    assert plano.geracoes_semana() == 1
+    assert plano.aprovar_short(ids[0]) == primeira
+    with pytest.raises(RecusaRegra) as e:
+        plano.aprovar_short(ids[1])
+    assert e.value.codigo == "limite_semanal_geracoes"
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2  # longo + 1 short
+
+
+def test_limite_conferido_na_transacao_que_cria_a_run(db, settings, falsos):
+    """Entre a checagem rápida e a criação outra geração chega: a checagem da transação recusa."""
+    settings = settings.model_copy(update={"mente_canal_max_geracoes_semana": 1})
+    plano = _plano(db, settings, falsos)
+    original = plano._conferir_limite
+    chamadas = []
+
+    def rapida_cega(conn=None):
+        chamadas.append(conn)
+        if conn is None:
+            _run(db, snapshot={MARCA_MENTE: {"sessao_id": None}})  # concorrente grava depois da checagem rápida
+            return
+        original(conn)
+
+    plano._conferir_limite = rapida_cega
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "limite_semanal_geracoes" and chamadas[-1] is not None
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM aprovacoes_pauta").fetchone()[0] == 0

@@ -85,19 +85,22 @@ class PlanoMente:
         return Path(self.settings.studio_runs_dir) / run_id
 
     # --- limite -------------------------------------------------------------
-    def geracoes_semana(self) -> int:
+    def geracoes_semana(self, conn=None) -> int:
+        if conn is None:
+            with self.db.connection() as propria:
+                return self.geracoes_semana(propria)
         corte = self.agora() - SEMANA
-        with self.db.connection() as conn:
-            linhas = conn.execute(
-                "SELECT created_at FROM runs WHERE canal_id=? "
-                "AND json_extract(config_snapshot_json, ?) IS NOT NULL",
-                (self.canal, f"$.{MARCA_MENTE}"),
-            ).fetchall()
+        linhas = conn.execute(
+            "SELECT created_at FROM runs WHERE canal_id=? "
+            "AND json_extract(config_snapshot_json, ?) IS NOT NULL",
+            (self.canal, f"$.{MARCA_MENTE}"),
+        ).fetchall()
         return sum(1 for linha in linhas if datetime.fromisoformat(linha[0]) >= corte)
 
-    def _conferir_limite(self) -> None:
+    def _conferir_limite(self, conn=None) -> None:
+        """Com `conn`, conta na transação que vai criar a run: duas chamadas não passam do teto."""
         limite = self.settings.mente_canal_max_geracoes_semana
-        if self.geracoes_semana() >= limite:
+        if self.geracoes_semana(conn) >= limite:
             raise RecusaRegra(
                 "limite_semanal_geracoes", f"Limite de {limite} gerações pela Mente em 7 dias.")
 
@@ -125,6 +128,7 @@ class PlanoMente:
         criada: dict[str, str] = {}
 
         def criar_run(conn, aprovacao_id: str) -> str:
+            self._conferir_limite(conn)
             _, run = ControlPlaneService.enfileirar(
                 conn, tema=pauta.tema, tese=pauta.promessa, priority=50,
                 config_snapshot={**snapshot_de_pauta(fluxo, pauta, aprovacao_id, 0), **self._marca()},
@@ -196,12 +200,11 @@ class PlanoMente:
             ).fetchone()
         if linha is None or linha["canal_id"] != self.canal:
             raise RecusaRegra("proposta_desconhecida", "Proposta desconhecida neste canal.")
-        self._conferir_limite()
         try:
             aprovadas = aprovar_propostas(
                 self.db, linha["run_id"], [proposta_id], runs_dir=Path(self.settings.studio_runs_dir),
                 workflow_version=self.workflow_version, git_commit=self.git_commit,
-                extra_snapshot=self._marca(),
+                extra_snapshot=self._marca(), antes_de_criar=self._conferir_limite,
             )
         except ErroShorts as erro:
             raise RecusaRegra(erro.codigo, erro.mensagem) from None

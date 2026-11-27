@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import sqlite3
+from collections.abc import Callable
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -96,11 +98,13 @@ class ErroShorts(Exception):
 def aprovar_propostas(
     db, run_id: str, proposta_ids: list[str], *, runs_dir: Path, workflow_version: int,
     git_commit: str, extra_snapshot: dict | None = None,
+    antes_de_criar: Callable[[sqlite3.Connection], None] | None = None,
 ) -> dict[str, str]:
     """Aprova propostas de um lote do longo, criando uma run de Short por proposta.
 
     Devolve `{proposta_id: run_id}`; proposta já aprovada devolve a run que tem.
-    `extra_snapshot` é mesclado no snapshot de cada run nova.
+    `extra_snapshot` é mesclado no snapshot de cada run nova. `antes_de_criar(conn)` roda na
+    transação que cria a run, só para proposta ainda sem run, e pode recusar levantando.
     """
     with db.connection() as conn:
         operacao = OperacaoRepository(conn)
@@ -118,6 +122,8 @@ def aprovar_propostas(
     repo = ShortsRepository(db)
 
     def criar_run(conn, proposta: PropostaShort) -> str:
+        if antes_de_criar:
+            antes_de_criar(conn)
         snapshot = snapshot_do_short(run, video, proposta)
         if extra_snapshot:
             snapshot.update(extra_snapshot)

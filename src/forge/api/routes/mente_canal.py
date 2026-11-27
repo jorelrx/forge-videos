@@ -77,7 +77,15 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "limite_dia_usd": settings.mente_canal_max_custo_dia_usd,
         "sessao_em_andamento": None,
         "ultimo_relatorio": None,
+        "uso_semana": None,
+        "decisoes_pendentes": 0,
     }
+    from forge.repositories.mente_canal_plano import PlanoRepository
+    from forge.services.mente_canal_plano import PlanoMente
+
+    db = request.app.state.services.commands.db
+    base["decisoes_pendentes"] = PlanoRepository(db).pendentes(canal_id)
+    base["uso_semana"] = PlanoMente(db, settings, canal_id, dono=estado.dono if estado else "").uso_semana()
     if estado is None:
         return base
     fuso = ZoneInfo(settings.mente_canal_fuso)

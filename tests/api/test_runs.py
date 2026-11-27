@@ -34,7 +34,7 @@ def test_custom_flow_is_listed_and_frozen_in_the_run(client: TestClient) -> None
     assert created.status_code == 201, created.text
     flow = created.json()
     assert flow["nome"] == "Dilema moral"
-    assert flow in client.get(path).json()
+    assert {**flow, "estado": "experimental"} in client.get(path).json()
 
     queued = client.post("/api/videos", json={"tema": "Coragem", "fluxo_geracao": flow["id"]})
     assert queued.status_code == 201, queued.text

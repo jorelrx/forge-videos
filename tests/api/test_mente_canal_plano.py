@@ -1,0 +1,211 @@
+"""Rotas da fila de decisões e do calendário da Mente, com executores falsos e sem rede."""
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+from forge.repositories.mente_canal_plano import PlanoRepository
+from forge.services.control_plane import ControlPlaneService
+from forge.services.mente_canal_plano import MARCA_MENTE, ExecutoresMente
+from forge.services.persistencia import gravar_modelo
+from forge.services.publicacao import CanalDesconhecido, EstadoPublicacao
+from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
+
+from .conftest import autenticar
+from .test_board_aprovacao import aprovar, pauta_pronta
+from .test_board_criativo import estado as estado_do_board
+
+CANAL = "UC1"
+BASE = f"/api/canais/{CANAL}/mente"
+
+
+def _agora():
+    return datetime.now(UTC)
+
+
+def _codigo(r):
+    return r.json()["error"]["code"]
+
+
+class Cancelamentos:
+    def __init__(self, erro=None):
+        self.ids: list[str] = []
+        self.erro = erro
+
+    def executores(self):
+        def cancelar(video_id):
+            if self.erro:
+                raise self.erro
+            self.ids.append(video_id)
+
+        return ExecutoresMente(gerar_lote=lambda *a: None, publicar=lambda *a: None,
+                               cancelar_agendamento=cancelar)
+
+
+def _run(services, *, canal=CANAL, snapshot=None, status="completed"):
+    with services.commands.db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema="t", tese=None, priority=50, config_snapshot=snapshot or {},
+            workflow_version=1, git_commit="x", canal_id=canal)
+        conn.execute("UPDATE runs SET status=? WHERE id=?", (status, run.id))
+    return run.id
+
+
+def _agendada(services, *, horas=30, canal=CANAL):
+    run_id = _run(services, canal=canal, snapshot={MARCA_MENTE: {"sessao_id": None}})
+    gravar_modelo(services.settings.studio_runs_dir / run_id / "video" / "publicacao.json", EstadoPublicacao(
+        etapa="concluida", titulo="Agendado", video_id="v1", canal_id=canal,
+        publicar_em=(_agora() + timedelta(hours=horas)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+    return run_id
+
+
+def _versao_embutida(client):
+    return client.get(BASE + "/experimentos").json()["versoes"][0]
+
+
+def _promocao(services, client, canal=CANAL, versao=None):
+    v = _versao_embutida(client)
+    d, _ = PlanoRepository(services.commands.db).criar_decisao(
+        canal, "promocao", titulo="Promover", detalhe={}, quando=_agora(),
+        fluxo_id=v["fluxo_id"], versao=versao or v["versao"])
+    return d, v
+
+
+def test_lista_sincroniza_e_conta_pendentes(client, services):
+    run_id = _run(services, snapshot={MARCA_MENTE: {"sessao_id": None}}, status="failed")
+    r = client.get(BASE + "/decisoes")
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["pendentes"] == 1
+    assert [(d["tipo"], d["run_id"], d["estado"]) for d in corpo["decisoes"]] == [
+        ("run_reprovada", run_id, "pendente")]
+    assert client.get(BASE + "/decisoes?estado=aprovada").json() == {"decisoes": [], "pendentes": 1}
+
+
+def test_lista_sobrevive_a_sincronizacao_que_falha(client, services, monkeypatch):
+    _promocao(services, client)
+
+    def quebrar(self):
+        raise RuntimeError("falhou")
+
+    monkeypatch.setattr("forge.services.mente_canal_plano.PlanoMente.sincronizar_decisoes", quebrar)
+    r = client.get(BASE + "/decisoes")
+    assert r.status_code == 200
+    assert r.json()["pendentes"] == 1
+
+
+def test_recusar_sem_motivo_422(client, services):
+    d, _ = _promocao(services, client)
+    r = client.post(f"{BASE}/decisoes/{d['id']}/recusar", json={})
+    assert r.status_code == 422
+    assert client.post(f"{BASE}/decisoes/{d['id']}/recusar", json={"motivo": "   "}).status_code == 422
+    r = client.post(f"{BASE}/decisoes/{d['id']}/recusar", json={"motivo": "agora não"})
+    assert r.status_code == 200 and r.json()["estado"] == "recusada"
+
+
+def test_aprovar_promocao_muda_estado_da_versao_e_grava_eventos(api_factory, services):
+    client = autenticar(TestClient(api_factory(services)), services, conta="ana-revisora")
+    d, v = _promocao(services, client)
+    r = client.post(f"{BASE}/decisoes/{d['id']}/aprovar", json={"motivo": None})
+    assert r.status_code == 200, r.text
+    assert r.json()["estado"] == "aprovada"
+    versoes = client.get(BASE + "/experimentos").json()["versoes"]
+    atual = next(x for x in versoes if x["fluxo_id"] == v["fluxo_id"] and x["versao"] == v["versao"])
+    assert atual["estado"] == "aprovado"
+    eventos = client.get(BASE + "/eventos").json()["eventos"]
+    acoes = {e["acao"]: e for e in eventos}
+    assert acoes["fluxo_aprovado"]["conta_id"] == "ana-revisora"
+    decisao = [e for e in eventos if e["acao"].startswith("decisao")]
+    assert decisao and all(e["conta_id"] == "ana-revisora" for e in decisao)
+
+
+def test_resolver_duas_vezes_409(client, services):
+    d, _ = _promocao(services, client)
+    assert client.post(f"{BASE}/decisoes/{d['id']}/recusar", json={"motivo": "x"}).status_code == 200
+    r = client.post(f"{BASE}/decisoes/{d['id']}/aprovar")
+    assert r.status_code == 409 and _codigo(r) == "decisao_invalida"
+
+
+def test_decisao_de_outro_canal_404(api_factory, services):
+    client = autenticar(TestClient(api_factory(services)), services, canais=("UC1", "UC2"))
+    d, _ = _promocao(services, client, canal="UC2")
+    r = client.post(f"{BASE}/decisoes/{d['id']}/aprovar")
+    assert r.status_code == 404 and _codigo(r) == "decisao_desconhecida"
+    assert client.post(f"{BASE}/decisoes/naoexiste/aprovar").status_code == 404
+
+
+def test_promocao_de_versao_sumida_409_e_segue_pendente(client, services):
+    d, _ = _promocao(services, client, versao="0" * 12)
+    r = client.post(f"{BASE}/decisoes/{d['id']}/aprovar")
+    assert r.status_code == 409 and _codigo(r) == "versao_inexistente"
+    assert PlanoRepository(services.commands.db).decisao(CANAL, d["id"])["estado"] == "pendente"
+
+
+def test_calendario_traz_uso_semana(client, services):
+    _agendada(services)
+    r = client.get(BASE + "/calendario")
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert len(corpo["agendados"]) == 1
+    assert set(corpo["uso_semana"]) == {"geracoes", "max_geracoes", "publicacoes_7_dias", "max_publicacoes"}
+
+
+def test_cancelar_com_executor_falso(client, services):
+    falso = Cancelamentos()
+    client.app.state.executores_mente = falso.executores()
+    run_id = _agendada(services)
+    r = client.post(f"{BASE}/calendario/{run_id}/cancelar")
+    assert r.status_code == 200, r.text
+    assert r.json()["agendados"] == [] and "uso_semana" in r.json()
+    assert falso.ids == ["v1"]
+    r = client.post(f"{BASE}/calendario/{run_id}/cancelar")
+    assert r.status_code == 409 and _codigo(r) == "sem_agendamento"
+
+
+def test_cancelar_run_de_outro_canal_404(client, services):
+    client.app.state.executores_mente = Cancelamentos().executores()
+    run_id = _agendada(services, canal="UC2")
+    assert client.post(f"{BASE}/calendario/{run_id}/cancelar").status_code == 404
+    assert client.post(f"{BASE}/calendario/inexistente/cancelar").status_code == 404
+
+
+@pytest.mark.parametrize("erro,status,codigo", [
+    (YouTubeAuthError("x"), 409, "reconectar"),
+    (YouTubeSessaoExpirada("x"), 409, "reconectar"),
+    (CanalDesconhecido("x"), 409, "reconectar"),
+    (YouTubeQuotaError("x"), 429, "cota_youtube"),
+])
+def test_cancelar_erros_do_youtube(client, services, erro, status, codigo):
+    client.app.state.executores_mente = Cancelamentos(erro).executores()
+    run_id = _agendada(services)
+    r = client.post(f"{BASE}/calendario/{run_id}/cancelar")
+    assert r.status_code == status and _codigo(r) == codigo
+
+
+def test_estado_traz_uso_semana_e_pendentes(client, services):
+    _promocao(services, client)
+    corpo = client.get(BASE).json()
+    assert corpo["decisoes_pendentes"] == 1
+    assert corpo["uso_semana"]["max_geracoes"] == services.settings.mente_canal_max_geracoes_semana
+
+
+def test_fluxos_geracao_trazem_estado(client, services):
+    d, v = _promocao(services, client)
+    client.post(f"{BASE}/decisoes/{d['id']}/aprovar")
+    fluxos = client.get("/api/fluxos-geracao").json()
+    por_id = {f["id"]: f for f in fluxos}
+    assert por_id[v["fluxo_id"]]["estado"] == "aprovado"
+    assert {f["estado"] for f in fluxos if f["id"] != v["fluxo_id"]} == {"experimental"}
+
+
+def test_board_traz_estado_do_fluxo(client):
+    board = estado_do_board(client)
+    assert board["fluxos"] and all(f["estado"] == "experimental" for f in board["fluxos"])
+
+
+def test_episodio_expoe_origem(client, services):
+    aprovar(client, pauta_pronta(client))
+    [item] = estado_do_board(client)["episodios"]
+    assert item["origem"] == "criador"

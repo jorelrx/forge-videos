@@ -159,7 +159,16 @@ def executar_analise(repo, dono, pedido, entrada, ctx, editorial, settings, mode
 
 def fluxos_compativeis(db, canal) -> list[dict]:
     """Todo fluxo cadastrado passa pela escrita do roteiro e consome a pauta."""
-    return [{**fluxo.model_dump(include={"id", "nome", "descricao"}), "disponivel": True, "motivo": None}
+    from forge.repositories.mente_canal_experimentos import ExperimentosRepository
+
+    experimentos = ExperimentosRepository(db)
+
+    def estado(fluxo) -> str:
+        linha = experimentos.versao(canal, fluxo.id, fluxo.versao)
+        return linha["estado"] if linha else "experimental"
+
+    return [{**fluxo.model_dump(include={"id", "nome", "descricao"}), "disponivel": True, "motivo": None,
+             "estado": estado(fluxo)}
             for fluxo in FluxosGeracaoRepository(db).listar(canal_id=canal)]
 
 

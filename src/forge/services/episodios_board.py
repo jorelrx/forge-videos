@@ -66,6 +66,7 @@ def episodio_da_aprovacao(ctx, aprovacao, hoje: date) -> dict:
         "aprovacao_id": aprovacao["id"], "revisao": aprovacao["revisao"],
         "titulo": aprovacao["pauta"].get("titulo") or aprovacao["pauta"].get("tema", ""),
         "run_id": aprovacao["run_id"], "run_status": status,
+        "origem": aprovacao.get("origem", "criador"),
         "promessa": pauta.get("promessa", ""), "recorte": pauta.get("recorte", ""),
         "abertura": aprovacao["pauta"].get("abertura", ""),
         "abertura_sha256": (estado.abertura_sha256 if estado else None) or snapshot.get("previa_aprovada_sha256"),

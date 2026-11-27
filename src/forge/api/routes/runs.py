@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.api.acesso import autorizar_producao, canal_da_consulta
 from fastapi import Depends, APIRouter, HTTPException, Request, Header
 from pydantic import ValidationError
@@ -73,8 +74,15 @@ def _settings(request: Request):
 
 
 @runs_router.get("/fluxos-geracao")
-def list_generation_flows(request: Request) -> list[FluxoGeracao]:
-    return FluxosGeracaoRepository(_control(request).db).listar(canal_id=canal_da_consulta(request))
+def list_generation_flows(request: Request) -> list[dict]:
+    db = _control(request).db
+    canal = canal_da_consulta(request)
+    experimentos = ExperimentosRepository(db)
+    resposta = []
+    for fluxo in FluxosGeracaoRepository(db).listar(canal_id=canal):
+        linha = experimentos.versao(canal, fluxo.id, fluxo.versao)
+        resposta.append({**fluxo.model_dump(mode="json"), "estado": linha["estado"] if linha else "experimental"})
+    return resposta
 
 
 @runs_router.post("/fluxos-geracao", status_code=201)

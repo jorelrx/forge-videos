@@ -1,0 +1,124 @@
+"""Mente do canal, plano e execução: fila de decisões do criador e calendário de publicações.
+
+Toda rota passa primeiro por `exigir_canal`. Resolver decisão e cancelar agendamento são
+ações do criador, gravadas com a conta de quem clicou.
+"""
+from __future__ import annotations
+
+from typing import Literal
+
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from forge.api.routes.mente_canal import _erro, _repo, _settings
+from forge.api.routes.sessao import conta_atual, exigir_canal
+from forge.domain.mente_canal_plano import DecisaoInvalida
+from forge.infrastructure.logging import get_logger
+from forge.repositories.mente_canal_plano import PlanoRepository
+from forge.services.mente_canal_plano import PlanoMente, executores_reais
+from forge.services.publicacao import CanalDesconhecido
+from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
+
+log = get_logger(__name__)
+
+mente_canal_plano_router = APIRouter(prefix="/canais/{canal_id}/mente")
+
+_RECONECTAR = "Reconecte o canal ao YouTube para cancelar o agendamento."
+
+
+class Resolucao(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    motivo: str | None = Field(default=None, max_length=500)
+
+
+def _erro_http(status: int, codigo: str, mensagem: str) -> JSONResponse:
+    return JSONResponse(status_code=status, content={"error": {"code": codigo, "message": mensagem}})
+
+
+def plano_do_canal(request: Request, canal_id: str, conta: str) -> PlanoMente:
+    services = request.app.state.services
+    db = services.commands.db
+    settings = _settings(request)
+    estado = _repo(request).estado(canal_id)
+    dono = estado.dono if estado is not None and estado.dono else conta
+    executores = getattr(request.app.state, "executores_mente", None) \
+        or executores_reais(db, settings, canal_id, conta)
+    return PlanoMente(
+        db, settings, canal_id, dono=dono, executores=executores,
+        workflow_version=services.workflow_version, git_commit=services.git_commit)
+
+
+@mente_canal_plano_router.get("/decisoes")
+def listar_decisoes(request: Request, canal_id: str,
+                    estado: Literal["pendente", "aprovada", "recusada", "dispensada"] | None = None) -> dict:
+    exigir_canal(request, canal_id)
+    plano = plano_do_canal(request, canal_id, conta_atual(request))
+    try:
+        plano.sincronizar_decisoes()
+    except Exception as exc:  # a fila antiga continua legível mesmo com a sincronização falhando
+        log.warning("mente_canal_sincronizacao_falhou", canal=canal_id, erro=str(exc))
+    return {"decisoes": plano.decisoes(estado), "pendentes": PlanoRepository(plano.db).pendentes(canal_id)}
+
+
+def _resolver(request: Request, canal_id: str, decisao_id: str, acao, corpo: Resolucao | None):
+    exigir_canal(request, canal_id)
+    conta = conta_atual(request)
+    plano = plano_do_canal(request, canal_id, conta)
+    previa = PlanoRepository(plano.db).decisao(canal_id, decisao_id)
+    if previa is None:
+        return _erro_http(404, "decisao_desconhecida", "Decisão não encontrada neste canal.")
+    try:
+        return plano.resolver_decisao(decisao_id, acao, conta=conta, motivo=corpo.motivo if corpo else None)
+    except KeyError:
+        if PlanoRepository(plano.db).decisao(canal_id, decisao_id) is None:
+            return _erro_http(404, "decisao_desconhecida", "Decisão não encontrada neste canal.")
+        return _erro_http(409, "versao_inexistente",
+                          "A versão do fluxo desta promoção não existe mais.")
+    except DecisaoInvalida as exc:
+        return _erro_http(409, "decisao_invalida", str(exc))
+    except ValueError as exc:
+        return _erro_http(422, "motivo_invalido", str(exc))
+
+
+@mente_canal_plano_router.post("/decisoes/{decisao_id}/aprovar")
+def aprovar_decisao(request: Request, canal_id: str, decisao_id: str, corpo: Resolucao | None = None):
+    return _resolver(request, canal_id, decisao_id, "aprovar", corpo)
+
+
+@mente_canal_plano_router.post("/decisoes/{decisao_id}/recusar")
+def recusar_decisao(request: Request, canal_id: str, decisao_id: str, corpo: Resolucao | None = None):
+    return _resolver(request, canal_id, decisao_id, "recusar", corpo)
+
+
+@mente_canal_plano_router.post("/decisoes/{decisao_id}/dispensar")
+def dispensar_decisao(request: Request, canal_id: str, decisao_id: str, corpo: Resolucao | None = None):
+    return _resolver(request, canal_id, decisao_id, "dispensar", corpo)
+
+
+@mente_canal_plano_router.get("/calendario")
+def calendario(request: Request, canal_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    plano = plano_do_canal(request, canal_id, conta_atual(request))
+    return {**plano.calendario(), "uso_semana": plano.uso_semana()}
+
+
+@mente_canal_plano_router.post("/calendario/{run_id}/cancelar")
+def cancelar(request: Request, canal_id: str, run_id: str):
+    exigir_canal(request, canal_id)
+    conta = conta_atual(request)
+    plano = plano_do_canal(request, canal_id, conta)
+    with plano.db.connection() as conn:
+        linha = conn.execute("SELECT canal_id FROM runs WHERE id=?", (run_id,)).fetchone()
+    if linha is None or linha["canal_id"] != canal_id:
+        return _erro_http(404, "run_desconhecida", "Run desconhecida neste canal.")
+    try:
+        plano.cancelar_agendamento(run_id, conta=conta)
+    except DecisaoInvalida as exc:
+        return _erro_http(409, "sem_agendamento", "Esta run não tem agendamento futuro para cancelar.")
+    except (YouTubeAuthError, YouTubeSessaoExpirada, CanalDesconhecido):
+        return _erro("reconectar", _RECONECTAR)
+    except YouTubeQuotaError:
+        return _erro_http(429, "cota_youtube",
+                          "Cota diária da YouTube Data API esgotada; tente de novo amanhã.")
+    return {**plano.calendario(), "uso_semana": plano.uso_semana()}

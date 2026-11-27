@@ -11,7 +11,7 @@ from forge.services.control_plane import ControlPlaneService
 from forge.services.mente_canal_plano import MARCA_MENTE, ExecutoresMente
 from forge.services.persistencia import gravar_modelo
 from forge.services.publicacao import CanalDesconhecido, EstadoPublicacao
-from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
+from forge.services.youtube import YouTubeAuthError, YouTubeError, YouTubeQuotaError, YouTubeSessaoExpirada
 
 from .conftest import autenticar
 from .test_board_aprovacao import aprovar, pauta_pronta
@@ -209,3 +209,35 @@ def test_episodio_expoe_origem(client, services):
     aprovar(client, pauta_pronta(client))
     [item] = estado_do_board(client)["episodios"]
     assert item["origem"] == "criador"
+
+
+def test_cancelar_erro_generico_do_youtube_502_sem_gravar(client, services):
+    client.app.state.executores_mente = Cancelamentos(YouTubeError("falha no youtube")).executores()
+    run_id = _agendada(services)
+    r = client.post(f"{BASE}/calendario/{run_id}/cancelar")
+    assert r.status_code == 502 and _codigo(r) == "youtube_erro"
+    assert "falha no youtube" in r.json()["error"]["message"]
+    from forge.services.publicacao import ler_estado
+    estado = ler_estado(services.settings.studio_runs_dir / run_id)
+    assert estado.publicar_em is not None and estado.agendamento_cancelado_em is None
+
+
+def test_conta_sem_acesso_ao_canal_recusada_sem_gravar(api_factory, services):
+    client = autenticar(TestClient(api_factory(services)), services, conta="intrusa", canais=("UC9",))
+    run_id = _agendada(services)
+    d, _ = PlanoRepository(services.commands.db).criar_decisao(
+        CANAL, "promocao", titulo="Promover", detalhe={}, quando=_agora(),
+        fluxo_id="padrao", versao="0" * 12)
+    falso = Cancelamentos()
+    client.app.state.executores_mente = falso.executores()
+    chamadas = [
+        client.get(BASE + "/decisoes"),
+        client.post(f"{BASE}/decisoes/{d['id']}/aprovar"),
+        client.get(BASE + "/calendario"),
+        client.post(f"{BASE}/calendario/{run_id}/cancelar"),
+    ]
+    assert [r.status_code for r in chamadas] == [404, 404, 404, 404]
+    assert PlanoRepository(services.commands.db).decisao(CANAL, d["id"])["estado"] == "pendente"
+    from forge.services.publicacao import ler_estado
+    assert ler_estado(services.settings.studio_runs_dir / run_id).agendamento_cancelado_em is None
+    assert falso.ids == []

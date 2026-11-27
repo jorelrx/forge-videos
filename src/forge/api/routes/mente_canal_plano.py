@@ -18,7 +18,7 @@ from forge.infrastructure.logging import get_logger
 from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.services.mente_canal_plano import PlanoMente, executores_reais
 from forge.services.publicacao import CanalDesconhecido
-from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
+from forge.services.youtube import YouTubeAuthError, YouTubeError, YouTubeQuotaError, YouTubeSessaoExpirada
 
 log = get_logger(__name__)
 
@@ -115,10 +115,13 @@ def cancelar(request: Request, canal_id: str, run_id: str):
     try:
         plano.cancelar_agendamento(run_id, conta=conta)
     except DecisaoInvalida as exc:
-        return _erro_http(409, "sem_agendamento", "Esta run não tem agendamento futuro para cancelar.")
+        return _erro_http(409, str(exc), "Esta run não tem agendamento futuro para cancelar.")
     except (YouTubeAuthError, YouTubeSessaoExpirada, CanalDesconhecido):
         return _erro("reconectar", _RECONECTAR)
     except YouTubeQuotaError:
         return _erro_http(429, "cota_youtube",
                           "Cota diária da YouTube Data API esgotada; tente de novo amanhã.")
+    except YouTubeError as exc:
+        log.warning("mente_canal_cancelamento_falhou", canal=canal_id, run_id=run_id, erro=str(exc))
+        return _erro_http(502, "youtube_erro", str(exc))
     return {**plano.calendario(), "uso_semana": plano.uso_semana()}

@@ -9,6 +9,7 @@ from forge.domain.operacao import (
     ETAPAS,
     Artifact,
     CommandStatus,
+    ItemStatus,
     RunStatus,
     StageName,
     StageStatus,
@@ -694,3 +695,61 @@ def test_interrupt_orphan_interrompe_todas_as_running(control_plane, db):
     ]
     assert len(eventos) == 1
     assert eventos[0].payload == {"reason": "owner_lost", "stages": ["audio", "imagens"]}
+
+
+def _itens_com_um_em_execucao(db, run_id, nome):
+    """Itens da etapa como a queda os deixa: um concluído e um ainda `running`."""
+    etapa = stage_for(db, run_id, nome)
+    with db.transaction(immediate=True) as conn:
+        repo = OperacaoRepository(conn)
+        itens = repo.upsert_work_items(etapa.id, [
+            {"item_key": "x001", "input": {"id": "x001"}, "input_hash": "a" * 64},
+            {"item_key": "x002", "input": {"id": "x002"}, "input_hash": "b" * 64},
+        ])
+        for item in itens:
+            repo.start_work_item(item.id)
+        repo.finish_work_item(itens[0].id, ItemStatus.SUCCEEDED)
+    return etapa.id
+
+
+def _status_dos_itens(db, stage_run_id):
+    with db.connection() as conn:
+        return {
+            item.item_key: item.status
+            for item in OperacaoRepository(conn).list_work_items(stage_run_id)
+        }
+
+
+def test_resume_devolve_a_pending_o_item_que_a_queda_deixou_running(control_plane, db):
+    # A queda (reboot, worker morto) pega um item no meio: ele fica `running`.
+    # Sem o reset, o filho da retomada reemite `item.started` e o projetor
+    # recusa `running -> started`, reprovando a etapa depois de todo o trabalho.
+    _, run = enqueue(control_plane)
+    _preparar_paralelas(
+        db, run.id, RunStatus.INTERRUPTED,
+        audio=StageStatus.INTERRUPTED, imagens=StageStatus.PENDING,
+    )
+    stage_run_id = _itens_com_um_em_execucao(db, run.id, StageName.AUDIO)
+
+    control_plane.request_resume(run.id, idempotency_key="k")
+
+    assert _status_dos_itens(db, stage_run_id) == {
+        "x001": ItemStatus.SUCCEEDED,
+        "x002": ItemStatus.PENDING,
+    }
+
+
+def test_retry_devolve_a_pending_o_item_running_da_irma_parada(control_plane, db):
+    _, run = enqueue(control_plane)
+    _preparar_paralelas(
+        db, run.id, RunStatus.FAILED,
+        audio=StageStatus.FAILED, imagens=StageStatus.INTERRUPTED,
+    )
+    stage_run_id = _itens_com_um_em_execucao(db, run.id, StageName.IMAGENS)
+
+    control_plane.request_retry_stage(run.id, StageName.AUDIO, idempotency_key="k")
+
+    assert _status_dos_itens(db, stage_run_id) == {
+        "x001": ItemStatus.SUCCEEDED,
+        "x002": ItemStatus.PENDING,
+    }

@@ -677,6 +677,20 @@ class OperacaoRepository:
             raise KeyError(work_item_id)
         return _work_item_from_row(row)
 
+    def liberar_itens_em_execucao(self, stage_run_id: str) -> int:
+        """Devolve a `pending` os itens que a etapa parada deixou `running`.
+
+        Uma queda (reboot, worker morto) pega o item no meio e nada mais o
+        fecha. Quem reabre a etapa no mesmo `stage_run` precisa soltá-lo: o
+        filho da retomada emite `item.started` de novo, e o projetor só aceita
+        essa transição a partir de `pending` ou `failed`.
+        """
+        cursor = self.conn.execute(
+            "UPDATE work_items SET status = ? WHERE stage_run_id = ? AND status = ?",
+            (ItemStatus.PENDING.value, stage_run_id, ItemStatus.RUNNING.value),
+        )
+        return cursor.rowcount
+
     def finish_work_item(self, work_item_id: str, status: ItemStatus) -> WorkItem:
         row = self.conn.execute(
             "UPDATE work_items SET status = ? WHERE id = ? AND status = ? RETURNING *",

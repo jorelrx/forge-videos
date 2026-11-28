@@ -51,6 +51,12 @@ def _resetar_etapa_parada(stage: StageRun) -> StageRun:
     )
 
 
+def _reabrir_etapa_parada(operacao: OperacaoRepository, stage: StageRun) -> None:
+    """Volta a etapa parada a `pending` e solta os itens que ela deixou `running`."""
+    operacao.save_stage(_resetar_etapa_parada(stage))
+    operacao.liberar_itens_em_execucao(stage.id)
+
+
 class HistoricoSomenteLeitura(Exception):
     pass
 
@@ -304,7 +310,7 @@ class ControlPlaneService:
                 }
             )
             for resumable_stage in resumable_stages:
-                operacao.save_stage(_resetar_etapa_parada(resumable_stage))
+                _reabrir_etapa_parada(operacao, resumable_stage)
             operacao.save_run(queued)
             # Uma pausa aceita antes da queda do worker deixa de valer quando
             # o usuário retoma a run. Sem revogá-la, o próximo término de etapa
@@ -383,7 +389,7 @@ class ControlPlaneService:
                 if item.stage not in dependent_stages and item.status in _ETAPAS_PARADAS
             ]
             for irma in irmas:
-                operacao.save_stage(_resetar_etapa_parada(irma))
+                _reabrir_etapa_parada(operacao, irma)
             reiniciadas = set(dependent_stages) | {item.stage for item in irmas}
             operacao.save_run(
                 run.model_copy(

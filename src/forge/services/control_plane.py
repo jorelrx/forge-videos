@@ -183,10 +183,6 @@ class ControlPlaneService:
                 )
             return runs
 
-    def interrupt_orphan_stage(self, run_id: str, stage_id: str) -> Run | None:
-        """Atalho de `interrupt_orphan_stages` para uma etapa só."""
-        return self.interrupt_orphan_stages(run_id, [stage_id])
-
     def interrupt_orphan_stages(
         self, run_id: str, stage_ids: list[str]
     ) -> Run | None:

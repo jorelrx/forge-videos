@@ -205,14 +205,19 @@ class StudioWorker:
             return run
 
         contexts: list[StageContext] = []
-        for index, stage in enumerate(grupo):
-            # Só a primeira aplica a pausa aceita: depois dela a run já tem
-            # etapa iniciada, e uma pausa pedida nesse intervalo é aplicada no
-            # fim do grupo, nunca numa run com etapa em execução.
-            started = self._start_stage(run, stage, aplicar_pausa=index == 0)
-            if isinstance(started, Run):
-                return started
-            contexts.append(started)
+        try:
+            for index, stage in enumerate(grupo):
+                # Só a primeira aplica a pausa aceita: depois dela a run já tem
+                # etapa iniciada, e uma pausa pedida nesse intervalo é aplicada
+                # no fim do grupo, nunca numa run com etapa em execução.
+                started = self._start_stage(run, stage, aplicar_pausa=index == 0)
+                if isinstance(started, Run):
+                    return started
+                contexts.append(started)
+        except BaseException:
+            if contexts:
+                self._interromper_iniciadas(run.id, contexts)
+            raise
         heartbeat = LeaseHeartbeat(
             self.db,
             run_id=run.id,
@@ -227,6 +232,29 @@ class StudioWorker:
         if len(contexts) == 1:
             return self._executar_sozinha(contexts[0], heartbeat)
         return self._executar_grupo(contexts, heartbeat)
+
+    def _interromper_iniciadas(self, run_id: str, contexts: list[StageContext]) -> None:
+        """Etapas já RUNNING de um grupo que não chegou a executar.
+
+        Sem isto, a irmã que não iniciou levava o erro para fora de `run_once`
+        e a primeira ficava RUNNING sem processo filho. O erro original segue
+        para quem chamou; uma falha aqui só é registrada, para não escondê-lo.
+        """
+        stage_ids = [context.stage_run.id for context in contexts]
+        logger.error(
+            "Falha ao iniciar etapa do grupo; interrompendo as já iniciadas",
+            run_id=run_id,
+            stages=[context.stage_run.stage.value for context in contexts],
+            stage_run_ids=stage_ids,
+        )
+        try:
+            self.control_plane.interrupt_orphan_stages(run_id, stage_ids)
+        except Exception as error:  # noqa: BLE001 - não esconder o erro original
+            logger.error(
+                "Não foi possível interromper as etapas iniciadas",
+                run_id=run_id,
+                error=str(error) or type(error).__name__,
+            )
 
     def _executar_sozinha(self, context: StageContext, heartbeat: LeaseHeartbeat) -> Run | None:
         """Grupo de uma etapa: roda na thread atual e fecha etapa e run juntas.
@@ -475,21 +503,33 @@ class StudioWorker:
             return None
         if self._accepted_pause(ComandosRepository(conn), run.id) is not None:
             # A pausa vence o resultado: a retomada refaz a etapa
-            # reaproveitando os itens prontos.
-            return operacao.save_stage(
-                stage.model_copy(
-                    update={
-                        "status": mudar_etapa(
-                            mudar_etapa(stage.status, StageStatus.PAUSING),
-                            StageStatus.PAUSED,
-                        ),
-                        "current_items": result.current_items,
-                        "total_items": result.total_items,
-                        "progress": progress,
-                        "gate_status": result.gate_status,
-                    }
+            # reaproveitando os itens prontos. Uma falha no mesmo fechamento
+            # fica gravada na etapa e no `stage.failed`, para não sumir atrás
+            # da pausa; a retomada a zera junto com o resto.
+            update: dict[str, object] = {
+                "status": mudar_etapa(
+                    mudar_etapa(stage.status, StageStatus.PAUSING),
+                    StageStatus.PAUSED,
+                ),
+                "current_items": result.current_items,
+                "total_items": result.total_items,
+                "progress": progress,
+                "gate_status": result.gate_status,
+            }
+            if result.failed:
+                update["failure_code"] = result.failure_code
+                update["failure_message"] = result.failure_message
+            paused_stage = operacao.save_stage(stage.model_copy(update=update))
+            if result.failed:
+                EventosRepository(conn).append(
+                    kind="stage.failed",
+                    level="error",
+                    message="Etapa falhou; pausa aplicada",
+                    payload={**self._payload_de_falha(result), "pausada": True},
+                    run_id=context.run.id,
+                    stage_run_id=context.stage_run.id,
                 )
-            )
+            return paused_stage
         if result.failed:
             assert result.failure_code is not None
             assert result.failure_message is not None
@@ -508,10 +548,7 @@ class StudioWorker:
             event_kind = "stage.failed"
             event_level = "error"
             event_message = "Etapa falhou"
-            event_payload: JSON_OBJECT = {"failure_code": result.failure_code}
-            failure_evidence = result.outputs.get("failure")
-            if failure_evidence is not None:
-                event_payload["failure"] = self.redactor.clean(failure_evidence)
+            event_payload: JSON_OBJECT = self._payload_de_falha(result)
         else:
             finished_stage = stage.model_copy(
                 update={
@@ -537,6 +574,13 @@ class StudioWorker:
             stage_run_id=context.stage_run.id,
         )
         return saved
+
+    def _payload_de_falha(self, result: StageResult) -> JSON_OBJECT:
+        payload: JSON_OBJECT = {"failure_code": result.failure_code}
+        failure_evidence = result.outputs.get("failure")
+        if failure_evidence is not None:
+            payload["failure"] = self.redactor.clean(failure_evidence)
+        return payload
 
     def _fechar_run(
         self, conn, run_id: str, fechadas: list[tuple[StageContext, StageResult]]
@@ -566,16 +610,27 @@ class StudioWorker:
             ComandosRepository(conn).set_status(
                 pause_command.id, CommandStatus.APPLIED, result=pause_command.result
             )
+            # Só as que fecharam PAUSED: uma irmã que terminou antes de a
+            # pausa ser aceita ficou SUCCEEDED e não é refeita na retomada.
+            status_atual = {
+                item.id: item.status for item in operacao.current_stages(run.id)
+            }
+            pausadas = [
+                context.stage_run
+                for context, _ in fechadas
+                if status_atual.get(context.stage_run.id) is StageStatus.PAUSED
+            ]
+            referencia = pausadas[0] if pausadas else primeira
             EventosRepository(conn).append(
                 kind="run.paused",
                 level="info",
                 message="Run pausada no limite seguro da etapa",
                 payload={
-                    "stage": primeira.stage.value,
-                    "stages": [context.stage_run.stage.value for context, _ in fechadas],
+                    "stage": referencia.stage.value,
+                    "stages": [stage.stage.value for stage in pausadas],
                 },
                 run_id=run.id,
-                stage_run_id=primeira.id,
+                stage_run_id=referencia.id,
             )
             return paused_run
         falha = next(

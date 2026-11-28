@@ -998,3 +998,136 @@ def test_seletor_padrao_e_sequencial(db, control_plane):
 
     assert len(imagens.contexts) == 1
     assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.SUCCEEDED
+
+
+def test_falha_com_pausa_aceita_fecha_pausada_e_registra_a_falha(db, control_plane):
+    run = run_pronta_para_midia(db, control_plane)
+    audio_fechou = threading.Event()
+
+    def audio(context, emit):
+        control_plane.request_pause(context.run.id, idempotency_key="pausa-com-falha")
+        return StageResult(
+            current_items=3, total_items=5,
+            failure_code="tts_vulkan_oom", failure_message="Sem VRAM",
+        )
+
+    def imagens(context, emit):
+        assert audio_fechou.wait(ESPERA)
+        return StageResult(current_items=1, total_items=1)
+
+    vigiar(
+        db,
+        run.id,
+        lambda db, rid: status_de(db, rid, StageName.AUDIO) is StageStatus.PAUSED,
+        audio_fechou,
+    )
+    worker = worker_paralelo(
+        db, {StageName.AUDIO: FuncExecutor(audio), StageName.IMAGENS: FuncExecutor(imagens)}
+    )
+
+    processada = worker.run_once()
+
+    # A pausa vence: a retomada refaz a etapa. A falha fica visível nela.
+    assert processada is not None and processada.status is RunStatus.PAUSED
+    etapa = stage_for(control_plane, run.id, StageName.AUDIO)
+    assert etapa.status is StageStatus.PAUSED
+    assert (etapa.failure_code, etapa.failure_message) == ("tts_vulkan_oom", "Sem VRAM")
+    falhas = [
+        event
+        for event in control_plane.events_after(0, run_id=run.id)
+        if event.kind == "stage.failed"
+    ]
+    assert len(falhas) == 1
+    assert falhas[0].stage_run_id == etapa.id
+    assert falhas[0].level == "error"
+    assert falhas[0].payload["failure_code"] == "tts_vulkan_oom"
+    imagens_etapa = stage_for(control_plane, run.id, StageName.IMAGENS)
+    assert imagens_etapa.status is StageStatus.PAUSED
+    assert imagens_etapa.failure_code is None
+
+
+def test_falha_ao_iniciar_a_segunda_etapa_interrompe_a_primeira(db, control_plane, monkeypatch):
+    run = run_pronta_para_midia(db, control_plane)
+    audio = FakeExecutor(StageResult(current_items=1, total_items=1))
+    imagens = FakeExecutor(StageResult(current_items=1, total_items=1))
+    worker = worker_paralelo(db, {StageName.AUDIO: audio, StageName.IMAGENS: imagens})
+    original = worker._start_stage
+
+    def iniciar(run_, stage, *, aplicar_pausa=True):
+        if stage.stage is StageName.IMAGENS:
+            raise RuntimeError("banco indisponível")
+        return original(run_, stage, aplicar_pausa=aplicar_pausa)
+
+    monkeypatch.setattr(worker, "_start_stage", iniciar)
+
+    with pytest.raises(RuntimeError, match="banco indisponível"):
+        worker.run_once()
+
+    assert audio.contexts == [] and imagens.contexts == []
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.INTERRUPTED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.PENDING
+    detalhe = control_plane.get_run(run.id).run
+    assert detalhe.status is RunStatus.INTERRUPTED
+    assert detalhe.lease_owner is None
+
+
+def _audio_conclui_e_imagens_pausa(db, control_plane):
+    """Grupo em que o Áudio fecha antes da pausa e as Imagens fecham pausadas."""
+    run = run_pronta_para_midia(db, control_plane)
+    audio_fechou = threading.Event()
+
+    def audio(context, emit):
+        return StageResult(current_items=1, total_items=1)
+
+    def imagens(context, emit):
+        assert audio_fechou.wait(ESPERA)
+        control_plane.request_pause(context.run.id, idempotency_key="pausa-mista")
+        return StageResult(current_items=1, total_items=2)
+
+    vigiar(
+        db,
+        run.id,
+        lambda db, rid: status_de(db, rid, StageName.AUDIO) is StageStatus.SUCCEEDED,
+        audio_fechou,
+    )
+    executores = {StageName.AUDIO: FuncExecutor(audio), StageName.IMAGENS: FuncExecutor(imagens)}
+    worker = worker_paralelo(db, executores)
+    processada = worker.run_once()
+    return run, worker, executores, processada
+
+
+def test_pausa_mista_lista_so_as_etapas_pausadas(db, control_plane):
+    run, _, _, processada = _audio_conclui_e_imagens_pausa(db, control_plane)
+
+    assert processada is not None and processada.status is RunStatus.PAUSED
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.SUCCEEDED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.PAUSED
+    pausas = [
+        event for event in control_plane.events_after(0, run_id=run.id) if event.kind == "run.paused"
+    ]
+    assert len(pausas) == 1
+    assert pausas[0].payload == {"stage": "imagens", "stages": ["imagens"]}
+    assert pausas[0].stage_run_id == stage_for(control_plane, run.id, StageName.IMAGENS).id
+
+
+def test_retomada_de_pausa_mista_refaz_so_a_pausada(db, control_plane):
+    from forge.domain.paralelismo import etapas_prontas
+
+    run, worker, executores, _ = _audio_conclui_e_imagens_pausa(db, control_plane)
+    control_plane.request_resume(run.id, idempotency_key="retomar-mista")
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.SUCCEEDED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.PENDING
+
+    executores[StageName.IMAGENS].func = lambda context, emit: StageResult(
+        current_items=2, total_items=2
+    )
+    processada = worker.run_once()
+
+    assert processada is not None and processada.status is RunStatus.RUNNING
+    assert len(executores[StageName.AUDIO].contexts) == 1
+    assert len(executores[StageName.IMAGENS].contexts) == 2
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.SUCCEEDED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.SUCCEEDED
+    with db.connection() as conn:
+        prontas = etapas_prontas(OperacaoRepository(conn).current_stages(run.id))
+    assert [stage.stage for stage in prontas] == [StageName.MONTAGEM]

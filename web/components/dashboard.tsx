@@ -236,7 +236,7 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
   const [dockOpen, setDockOpen] = useDockPreference();
   const [publishRunId, setPublishRunId] = React.useState<string | null>(null);
   // Chamada ao modelo aberta pelo dock; renderizada pelo detalhe da chamada.
-  const [, setChamadaAberta] = React.useState<{ runId: string; chamadaId: string } | null>(null);
+  const [chamadaAberta, setChamadaAberta] = React.useState<{ runId: string; chamadaId: string } | null>(null);
   const canal = channelBase?.match(/^\/canais\/([^/]+)/)?.[1];
   const catalogo = useCatalogoCanal(canal ? decodeURIComponent(canal) : null);
   React.useEffect(() => {
@@ -645,6 +645,9 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
           onOpenChamada={(runId, chamadaId) => setChamadaAberta({ runId, chamadaId })}
           loadHistory={carregarHistorico}
         />
+      )}
+      {chamadaAberta && (
+        <ChamadaDetalhe runId={chamadaAberta.runId} chamadaId={chamadaAberta.chamadaId} onClose={() => setChamadaAberta(null)} />
       )}
     </div>
   );

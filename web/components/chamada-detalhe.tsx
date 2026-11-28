@@ -29,7 +29,7 @@ function mensagemDeErro(error: unknown): string {
   return "Não foi possível carregar a chamada.";
 }
 
-function duracao(ms: number | null): string {
+export function duracao(ms: number | null): string {
   if (ms === null) return "—";
   return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
 }

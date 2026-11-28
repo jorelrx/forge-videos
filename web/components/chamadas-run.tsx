@@ -3,12 +3,7 @@
 import React from "react";
 import { listChamadas } from "../lib/api";
 import type { ChamadaResumo } from "../lib/contracts";
-import { ChamadaDetalhe } from "./chamada-detalhe";
-
-function duracao(ms: number | null): string {
-  if (ms === null) return "—";
-  return ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`;
-}
+import { ChamadaDetalhe, duracao } from "./chamada-detalhe";
 
 export function ChamadasRun({ runId }: { runId: string }) {
   const [chamadas, setChamadas] = React.useState<ChamadaResumo[] | null>(null);

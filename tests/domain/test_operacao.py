@@ -8,6 +8,7 @@ from pydantic import ValidationError
 from forge.domain.operacao import (
     ETAPAS,
     Artifact,
+    DEPENDENCIAS,
     Command,
     CommandStatus,
     CommandType,
@@ -287,3 +288,31 @@ def test_artifact_accepts_safe_relative_paths(
 def test_artifact_rejects_unsafe_relative_paths(relative_path: str):
     with pytest.raises(ValidationError):
         build_model(Artifact, relative_path=relative_path)
+
+
+def test_dependencias_cobre_toda_etapa_e_e_topologica():
+    assert set(DEPENDENCIAS) == set(StageName)
+    for etapa, deps in DEPENDENCIAS.items():
+        for dep in deps:
+            assert ETAPAS.index(dep) < ETAPAS.index(etapa)
+
+
+def test_dependencias_audio_e_imagens_so_do_plano():
+    assert DEPENDENCIAS[StageName.AUDIO] == {StageName.PLANO_MIDIA}
+    assert DEPENDENCIAS[StageName.IMAGENS] == {StageName.PLANO_MIDIA}
+    assert DEPENDENCIAS[StageName.MONTAGEM] == {StageName.AUDIO, StageName.IMAGENS}
+
+
+def test_dependentes_de_pelo_grafo():
+    A, I, M, V, P = (
+        StageName.AUDIO,
+        StageName.IMAGENS,
+        StageName.MONTAGEM,
+        StageName.VALIDACAO,
+        StageName.PLANO_MIDIA,
+    )
+    assert dependentes_de(A) == (A, M, V)
+    assert dependentes_de(I) == (I, M, V)
+    assert dependentes_de(P) == (P, A, I, M, V)
+    assert dependentes_de(StageName.PREPARACAO) == ETAPAS
+    assert dependentes_de(V) == (V,)

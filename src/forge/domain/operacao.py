@@ -3,7 +3,8 @@ from __future__ import annotations
 import re
 from datetime import datetime, timedelta
 from enum import StrEnum
-from typing import Annotated, Self
+from types import MappingProxyType
+from typing import Annotated, Mapping, Self
 
 from pydantic import (
     AfterValidator,
@@ -73,6 +74,20 @@ class CommandStatus(StrEnum):
 
 
 ETAPAS = tuple(StageName)
+_S = StageName
+# Dependência direta de cada etapa; a ordem de ETAPAS continua sendo topológica.
+DEPENDENCIAS: Mapping[StageName, frozenset[StageName]] = MappingProxyType(
+    {
+        _S.PREPARACAO: frozenset(),
+        _S.PESQUISA: frozenset({_S.PREPARACAO}),
+        _S.ROTEIRO: frozenset({_S.PESQUISA}),
+        _S.PLANO_MIDIA: frozenset({_S.ROTEIRO}),
+        _S.AUDIO: frozenset({_S.PLANO_MIDIA}),
+        _S.IMAGENS: frozenset({_S.PLANO_MIDIA}),
+        _S.MONTAGEM: frozenset({_S.AUDIO, _S.IMAGENS}),
+        _S.VALIDACAO: frozenset({_S.MONTAGEM}),
+    }
+)
 JSON_OBJECT = dict[str, JsonValue]
 WINDOWS_DRIVE_PREFIX = re.compile(r"^[A-Za-z]:")
 
@@ -87,7 +102,12 @@ UtcDatetime = Annotated[AwareDatetime, AfterValidator(_require_utc)]
 
 
 def dependentes_de(stage: StageName) -> tuple[StageName, ...]:
-    return ETAPAS[ETAPAS.index(stage) :]
+    # Fecho transitivo reverso mais a própria etapa, na ordem de ETAPAS.
+    afetadas = {stage}
+    for etapa in ETAPAS:
+        if DEPENDENCIAS[etapa] & afetadas:
+            afetadas.add(etapa)
+    return tuple(etapa for etapa in ETAPAS if etapa in afetadas)
 
 
 class Video(BaseModel):

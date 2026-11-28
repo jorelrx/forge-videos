@@ -19,6 +19,17 @@ const VISTAS: { id: Vista; rotulo: string }[] = [
   { id: "demanda", rotulo: "Demanda" },
 ];
 
+type SituacaoColeta = "ativa" | "bloqueada" | "inativa";
+
+function situacaoColeta(e: EstadoColetaAberta): SituacaoColeta {
+  if (e.bloqueado_ate) return "bloqueada";
+  return e.ligada && e.yt_dlp ? "ativa" : "inativa";
+}
+
+const TOM_COLETA: Record<SituacaoColeta, string> = {
+  ativa: "badge-ok", bloqueada: "badge-warn", inativa: "badge-neutral",
+};
+
 function rotuloColeta(e: EstadoColetaAberta): string {
   if (!e.ligada) return "Coleta aberta desligada";
   if (!e.yt_dlp) return "Coleta aberta indisponível (yt-dlp ausente)";
@@ -149,7 +160,7 @@ export function MenteEstudos({ canal }: { canal: string }) {
 
   return <div className="mente-estudos">
     {erro && <div className="insight-alert mente-alerta" role="alert">{erro}</div>}
-    {coleta && <p><span className="badge" data-coleta-aberta={coleta.bloqueado_ate ? "bloqueada" : coleta.ligada && coleta.yt_dlp ? "ativa" : "inativa"}>{rotuloColeta(coleta)}</span></p>}
+    {coleta && <p><span className={`badge ${TOM_COLETA[situacaoColeta(coleta)]}`} data-coleta-aberta={situacaoColeta(coleta)}>{rotuloColeta(coleta)}</span></p>}
 
     <section className="panel mente-refs" aria-labelledby="mente-refs-titulo">
       <h2 id="mente-refs-titulo">Referências</h2>
@@ -318,8 +329,9 @@ function DetalheDoVideo({ canal, id, nomeDoCanal, onVoltar, onAbrir }: {
           : <ul className="mente-estudos-comentarios">{comentarios.perguntas.map((c, i) => <li key={i}>
             {c.texto} <small>{formatarNumero(c.curtidas)} curtidas</small></li>)}</ul>}
         <h5>Mais curtidos</h5>
-        <ul className="mente-estudos-comentarios">{comentarios.mais_curtidos.map((c, i) => <li key={i}>
-          {c.texto} <small>{formatarNumero(c.curtidas)} curtidas{c.resposta ? " · resposta" : ""}</small></li>)}</ul>
+        {comentarios.mais_curtidos.length === 0 ? <p className="empty-state">Nenhum comentário coletado neste vídeo.</p>
+          : <ul className="mente-estudos-comentarios">{comentarios.mais_curtidos.map((c, i) => <li key={i}>
+            {c.texto} <small>{formatarNumero(c.curtidas)} curtidas{c.resposta ? " · resposta" : ""}</small></li>)}</ul>}
       </> : <p className="empty-state">Comentários ainda não coletados.</p>}
     </section>
 

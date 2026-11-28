@@ -2,7 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 import { formatarDataHora, mensagemDeErro } from "../lib/mente";
-import { fontesEstudos, formatarNumero, type DemandaResposta } from "../lib/mente-estudos";
+import { fontesEstudos, formatarNumero, type DemandaResposta, type TermoDemanda } from "../lib/mente-estudos";
+
+/** A busca plana do YouTube não traz data: sem nenhuma, "0 dos últimos 90 dias" mentiria. */
+function recencia(c: TermoDemanda["concorrencia"]): string {
+  if (c.total > 0 && c.sem_data === c.total) return "sem data";
+  return `${c.recentes_90d} dos últimos 90 dias`;
+}
 
 /** Termos já pesquisados pela Mente (lidos do banco; nunca consulta a rede). */
 export function MenteDemanda({ canal }: { canal: string }) {
@@ -31,7 +37,7 @@ export function MenteDemanda({ canal }: { canal: string }) {
           <div><dt>Interrogativas</dt><dd>{t.demanda.interrogativas.length ? t.demanda.interrogativas.join("; ") : "—"}</dd></div>
           <div><dt>Modificadores</dt><dd>{t.demanda.modificadores.length ? t.demanda.modificadores.join(", ") : "—"}</dd></div>
           <div><dt>Concorrência</dt><dd>
-            {t.concorrencia.total} vídeos, {t.concorrencia.recentes_90d} dos últimos 90 dias, {t.concorrencia.canais_distintos_top10} canais no top 10;
+            {t.concorrencia.total} vídeos, {recencia(t.concorrencia)}, {t.concorrencia.canais_distintos_top10} canais no top 10;
             mediana de views {formatarNumero(t.concorrencia.mediana_views === null ? null : Math.round(t.concorrencia.mediana_views))}
           </dd></div>
           <div><dt>Palavras-chave</dt><dd>{t.palavras_chave.length ? t.palavras_chave.join(", ") : "—"}</dd></div>

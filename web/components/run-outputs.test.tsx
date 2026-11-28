@@ -73,6 +73,33 @@ describe("RunOutputs", () => {
     expect(screen.getByRole("button", { name: /b001/ }).getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("mostra a tentativa e o tempo de geração do áudio", async () => {
+    const item = {
+      id: "work-b001", stage_run_id: "audio-stage", item_key: "b001", status: "succeeded",
+      input: { texto: "Fala limpa.", secao: "Gancho" }, input_hash: "b".repeat(64),
+      attempts: 1, duration_ms: 12400, failure_code: null, failure_message: null,
+    };
+    const audio = (metadata: Record<string, unknown>) => artifact({
+      id: "audio-1", work_item_id: "work-b001", kind: "audio.wav",
+      relative_path: "video/audio/b001.wav", mime_type: "audio/wav", metadata,
+    });
+    const stages = { audio: { stage_run: { status: "running" }, items: [item], metrics: {} } };
+    const view = render(<RunOutputs run={makeRun({
+      artifacts: [audio({ seed: 1042, tentativa: 2, backend: "vulkan", geracao_ms: 12400 })], stages,
+    })} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Áudios/ }));
+
+    expect(await screen.findByText("Tentativa 2 · semente 1042 · GPU · gerado em 12,4 s")).not.toBeNull();
+
+    view.rerender(<RunOutputs run={makeRun({
+      artifacts: [audio({ seed: 42, tentativa: 4, backend: "cpu", geracao_ms: 65000 })], stages,
+    })} />);
+    expect(screen.getByText("Tentativa 4 · semente 42 · CPU · gerado em 1 min 05 s")).not.toBeNull();
+
+    view.rerender(<RunOutputs run={makeRun({ artifacts: [audio({ seed: 42 })], stages })} />);
+    expect(view.container.querySelector(".audio-generation")).toBeNull();
+  });
+
   it("mostra aguardando e erro de prévia sem criar artefatos", async () => {
     const run = makeRun({
       run: { id: "run-1", status: "failed" },

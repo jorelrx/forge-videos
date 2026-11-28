@@ -197,6 +197,24 @@ function OutputEmpty({ title, detail }: { title: string; detail: string }) {
   return <div className="output-empty"><span aria-hidden="true">◇</span><h3>{title}</h3><p>{detail}</p></div>;
 }
 
+function formatDuration(ms: number): string {
+  if (ms < 60000) return `${(ms / 1000).toFixed(1).replace(".", ",")} s`;
+  const total = Math.round(ms / 1000);
+  return `${Math.floor(total / 60)} min ${String(total % 60).padStart(2, "0")} s`;
+}
+
+/** "Tentativa 2 · semente 1042 · GPU · gerado em 12,4 s", do metadata gravado pelo executor de áudio. */
+function audioGeneration(metadata: Artifact["metadata"]): string | null {
+  const tentativa = metadata.tentativa;
+  const geracao = metadata.geracao_ms;
+  if (typeof tentativa !== "number" || typeof geracao !== "number") return null;
+  const parts = [`Tentativa ${tentativa}`];
+  if (typeof metadata.seed === "number") parts.push(`semente ${metadata.seed}`);
+  if (typeof metadata.backend === "string") parts.push(metadata.backend === "cpu" ? "CPU" : "GPU");
+  parts.push(`gerado em ${formatDuration(geracao)}`);
+  return parts.join(" · ");
+}
+
 function AudioOutputs({ run, artifacts }: { run: RunView; artifacts: Artifact[] }) {
   const items = stageItems(run, "audio");
   const byWorkItem = new Map(artifacts.filter((item) => item.work_item_id).map((item) => [item.work_item_id!, item]));
@@ -207,6 +225,7 @@ function AudioOutputs({ run, artifacts }: { run: RunView; artifacts: Artifact[] 
     ? byWorkItem.get(selected.id)
     : artifacts.find((artifact) => artifact.relative_path === selectedItem) ?? artifacts[0];
   const text = typeof selected?.input.texto === "string" ? visibleText(selected.input.texto).text : "";
+  const generation = selectedArtifact ? audioGeneration(selectedArtifact.metadata) : null;
 
   if (items.length === 0 && artifacts.length === 0) return <OutputEmpty title="Áudios aguardando" detail={stageHint(run, "audio")} />;
   return (
@@ -232,6 +251,7 @@ function AudioOutputs({ run, artifacts }: { run: RunView; artifacts: Artifact[] 
         {selectedArtifact ? (
           <>
             <div className="output-detail-heading"><div><small>{selected?.item_key ?? selectedArtifact.relative_path.split("/").pop()}</small><h3>{selected && typeof selected.input.secao === "string" ? selected.input.secao : "Narração"}</h3></div><span className="output-ready">Pronto</span></div>
+            {generation && <p className="audio-generation">{generation}</p>}
             {text && <p className="spoken-text">{text}</p>}
             {mediaError === selectedArtifact.id
               ? <div className="media-unavailable">Arquivo de áudio indisponível.</div>

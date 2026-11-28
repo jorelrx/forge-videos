@@ -659,3 +659,135 @@ def test_erro_inesperado_ao_subir_servidor_cpu_nao_tenta_de_novo_por_item(tmp_pa
     assert fabrica.backends.count("cpu-tentativa") == 1
     falhas = {e["payload"]["item_key"]: e["payload"]["failure_code"] for e in _de(eventos, "item.failed")}
     assert falhas == {"b001": "tts_servidor_indisponivel", "b002": "tts_servidor_indisponivel"}
+
+
+# -- tentativa e tempo de geração no metadata --------------------------------
+
+import threading as _threading
+
+
+class _Relogio(_threading.local):
+    """Relógio por thread que só anda quando o cliente sintetiza: o tempo de
+    cada trecho fica determinístico mesmo com GPU e CPU em paralelo."""
+
+    t = 0.0
+
+
+class _ClienteCronometrado(Cliente):
+    def __init__(self, relogio, roteiro=None, passo=1.5):
+        super().__init__(roteiro)
+        self.relogio = relogio
+        self.passo = passo
+
+    def synthesize(self, request, servidor, destino):
+        self.relogio.t += self.passo
+        return super().synthesize(request, servidor, destino)
+
+
+def _cronometrado(monkeypatch, roteiro=None):
+    relogio = _Relogio()
+    monkeypatch.setattr("forge.executors.audio.monotonic", lambda: relogio.t)
+    return _ClienteCronometrado(relogio, roteiro)
+
+
+def _meta(result, key):
+    return next(a for a in result.artifacts if a.item_key == key).metadata
+
+
+def test_audio_de_primeira_registra_tentativa_backend_e_tempo(tmp_path, monkeypatch):
+    cliente = _cronometrado(monkeypatch)
+    eventos = []
+    result = _executor(tmp_path, cliente).run(_snapshot(tmp_path), lambda **e: eventos.append(e))
+
+    meta = _meta(result, "b001")
+    assert meta["tentativa"] == 1 and meta["pedidos"] == 1
+    assert meta["backend"] == "vulkan" and meta["geracao_ms"] == 1500
+    criado = next(e for e in _de(eventos, "artifact.created") if e["payload"]["item_key"] == "b001")
+    assert criado["payload"]["metadata"]["tentativa"] == 1
+    sucesso = next(e for e in _de(eventos, "item.succeeded") if e["payload"]["item_key"] == "b001")
+    assert sucesso["message"] == "Narração concluída · tentativa 1 · semente 42 · vulkan · 1,5 s"
+    assert sucesso["payload"]["tentativa"] == 1 and sucesso["payload"]["duration_ms"] == 1500
+
+
+def test_troca_de_seed_conta_a_tentativa_e_soma_o_tempo(tmp_path, monkeypatch):
+    cliente = _cronometrado(monkeypatch, lambda k, s, b: "max_tokens" if (k, s) == ("b002", 42) else "ok")
+    result = _executor(tmp_path, cliente).run(_snapshot(tmp_path), lambda **e: None)
+
+    meta = _meta(result, "b002")
+    assert (meta["seed"], meta["tentativa"], meta["pedidos"]) == (1042, 2, 2)
+    assert meta["geracao_ms"] == 3000
+
+
+def test_reinicio_do_servidor_continua_a_contagem(tmp_path, monkeypatch):
+    quedas = iter([True])
+    cliente = _cronometrado(monkeypatch, lambda k, s, b: "caiu" if k == "b002" and next(quedas, False) else "ok")
+    result = _executor(tmp_path, cliente).run(_snapshot(tmp_path), lambda **e: None)
+
+    meta = _meta(result, "b002")
+    assert (meta["seed"], meta["tentativa"]) == (42, 2)
+    assert meta["geracao_ms"] == 3000
+
+
+def test_recuperado_na_cpu_conta_as_tentativas_da_gpu(tmp_path, monkeypatch):
+    cliente = _cronometrado(monkeypatch, lambda k, s, b: "max_tokens" if k == "b002" and b == "vulkan" else "ok")
+    result = _executor(tmp_path, cliente).run(_snapshot(tmp_path), lambda **e: None)
+
+    meta = _meta(result, "b002")
+    assert (meta["backend"], meta["seed"], meta["tentativa"], meta["pedidos"]) == ("cpu", 42, 4, 4)
+    assert meta["geracao_ms"] == 6000
+
+
+def test_silencio_sem_cura_marca_a_tentativa_do_audio_guardado(tmp_path, monkeypatch):
+    cliente = _cronometrado(monkeypatch, lambda k, s, b: "silencio" if k == "b002" else "ok")
+    result = _executor(tmp_path, cliente).run(_snapshot(tmp_path), lambda **e: None)
+
+    meta = _meta(result, "b002")
+    assert (meta["backend"], meta["seed"], meta["tentativa"], meta["pedidos"]) == ("cpu", 2042, 6, 6)
+    assert meta["geracao_ms"] == 9000
+
+
+def test_outlier_regerado_continua_a_contagem(tmp_path, monkeypatch):
+    relogio = _Relogio()
+    monkeypatch.setattr("forge.executors.audio.monotonic", lambda: relogio.t)
+    cliente = _ClienteVoz()
+    original = cliente.synthesize
+
+    def synthesize(request, servidor, destino):
+        relogio.t += 1.5
+        return original(request, servidor, destino)
+
+    cliente.synthesize = synthesize
+    result = _executor(tmp_path, cliente).run(_snapshot_cinco(tmp_path), lambda **e: None)
+
+    meta = _meta(result, "b003")
+    assert (meta["seed"], meta["tentativa"], meta["pedidos"]) == (1042, 2, 2)
+    assert meta["geracao_ms"] == 3000
+
+
+def test_audio_reutilizado_mantem_tentativa_e_tempo_da_geracao(tmp_path):
+    snapshot = _snapshot(tmp_path)
+    reusable = snapshot.run_dir / "video" / "audio" / "b001.wav"
+    _wav(reusable)
+    from forge.domain.operacao import Artifact
+    from forge.domain.execucao import ReusableOutput
+    from forge.executors.plano_midia import hash_json
+
+    artifact = Artifact(
+        id="prior-audio", run_id=snapshot.run_id, stage_run_id="previous-stage",
+        work_item_id="previous-item", kind="audio.wav",
+        relative_path="video/audio/b001.wav",
+        sha256=__import__("hashlib").sha256(reusable.read_bytes()).hexdigest(),
+        size_bytes=reusable.stat().st_size, mime_type="audio/wav",
+        metadata={"seed": 1042, "tentativa": 2, "pedidos": 2, "backend": "vulkan", "geracao_ms": 8400},
+        is_current=True, created_at="2026-09-13T00:00:00Z",
+    )
+    result = _executor(tmp_path).run(
+        snapshot.model_copy(update={"reusable_outputs": [ReusableOutput(
+            artifact=artifact,
+            input_hash=hash_json({"id": "b001", "secao": "A", "texto": "Primeiro texto."}),
+        )]}),
+        lambda **event: None,
+    )
+
+    meta = _meta(result, "b001")
+    assert (meta["seed"], meta["tentativa"], meta["backend"], meta["geracao_ms"]) == (1042, 2, "vulkan", 8400)

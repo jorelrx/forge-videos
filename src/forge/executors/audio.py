@@ -104,6 +104,41 @@ class _Tentativa:
     seed: int | None = None
     falha: FailureDetail | None = None
     elapsed_ms: int = 0
+    # `pedidos` conta toda síntese pedida para o trecho; `numero` é o pedido
+    # que produziu `artefato` (no silêncio sem cura, o guardado, não o último).
+    pedidos: int = 0
+    numero: int | None = None
+
+    def depois_de(self, anterior: "_Tentativa") -> "_Tentativa":
+        """Esta tentativa como continuação de `anterior` (reinício, fila de CPU):
+        a contagem e o tempo seguem de onde a outra parou."""
+        self.pedidos += anterior.pedidos
+        self.elapsed_ms += anterior.elapsed_ms
+        if self.numero is not None:
+            self.numero += anterior.pedidos
+        return self
+
+
+# Metadados de geração de um áudio: viajam com o artefato reutilizado, porque
+# `_artifact_for` remonta o metadata a partir do WAV e não os conhece.
+CHAVES_GERACAO = ("tentativa", "pedidos", "backend", "geracao_ms")
+
+
+def resumo_geracao(metadata: dict[str, Any]) -> str:
+    """Mensagem do log ao vivo: "Narração concluída · tentativa 2 · semente 1042 · vulkan · 12,4 s"."""
+    partes = ["Narração concluída", f"tentativa {metadata['tentativa']}"]
+    if metadata.get("seed") is not None:
+        partes.append(f"semente {metadata['seed']}")
+    partes.append(str(metadata["backend"]))
+    partes.append(f"{metadata['geracao_ms'] / 1000:.1f} s".replace(".", ","))
+    return " · ".join(partes)
+
+
+def _herdar_geracao(output: ArtifactOutput, origem: dict[str, Any]) -> ArtifactOutput:
+    herdado = {chave: origem[chave] for chave in CHAVES_GERACAO if chave in origem}
+    if not herdado:
+        return output
+    return output.model_copy(update={"metadata": {**output.metadata, **herdado}})
 
 
 class _Lado:
@@ -457,7 +492,7 @@ class AudioExecutor(StageImplementation):
                 seed = int(artifact.metadata.get("seed", self.settings.tts_seed))
                 output, findings = self._artifact_for(context, item.item_key, path, seed=seed)
                 if output is not None and not findings:
-                    return path, output
+                    return path, _herdar_geracao(output, artifact.metadata)
         return None
 
     def _reusable_output(
@@ -473,7 +508,7 @@ class AudioExecutor(StageImplementation):
             seed = int(artifact.metadata.get("seed", self.settings.tts_seed))
             output, findings = self._artifact_for(context, item.item_key, path, seed=seed)
             if output is not None and not findings:
-                return path, output
+                return path, _herdar_geracao(output, artifact.metadata)
         return None
 
     def _voice_outlier_keys(self, artifacts: dict[str, ArtifactOutput]) -> list[str]:
@@ -507,20 +542,24 @@ class AudioExecutor(StageImplementation):
         """Laço de sementes de um trecho num servidor. Sem efeito colateral
         além do WAV: roda tanto na thread principal quanto na de CPU."""
         started = monotonic()
-        guardado: tuple[Path, ArtifactOutput, int] | None = None
+        guardado: tuple[Path, ArtifactOutput, int, int] | None = None
         ultima: FailureDetail | None = None
+        pedidos = 0
 
         def elapsed() -> int:
             return round((monotonic() - started) * 1000)
 
         for seed in self._seeds():
+            pedidos += 1
             outcome = self.client.synthesize(self._request(item, seed=seed), servidor, output_dir)
             if outcome.failure is not None:
                 code = outcome.failure.code
                 if code in FALHAS_DE_SERVIDOR:
-                    return _Tentativa("servidor", falha=outcome.failure, seed=seed, elapsed_ms=elapsed())
+                    return _Tentativa("servidor", falha=outcome.failure, seed=seed,
+                                      elapsed_ms=elapsed(), pedidos=pedidos)
                 if code != "tts_max_tokens_before_eoc":
-                    return _Tentativa("config", falha=outcome.failure, seed=seed, elapsed_ms=elapsed())
+                    return _Tentativa("config", falha=outcome.failure, seed=seed,
+                                      elapsed_ms=elapsed(), pedidos=pedidos)
                 ultima = outcome.failure
                 continue
             output, findings = self._artifact_for(context, item.item_key, outcome.path, seed=seed)
@@ -532,7 +571,7 @@ class AudioExecutor(StageImplementation):
                 continue
             silencio = float(output.metadata.get("silencio_max", 0.0))
             if silencio > SILENCIO_MAXIMO_SEGUNDOS:
-                guardado = (outcome.path, output, seed)
+                guardado = (outcome.path, output, seed, pedidos)
                 ultima = FailureDetail(
                     code="audio_silence",
                     message="Bloco com silêncio longo no meio da fala",
@@ -545,11 +584,13 @@ class AudioExecutor(StageImplementation):
                     services={"silencio_max": silencio},
                 )
                 continue
-            return _Tentativa("ok", artefato=output, path=outcome.path, seed=seed, elapsed_ms=elapsed())
+            return _Tentativa("ok", artefato=output, path=outcome.path, seed=seed,
+                              elapsed_ms=elapsed(), pedidos=pedidos, numero=pedidos)
         if guardado is not None:
-            path, output, seed = guardado
-            return _Tentativa("trecho", artefato=output, path=path, seed=seed, falha=ultima, elapsed_ms=elapsed())
-        return _Tentativa("trecho", falha=ultima, elapsed_ms=elapsed())
+            path, output, seed, numero = guardado
+            return _Tentativa("trecho", artefato=output, path=path, seed=seed, falha=ultima,
+                              elapsed_ms=elapsed(), pedidos=pedidos, numero=numero)
+        return _Tentativa("trecho", falha=ultima, elapsed_ms=elapsed(), pedidos=pedidos)
 
     def _processar(
         self, context: RunSnapshot, item: WorkItemPlan, lado: _Lado, *, output_dir: Path,
@@ -564,14 +605,15 @@ class AudioExecutor(StageImplementation):
             lado.disponivel = False
             return tentativa
         lado.reiniciou = True
+        anterior = tentativa
         try:
             lado.servidor.reiniciar()
         except (ServidorIndisponivel, ContratoServidorQuebrado) as error:
             lado.disponivel = False
             lado.motivo = str(error)
             lado.contrato = isinstance(error, ContratoServidorQuebrado)
-            return _Tentativa("servidor", falha=lado.falha_indisponivel(item.item_key))
-        tentativa = self._tentar(context, item, lado.servidor, output_dir=output_dir)
+            return _Tentativa("servidor", falha=lado.falha_indisponivel(item.item_key)).depois_de(anterior)
+        tentativa = self._tentar(context, item, lado.servidor, output_dir=output_dir).depois_de(anterior)
         if tentativa.classe == "servidor":
             lado.disponivel = False
         return tentativa
@@ -589,13 +631,19 @@ class AudioExecutor(StageImplementation):
         by_key = {item.item_key: item for item in plan.items}
         for key in list(self._voice_outlier_keys(artifacts)):
             item = by_key[key]
+            anterior = artifacts[key].metadata
+            pedidos = int(anterior.get("pedidos", anterior.get("tentativa", 0)))
+            geracao_ms = int(anterior.get("geracao_ms", 0))
             for seed in self.alternate_seeds:
                 if key not in self._voice_outlier_keys(artifacts):
                     break
                 if lado is None or not lado.disponivel:
                     logger.warning("Outlier de voz não regenerado: servidor indisponível", item_key=key)
                     return
+                started = monotonic()
                 outcome = self.client.synthesize(self._request(item, seed=seed), lado.servidor, output_dir)
+                pedidos += 1
+                geracao_ms += round((monotonic() - started) * 1000)
                 if not outcome.ok or outcome.path is None:
                     if outcome.failure is not None and outcome.failure.code in FALHAS_DE_SERVIDOR:
                         lado.disponivel = False
@@ -603,6 +651,10 @@ class AudioExecutor(StageImplementation):
                 output, findings = self._artifact_for(context, key, outcome.path, seed=seed)
                 if output is None or findings:
                     continue
+                output = output.model_copy(update={"metadata": {
+                    **output.metadata, "tentativa": pedidos, "pedidos": pedidos,
+                    "backend": lado.backend, "geracao_ms": geracao_ms,
+                }})
                 paths[key] = outcome.path
                 artifacts[key] = output
                 emit(
@@ -640,7 +692,7 @@ class AudioExecutor(StageImplementation):
                     context, item.item_key, path, seed=int(metadata["seed"]),
                 )
                 if output is not None and not findings:
-                    found = path, output
+                    found = path, _herdar_geracao(output, metadata)
             if found is not None:
                 reusable[item.item_key] = found
             else:
@@ -660,6 +712,7 @@ class AudioExecutor(StageImplementation):
             if refreshed is None or findings:
                 pending.append(item)
                 continue
+            refreshed = _herdar_geracao(refreshed, output.metadata)
             paths[item.item_key], artifacts[item.item_key] = destination, refreshed
             emit(kind="item.started", level="info", message="Narração reutilizada", payload={"item_key": item.item_key, "duration_ms": 0})
             emit(kind="artifact.created", level="info", message="Áudio reutilizado", payload=refreshed.model_dump(mode="json"))
@@ -669,11 +722,20 @@ class AudioExecutor(StageImplementation):
         recuperacao = "cpu" if principal != "cpu" else None
 
         def aceitar(item: WorkItemPlan, tentativa: _Tentativa, backend: str) -> None:
-            paths[item.item_key], artifacts[item.item_key] = tentativa.path, tentativa.artefato
+            artefato = tentativa.artefato.model_copy(update={"metadata": {
+                **tentativa.artefato.metadata,
+                "tentativa": tentativa.numero or tentativa.pedidos,
+                "pedidos": tentativa.pedidos,
+                "backend": backend,
+                "geracao_ms": tentativa.elapsed_ms,
+            }})
+            paths[item.item_key], artifacts[item.item_key] = tentativa.path, artefato
             emit(kind="artifact.created", level="info", message="Áudio criado",
-                 payload=tentativa.artefato.model_dump(mode="json"))
-            emit(kind="item.succeeded", level="info", message="Narração concluída", payload={
+                 payload=artefato.model_dump(mode="json"))
+            meta = artefato.metadata
+            emit(kind="item.succeeded", level="info", message=resumo_geracao(meta), payload={
                 "item_key": item.item_key, "duration_ms": tentativa.elapsed_ms, "backend": backend,
+                "tentativa": meta["tentativa"], "seed": meta.get("seed"),
             })
 
         def falhar(item: WorkItemPlan, falha: FailureDetail, backend: str, **extra: Any) -> None:
@@ -707,11 +769,14 @@ class AudioExecutor(StageImplementation):
                 logger.error("Servidor TTS não subiu", backend=principal, error=str(error))
                 lado_principal = _Lado(None, principal, motivo=str(error))
 
-            originais: dict[str, tuple[WorkItemPlan, FailureDetail]] = {}
+            originais: dict[str, tuple[WorkItemPlan, _Tentativa, FailureDetail]] = {}
             trabalhador: _TrabalhadorCPU | None = None
 
             def tratar_cpu(item: WorkItemPlan, tentativa: _Tentativa) -> None:
-                _, original = originais.pop(item.item_key)
+                _, na_gpu, original = originais.pop(item.item_key)
+                # Na CPU a contagem e o tempo continuam os da GPU: o trecho já
+                # gastou aqueles pedidos antes de entrar na fila.
+                tentativa = tentativa.depois_de(na_gpu)
                 sucesso = tentativa.classe == "ok"
                 final = tentativa.falha or self._failure_from_findings(item.item_key, [])
                 emit(
@@ -772,7 +837,7 @@ class AudioExecutor(StageImplementation):
                                 "original_failure_stderr": original.services.get("stderr_tail", ""),
                             },
                         )
-                        originais[item.item_key] = (item, original)
+                        originais[item.item_key] = (item, tentativa, original)
                         if trabalhador is None:
                             trabalhador = _TrabalhadorCPU(self, context, recuperacao, output_dir)
                         trabalhador.enfileirar(item)
@@ -791,7 +856,7 @@ class AudioExecutor(StageImplementation):
                         if trabalhador.vivo:
                             continue
                         drenar()
-                        for item, _ in list(originais.values()):
+                        for item, _, _ in list(originais.values()):
                             tratar_cpu(item, _Tentativa(
                                 "servidor",
                                 falha=_Lado(None, recuperacao, motivo="thread de CPU encerrada")

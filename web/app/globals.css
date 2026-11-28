@@ -1217,6 +1217,7 @@ button.nav-item {
 .output-detail-heading h3 { margin: 2px 0 0; font-size: var(--text-md); font-weight: 600; }
 .output-ready { color: var(--ok); font-size: var(--text-xs); }
 .spoken-text { margin: 0; color: var(--text-2); font-size: var(--text-sm); line-height: 1.7; }
+.audio-generation { margin: 0; color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .output-detail audio { width: 100%; height: 42px; }
 .image-detail { align-items: center; }
 .image-detail img { display: block; width: 100%; max-height: 380px; border-radius: var(--radius-sm); background: var(--bg); object-fit: contain; }

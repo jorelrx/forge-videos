@@ -36,3 +36,20 @@ def test_build_control_plane_duas_vezes_preserva_run_existente(tmp_path):
     second_control_plane = build_control_plane(settings)
 
     assert second_control_plane.get_run(run.id).run == run
+
+
+def test_build_worker_injeta_seletor_paralelo(tmp_path):
+    from forge.domain.operacao import StageName
+    from forge.services.studio import build_worker
+
+    settings = Settings(
+        _env_file=None, studio_db_path=tmp_path / "forge.db", image_provider="codex"
+    )
+    control_plane = build_control_plane(settings)
+    _, run = enqueue(control_plane)
+    etapas = {item.stage: item for item in control_plane.get_run(run.id).stages}
+    audio, imagens = etapas[StageName.AUDIO], etapas[StageName.IMAGENS]
+
+    worker = build_worker(settings, executors={})
+
+    assert worker.seletor([audio, imagens]) == [audio, imagens]

@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from forge.domain.operacao import ETAPAS, StageName
+from forge.domain.paralelismo import grupo_paralelo
 from forge.infrastructure.config import Settings
 from forge.repositories.connection import Database
 from forge.repositories.schema import init_db
@@ -46,4 +47,9 @@ def build_worker(
         executors=executors,
         redactor=Redactor(settings.secret_values()),
         runs_root=settings.studio_runs_dir,
+        seletor=lambda prontas: grupo_paralelo(
+            prontas,
+            image_provider=settings.image_provider,
+            ligado=settings.etapas_paralelas,
+        ),
     )

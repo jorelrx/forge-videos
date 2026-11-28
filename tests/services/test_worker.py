@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -695,3 +697,304 @@ def test_run_once_interrompe_todas_as_orfas(db, control_plane):
     assert processada is not None and processada.status is RunStatus.INTERRUPTED
     assert stage_for(control_plane, run.id, StageName.AUDIO).status is StageStatus.INTERRUPTED
     assert stage_for(control_plane, run.id, StageName.IMAGENS).status is StageStatus.INTERRUPTED
+
+
+# --- Grupo paralelo (Áudio + Imagens) ---------------------------------------
+
+ESPERA = 5
+
+
+def run_pronta_para_midia(db, control_plane):
+    """Run com PREPARACAO..PLANO_MIDIA concluídas: Áudio e Imagens prontas."""
+    run = enqueue(control_plane)
+    with db.transaction(immediate=True) as conn:
+        repo = OperacaoRepository(conn)
+        for stage in repo.current_stages(run.id):
+            if stage.stage in {
+                StageName.PREPARACAO,
+                StageName.PESQUISA,
+                StageName.ROTEIRO,
+                StageName.PLANO_MIDIA,
+            }:
+                repo.save_stage(stage.model_copy(update={"status": StageStatus.SUCCEEDED}))
+    return run
+
+
+def status_de(db, run_id: str, stage: StageName) -> StageStatus:
+    with db.connection() as conn:
+        return next(
+            item.status
+            for item in OperacaoRepository(conn).current_stages(run_id)
+            if item.stage is stage
+        )
+
+
+def vigiar(db, run_id: str, condicao, evento: threading.Event) -> threading.Thread:
+    """Seta `evento` quando `condicao(db, run_id)` vale, lendo o banco de outra thread."""
+
+    def laco():
+        limite = time.monotonic() + ESPERA
+        while time.monotonic() < limite:
+            if condicao(db, run_id):
+                evento.set()
+                return
+            time.sleep(0.01)
+
+    thread = threading.Thread(target=laco, daemon=True)
+    thread.start()
+    return thread
+
+
+class FuncExecutor:
+    def __init__(self, func) -> None:
+        self.func = func
+        self.contexts = []
+
+    def execute(self, context, emit):
+        self.contexts.append(context)
+        return self.func(context, emit)
+
+
+def worker_paralelo(db, executors, **kwargs):
+    return StudioWorker(
+        db,
+        worker_id="worker-a",
+        lease_seconds=45,
+        executors=executors,
+        now=lambda: FIXED_NOW,
+        seletor=lambda prontas: list(prontas),
+        **kwargs,
+    )
+
+
+def test_grupo_roda_audio_e_imagens_ao_mesmo_tempo(db, control_plane):
+    run = run_pronta_para_midia(db, control_plane)
+    barreira = threading.Barrier(2, timeout=ESPERA)
+
+    def junto(context, emit):
+        barreira.wait()
+        return StageResult(current_items=1, total_items=1)
+
+    worker = worker_paralelo(
+        db, {StageName.AUDIO: FuncExecutor(junto), StageName.IMAGENS: FuncExecutor(junto)}
+    )
+
+    processada = worker.run_once()
+
+    assert processada is not None
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.SUCCEEDED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.SUCCEEDED
+    assert control_plane.get_run(run.id).run.status is RunStatus.RUNNING
+    kinds = [event.kind for event in control_plane.events_after(0, run_id=run.id)]
+    primeiro_fim = kinds.index("stage.succeeded")
+    assert kinds.count("stage.started") == 2
+    assert all(i < primeiro_fim for i, k in enumerate(kinds) if k == "stage.started")
+    assert kinds.count("stage.succeeded") == 2
+
+
+def test_etapa_rapida_fecha_antes_da_lenta(db, control_plane):
+    run = run_pronta_para_midia(db, control_plane)
+    liberar = threading.Event()
+
+    def rapida(context, emit):
+        return StageResult(current_items=1, total_items=1)
+
+    def lenta(context, emit):
+        assert liberar.wait(ESPERA), "Áudio não fechou antes de Imagens terminar"
+        return StageResult(current_items=1, total_items=1)
+
+    vigiar(
+        db,
+        run.id,
+        lambda db, rid: status_de(db, rid, StageName.AUDIO) is StageStatus.SUCCEEDED
+        and status_de(db, rid, StageName.IMAGENS) is StageStatus.RUNNING,
+        liberar,
+    )
+    worker = worker_paralelo(
+        db, {StageName.AUDIO: FuncExecutor(rapida), StageName.IMAGENS: FuncExecutor(lenta)}
+    )
+
+    worker.run_once()
+
+    assert liberar.is_set()
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.SUCCEEDED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.SUCCEEDED
+
+
+def test_falha_de_uma_nao_cancela_a_irma(db, control_plane):
+    run = run_pronta_para_midia(db, control_plane)
+    imagens_falhou = threading.Event()
+    cancelado = []
+
+    def audio(context, emit):
+        assert imagens_falhou.wait(ESPERA)
+        cancelado.append(context.cancel_event.is_set())
+        return StageResult(current_items=1, total_items=1)
+
+    def imagens(context, emit):
+        return StageResult(
+            failure_code="codex_usage_limit", failure_message="Cota do Codex esgotada"
+        )
+
+    vigiar(
+        db,
+        run.id,
+        lambda db, rid: status_de(db, rid, StageName.IMAGENS) is StageStatus.FAILED,
+        imagens_falhou,
+    )
+    worker = worker_paralelo(
+        db, {StageName.AUDIO: FuncExecutor(audio), StageName.IMAGENS: FuncExecutor(imagens)}
+    )
+
+    processada = worker.run_once()
+
+    assert cancelado == [False]
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.SUCCEEDED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.FAILED
+    detalhe = control_plane.get_run(run.id).run
+    assert processada is not None and processada.status is RunStatus.FAILED
+    assert detalhe.status is RunStatus.FAILED
+    assert detalhe.failure_code == "codex_usage_limit"
+    assert detalhe.lease_owner is None
+
+
+def test_falha_dupla_usa_a_primeira_em_ordem(db, control_plane):
+    run = run_pronta_para_midia(db, control_plane)
+    imagens_falhou = threading.Event()
+
+    def audio(context, emit):
+        assert imagens_falhou.wait(ESPERA)
+        return StageResult(failure_code="tts_vulkan_oom", failure_message="Sem VRAM")
+
+    def imagens(context, emit):
+        return StageResult(
+            failure_code="codex_usage_limit", failure_message="Cota do Codex esgotada"
+        )
+
+    vigiar(
+        db,
+        run.id,
+        lambda db, rid: status_de(db, rid, StageName.IMAGENS) is StageStatus.FAILED,
+        imagens_falhou,
+    )
+    worker = worker_paralelo(
+        db, {StageName.AUDIO: FuncExecutor(audio), StageName.IMAGENS: FuncExecutor(imagens)}
+    )
+
+    worker.run_once()
+
+    detalhe = control_plane.get_run(run.id).run
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.FAILED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.FAILED
+    assert detalhe.status is RunStatus.FAILED
+    assert (detalhe.failure_code, detalhe.failure_message) == ("tts_vulkan_oom", "Sem VRAM")
+
+
+def test_pausa_durante_grupo_so_pausa_run_no_fim(db, control_plane):
+    run = run_pronta_para_midia(db, control_plane)
+    audio_fechou = threading.Event()
+    visto = {}
+
+    def audio(context, emit):
+        visto["comando"] = control_plane.request_pause(
+            context.run.id, idempotency_key="pausa-no-grupo"
+        ).id
+        return StageResult(current_items=1, total_items=1)
+
+    def imagens(context, emit):
+        assert audio_fechou.wait(ESPERA)
+        atual = control_plane.get_run(context.run.id).run
+        visto["lease_owner"] = atual.lease_owner
+        visto["status"] = atual.status
+        return StageResult(current_items=1, total_items=2)
+
+    vigiar(
+        db,
+        run.id,
+        lambda db, rid: status_de(db, rid, StageName.AUDIO) is StageStatus.PAUSED,
+        audio_fechou,
+    )
+    worker = worker_paralelo(
+        db, {StageName.AUDIO: FuncExecutor(audio), StageName.IMAGENS: FuncExecutor(imagens)}
+    )
+
+    processada = worker.run_once()
+
+    assert visto["lease_owner"] == "worker-a"
+    assert visto["status"] is RunStatus.PAUSING
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.PAUSED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.PAUSED
+    detalhe = control_plane.get_run(run.id).run
+    assert processada is not None and processada.status is RunStatus.PAUSED
+    assert detalhe.status is RunStatus.PAUSED
+    assert detalhe.lease_owner is None
+    with db.connection() as conn:
+        comando = ComandosRepository(conn).get(visto["comando"])
+    assert comando is not None and comando.status is CommandStatus.APPLIED
+    eventos = control_plane.events_after(0, run_id=run.id)
+    pausas = [event for event in eventos if event.kind == "run.paused"]
+    assert len(pausas) == 1
+    assert sorted(pausas[0].payload["stages"]) == ["audio", "imagens"]
+
+
+def test_perda_de_lease_cancela_o_grupo(db, control_plane):
+    run = run_pronta_para_midia(db, control_plane)
+    cancelados = []
+    lock = threading.Lock()
+
+    def expira_e_espera(context, emit):
+        # O lease usa o relógio real; FIXED_NOW está no passado, então a
+        # próxima renovação do heartbeat falha e `interrupt_expired` (com
+        # FIXED_NOW) enxerga o lease vencido.
+        with db.transaction(immediate=True) as conn:
+            conn.execute(
+                "UPDATE runs SET lease_expires_at = ? WHERE id = ?",
+                ((FIXED_NOW - timedelta(seconds=1)).isoformat(), context.run.id),
+            )
+        visto = context.cancel_event.wait(ESPERA)
+        with lock:
+            cancelados.append(visto)
+        return StageResult(current_items=1, total_items=1)
+
+    def espera(context, emit):
+        visto = context.cancel_event.wait(ESPERA)
+        with lock:
+            cancelados.append(visto)
+        return StageResult(current_items=1, total_items=1)
+
+    worker = worker_paralelo(
+        db,
+        {StageName.AUDIO: FuncExecutor(expira_e_espera), StageName.IMAGENS: FuncExecutor(espera)},
+        heartbeat_seconds=0.01,
+    )
+
+    processada = worker.run_once()
+
+    assert cancelados == [True, True]
+    assert processada is not None and processada.status is RunStatus.INTERRUPTED
+    assert status_de(db, run.id, StageName.AUDIO) is StageStatus.INTERRUPTED
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.INTERRUPTED
+
+
+def test_seletor_padrao_e_sequencial(db, control_plane):
+    run = run_pronta_para_midia(db, control_plane)
+    audio = FakeExecutor(StageResult(current_items=1, total_items=1))
+    imagens = FakeExecutor(StageResult(current_items=1, total_items=1))
+    worker = StudioWorker(
+        db,
+        worker_id="worker-a",
+        lease_seconds=45,
+        executors={StageName.AUDIO: audio, StageName.IMAGENS: imagens},
+        now=lambda: FIXED_NOW,
+    )
+
+    worker.run_once()
+
+    assert len(audio.contexts) == 1
+    assert imagens.contexts == []
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.PENDING
+
+    worker.run_once()
+
+    assert len(imagens.contexts) == 1
+    assert status_de(db, run.id, StageName.IMAGENS) is StageStatus.SUCCEEDED

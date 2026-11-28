@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator, Mapping
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
@@ -9,6 +10,7 @@ from threading import Event, Thread
 from typing import Protocol
 
 from forge.domain.operacao import (
+    ETAPAS,
     JSON_OBJECT,
     Artifact,
     Command,
@@ -23,6 +25,7 @@ from forge.domain.operacao import (
     Video,
     WorkItem,
 )
+from forge.domain.paralelismo import Seletor, etapas_prontas
 from forge.repositories.comandos import ComandosRepository
 from forge.repositories.connection import Database
 from forge.repositories.eventos import EventosRepository
@@ -133,8 +136,14 @@ class StudioWorker:
         heartbeat_seconds: float = 5,
         redactor: Redactor | None = None,
         runs_root: Path | None = None,
+        seletor: Seletor | None = None,
     ) -> None:
         self.db = db
+        # Quais etapas prontas rodam juntas. Sem seletor, uma por vez, na
+        # ordem ETAPAS — o comportamento de antes do paralelismo.
+        self.seletor: Seletor = (
+            seletor if seletor is not None else (lambda prontas: list(prontas[:1]))
+        )
         self.worker_id = worker_id
         self.lease_seconds = lease_seconds
         self.executors = executors
@@ -174,79 +183,143 @@ class StudioWorker:
         if run is None:
             return None
 
-        stage = self._current_pending_stage(run.id)
-        if stage is None:
+        grupo = self._grupo_pronto(run.id)
+        if not grupo:
             return run
-        paused_run = self._pause_before_stage(run, stage)
+        paused_run = self._pause_before_stage(run, grupo[0])
         if paused_run is not None:
             return paused_run
-        executor = self.executors.get(stage.stage)
-        if executor is None:
-            self._append_event(
-                run_id=run.id,
-                stage_run_id=stage.id,
-                kind="executor_missing",
-                level="error",
-                message="Executor ausente para etapa",
-                payload={"stage": stage.stage.value},
-            )
+        ausentes = [stage for stage in grupo if stage.stage not in self.executors]
+        if ausentes:
+            # Nenhuma etapa do grupo inicia: começar só parte dele deixaria a
+            # irmã sem executor parada em PENDING atrás de uma RUNNING.
+            for stage in ausentes:
+                self._append_event(
+                    run_id=run.id,
+                    stage_run_id=stage.id,
+                    kind="executor_missing",
+                    level="error",
+                    message="Executor ausente para etapa",
+                    payload={"stage": stage.stage.value},
+                )
             return run
 
-        started = self._start_stage(run, stage)
-        if isinstance(started, Run):
-            return started
-        context = started
+        contexts: list[StageContext] = []
+        for index, stage in enumerate(grupo):
+            # Só a primeira aplica a pausa aceita: depois dela a run já tem
+            # etapa iniciada, e uma pausa pedida nesse intervalo é aplicada no
+            # fim do grupo, nunca numa run com etapa em execução.
+            started = self._start_stage(run, stage, aplicar_pausa=index == 0)
+            if isinstance(started, Run):
+                return started
+            contexts.append(started)
         heartbeat = LeaseHeartbeat(
             self.db,
-            run_id=context.run.id,
+            run_id=run.id,
             worker_id=self.worker_id,
             lease_seconds=self.lease_seconds,
         )
-        context = replace(context, cancel_event=heartbeat.ownership_lost)
+        contexts = [
+            replace(context, cancel_event=heartbeat.ownership_lost) for context in contexts
+        ]
         if not heartbeat.tick():
+            return self._run_after_ownership_loss(run.id)
+        if len(contexts) == 1:
+            return self._executar_sozinha(contexts[0], heartbeat)
+        return self._executar_grupo(contexts, heartbeat)
+
+    def _executar_sozinha(self, context: StageContext, heartbeat: LeaseHeartbeat) -> Run | None:
+        """Grupo de uma etapa: roda na thread atual e fecha etapa e run juntas.
+
+        Uma transação só para as duas, como antes do paralelismo: uma pausa
+        pedida entre fechar a etapa e fechar a run não tem onde cair.
+        """
+        with heartbeat.daemon(interval_seconds=self.heartbeat_seconds):
+            result = self._executar(context)
+        if heartbeat.ownership_lost.is_set() or not heartbeat.tick():
             return self._run_after_ownership_loss(context.run.id)
+        with self.db.transaction(immediate=True) as conn:
+            fechada = self._fechar_etapa(conn, context, result)
+            if fechada is None:
+                return OperacaoRepository(conn).get_run(context.run.id)
+            return self._fechar_run(conn, context.run.id, [(context, result)])
+
+    def _executar_grupo(
+        self, contexts: list[StageContext], heartbeat: LeaseHeartbeat
+    ) -> Run | None:
+        """Etapas irmãs em threads; cada uma fecha ao terminar, a run no fim.
+
+        A thread só chama o executor (o trabalho pesado está no processo
+        filho). Fechar etapa e run ficam nesta thread, e a run só muda depois
+        de todas as threads voltarem.
+        """
+        run_id = contexts[0].run.id
+        fechadas: list[tuple[StageContext, StageResult]] = []
+        perdeu_lease = False
+        with heartbeat.daemon(interval_seconds=self.heartbeat_seconds):
+            with ThreadPoolExecutor(
+                max_workers=len(contexts), thread_name_prefix="forge-etapa"
+            ) as pool:
+                futuros = {pool.submit(self._executar, context): context for context in contexts}
+                try:
+                    for futuro in as_completed(futuros):
+                        context = futuros[futuro]
+                        try:
+                            result = futuro.result()
+                        except BaseException as error:  # noqa: BLE001 - _executar já captura Exception
+                            result = StageResult(
+                                failure_code="executor_error",
+                                failure_message=str(error) or type(error).__name__,
+                            )
+                        if perdeu_lease or heartbeat.ownership_lost.is_set() or not heartbeat.tick():
+                            perdeu_lease = True
+                            continue
+                        if self._finalizar_etapa(context, result) is None:
+                            # Outro dono: cancela as irmãs e não fecha mais nada.
+                            perdeu_lease = True
+                            heartbeat.ownership_lost.set()
+                            continue
+                        fechadas.append((context, result))
+                except BaseException:
+                    # Erro ao fechar uma etapa: as irmãs não devem seguir sem
+                    # quem as feche. O pool espera todas antes de propagar.
+                    heartbeat.ownership_lost.set()
+                    raise
+        if perdeu_lease or heartbeat.ownership_lost.is_set() or not heartbeat.tick():
+            logger.warning(
+                "Lease perdido durante o grupo de etapas",
+                run_id=run_id,
+                stages=[context.stage_run.stage.value for context in contexts],
+            )
+            return self._run_after_ownership_loss(run_id)
+        return self._finalizar_run(run_id, fechadas)
+
+    def _executar(self, context: StageContext) -> StageResult:
+        executor = self.executors[context.stage_run.stage]
         try:
-            with heartbeat.daemon(interval_seconds=self.heartbeat_seconds):
-                result = executor.execute(context, self._event_sink(context))
+            return executor.execute(context, self._event_sink(context))
         except Exception as error:  # noqa: BLE001 - executor boundary persists failures
-            result = StageResult(
+            return StageResult(
                 failure_code="executor_error",
                 failure_message=str(error) or type(error).__name__,
             )
-        if heartbeat.ownership_lost.is_set() or not heartbeat.tick():
-            return self._run_after_ownership_loss(context.run.id)
-        return self._finish_stage(context, result)
 
     def _active_run_owned_by_worker(self) -> Run | None:
         with self.db.connection() as conn:
             return OperacaoRepository(conn).active_owned_by(self.worker_id)
 
-    def _current_pending_stage(self, run_id: str) -> StageRun | None:
-        """Primeira etapa ainda não concluída, na ORDEM canônica do domínio.
+    def _grupo_pronto(self, run_id: str) -> list[StageRun]:
+        """Etapas que este `run_once` inicia: as prontas, filtradas pelo seletor.
 
-        Não pode ser "a primeira PENDING": com uma etapa RUNNING órfã à frente,
-        a primeira PENDING é a SEGUINTE — que rodava sem o insumo da anterior e
-        falhava a run apontando a etapa errada no painel.
+        Prontas não é "as PENDING": com uma etapa RUNNING órfã à frente, a
+        PENDING seguinte rodava sem o insumo da anterior e falhava a run
+        apontando a etapa errada no painel. `etapas_prontas` devolve vazio
+        com qualquer etapa parada, falha ou rodando, deixando o estado visível
+        em vez de iniciar uma etapa por engano.
         """
         with self.db.connection() as conn:
-            return self._primeira_nao_concluida(
-                OperacaoRepository(conn).current_stages(run_id)
-            )
-
-    @staticmethod
-    def _primeira_nao_concluida(stages: list[StageRun]) -> StageRun | None:
-        """Etapa executável: a primeira que não terminou, ou `None`.
-
-        Só PENDING é executável. Qualquer outro estado não concluído
-        (PAUSING/PAUSED/INTERRUPTED/FAILED/INVALIDATED) significa que a run
-        inteira não deveria estar nesta situação — devolver `None` deixa o
-        estado visível em vez de iniciar uma etapa por engano.
-        """
-        for stage in stages:
-            if stage.status is StageStatus.SUCCEEDED:
-                continue
-            return stage if stage.status is StageStatus.PENDING else None
-        return None
+            correntes = OperacaoRepository(conn).current_stages(run_id)
+        return self.seletor(etapas_prontas(correntes))
 
     def _orphan_running_stages(self, run_id: str) -> list[StageRun]:
         """Etapas RUNNING registradas quando este worker assume a run."""
@@ -254,7 +327,9 @@ class StudioWorker:
             stages = OperacaoRepository(conn).current_stages(run_id)
         return [item for item in stages if item.status is StageStatus.RUNNING]
 
-    def _start_stage(self, run: Run, stage: StageRun) -> StageContext | Run:
+    def _start_stage(
+        self, run: Run, stage: StageRun, *, aplicar_pausa: bool = True
+    ) -> StageContext | Run:
         now = self.now()
         with self.db.transaction(immediate=True) as conn:
             operacao = OperacaoRepository(conn)
@@ -265,7 +340,8 @@ class StudioWorker:
                 if item.id == stage.id
             )
             if (
-                current_run is not None
+                aplicar_pausa
+                and current_run is not None
                 and current_run.lease_owner == self.worker_id
                 and current_run.status is RunStatus.PAUSING
             ):
@@ -275,16 +351,16 @@ class StudioWorker:
                 if paused_run is not None:
                     return paused_run
             assert current_run is not None
+            if current_run.status is RunStatus.RUNNING or (
+                not aplicar_pausa and current_run.status is RunStatus.PAUSING
+            ):
+                # Irmã de um grupo já iniciado: a pausa pedida no intervalo
+                # fica em PAUSING até o grupo inteiro fechar.
+                novo_status = current_run.status
+            else:
+                novo_status = mudar_run(current_run.status, RunStatus.RUNNING)
             started_run = operacao.save_run(
-                current_run.model_copy(
-                    update={
-                        "status": (
-                            RunStatus.RUNNING
-                            if current_run.status is RunStatus.RUNNING
-                            else mudar_run(current_run.status, RunStatus.RUNNING)
-                        )
-                    }
-                )
+                current_run.model_copy(update={"status": novo_status})
             )
             started_stage = operacao.save_stage(
                 current_stage.model_copy(
@@ -365,120 +441,168 @@ class StudioWorker:
         )
         return paused_run
 
-    def _finish_stage(self, context: StageContext, result: StageResult) -> Run:
+    def _finalizar_etapa(
+        self, context: StageContext, result: StageResult
+    ) -> StageRun | None:
+        """Fecha só a etapa e grava o evento dela. `None`: o lease não é mais nosso."""
+        with self.db.transaction(immediate=True) as conn:
+            return self._fechar_etapa(conn, context, result)
+
+    def _finalizar_run(
+        self, run_id: str, fechadas: list[tuple[StageContext, StageResult]]
+    ) -> Run:
+        """Muda a run depois de o grupo inteiro fechar: pausa, falha ou conclusão."""
+        with self.db.transaction(immediate=True) as conn:
+            return self._fechar_run(conn, run_id, fechadas)
+
+    def _fechar_etapa(
+        self, conn, context: StageContext, result: StageResult
+    ) -> StageRun | None:
+        # Nunca mexe na run, no lease nem no comando: com etapas irmãs ainda
+        # rodando, isso é de `_fechar_run`. Aqui só se lê se há pausa aceita.
         now = self.now()
         progress = (
             result.current_items / result.total_items if result.total_items else 1.0
         )
-        with self.db.transaction(immediate=True) as conn:
-            operacao = OperacaoRepository(conn)
-            run = operacao.get_run(context.run.id)
-            stage = next(
-                item
-                for item in operacao.current_stages(context.run.id)
-                if item.id == context.stage_run.id
-            )
-            if run.lease_owner != self.worker_id:
-                return run
-            pause_command = self._accepted_pause(ComandosRepository(conn), run.id)
-            if pause_command is not None:
-                paused_run = operacao.save_run(
-                    run.model_copy(
-                        update={
-                            "status": mudar_run(run.status, RunStatus.PAUSED),
-                            "lease_owner": None,
-                            "lease_expires_at": None,
-                        }
-                    )
-                )
-                operacao.save_stage(
-                    stage.model_copy(
-                        update={
-                            "status": mudar_etapa(
-                                mudar_etapa(stage.status, StageStatus.PAUSING),
-                                StageStatus.PAUSED,
-                            ),
-                            "current_items": result.current_items,
-                            "total_items": result.total_items,
-                            "progress": progress,
-                            "gate_status": result.gate_status,
-                        }
-                    )
-                )
-                ComandosRepository(conn).set_status(
-                    pause_command.id, CommandStatus.APPLIED, result=pause_command.result
-                )
-                EventosRepository(conn).append(
-                    kind="run.paused",
-                    level="info",
-                    message="Run pausada no limite seguro da etapa",
-                    payload={"stage": stage.stage.value},
-                    run_id=context.run.id,
-                    stage_run_id=context.stage_run.id,
-                )
-                return paused_run
-            if result.failed:
-                assert result.failure_code is not None
-                assert result.failure_message is not None
-                finished_run = operacao.save_run(
-                    run.model_copy(
-                        update={
-                            "status": mudar_run(run.status, RunStatus.FAILED),
-                            "failure_code": result.failure_code,
-                            "failure_message": result.failure_message,
-                            "finished_at": now,
-                            "lease_owner": None,
-                            "lease_expires_at": None,
-                        }
-                    )
-                )
-                finished_stage = stage.model_copy(
+        operacao = OperacaoRepository(conn)
+        run = operacao.get_run(context.run.id)
+        stage = next(
+            item
+            for item in operacao.current_stages(context.run.id)
+            if item.id == context.stage_run.id
+        )
+        if run is None or run.lease_owner != self.worker_id:
+            return None
+        if self._accepted_pause(ComandosRepository(conn), run.id) is not None:
+            # A pausa vence o resultado: a retomada refaz a etapa
+            # reaproveitando os itens prontos.
+            return operacao.save_stage(
+                stage.model_copy(
                     update={
-                        "status": mudar_etapa(stage.status, StageStatus.FAILED),
+                        "status": mudar_etapa(
+                            mudar_etapa(stage.status, StageStatus.PAUSING),
+                            StageStatus.PAUSED,
+                        ),
                         "current_items": result.current_items,
                         "total_items": result.total_items,
                         "progress": progress,
                         "gate_status": result.gate_status,
-                        "finished_at": now,
+                    }
+                )
+            )
+        if result.failed:
+            assert result.failure_code is not None
+            assert result.failure_message is not None
+            finished_stage = stage.model_copy(
+                update={
+                    "status": mudar_etapa(stage.status, StageStatus.FAILED),
+                    "current_items": result.current_items,
+                    "total_items": result.total_items,
+                    "progress": progress,
+                    "gate_status": result.gate_status,
+                    "finished_at": now,
+                    "failure_code": result.failure_code,
+                    "failure_message": result.failure_message,
+                }
+            )
+            event_kind = "stage.failed"
+            event_level = "error"
+            event_message = "Etapa falhou"
+            event_payload: JSON_OBJECT = {"failure_code": result.failure_code}
+            failure_evidence = result.outputs.get("failure")
+            if failure_evidence is not None:
+                event_payload["failure"] = self.redactor.clean(failure_evidence)
+        else:
+            finished_stage = stage.model_copy(
+                update={
+                    "status": mudar_etapa(stage.status, StageStatus.SUCCEEDED),
+                    "current_items": result.current_items,
+                    "total_items": result.total_items,
+                    "progress": progress,
+                    "gate_status": result.gate_status,
+                    "finished_at": now,
+                }
+            )
+            event_kind = "stage.succeeded"
+            event_level = "info"
+            event_message = "Etapa concluída"
+            event_payload = {"gate_status": result.gate_status}
+        saved = operacao.save_stage(finished_stage)
+        EventosRepository(conn).append(
+            kind=event_kind,
+            level=event_level,
+            message=event_message,
+            payload=event_payload,
+            run_id=context.run.id,
+            stage_run_id=context.stage_run.id,
+        )
+        return saved
+
+    def _fechar_run(
+        self, conn, run_id: str, fechadas: list[tuple[StageContext, StageResult]]
+    ) -> Run:
+        now = self.now()
+        operacao = OperacaoRepository(conn)
+        run = operacao.get_run(run_id)
+        assert run is not None
+        if run.lease_owner != self.worker_id or not fechadas:
+            return run
+        ordem = {stage: index for index, stage in enumerate(ETAPAS)}
+        fechadas = sorted(fechadas, key=lambda item: ordem[item[0].stage_run.stage])
+        primeira = fechadas[0][0].stage_run
+        pause_command = self._accepted_pause(ComandosRepository(conn), run.id)
+        if pause_command is not None:
+            # Também cobre a pausa que chegou depois de a última etapa fechar
+            # (só possível num grupo de 2+): a run não fica presa em PAUSING.
+            paused_run = operacao.save_run(
+                run.model_copy(
+                    update={
+                        "status": mudar_run(run.status, RunStatus.PAUSED),
+                        "lease_owner": None,
+                        "lease_expires_at": None,
+                    }
+                )
+            )
+            ComandosRepository(conn).set_status(
+                pause_command.id, CommandStatus.APPLIED, result=pause_command.result
+            )
+            EventosRepository(conn).append(
+                kind="run.paused",
+                level="info",
+                message="Run pausada no limite seguro da etapa",
+                payload={
+                    "stage": primeira.stage.value,
+                    "stages": [context.stage_run.stage.value for context, _ in fechadas],
+                },
+                run_id=run.id,
+                stage_run_id=primeira.id,
+            )
+            return paused_run
+        falha = next(
+            ((context, result) for context, result in fechadas if result.failed), None
+        )
+        if falha is not None:
+            # A primeira na ordem ETAPAS, não a primeira a terminar: a falha
+            # da run fica determinística. As outras estão no `stage.failed`.
+            result = falha[1]
+            return operacao.save_run(
+                run.model_copy(
+                    update={
+                        "status": mudar_run(run.status, RunStatus.FAILED),
                         "failure_code": result.failure_code,
                         "failure_message": result.failure_message,
-                    }
-                )
-                event_kind = "stage.failed"
-                event_level = "error"
-                event_message = "Etapa falhou"
-                event_payload: JSON_OBJECT = {"failure_code": result.failure_code}
-                failure_evidence = result.outputs.get("failure")
-                if failure_evidence is not None:
-                    event_payload["failure"] = self.redactor.clean(failure_evidence)
-            else:
-                finished_run = run
-                finished_stage = stage.model_copy(
-                    update={
-                        "status": mudar_etapa(stage.status, StageStatus.SUCCEEDED),
-                        "current_items": result.current_items,
-                        "total_items": result.total_items,
-                        "progress": progress,
-                        "gate_status": result.gate_status,
                         "finished_at": now,
+                        "lease_owner": None,
+                        "lease_expires_at": None,
                     }
                 )
-                event_kind = "stage.succeeded"
-                event_level = "info"
-                event_message = "Etapa concluída"
-                event_payload = {"gate_status": result.gate_status}
-            operacao.save_stage(finished_stage)
-            EventosRepository(conn).append(
-                kind=event_kind,
-                level=event_level,
-                message=event_message,
-                payload=event_payload,
-                run_id=context.run.id,
-                stage_run_id=context.stage_run.id,
             )
-            if not result.failed and (
-                run.config_snapshot.get("revisao_editorial") or run.config_snapshot.get("pauta_aprovada")
-            ):
+        finished_run = run
+        # Checkpoints editoriais e a validação final nunca estão num grupo
+        # paralelo; a regra é a de uma etapa só.
+        for context, result in fechadas:
+            stage = context.stage_run
+            if run.config_snapshot.get("revisao_editorial") or run.config_snapshot.get("pauta_aprovada"):
                 # Uma pauta do Board pausa na pesquisa só quando as fontes a contrariam.
                 candidatos = {
                     StageName.PESQUISA: ("conflito_pauta", "propostas_editoriais"),
@@ -497,7 +621,8 @@ class StudioWorker:
                         kind="run.paused", level="info", message="Revisão editorial disponível",
                         payload={"checkpoint": checkpoint}, run_id=run.id, stage_run_id=stage.id,
                     )
-            if not result.failed and stage.stage is StageName.VALIDACAO:
+                    return finished_run
+            if stage.stage is StageName.VALIDACAO:
                 validating_run = operacao.save_run(
                     run.model_copy(
                         update={
@@ -510,8 +635,8 @@ class StudioWorker:
                     level="info",
                     message="Run em validação final",
                     payload={},
-                    run_id=context.run.id,
-                    stage_run_id=context.stage_run.id,
+                    run_id=run.id,
+                    stage_run_id=stage.id,
                 )
                 finished_run = operacao.save_run(
                     validating_run.model_copy(
@@ -530,10 +655,11 @@ class StudioWorker:
                     level="info",
                     message="Run concluída",
                     payload={},
-                    run_id=context.run.id,
-                    stage_run_id=context.stage_run.id,
+                    run_id=run.id,
+                    stage_run_id=stage.id,
                 )
-            return finished_run
+                return finished_run
+        return finished_run
 
     def _run_after_ownership_loss(self, run_id: str) -> Run | None:
         self.control_plane.interrupt_expired()

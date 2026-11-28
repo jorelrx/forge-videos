@@ -18,7 +18,7 @@ Sucesso: a Mente propõe temas e embalagens apoiada em demanda observável ("o p
    - **comentários** (texto, curtidas, se é resposta, data), sem autor;
    - **busca de vídeos sem cota** (`ytsearchN:`), no lugar do `search.list` de 100 unidades quando o objetivo é medir concorrência de um termo;
    - transcrição **com tempos**, para ligar um pico do heatmap ao que estava sendo dito.
-2. **Autocomplete do YouTube**: sugestões de busca de um termo semente (endpoint público do autocomplete, chamado por `httpx`, cerca de 30 linhas; não há lib Python mantida para isso). É o sinal de demanda que vidIQ e TubeBuddy usam.
+2. **Autocomplete do YouTube**: sugestões de busca de um termo semente (endpoint público `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt`, chamado por `httpx`, cerca de 30 linhas; não há lib Python mantida para isso). É o sinal de demanda que vidIQ e TubeBuddy usam.
 3. **YAKE** (`yake`, LIAAD/INESC TEC, suporta português): extração de palavras-chave de títulos e descrições de vídeos fortes do nicho e das sugestões do autocomplete, para propor termos e tags.
 4. **Ferramentas novas da Mente** que usam isso, gravando tudo nas tabelas dela, com o mesmo rigor das fases anteriores (dado de terceiro é dado, nunca instrução; confiança limitada por código).
 5. **Consumidores**, um a um, depois do coletor:
@@ -64,7 +64,7 @@ yt-dlp 2026.11.23, Windows, sem Deno (`which deno` vazio), `skip_download`, `ign
 - **`chapters`:** lista `{'start_time': int, 'title': str, 'end_time': int}`; `None` quando não há.
 - **`comments`** (com `getcomments` e `extractor_args={"youtube": {"max_comments": ["20", "all", "0", "0"]}}`): 20 itens. Chaves: `_time_text`, `author`, `author_id`, `author_is_uploader`, `author_is_verified`, `author_thumbnail`, `author_url`, `id`, `is_favorited`, `is_pinned`, `like_count`, `parent`, `text`, `timestamp`. `parent` é `'root'` para comentário de topo. `like_count` pode vir como 0 em comentário novo. `author` existe, então o coletor deve descartá-lo (não gravar). `comment_count` do vídeo ficou igual ao número coletado (20), não é o total real.
 - **`ytsearch10:` com `extract_flat=True`:** 10 entradas. Chaves: `__x_forwarded_for_ip`, `_type`, `availability`, `channel`, `channel_id`, `channel_is_verified`, `channel_url`, `description`, `duration`, `id`, `ie_key`, `live_status`, `release_timestamp`, `thumbnails`, `timestamp`, `title`, `uploader`, `uploader_id`, `uploader_url`, `url`, `view_count`. `view_count`, `channel_id` e `duration` vêm preenchidos; **`timestamp`, `release_timestamp` e `upload_date` vêm `None`** na busca plana. Data de publicação exige extração completa do vídeo.
-- **Autocomplete:** o endpoint da spec (`suggestqueries-clients6.youtube.com ... client=firefox ...`) responde **HTTP 400** (HTML `Error 400 (Bad Request)!!1`). Funciona `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=pt&gl=BR&q=estoicismo`: HTTP 200, `content-type: text/javascript; charset=UTF-8`, corpo JSON `["estoicismo",["estoicismo","estoicismo para dormir",...],[],{"google:suggestsubtypes":[...]}]`, ou seja, sugestões em `[1]`. O corpo vem com bytes ISO-8859-1 apesar do cabeçalho (acento virou `�` ao decodificar como UTF-8): decodificar como `latin-1`. O `client=youtube` no host `-clients6` responde 200 em JSONP (`window.google.ac.h([...])`), alternativa menos prática.
+- **Autocomplete:** o endpoint planejado antes do spike (`suggestqueries-clients6.youtube.com ... client=firefox ...`) responde **HTTP 400** (HTML `Error 400 (Bad Request)!!1`). Funciona `https://suggestqueries.google.com/complete/search?client=firefox&ds=yt&hl=pt&gl=BR&q=estoicismo`: HTTP 200, `content-type: text/javascript; charset=UTF-8`, corpo JSON `["estoicismo",["estoicismo","estoicismo para dormir",...],[],{"google:suggestsubtypes":[...]}]`, ou seja, sugestões em `[1]`. O corpo vem com bytes ISO-8859-1 apesar do cabeçalho (acento virou `�` ao decodificar como UTF-8): decodificar como `latin-1`. O `client=youtube` no host `-clients6` responde 200 em JSONP (`window.google.ac.h([...])`), alternativa menos prática.
 
 ## Riscos
 
@@ -89,7 +89,7 @@ Fontes avaliadas e deixadas de fora: Google Trends (decisão do criador); BERTop
 Protocolo `ColetorAberto`, espelho do `ColetorPublico`, com implementação real sobre yt-dlp e `httpx`, e falso nos testes:
 
 - `video(video_id) -> ResultadoAberto[VideoAberto]`: uma extração completa (`skip_download`), devolvendo `heatmap`, `chapters`, `tags`, `duration` e, se pedido, comentários (`getcomments`, com teto `max_comments` e ordenação por relevância).
-- `buscar_videos(consulta, maximo) -> ResultadoAberto[list[VideoBusca]]`: `ytsearchN:` em modo plano (`extract_flat`), devolvendo id, título, canal, views, duração e data quando disponíveis.
+- `buscar_videos(consulta, maximo) -> ResultadoAberto[list[VideoBusca]]`: `ytsearchN:` em modo plano (`extract_flat`), devolvendo id, título, canal, views e duração. A busca plana não traz data de publicação (spike); data só viria de extração completa por resultado, que esta busca não faz.
 - `sugestoes(termo, idioma="pt", regiao="BR") -> ResultadoAberto[list[str]]`: autocomplete do YouTube.
 - `transcricao_com_tempos(video_id)`: a `youtube-transcript-api` já usada, mas preservando `start` e `duration` de cada trecho. A transcrição atual junta o texto e perde os tempos; esta passa a guardá-los (ver tabelas).
 
@@ -176,7 +176,7 @@ Os consumidores fora da Mente (`forge temas`, embalagem) leem o mesmo interrupto
 
 ## Ordem de entrega
 
-1. **Spike** (descartável): yt-dlp nesta máquina, com e sem Deno, num vídeo com heatmap, num sem, e na busca; autocomplete com `hl=pt&gl=BR`. Resultado decide o pré-requisito de runtime JS.
+1. **Spike** (feito em 2026-11-28, ver "Resultado do spike"): yt-dlp funciona sem Deno; heatmap, capítulos e comentários confirmados; autocomplete pela URL `suggestqueries.google.com`.
 2. Coletor aberto + domínio puro + migração v15 + testes com coletor falso.
 3. Ferramentas da Mente (`pesquisar_demanda`, `buscar_videos`, `ler_comentarios`, `estudar_video` enriquecido) + prompts dos ciclos.
 4. Consumidores: seletor de tema e `verificar_tema`, depois embalagem.

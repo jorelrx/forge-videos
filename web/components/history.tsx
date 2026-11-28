@@ -1,7 +1,7 @@
 import React from "react";
 import { RunSummary } from "../lib/contracts";
 import { formatDuration, shortId } from "../lib/format";
-import { stageStatus } from "../lib/stage-map";
+import { etapasCorrentes } from "../lib/stage-map";
 import type { VideoPublicado } from "../lib/midia-mapa";
 import { DataCriado, DataPublicacao, DatasVideo, TagFormato, ehShort, formatoDaRun, publicacaoDe } from "./formato-video";
 import { RunStatusBadge, runTone } from "./status-badge";
@@ -98,7 +98,7 @@ export function History({ runs, selectedRunId, onSelectRun, catalogo }: HistoryP
                   </button>
                 </td>
                 <td><RunStatusBadge status={r.run?.status} /></td>
-                <td>{r.current_stage ? stageStatus(r.current_stage) : "—"}</td>
+                <td>{etapasCorrentes(r)}</td>
                 <td className="num">
                   <span className={`meter tone-${runTone(r.run?.status)}`} aria-hidden="true">
                     <span style={{ clipPath: `inset(0 ${100 - pct}% 0 0)` }} />

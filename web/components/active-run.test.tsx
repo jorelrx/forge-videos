@@ -61,6 +61,15 @@ describe("ActiveRun — progresso", () => {
 });
 
 describe("ActiveRun — etapa atual", () => {
+  it("junta as etapas correntes com ' + ' quando há duas", () => {
+    render(
+      <ActiveRun
+        run={makeRun({ current_stage: "audio", current_stages: ["audio", "imagens"] })}
+      />,
+    );
+    expect(screen.getByText("Áudio + Imagens")).toBeTruthy();
+  });
+
   it("usa current_stage quando presente", () => {
     render(<ActiveRun run={makeRun({ current_stage: "montagem" })} />);
     expect(screen.getByText("Etapa atual").parentElement?.textContent).toContain("Montagem");

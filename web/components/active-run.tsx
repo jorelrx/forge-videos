@@ -1,6 +1,6 @@
 import React from "react";
 import type { JsonObject, StageName } from "../lib/contracts";
-import { stageStatus } from "../lib/stage-map";
+import { etapasCorrentes, stageStatus } from "../lib/stage-map";
 import { formatClock, formatDateTime, formatDuration, parseInstant, shortId } from "../lib/format";
 import { StatusBadge, runTone } from "./status-badge";
 import { DataPublicacao, TagFormato, formatoDaRun } from "./formato-video";
@@ -40,6 +40,7 @@ export interface ActiveRunProps {
     video: { tema?: string };
     progress: number;
     current_stage: StageName | null;
+    current_stages?: StageName[];
     stages?: Partial<Record<StageName, StageProbe>>;
     artifacts?: { relative_path: string; mime_type: string }[];
   };
@@ -99,7 +100,12 @@ export function ActiveRun({
   const runStatus = run.run?.status;
   const pct = progressPercent ?? Math.round((run.progress ?? 0) * 100);
   const stageKey = run.current_stage ?? lastStageWithData(run.stages);
-  const currentStage = stageKey ? stageStatus(stageKey) : "—";
+  const currentStage =
+    (run.current_stages?.length ?? 0) >= 2
+      ? etapasCorrentes(run)
+      : stageKey
+        ? stageStatus(stageKey)
+        : "—";
   const meta = run.run as { started_at?: unknown; finished_at?: unknown };
   const started = meta.started_at;
   const fluxo = run.run?.config_snapshot?.fluxo_geracao;

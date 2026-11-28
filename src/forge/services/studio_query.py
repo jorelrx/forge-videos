@@ -20,6 +20,7 @@ class RunSummary(BaseModel):
     video: Video
     progress: float = Field(ge=0, le=1)
     current_stage: StageName | None
+    current_stages: list[StageName] = Field(default_factory=list)
 
 
 class StageView(BaseModel):
@@ -56,12 +57,14 @@ class StudioQueryService:
         if video is None:
             raise KeyError(run.video_id)
         progress = sum(s.progress for s in stages) / len(ETAPAS)
-        current = next(
+        correntes = [s.stage for s in stages if s.status is StageStatus.RUNNING]
+        current = correntes[0] if correntes else next(
             (s.stage for s in stages if s.status is not StageStatus.SUCCEEDED),
             StageName.VALIDACAO if run.status.value == "completed" else None,
         )
         return RunSummary(
-            run=run, video=video, progress=progress, current_stage=current
+            run=run, video=video, progress=progress, current_stage=current,
+            current_stages=correntes,
         )
 
     def list_queue(self, *, canal_id: str | None = None) -> list[RunSummary]:
@@ -106,6 +109,7 @@ class StudioQueryService:
                 video=summary.video,
                 progress=summary.progress,
                 current_stage=summary.current_stage,
+                current_stages=summary.current_stages,
                 stages=stages_dict,
                 artifacts=repo.list_artifacts(run_id, current_only=True),
             )

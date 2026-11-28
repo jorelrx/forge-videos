@@ -61,7 +61,7 @@ const RUN = {
 const CREATE_BODY = { video: VIDEO, run: RUN };
 
 /** GET /api/queue -> 200 (real body). */
-const QUEUE_BODY = [{ run: RUN, video: VIDEO, progress: 0, current_stage: "preparacao" }];
+const QUEUE_BODY = [{ run: RUN, video: VIDEO, progress: 0, current_stage: "preparacao", current_stages: [] }];
 
 /** GET /api/runs/{run_id} -> 200 (real body, one stage running). */
 const RUN_VIEW_BODY = {
@@ -69,6 +69,7 @@ const RUN_VIEW_BODY = {
   video: VIDEO,
   progress: 0.125,
   current_stage: "pesquisa",
+  current_stages: ["pesquisa"],
   stages: {
     preparacao: {
       stage_run: {
@@ -294,6 +295,7 @@ describe("studio HTTP contract", () => {
 
     const view = await api.getRun(RUN.id);
     expect(view.current_stage).toBe("pesquisa");
+    expect(view.current_stages).toEqual(["pesquisa"]);
     expect(view.stages.pesquisa.stage_run.status).toBe("running");
     expect(view.stages.pesquisa.stage_run.total_items).toBe(8);
 

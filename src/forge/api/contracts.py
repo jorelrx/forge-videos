@@ -55,6 +55,7 @@ class RunSummary(BaseModel):
     video: Video
     progress: float = Field(ge=0, le=1)
     current_stage: StageName | None
+    current_stages: list[StageName] = Field(default_factory=list)
     publicacao: PublicacaoResumo | None = None
 
 

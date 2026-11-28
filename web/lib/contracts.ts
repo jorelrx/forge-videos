@@ -256,6 +256,7 @@ export interface RunSummary {
   video: VideoSummary;
   progress: number;
   current_stage: StageName | null;
+  current_stages: StageName[];
   publicacao?: PublicacaoResumo | null;
 }
 

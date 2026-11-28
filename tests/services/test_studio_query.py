@@ -87,3 +87,42 @@ def test_unknown_run_and_artifact_raise_key_error(db):
         queries.get_run("missing")
     with pytest.raises(KeyError):
         queries.get_artifact("missing")
+
+
+def _stage(repo, run_id, name):
+    return next(s for s in repo.current_stages(run_id) if s.stage is name)
+
+
+def test_summary_current_stages_com_duas_running(db):
+    with db.connection() as conn:
+        repo = OperacaoRepository(conn)
+        _, run = repo.create_video_and_run(
+            tema="T", tese=None, priority=50, config_snapshot={},
+            workflow_version=1, git_commit="abc",
+        )
+        for nome in (StageName.AUDIO, StageName.IMAGENS):
+            repo.save_stage(
+                _stage(repo, run.id, nome).model_copy(update={"status": StageStatus.RUNNING})
+            )
+        repo.save_run(run.model_copy(update={"status": RunStatus.RUNNING}))
+    resumo = StudioQueryService(db).list_runs(limit=10, offset=0).items[0]
+    assert resumo.current_stages == [StageName.AUDIO, StageName.IMAGENS]
+    assert resumo.current_stage is StageName.AUDIO
+
+
+def test_summary_current_stage_sem_running_inalterado(db):
+    with db.connection() as conn:
+        repo = OperacaoRepository(conn)
+        _, run = repo.create_video_and_run(
+            tema="T", tese=None, priority=50, config_snapshot={},
+            workflow_version=1, git_commit="abc",
+        )
+        repo.save_stage(
+            _stage(repo, run.id, StageName.IMAGENS).model_copy(
+                update={"status": StageStatus.PAUSED}
+            )
+        )
+        repo.save_run(run.model_copy(update={"status": RunStatus.PAUSED}))
+    resumo = StudioQueryService(db).list_runs(limit=10, offset=0).items[0]
+    assert resumo.current_stages == []
+    assert resumo.current_stage is StageName.PREPARACAO

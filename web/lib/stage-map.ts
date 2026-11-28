@@ -13,6 +13,16 @@ export function stageStatus(stage: StageName): string {
   }[stage] ?? stage);
 }
 
+/** Rótulo da(s) etapa(s) em execução: "Áudio + Imagens" com duas ou mais. */
+export function etapasCorrentes(run: {
+  current_stage: StageName | null;
+  current_stages?: StageName[];
+}): string {
+  const varias = run.current_stages ?? [];
+  if (varias.length >= 2) return varias.map(stageStatus).join(" + ");
+  return run.current_stage ? stageStatus(run.current_stage) : "—";
+}
+
 export function serviceStatusLabel(status: string): string {
   return ({
     queued: "Na fila",

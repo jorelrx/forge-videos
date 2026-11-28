@@ -139,6 +139,14 @@ cujos blocos não reproduzam o roteiro palavra por palavra.
 O modelo é chamado uma vez por seção e só para propor os beats de imagem,
 recebendo os blocos já prontos e a rubrica do autor como semente visual.
 
+**Etapas em paralelo no Studio** ([services/worker.py](src/forge/services/worker.py)):
+o grafo `DEPENDENCIAS` substitui a ordem como dependência, então refazer Áudio
+não invalida Imagens. As etapas prontas rodam juntas quando no máximo uma usa
+recurso local; hoje é Áudio + Imagens com `image_provider="codex"`.
+`FORGE_ETAPAS_PARALELAS=false` volta ao sequencial. A falha de uma etapa não
+cancela a irmã, e a pausa só se aplica quando o grupo fecha. O aceite está em
+[tests/services/test_worker_acceptance.py](tests/services/test_worker_acceptance.py).
+
 [gpu/broker.py](src/forge/gpu/broker.py) mantém **um** consumidor de GPU
 residente por vez (`llm`, `tts`, `imagem`), com lock de arquivo em
 `output/.gpu.lock`. A troca acontece por fase, nunca por item. Os liberadores

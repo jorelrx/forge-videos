@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 from datetime import UTC, datetime, timedelta
 
 from forge.domain.operacao import RunStatus, StageName, StageStatus, StageResult
@@ -97,3 +98,84 @@ def test_worker_recovery_interrupts_expired_run_and_allows_only_one_followup_cla
             (first.id, "run.claimed"),
         ).fetchone()[0]
     assert claimed_events == 2
+
+
+# --- Aceite: Áudio e Imagens em paralelo ------------------------------------
+
+ESPERA = 5
+ORDEM = [
+    StageName.PREPARACAO,
+    StageName.PESQUISA,
+    StageName.ROTEIRO,
+    StageName.PLANO_MIDIA,
+    StageName.AUDIO,
+    StageName.IMAGENS,
+    StageName.MONTAGEM,
+    StageName.VALIDACAO,
+]
+
+
+class _Falso:
+    def __init__(self, antes=None) -> None:
+        self.antes = antes
+
+    def execute(self, context, emit):
+        if self.antes is not None:
+            self.antes()
+        return StageResult(gate_status="approved", current_items=1, total_items=1)
+
+
+def _rodar_ate_completar(tmp_path, *, paralelo: bool, barreira):
+    settings = Settings(
+        _env_file=None,
+        studio_db_path=tmp_path / "forge.db",
+        studio_runs_dir=tmp_path / "runs",
+        image_provider="codex",
+        etapas_paralelas=paralelo,
+    )
+    sincronia = barreira.wait if barreira is not None else None
+    executors = {
+        stage: _Falso(sincronia if stage in {StageName.AUDIO, StageName.IMAGENS} else None)
+        for stage in ORDEM
+    }
+    worker = build_worker(settings, executors=executors, worker_id="worker-aceite")
+    run = _enqueue(worker, tema="Paralelo")
+    for _ in range(20):
+        worker.run_once()
+        if worker.control_plane.get_run(run.id).run.status is RunStatus.COMPLETED:
+            break
+    assert worker.control_plane.get_run(run.id).run.status is RunStatus.COMPLETED
+    return _marcos(worker.control_plane.events_after(0, run_id=run.id))
+
+
+def _marcos(events) -> dict[tuple[str, str], int]:
+    """(tipo, etapa) -> posição do evento; a conclusão herda a etapa do início."""
+    etapa_de: dict[str, str] = {}
+    marcos: dict[tuple[str, str], int] = {}
+    for posicao, event in enumerate(events):
+        if event.kind == "stage.started":
+            etapa_de[event.stage_run_id] = event.payload["stage"]
+            marcos[("started", event.payload["stage"])] = posicao
+        elif event.kind == "stage.succeeded":
+            marcos[("succeeded", etapa_de[event.stage_run_id])] = posicao
+    return marcos
+
+
+def test_run_longa_audio_e_imagens_em_paralelo(tmp_path):
+    barreira = threading.Barrier(2, timeout=ESPERA)
+
+    marcos = _rodar_ate_completar(tmp_path, paralelo=True, barreira=barreira)
+
+    audio, imagens, montagem = (StageName.AUDIO.value, StageName.IMAGENS.value, StageName.MONTAGEM.value)
+    assert marcos[("started", imagens)] < marcos[("succeeded", audio)]
+    assert marcos[("started", audio)] < marcos[("succeeded", imagens)]
+    assert marcos[("started", montagem)] > marcos[("succeeded", audio)]
+    assert marcos[("started", montagem)] > marcos[("succeeded", imagens)]
+
+
+def test_run_longa_sequencial_sem_paralelismo(tmp_path):
+    marcos = _rodar_ate_completar(tmp_path, paralelo=False, barreira=None)
+
+    audio, imagens, montagem = (StageName.AUDIO.value, StageName.IMAGENS.value, StageName.MONTAGEM.value)
+    assert marcos[("succeeded", audio)] < marcos[("started", imagens)]
+    assert marcos[("succeeded", imagens)] < marcos[("started", montagem)]

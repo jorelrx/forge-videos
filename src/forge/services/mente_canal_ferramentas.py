@@ -314,6 +314,15 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             lambda e: plano.calendario(),
         ),
         Ferramenta(
+            "catalogo_acervo",
+            "Lista os livros do acervo (título, autores, idiomas e assuntos): é o que existe para "
+            "sustentar um tema. Consulte antes de escolher ou verificar um tema, escolha temas que "
+            "esses livros cobrem e escreva as consultas nas línguas deles. Não gasta cota. "
+            "Recusa: acervo_indisponivel." + AVISO_DADOS,
+            EntradaVazia,
+            lambda e: plano.catalogo_acervo(),
+        ),
+        Ferramenta(
             "verificar_tema",
             "Confere no acervo de livros se um tema (curto, até 200 caracteres) tem passagens que "
             "o sustentam; um juiz de relevância descarta as que não tratam do assunto. A "
@@ -323,7 +332,8 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             "português. Devolve as passagens aprovadas (path, livro, autores, trecho), quantas "
             "foram recebidas e aprovadas, o juiz (aplicado, desligado ou falhou), as fontes "
             "distintas, o mínimo exigido e se o tema está sustentado. Sem sustentação, não gere "
-            "o vídeo. Recusa: acervo_indisponivel. "
+            "o vídeo. Há um teto de verificações por execução (limite_verificacoes): depois dele, "
+            "pare e relate o que achou. Recusa: acervo_indisponivel. "
             "Não gasta cota." + AVISO_DADOS,
             VerificarTema,
             plano.verificar_tema,
@@ -398,7 +408,7 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
 PEDIDO_VIDEO = frozenset({
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
-    "listar_decisoes", "calendario", "verificar_tema", "gerar_video",
+    "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
 })
 
 # Ferramentas que escrevem, gastam cota ou geram trabalho. A montagem já as omite com a Mente

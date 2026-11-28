@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { TextoMente } from "./texto-mente";
 import {
   formatarDataHora, formatarUsd, type AcaoMente, type EstadoSessao, type EventoMente, type FontesMente,
   type SessaoDetalhe, type SessaoResumo, type TipoSessao,
@@ -259,7 +260,7 @@ function DetalheSessao({ sessao }: { sessao: SessaoDetalhe }) {
       <ol className="mente-log-mensagens">
         {[...sessao.mensagens].sort((a, b) => a.ordem - b.ordem).map((m) => <li key={m.ordem} data-papel={m.papel}>
           <strong>{m.papel === "criador" ? "Criador" : "Mente"}</strong>
-          <p>{m.texto}</p>
+          {m.papel === "mente" ? <TextoMente texto={m.texto}/> : <p>{m.texto}</p>}
         </li>)}
       </ol>
     </div>}

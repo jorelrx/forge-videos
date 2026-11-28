@@ -194,3 +194,18 @@ describe("Perguntar à Mente", () => {
     expect(await screen.findByText(/limite de custo do dia/)).not.toBeNull();
   });
 });
+
+describe("markdown da Mente na conversa", () => {
+  it("renderiza negrito e lista nas mensagens da Mente", async () => {
+    const user = userEvent.setup();
+    const f = fontes({ sessao: vi.fn(async () => detalhe({ mensagens: [
+      { ordem: 1, papel: "criador", texto: "Resumo?", criada_em: "x" },
+      { ordem: 2, papel: "mente", texto: "Foi **bom**:\n- Marte\n- Lua", criada_em: "x" },
+    ] })) });
+    montar(f);
+    await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Resumo?");
+    await user.click(screen.getByRole("button", { name: "Enviar" }));
+    expect((await screen.findByText("bom")).tagName).toBe("STRONG");
+    expect(screen.getAllByRole("listitem").map((li) => li.textContent).filter((t) => t === "Marte" || t === "Lua")).toHaveLength(2);
+  });
+});

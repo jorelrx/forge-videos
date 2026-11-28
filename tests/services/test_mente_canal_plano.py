@@ -11,7 +11,7 @@ from forge.domain.board_criativo import Pauta, RascunhoBoard
 from forge.domain.mente_canal_plano import (
     AgendarPublicacao, DecisaoInvalida, NovaPautaMente, PropostaPromocao, VerificarTema,
 )
-from forge.services.acervo import AcervoIndisponivel, Passagem
+from forge.services.acervo import AcervoIndisponivel, Livro, Passagem
 from forge.domain.shorts import PropostaShort, TrechoBase
 from forge.infrastructure.config import Settings
 from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
@@ -56,7 +56,14 @@ class Falsos:
     consultas: list = field(default_factory=list)
     juiz: object = None  # (tema, consultas, passagens) -> aprovadas; None aprova tudo
     juiz_erro: Exception | None = None
+    livros: list = field(default_factory=list)
+    livros_erro: Exception | None = None
     julgamentos: list = field(default_factory=list)
+
+    def _livros(self) -> list:
+        if self.livros_erro is not None:
+            raise self.livros_erro
+        return self.livros
 
     def _julgar(self, tema, consultas, passagens) -> list:
         self.julgamentos.append((tema, consultas, len(passagens)))
@@ -87,6 +94,7 @@ class Falsos:
             cancelar_agendamento=self._cancelar,
             buscar_acervo=self._buscar,
             julgar_passagens=self._julgar,
+            livros_acervo=self._livros,
         )
 
 
@@ -708,6 +716,7 @@ def test_padroes_de_um_video_por_dia():
     s = Settings(_env_file=None)
     assert s.mente_canal_videos_por_dia == 1
     assert s.mente_canal_max_geracoes_semana == 10
+    assert s.mente_canal_max_verificacoes == 4
     assert s.mente_canal_max_shorts_semana == 7
     assert s.mente_canal_max_publicacoes_semana == 14
 
@@ -947,3 +956,50 @@ def test_juiz_real_usa_o_modelo_do_escritor_e_o_broker_no_lm_studio(db, settings
     modulo.executores_reais(db, settings.model_copy(update={"provider": "anthropic"}), C, CONTA).julgar_passagens(
         "T", ["q"], [_passagem(1)])
     assert eventos == []
+
+
+# --- catálogo do acervo e teto de verificações --------------------------------------
+def test_catalogo_acervo_mapeia_os_livros(db, settings, falsos):
+    falsos.livros = [
+        Livro(id=1, title="Tao Te Ching", authors=["Laozi"], languages=["en"], subjects=["Taoism", "x" * 200]),
+        Livro(id=2, title="Meditationen", authors=[], languages=["de"], subjects=[]),
+    ]
+    r = _plano(db, settings, falsos, verificar=False).catalogo_acervo()
+    assert r["total"] == 2
+    assert r["livros"][0] == {"titulo": "Tao Te Ching", "autores": ["Laozi"], "idiomas": ["en"],
+                              "assuntos": ["Taoism", "x" * 60]}
+    assert r["livros"][1]["titulo"] == "Meditationen" and r["livros"][1]["idiomas"] == ["de"]
+
+
+def test_catalogo_acervo_limita_a_lista_e_os_assuntos(db, settings, falsos):
+    falsos.livros = [Livro(id=i, title=f"L{i}", subjects=[f"s{j}" for j in range(20)]) for i in range(250)]
+    r = _plano(db, settings, falsos, verificar=False).catalogo_acervo()
+    assert r["total"] == 250 and len(r["livros"]) == 200 and len(r["livros"][0]["assuntos"]) <= 5
+
+
+def test_catalogo_acervo_fora_do_ar(db, settings, falsos):
+    falsos.livros_erro = AcervoIndisponivel("fora")
+    with pytest.raises(RecusaRegra) as e:
+        _plano(db, settings, falsos, verificar=False).catalogo_acervo()
+    assert e.value.codigo == "acervo_indisponivel"
+
+
+def test_quinta_verificacao_e_recusada_sem_buscar(db, settings, falsos):
+    plano = _plano(db, settings, falsos, verificar=False)
+    falsos.padrao = [_passagem(1)]  # nenhuma sustenta: todas contam
+    for i in range(4):
+        assert plano.verificar_tema(VerificarTema(tema=f"T{i}", consultas=["aaa"]))["sustentado"] is False
+    buscas = len(falsos.consultas)
+    with pytest.raises(RecusaRegra) as e:
+        plano.verificar_tema(VerificarTema(tema="T5", consultas=["aaa"]))
+    assert e.value.codigo == "limite_verificacoes" and "pare" in str(e.value).lower()
+    assert len(falsos.consultas) == buscas
+
+
+def test_teto_de_verificacoes_vem_da_configuracao(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_verificacoes": 1})
+    plano = _plano(db, settings, falsos, verificar=False)
+    plano.verificar_tema(VerificarTema(tema="T", consultas=["aaa"]))
+    with pytest.raises(RecusaRegra) as e:
+        plano.verificar_tema(VerificarTema(tema="T", consultas=["aaa"]))
+    assert e.value.codigo == "limite_verificacoes"

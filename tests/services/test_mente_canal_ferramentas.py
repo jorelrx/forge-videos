@@ -463,7 +463,7 @@ def test_nenhuma_ferramenta_muda_estado_de_fluxo(repo, sid):
 
 # --- plano e execução (Fase 4) ---------------------------------------------
 
-PLANO_LEITURA = {"listar_decisoes", "calendario", "propostas_short", "verificar_tema"}
+PLANO_LEITURA = {"listar_decisoes", "calendario", "propostas_short", "verificar_tema", "catalogo_acervo"}
 PLANO_ESCRITA = {
     "gerar_video", "gerar_shorts_derivados", "aprovar_short", "agendar_publicacao", "propor_promocao",
 }
@@ -492,6 +492,9 @@ class PlanoEspiao:
 
     def gerar_video(self, e):
         return {}
+
+    def catalogo_acervo(self):
+        return {"livros": [{"titulo": "T"}], "total": 1}
 
     def verificar_tema(self, e):
         self.chamadas.append(("verificar_tema", e.tema, e.consultas))
@@ -572,7 +575,7 @@ def test_pedido_video_nao_oferece_relatorio_mas_oferece_o_plano(repo, sid):
 PEDIDO_VIDEO_FERRAMENTAS = {
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
-    "listar_decisoes", "calendario", "verificar_tema", "gerar_video",
+    "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
 }
 
 
@@ -591,3 +594,13 @@ def test_descricao_de_verificar_tema_fala_da_execucao_e_do_tema_curto(repo, sid)
     descricao = _montar_plano(repo, sid)["verificar_tema"].descricao
     assert "nesta execução" in descricao and "mesmo turno" in descricao
     assert "nesta sessão" not in _montar_plano(repo, sid)["gerar_video"].descricao
+
+
+def test_catalogo_acervo_em_todos_os_tipos_inclusive_pausada(repo, sid):
+    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
+        for pausada in (False, True):
+            assert "catalogo_acervo" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
+    fs = _montar_plano(repo, sid)
+    assert AVISO_DADOS in fs["catalogo_acervo"].descricao
+    executar_ferramenta(repo, sid, fs, "catalogo_acervo", {})
+    assert _ultimo_passo(repo, sid)["saida"] == {"livros": [{"titulo": "T"}], "total": 1}

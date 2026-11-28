@@ -805,7 +805,7 @@ def _executores_com_acervo(n=3):
     passagens = [Passagem(path=f"l/{i}", book_id=1, book_title="Livro", text="trecho") for i in range(n)]
     return ExecutoresMente(gerar_lote=lambda *a: None, publicar=lambda *a: None,
                            cancelar_agendamento=lambda *a: None, buscar_acervo=lambda q: passagens,
-                           julgar_passagens=lambda t, c, p: p)
+                           julgar_passagens=lambda t, c, p: p, livros_acervo=lambda: [])
 
 
 PAUTA = {"fluxo_id": "padrao", "tema": "Tema do pedido", "promessa": "p", "blocos": ["b"],
@@ -948,7 +948,7 @@ def test_ciclo_sem_video_do_dia_diz_a_causa_da_recusa(db, repo, settings, ativa,
         executores = type(executores)(
             gerar_lote=executores.gerar_lote, publicar=executores.publicar,
             cancelar_agendamento=executores.cancelar_agendamento, buscar_acervo=fora,
-            julgar_passagens=executores.julgar_passagens)
+            julgar_passagens=executores.julgar_passagens, livros_acervo=executores.livros_acervo)
     sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
     modelo = ModeloRoteirizado(respostas=[
         AIMessage("", tool_calls=[_chamada(ferramenta, args, "c1")], usage_metadata=_uso(10, 5)),
@@ -976,3 +976,11 @@ def test_prompts_dizem_que_o_tema_e_curto_e_igual_nos_dois_passos():
         assert "200 caracteres" in texto and "exatamente o mesmo" in texto, nome
         if nome != "mente_canal_pedido_video":
             assert "nesta execução" in texto, nome
+
+
+def test_prompts_mandam_consultar_o_catalogo_e_limitam_as_verificacoes():
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_pedido_video",
+                 "mente_canal_sistema"):
+        texto = load_prompt(nome)
+        assert "catalogo_acervo" in texto, nome
+        assert "max_verificacoes" in texto or "verificações" in texto, nome

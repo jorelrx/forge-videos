@@ -2668,3 +2668,8 @@ button.nav-item {
 .mente-pedido-acoes { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-2); }
 .mente-pedido-resultado { display: grid; gap: var(--s-1); }
 .mente-pedido-resultado h3, .mente-pedido-resultado p { margin: 0; }
+
+.mente-texto { display: grid; gap: var(--s-2); }
+.mente-texto p, .mente-texto ul, .mente-texto ol { margin: 0; }
+.mente-texto ul, .mente-texto ol { padding-left: 1.25rem; }
+.mente-texto code { font-family: var(--font-mono, monospace); font-size: 0.9em; }

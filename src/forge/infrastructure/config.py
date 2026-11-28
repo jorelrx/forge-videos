@@ -135,6 +135,8 @@ class Settings(BaseSettings):
     # diário que fecha sem o vídeo do dia falha com `sem_video_do_dia`.
     mente_canal_videos_por_dia: int = Field(1, ge=0)
     mente_canal_max_geracoes_semana: int = Field(10, ge=0)  # vídeos longos em 7 dias: 7 do dia + 3 pedidos
+    # Verificações de tema no acervo por execução da Mente: sem teto ela chuta vizinhos às cegas.
+    mente_canal_max_verificacoes: int = Field(4, ge=1)
     mente_canal_max_shorts_semana: int = Field(7, ge=0)  # Shorts derivados em 7 dias, teto próprio
     mente_canal_max_publicacoes_semana: int = Field(14, ge=0)
     lm_studio_base_url: str = "http://localhost:1234/v1"

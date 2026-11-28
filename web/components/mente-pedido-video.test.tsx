@@ -137,3 +137,20 @@ describe("estado da Mente com pedido em andamento", () => {
     expect(screen.queryByText("Ciclo em andamento")).toBeNull();
   });
 });
+
+describe("texto da Mente no resultado", () => {
+  it("renderiza markdown em vez de mostrar ** e - crus", async () => {
+    const user = userEvent.setup();
+    const fim = detalhe({ mensagens: [{
+      ordem: 2, papel: "mente", criada_em: "x",
+      texto: "O acervo **não** sustenta.\n\nAlternativas:\n- Laozi e a morte\n- Montaigne",
+    }] });
+    render(<Mente canal="UC1" fontes={fontes(ATIVA, { sessao: vi.fn(async () => fim) })} />);
+    await abrirFormulario(user);
+    await user.click(screen.getByRole("button", { name: "Enviar pedido" }));
+    const resultado = await screen.findByRole("region", { name: "Pedido de vídeo" });
+    expect((await within(resultado).findByText("não")).tagName).toBe("STRONG");
+    expect(within(resultado).getAllByRole("listitem")).toHaveLength(2);
+    expect(resultado.textContent).not.toContain("**");
+  });
+});

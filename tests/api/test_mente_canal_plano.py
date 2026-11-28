@@ -43,7 +43,8 @@ class Cancelamentos:
         return ExecutoresMente(gerar_lote=lambda *a: None, publicar=lambda *a: None,
                                cancelar_agendamento=cancelar,
                                buscar_acervo=lambda q: [],
-                               julgar_passagens=lambda t, c, p: p)
+                               julgar_passagens=lambda t, c, p: p,
+                               livros_acervo=lambda: [])
 
 
 def _run(services, *, canal=CANAL, snapshot=None, status="completed"):

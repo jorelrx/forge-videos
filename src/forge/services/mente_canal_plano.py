@@ -37,7 +37,7 @@ from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
 from forge.services.board_criativo import snapshot_de_pauta
-from forge.services.acervo import Acervo, AcervoIndisponivel, Passagem
+from forge.services.acervo import Acervo, AcervoIndisponivel, Livro, Passagem
 from forge.services.control_plane import ControlPlaneService
 from forge.services.mente_canal_execucao import RecusaRegra
 from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
@@ -62,6 +62,7 @@ log = get_logger(__name__)
 
 MARCA_MENTE = "mente_canal"
 _MOTIVO_MAX = 500
+_LIVROS_MAX = 200  # o catálogo devolvido à Mente tem teto, como toda saída de ferramenta
 _EM_PRODUCAO = ("queued", "preparing", "running", "pausing", "paused", "validating")
 # O limite semanal é conferido e consumido sem intervalo: dois pedidos simultâneos não furam o teto.
 _TRAVA_AGENDA = threading.Lock()
@@ -86,6 +87,7 @@ class ExecutoresMente:
     buscar_acervo: Callable[[str], list[Passagem]]
     # (tema, consultas, passagens) -> as que o juiz de relevância aprova.
     julgar_passagens: Callable[[str, list[str], list[Passagem]], list[Passagem]]
+    livros_acervo: Callable[[], list[Livro]]
 
 
 def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -> ExecutoresMente:
@@ -113,11 +115,14 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
     acervo: list[Acervo] = []
     trava = threading.Lock()
 
-    def buscar(consulta: str) -> list[Passagem]:
+    def cliente() -> Acervo:
         with trava:
             if not acervo:
                 acervo.append(Acervo(settings.acervo_url, timeout=settings.acervo_timeout))
-        return acervo[0].buscar(consulta, top=8)
+        return acervo[0]
+
+    def buscar(consulta: str) -> list[Passagem]:
+        return cliente().buscar(consulta, top=8)
 
     def julgar(tema: str, consultas: list[str], passagens: list[Passagem]) -> list[Passagem]:
         from forge.agents.research import julgar_relevancia
@@ -130,7 +135,7 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
 
     return ExecutoresMente(
         gerar_lote=gerar, publicar=publicar, cancelar_agendamento=cancelar,
-        buscar_acervo=buscar, julgar_passagens=julgar,
+        buscar_acervo=buscar, julgar_passagens=julgar, livros_acervo=lambda: cliente().livros(),
     )
 
 
@@ -154,6 +159,7 @@ class PlanoMente:
         self.pedido = pedido
         # Temas que o acervo sustentou nesta sessão (`_normalizar`); `gerar_video` só aceita esses.
         self._temas_verificados: set[str] = set()
+        self._verificacoes = 0  # chamadas de `verificar_tema` que chegaram ao acervo
 
     @property
     def executores(self) -> ExecutoresMente:
@@ -250,8 +256,30 @@ class PlanoMente:
     def _normalizar(tema: str) -> str:
         return tema.strip().casefold()
 
+    def catalogo_acervo(self) -> dict:
+        """Os livros do acervo, para a Mente escolher tema entre o que eles cobrem."""
+        try:
+            livros = self.executores.livros_acervo()
+        except AcervoIndisponivel as erro:
+            raise RecusaRegra("acervo_indisponivel", f"O acervo não respondeu: {erro}") from None
+        return {
+            "total": len(livros),
+            "livros": [
+                {"titulo": livro.title, "autores": livro.authors, "idiomas": livro.languages,
+                 "assuntos": [assunto[:60] for assunto in livro.subjects[:5]]}
+                for livro in livros[:_LIVROS_MAX]
+            ],
+        }
+
     def verificar_tema(self, e: VerificarTema) -> dict:
         """Roda as consultas no acervo e diz se o tema tem passagens que o sustentam."""
+        teto = self.settings.mente_canal_max_verificacoes
+        if self._verificacoes >= teto:
+            raise RecusaRegra(
+                "limite_verificacoes",
+                f"Já houve {teto} verificações nesta execução. Pare de buscar e relate ao criador "
+                "o que encontrou (use catalogo_acervo para saber o que o acervo cobre).")
+        self._verificacoes += 1
         por_path: dict[str, Passagem] = {}
         for consulta in e.consultas:
             try:

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { TextoMente } from "./texto-mente";
 import { mensagemDeErro, type FontesMente, type SessaoDetalhe } from "../lib/mente";
 import { IconClose } from "./icons";
 import { textoDoErro } from "./mente-log";
@@ -113,7 +114,7 @@ export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog }: P
       {sessao && sessao.mensagens.length > 0 ? <ol className="mente-log-mensagens">
         {sessao.mensagens.map((m) => <li key={m.ordem} data-papel={m.papel}>
           <strong>{m.papel === "criador" ? "Você" : "Mente"}</strong>
-          <p>{m.texto}</p>
+          {m.papel === "mente" ? <TextoMente texto={m.texto}/> : <p>{m.texto}</p>}
         </li>)}
       </ol> : !sessaoId && <p className="empty-state">Pergunte algo sobre o canal. Cada conversa vira uma sessão no Log.</p>}
       {emAndamento && <p className="mente-conversa-estado" role="status">A Mente está pensando…</p>}

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { TextoMente } from "./texto-mente";
 import Link from "next/link";
 import { mensagemDeErro, type FontesMente, type SessaoDetalhe } from "../lib/mente";
 import { urlRunPlano } from "../lib/mente-plano";
@@ -131,7 +132,7 @@ export function MentePedidoVideo({ canal, fontes, onFechar, onVerNoLog, onMudou 
         <Link className="mente-link" href={urlRunPlano(canal, gerado.runId)}>Ver a run</Link>
       </> : <>
         <h3>Nenhum vídeo gerado</h3>
-        {mensagem && <p>{mensagem}</p>}
+        {mensagem && <TextoMente texto={mensagem}/>}
         {sessao.estado === "falhou" && sessao.erro_codigo && <p className="mente-falha">{textoDoErro(sessao.erro_codigo)}</p>}
         {sessao.estado === "orcamento_esgotado" && <p className="mente-falha">O limite de custo foi atingido antes do fim do pedido.</p>}
       </>}

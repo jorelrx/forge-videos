@@ -59,6 +59,12 @@ class Falsos:
     livros: list = field(default_factory=list)
     livros_erro: Exception | None = None
     julgamentos: list = field(default_factory=list)
+    demanda: object = None  # termo -> dict; None = sem serviço de demanda
+    demandas: list = field(default_factory=list)
+
+    def _demanda(self, termo) -> dict:
+        self.demandas.append(termo)
+        return self.demanda(termo)
 
     def _livros(self) -> list:
         if self.livros_erro is not None:
@@ -95,6 +101,7 @@ class Falsos:
             buscar_acervo=self._buscar,
             julgar_passagens=self._julgar,
             livros_acervo=self._livros,
+            pesquisar_demanda=self._demanda if self.demanda is not None else None,
         )
 
 
@@ -744,6 +751,38 @@ def test_verificar_tema_funde(db, settings, falsos):
     longa = next(p for p in r["passagens"] if p["path"] == "livro/2")
     assert len(longa["trecho"]) <= 300 and longa["livro"] == "Livro 0" and longa["autores"] == ["Autor"]
     assert sorted(r["livros"]) == ["Livro 0", "Livro 1"]
+
+
+def test_verificar_tema_sustentado_traz_demanda(db, settings, falsos):
+    falsos.demanda = lambda termo: {"termo": termo, "estado": "ok", "demanda": {"total_sugestoes": 5}}
+    r = _plano(db, settings, falsos, verificar=False).verificar_tema(
+        VerificarTema(tema="Tema X", consultas=["aaa"]))
+    assert r["sustentado"] is True and r["demanda"]["demanda"]["total_sugestoes"] == 5
+    assert falsos.demandas == ["Tema X"]
+
+
+def test_verificar_tema_demanda_que_falha_deixa_a_chave_de_fora(db, settings, falsos):
+    def quebra(termo):
+        raise RuntimeError("rede")
+
+    falsos.demanda = quebra
+    r = _plano(db, settings, falsos, verificar=False).verificar_tema(
+        VerificarTema(tema="Tema X", consultas=["aaa"]))
+    assert r["sustentado"] is True and "demanda" not in r
+
+
+def test_verificar_tema_sem_servico_de_demanda_nao_tem_a_chave(db, settings, falsos):
+    r = _plano(db, settings, falsos, verificar=False).verificar_tema(
+        VerificarTema(tema="Tema X", consultas=["aaa"]))
+    assert "demanda" not in r
+
+
+def test_verificar_tema_nao_sustentado_nao_pesquisa(db, settings, falsos):
+    falsos.padrao = [_passagem(1)]
+    falsos.demanda = lambda termo: {"estado": "ok"}
+    r = _plano(db, settings, falsos, verificar=False).verificar_tema(
+        VerificarTema(tema="Raro", consultas=["aaa"]))
+    assert r["sustentado"] is False and "demanda" not in r and falsos.demandas == []
 
 
 def test_verificar_tema_poucas_fontes_nao_sustenta(db, settings, falsos):

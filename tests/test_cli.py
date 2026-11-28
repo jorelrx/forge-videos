@@ -386,6 +386,31 @@ def test_cli_temas_imprime_lista_e_eixos_sem_cobertura(monkeypatch, tmp_path, ca
     assert "Eixos sem cobertura no acervo: estoicismo, etica-digital-ia" in saida.err
 
 
+def test_cli_temas_mostra_demanda(monkeypatch, tmp_path, capsys):
+    from forge.agents import tema as tema_mod
+    from forge.agents.tema import Sugestoes, TemaSugerido
+
+    monkeypatch.setattr(cli, "get_settings", lambda: _settings_temas(tmp_path))
+    monkeypatch.setattr(cli, "build_chat_model", lambda s: object())
+    servico = object()
+    monkeypatch.setattr(cli, "_servico_demanda", lambda settings: servico)
+    recebido = {}
+
+    def _sugerir(model, acervo, settings, *, n, demanda=None):
+        recebido["demanda"] = demanda
+        return Sugestoes(temas=[TemaSugerido(
+            tema="T", eixo="estoicismo", dor="d", promessa="p", livros=["L"], apelo=4,
+            motivo="m", demanda={"estado": "ok", "demanda": {"total_sugestoes": 9}},
+        )], eixos_sem_cobertura=[])
+
+    monkeypatch.setattr(tema_mod, "sugerir_temas", _sugerir)
+
+    rc = cli.main(["temas"])
+
+    assert rc == 0 and recebido["demanda"] is servico
+    assert "demanda 3/3" in capsys.readouterr().out
+
+
 def test_cli_temas_sem_sustentacao_sai_1(monkeypatch, tmp_path, capsys):
     from forge.agents import tema as tema_mod
     from forge.agents.tema import Sugestoes

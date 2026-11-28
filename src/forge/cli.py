@@ -201,6 +201,23 @@ def _cmd_publicar(args) -> int:
     return 0
 
 
+def _servico_demanda(settings):
+    """Serviço de demanda sobre o banco do Studio, ou None: o comando roda sem ele."""
+    from forge.repositories.schema import init_db
+    from forge.services.demanda import demanda_service_padrao
+
+    try:
+        # Sem banco do Studio não há cache de demanda; não cria um só para isto.
+        if not settings.studio_db_path.is_file():
+            return None
+        db = Database(settings.studio_db_path)
+        init_db(db)
+        return demanda_service_padrao(db, settings)
+    except Exception as erro:  # noqa: BLE001 - demanda é sinal extra, nunca derruba `forge temas`
+        logger.warning("tema_demanda_indisponivel", tipo_erro=type(erro).__name__, error=str(erro))
+        return None
+
+
 def _cmd_temas(args) -> int:
     """Lista temas sustentados pelo acervo, do mais atraente para o menos.
 
@@ -209,6 +226,7 @@ def _cmd_temas(args) -> int:
     acervo, não parte da lista.
     """
     from forge.agents import tema as tema_stage
+    from forge.domain.mente_canal_demanda import nivel_demanda
     from forge.services.acervo import Acervo, AcervoIndisponivel
 
     settings = get_settings()
@@ -217,16 +235,24 @@ def _cmd_temas(args) -> int:
     setup_logging(settings.log_level)
     model = build_chat_model(settings)
     acervo = Acervo(settings.acervo_url, timeout=settings.acervo_timeout)
+    extras = {}
+    servico = _servico_demanda(settings)
+    if servico is not None:
+        extras["demanda"] = servico
     try:
-        sugestoes = tema_stage.sugerir_temas(model, acervo, settings, n=args.n)
+        sugestoes = tema_stage.sugerir_temas(model, acervo, settings, n=args.n, **extras)
     except AcervoIndisponivel as erro:
         print(str(erro), file=sys.stderr)
         return 1
 
     for posicao, tema in enumerate(sugestoes.temas, start=1):
+        sufixo = ""
+        if tema.demanda is not None:
+            resumo = tema.demanda.get("demanda") if tema.demanda.get("estado") == "ok" else None
+            sufixo = f" · demanda {nivel_demanda(resumo)}/3"
         print(
             f"{posicao}. {tema.tema} [{tema.eixo}] apelo {tema.apelo}/5 — "
-            + "; ".join(tema.livros)
+            + "; ".join(tema.livros) + sufixo
         )
     if sugestoes.eixos_sem_cobertura:
         print(

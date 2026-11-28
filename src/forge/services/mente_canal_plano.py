@@ -39,6 +39,7 @@ from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
 from forge.services.board_criativo import snapshot_de_pauta
 from forge.services.acervo import Acervo, AcervoIndisponivel, Livro, Passagem
 from forge.services.control_plane import ControlPlaneService
+from forge.services.demanda import demanda_service_padrao
 from forge.services.mente_canal_execucao import RecusaRegra
 from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
 from forge.services.publicacao import (
@@ -89,6 +90,8 @@ class ExecutoresMente:
     # (tema, consultas, passagens) -> as que o juiz de relevância aprova.
     julgar_passagens: Callable[[str, list[str], list[Passagem]], list[Passagem]]
     livros_acervo: Callable[[], list[Livro]]
+    # termo -> resultado de `DemandaService.pesquisar`; None quando a coleta aberta está desligada.
+    pesquisar_demanda: Callable[[str], dict] | None = None
 
 
 def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -> ExecutoresMente:
@@ -134,9 +137,12 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
             aprovadas, _ = julgar_relevancia(build_chat_model(settings), tema, passagens, queries=consultas)
         return aprovadas
 
+    servico_demanda = demanda_service_padrao(db, settings)
+
     return ExecutoresMente(
         gerar_lote=gerar, publicar=publicar, cancelar_agendamento=cancelar,
         buscar_acervo=buscar, julgar_passagens=julgar, livros_acervo=lambda: cliente().livros(),
+        pesquisar_demanda=servico_demanda.pesquisar if servico_demanda is not None else None,
     )
 
 
@@ -310,7 +316,7 @@ class PlanoMente:
             self._temas_verificados.add(self._normalizar(e.tema))
         log.info("mente_canal_tema_verificado", canal=self.canal, sessao_id=self.sessao_id,
                  recebidas=len(pool), fontes=len(por_path), minimo=minimo, juiz=juiz, sustentado=sustentado)
-        return {
+        saida = {
             "tema": e.tema,
             "consultas": e.consultas,
             "passagens": [
@@ -325,6 +331,14 @@ class PlanoMente:
             "minimo": minimo,
             "sustentado": sustentado,
         }
+        # Demanda só para tema que o acervo sustenta; falha ou ausência deixa a chave de fora.
+        pesquisar = self.executores.pesquisar_demanda
+        if sustentado and pesquisar is not None:
+            try:
+                saida["demanda"] = pesquisar(e.tema)
+            except Exception as erro:  # noqa: BLE001 - sinal extra, nunca derruba a verificação
+                log.warning("mente_canal_demanda_falhou", canal=self.canal, tipo_erro=type(erro).__name__)
+        return saida
 
     # --- vídeo longo ----------------------------------------------------------
     def gerar_video(self, e: NovaPautaMente) -> dict:

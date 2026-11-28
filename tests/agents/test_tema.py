@@ -231,3 +231,67 @@ def test_texto_lista_de_blocos_de_conteudo():
         {"type": "text", "text": "def"},
     ])
     assert _texto(resp) == "abcdef"
+
+
+# --- demanda -------------------------------------------------------------------------
+class _DemandaFalsa:
+    """Imita `DemandaService.pesquisar`: total de sugestões por tema."""
+
+    def __init__(self, totais, falha=()):
+        self.totais, self.falha, self.chamados = totais, set(falha), []
+
+    def pesquisar(self, termo):
+        self.chamados.append(termo)
+        if termo in self.falha:
+            raise RuntimeError("rede")
+        return {"termo": termo, "estado": "ok",
+                "demanda": {"total_sugestoes": self.totais.get(termo, 0)}}
+
+
+def test_demanda_reordena_sustentados(scripted, acervo_fake, tmp_path):
+    veredictos = VeredictoTemas(veredictos=[_veredicto(0, apelo=4), _veredicto(2, apelo=3)])
+    model = scripted(structured=[_tres_candidatos(), veredictos])
+    servico = _DemandaFalsa({"A": 0, "C": 10})
+
+    sugestoes = sugerir_temas(
+        model, _acervo_dos_tres(acervo_fake), _settings(tmp_path), demanda=servico)
+
+    assert [t.tema for t in sugestoes.temas] == ["C", "A"]
+    assert sugestoes.temas[0].demanda["demanda"]["total_sugestoes"] == 10
+
+
+def test_tema_nao_sustentado_nunca_entra_por_demanda(scripted, acervo_fake, tmp_path):
+    veredictos = VeredictoTemas(veredictos=[
+        _veredicto(0, apelo=3), _veredicto(2, sustentado=False, apelo=5),
+    ])
+    model = scripted(structured=[_tres_candidatos(), veredictos])
+    servico = _DemandaFalsa({"A": 0, "C": 10})
+
+    sugestoes = sugerir_temas(
+        model, _acervo_dos_tres(acervo_fake), _settings(tmp_path), demanda=servico)
+
+    assert [t.tema for t in sugestoes.temas] == ["A"]
+    assert servico.chamados == ["A"]
+
+
+def test_sem_demanda_ordem_de_hoje(scripted, acervo_fake, tmp_path):
+    veredictos = VeredictoTemas(veredictos=[_veredicto(0, apelo=4), _veredicto(2, apelo=3)])
+    model = scripted(structured=[_tres_candidatos(), veredictos])
+
+    sugestoes = sugerir_temas(model, _acervo_dos_tres(acervo_fake), _settings(tmp_path))
+
+    assert [t.tema for t in sugestoes.temas] == ["A", "C"]
+    assert all(t.demanda is None for t in sugestoes.temas)
+
+
+def test_falha_da_demanda_nao_derruba_selecao(scripted, acervo_fake, tmp_path):
+    veredictos = VeredictoTemas(veredictos=[_veredicto(0, apelo=4), _veredicto(2, apelo=3)])
+    model = scripted(structured=[_tres_candidatos(), veredictos])
+    servico = _DemandaFalsa({"C": 10}, falha={"A"})
+
+    sugestoes = sugerir_temas(
+        model, _acervo_dos_tres(acervo_fake), _settings(tmp_path), demanda=servico)
+
+    por_tema = {t.tema: t for t in sugestoes.temas}
+    assert por_tema["A"].demanda is None and por_tema["C"].demanda is not None
+    assert [t.tema for t in sugestoes.temas] == ["C", "A"]

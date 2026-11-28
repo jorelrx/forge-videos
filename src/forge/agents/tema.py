@@ -17,6 +17,7 @@ import re
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
 
+from forge.domain.mente_canal_demanda import nivel_demanda
 from forge.domain.models import Eixo
 from forge.infrastructure.logging import get_logger
 from forge.llms.model import invoke_structured
@@ -74,6 +75,8 @@ class TemaSugerido(BaseModel):
     livros: list[str]
     apelo: int
     motivo: str
+    # Resultado de `DemandaService.pesquisar`: sinal relativo, nunca volume de busca.
+    demanda: dict | None = None
 
 
 class Sugestoes(BaseModel):
@@ -114,8 +117,15 @@ def temas_feitos(settings) -> list[str]:
     return list(dict.fromkeys(feitos))
 
 
-def sugerir_temas(model, acervo, settings, *, n: int = 5) -> Sugestoes:
-    """Temas que o acervo sustenta, do mais atraente para o menos."""
+def sugerir_temas(
+    model, acervo, settings, *, n: int = 5, demanda=None,
+) -> Sugestoes:
+    """Temas que o acervo sustenta, do mais atraente para o menos.
+
+    `demanda` (um `DemandaService`) só desempata e reordena os temas que o acervo
+    já sustenta: tema sem fonte nunca entra por demanda, e o serviço só é
+    chamado para os sustentados.
+    """
     livros = acervo.livros()
     feitos = temas_feitos(settings)
     prompt = load_prompt("tema_candidatos").format(
@@ -162,7 +172,14 @@ def sugerir_temas(model, acervo, settings, *, n: int = 5) -> Sugestoes:
         )
         for i, veredicto in sorted(aprovados.items())
     ]
-    sugeridos.sort(key=lambda tema: (-tema.apelo, -len(tema.livros)))
+    if demanda is not None:
+        for tema in sugeridos:
+            tema.demanda = _pesquisar_demanda(demanda, tema.tema)
+        sugeridos.sort(key=lambda t: (
+            -(t.apelo + nivel_demanda(_resumo(t.demanda))), -t.apelo, -len(t.livros),
+        ))
+    else:
+        sugeridos.sort(key=lambda tema: (-tema.apelo, -len(tema.livros)))
     cobertos = {tema.eixo for tema in sugeridos}
     logger.info("Temas sugeridos", sustentados=len(sugeridos), pedidos=n)
     return Sugestoes(
@@ -185,6 +202,21 @@ def gerar_tema(model, tema: str | None = None, *, acervo=None, settings=None) ->
     escolhido = sugestoes.temas[0]
     logger.info("Topic chosen", tema=escolhido.tema, eixo=escolhido.eixo, apelo=escolhido.apelo)
     return escolhido.tema
+
+
+def _pesquisar_demanda(servico, tema: str) -> dict | None:
+    try:
+        return servico.pesquisar(tema)
+    except Exception as erro:  # noqa: BLE001 - demanda é sinal extra, nunca derruba a seleção
+        logger.warning("tema_demanda_falhou", tema=tema, tipo_erro=type(erro).__name__)
+        return None
+
+
+def _resumo(resultado: dict | None) -> dict | None:
+    """Resumo de demanda de um resultado de `pesquisar`; só vale com a coleta `ok`."""
+    if not resultado or resultado.get("estado") != "ok":
+        return None
+    return resultado.get("demanda")
 
 
 def _colher(acervo, candidato: TemaCandidato, top: int) -> list[Passagem]:

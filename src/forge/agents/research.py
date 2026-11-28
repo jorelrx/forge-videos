@@ -231,8 +231,9 @@ def _julgar_e_registrar(
         )
     except Exception as e:
         emitir_progresso(
-            "juiz falhou · pool mantido", level="warning",
-            recebidas=len(passagens), erro=str(e),
+            "juiz falhou · pool mantido" if aceitar_pool_sem_juiz
+            else "juiz falhou · sem passagens",
+            level="warning", recebidas=len(passagens), erro=str(e)[:280],
         )
         # Timeout de 10 min, `400 Model unloaded by user` (que o cliente OpenAI
         # não retenta), validação de structured output que o modelo local erra:
@@ -267,6 +268,10 @@ def _julgar_e_registrar(
         # `storage.py` renderiza o roteiro com o bloco de fontes vazio.
         # Afirmar sem caminho citável é o pecado original deste projeto.
         #
+        emitir_progresso(
+            "juiz · veredito descartado · pool mantido", level="warning",
+            recebidas=len(passagens),
+        )
         # `error`, e com mensagem distinta do `warning "Acervo gap"`: no log de
         # um loop desassistido isto precisa ser separável de uma lacuna real.
         logger.error(

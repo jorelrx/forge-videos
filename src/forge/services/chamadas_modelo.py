@@ -204,7 +204,7 @@ class ChamadaEmCurso:
             "no": no,
             "subfase": self.subfase,
             "rodada": rodada,
-            "provider": meta.get("provider") or reg.provider,
+            "provider": meta.get("provider") or meta.get("model_provider") or reg.provider,
             "modelo": modelo if isinstance(modelo, str) else None,
             "schema": self.schema,
             "inicio": self._inicio_iso,
@@ -214,7 +214,7 @@ class ChamadaEmCurso:
             "tentativas": self._tentativas,
             "desfecho": "erro" if erro else "ok",
             "erro": f"{type(erro).__name__}: {erro}" if erro else None,
-            "previa": (resposta or "")[:TAMANHO_PREVIA],
+            "previa": (resposta or (str(erro) if erro else "") or "")[:TAMANHO_PREVIA],
             "mensagens": _mensagens(self._mensagens_brutas),
             "resposta": resposta,
             "raciocinio": raciocinio,
@@ -248,6 +248,16 @@ class ChamadaEmCurso:
                         break
                     except FileExistsError:
                         n += 1
+                    except OSError:
+                        # Sem hard link neste sistema de arquivos: criação
+                        # exclusiva do arquivo final, mesma garantia de não
+                        # sobrescrever.
+                        try:
+                            with open(pasta / nome, "x", encoding="utf-8") as f:
+                                json.dump(entrada, f, ensure_ascii=False, indent=2)
+                            break
+                        except FileExistsError:
+                            n += 1
             finally:
                 Path(tmp).unlink(missing_ok=True)
             self._emitir(entrada)
@@ -346,7 +356,7 @@ def listar_chamadas(run_dir: Path) -> list[dict]:
 
 
 def ler_chamada(run_dir: Path, chamada_id: str) -> dict:
-    if not _PADRAO_ID.match(chamada_id):
+    if not _PADRAO_ID.fullmatch(chamada_id):
         raise ValueError(f"id de chamada inválido: {chamada_id!r}")
     achados = sorted((Path(run_dir) / PASTA).glob(f"{chamada_id}-*.json"))
     if not achados:

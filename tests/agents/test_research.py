@@ -671,3 +671,52 @@ def test_juiz_que_falha_emite_aviso(acervo_fake, tmp_path):
     avisos = [e for e in eventos if e["kind"] == "stage.progress" and e["level"] == "warning"]
     assert [a["message"] for a in avisos] == ["juiz falhou · pool mantido"]
     assert avisos[0]["payload"]["recebidas"] == 1
+
+
+def test_juiz_que_falha_na_complementar_diz_sem_passagens(tmp_path):
+    from forge.agents.research import _julgar_e_registrar
+    from forge.infrastructure.config import Settings
+    from forge.services.chamadas_modelo import instalar_registrador
+
+    s = Settings(_env_file=None, gaps_file=tmp_path / "gaps.txt",
+                 respostas_ruins_file=tmp_path / "ruins.jsonl")
+
+    class M:
+        def with_structured_output(self, schema):
+            class _E:
+                def invoke(self, messages):
+                    raise RuntimeError("x" * 500)
+
+            return _E()
+
+    eventos, reg = _coletor_de_eventos(tmp_path)
+    with instalar_registrador(reg):
+        r = _julgar_e_registrar(
+            M(), "t", [_passagem("p1", 0.9)], {"q": [_passagem("p1", 0.9)]}, s,
+            aceitar_pool_sem_juiz=False,
+        )
+    assert r == []
+    [aviso] = [e for e in eventos if e["level"] == "warning"]
+    assert aviso["message"] == "juiz falhou · sem passagens"
+    assert len(aviso["payload"]["erro"]) <= 280
+
+
+def test_piso_do_pool_emite_linha_de_veredito_descartado(scripted, acervo_fake, tmp_path):
+    from forge.agents.research import POOL_MINIMO_PARA_DESCONFIAR_DO_JUIZ
+    from forge.domain.models import VeredictoRelevancia
+    from forge.infrastructure.config import Settings
+    from forge.services.chamadas_modelo import instalar_registrador
+
+    s = Settings(_env_file=None, gaps_file=tmp_path / "gaps.txt",
+                 respostas_ruins_file=tmp_path / "ruins.jsonl")
+    acervo = _acervo_com_pool(acervo_fake, POOL_MINIMO_PARA_DESCONFIAR_DO_JUIZ)
+    model = scripted(
+        invoke_texts=["q", "notas densas"],
+        structured=[VeredictoRelevancia(relevantes=[], motivo="nada serve")],
+    )
+    eventos, reg = _coletor_de_eventos(tmp_path)
+    with instalar_registrador(reg):
+        pesquisar(model, "vontade", acervo, settings=s)
+    ev = [e for e in eventos if e["message"] == "juiz · veredito descartado · pool mantido"]
+    assert len(ev) == 1
+    assert ev[0]["payload"]["recebidas"] == POOL_MINIMO_PARA_DESCONFIAR_DO_JUIZ

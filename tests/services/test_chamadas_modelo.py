@@ -125,11 +125,45 @@ def test_falha_de_disco_nao_derruba(reg, eventos, monkeypatch):
     def falha(*a, **k):
         raise OSError("disco")
 
-    monkeypatch.setattr(os, "link", falha)
+    monkeypatch.setattr(cm.tempfile, "mkstemp", falha)
     with instalar_registrador(reg):
         with registrar_chamada(_Modelo(), _msgs(), no="n") as c:
             c.concluir(_raw())
     assert eventos == []
+
+
+def test_sem_hard_link_ainda_grava(tmp_path, reg, monkeypatch):
+    def falha(*a, **k):
+        raise OSError("sem link")
+
+    monkeypatch.setattr(os, "link", falha)
+    with instalar_registrador(reg):
+        with registrar_chamada(_Modelo(), _msgs(), no="n") as c:
+            c.concluir(_raw())
+    e = json.loads((tmp_path / "chamadas" / "001-roteiro-n.json").read_text(encoding="utf-8"))
+    assert e["id"] == "001"
+
+
+def test_previa_de_falha_traz_o_erro(reg, eventos):
+    with instalar_registrador(reg):
+        with pytest.raises(TimeoutError):
+            with registrar_chamada(_Modelo(), _msgs(), no="n"):
+                raise TimeoutError("lento")
+    assert "lento" in eventos[0]["payload"]["previa"]
+
+
+def test_provider_vem_do_model_provider(tmp_path, reg):
+    raw = AIMessage(content="ok", response_metadata={"model_provider": "anthropic"})
+    with instalar_registrador(reg):
+        with registrar_chamada(_Modelo(), _msgs(), no="n") as c:
+            c.concluir(raw)
+    e = json.loads(next((tmp_path / "chamadas").glob("*.json")).read_text(encoding="utf-8"))
+    assert e["provider"] == "anthropic"
+
+
+def test_ler_chamada_recusa_id_com_quebra_de_linha(tmp_path):
+    with pytest.raises(ValueError):
+        cm.ler_chamada(tmp_path, "001" + chr(10))
 
 
 def test_redactor_limpa_segredo(tmp_path, reg):

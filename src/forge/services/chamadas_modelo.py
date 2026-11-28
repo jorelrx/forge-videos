@@ -124,6 +124,25 @@ def _meta(raw: Any) -> dict:
     return meta if isinstance(meta, dict) else {}
 
 
+def _openai_compativel_local(model: Any) -> bool:
+    """`ChatOpenAI` apontado para outro servidor que não a OpenAI (LM Studio).
+
+    O LM Studio usa o mesmo `ChatOpenAI` do provider `openai`, que grava
+    `model_provider="openai"` na resposta; só o endereço do servidor separa os
+    dois. Sem endereço próprio, o cliente fala com a OpenAI.
+    """
+    base = getattr(model, "openai_api_base", None)
+    return isinstance(base, str) and bool(base) and "api.openai.com" not in base
+
+
+def _provider(meta: dict, model: Any, padrao: str | None) -> str | None:
+    if meta.get("provider"):
+        return meta["provider"]
+    if _openai_compativel_local(model):
+        return "lm-studio"
+    return meta.get("model_provider") or padrao
+
+
 def _estruturado(valor: Any) -> Any:
     if valor is None:
         return None
@@ -204,7 +223,7 @@ class ChamadaEmCurso:
             "no": no,
             "subfase": self.subfase,
             "rodada": rodada,
-            "provider": meta.get("provider") or meta.get("model_provider") or reg.provider,
+            "provider": _provider(meta, self._model, reg.provider),
             "modelo": modelo if isinstance(modelo, str) else None,
             "schema": self.schema,
             "inicio": self._inicio_iso,

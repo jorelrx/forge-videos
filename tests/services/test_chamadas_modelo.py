@@ -161,6 +161,41 @@ def test_provider_vem_do_model_provider(tmp_path, reg):
     assert e["provider"] == "anthropic"
 
 
+class _ModeloOpenAI:
+    model_name = "m-local"
+
+    def __init__(self, base):
+        self.openai_api_base = base
+
+
+@pytest.mark.parametrize(
+    ("base", "esperado"),
+    [
+        ("http://127.0.0.1:1234/v1", "lm-studio"),
+        ("https://api.openai.com/v1", "openai"),
+        (None, "openai"),
+    ],
+)
+def test_provider_openai_compativel_local_e_lm_studio(tmp_path, reg, base, esperado):
+    # O ChatOpenAI do LM Studio grava `model_provider="openai"`; o endereço
+    # do servidor é o que separa um do outro.
+    raw = AIMessage(content="ok", response_metadata={"model_provider": "openai"})
+    with instalar_registrador(reg):
+        with registrar_chamada(_ModeloOpenAI(base), _msgs(), no="n") as c:
+            c.concluir(raw)
+    e = json.loads(next((tmp_path / "chamadas").glob("*.json")).read_text(encoding="utf-8"))
+    assert e["provider"] == esperado
+
+
+def test_provider_lm_studio_tambem_em_falha_sem_resposta(tmp_path, reg):
+    with instalar_registrador(reg):
+        with pytest.raises(TimeoutError):
+            with registrar_chamada(_ModeloOpenAI("http://127.0.0.1:1234/v1"), _msgs(), no="n"):
+                raise TimeoutError("lento")
+    e = json.loads(next((tmp_path / "chamadas").glob("*.json")).read_text(encoding="utf-8"))
+    assert e["provider"] == "lm-studio"
+
+
 def test_ler_chamada_recusa_id_com_quebra_de_linha(tmp_path):
     with pytest.raises(ValueError):
         cm.ler_chamada(tmp_path, "001" + chr(10))

@@ -57,6 +57,17 @@ def test_transcricao_junta_trechos():
     assert t.chamado == ("v1", ("pt", "pt-BR", "en", "de", "es"))
 
 
+def test_transcricao_guarda_segmentos():
+    class Buscada(list):
+        language_code = "pt"
+
+    buscada = Buscada([SimpleNamespace(text="olá", start=0.0, duration=2.0),
+                       SimpleNamespace(text="mundo", start=2.0, duration=1.5)])
+    r = coletor_real(youtube(), transcritor=Transcritor(buscada)).transcricao("v1")
+    assert r.segmentos[0] == {"start": 0.0, "duration": 2.0, "text": "olá"}
+    assert r.segmentos[1]["start"] == 2.0
+
+
 def test_thumbnail_recusa_host_fora_do_cdn(tmp_path):
     chamadas = []
     http = httpx.Client(transport=httpx.MockTransport(

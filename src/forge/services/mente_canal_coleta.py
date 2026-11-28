@@ -39,6 +39,7 @@ class ResultadoTranscricao:
     idioma: str | None = None
     texto: str | None = None
     motivo: str | None = None
+    segmentos: list[dict] | None = None
 
 
 class ColetorPublico(Protocol):
@@ -89,11 +90,15 @@ class _ColetorReal:
                 from youtube_transcript_api import YouTubeTranscriptApi
                 transcritor = YouTubeTranscriptApi()
             buscada = transcritor.fetch(video_id, languages=IDIOMAS_TRANSCRICAO)
-            texto = " ".join(t.text.strip() for t in buscada if t.text.strip())
+            trechos = [t for t in buscada if t.text.strip()]
+            texto = " ".join(t.text.strip() for t in trechos)
             if not texto:
                 return ResultadoTranscricao("sem_transcricao", motivo="TranscricaoVazia")
+            segmentos = [{"start": getattr(t, "start", None),
+                          "duration": getattr(t, "duration", None),
+                          "text": t.text.strip()} for t in trechos]
             return ResultadoTranscricao("ok", idioma=getattr(buscada, "language_code", None),
-                                        texto=texto)
+                                        texto=texto, segmentos=segmentos)
         except Exception as erro:  # noqa: BLE001 - qualquer falha vira sem_transcricao
             log.info("mente_canal_transcricao_falhou", video_id=video_id,
                      motivo=type(erro).__name__)

@@ -19,6 +19,9 @@ import type {
   PublicacaoView,
   ShortDerivado,
   ShortsView,
+  StudioEvent,
+  ChamadaResumo,
+  ChamadaModelo,
 } from "./contracts";
 
 const DEFAULT_API_BASE = "";
@@ -246,6 +249,33 @@ export function artifactDownloadUrl(id: string, baseUrl = DEFAULT_API_BASE): str
 /** Artefatos correntes de uma run (`GET /api/runs/{run_id}/artifacts`). */
 export function listRunArtifacts(runId: string, baseUrl = DEFAULT_API_BASE): Promise<Artifact[]> {
   return request<Artifact[]>(baseUrl, `/api/runs/${encodeURIComponent(runId)}/artifacts`);
+}
+
+/** Uma página de eventos persistidos da run, dos mais novos para os mais antigos. */
+export function listRunEvents(
+  runId: string,
+  beforeId?: number,
+  baseUrl = DEFAULT_API_BASE,
+): Promise<{ items: StudioEvent[]; next_before_id: number | null }> {
+  const before = beforeId === undefined ? "" : `&before_id=${beforeId}`;
+  return request(baseUrl, `/api/runs/${encodeURIComponent(runId)}/events?limit=200${before}`);
+}
+
+/** Resumos das chamadas ao modelo de uma run. */
+export function listChamadas(runId: string, baseUrl = DEFAULT_API_BASE): Promise<ChamadaResumo[]> {
+  return request<ChamadaResumo[]>(baseUrl, `/api/runs/${encodeURIComponent(runId)}/chamadas`);
+}
+
+/** Uma chamada ao modelo inteira: mensagens, resposta e raciocínio. */
+export function getChamada(
+  runId: string,
+  chamadaId: string,
+  baseUrl = DEFAULT_API_BASE,
+): Promise<ChamadaModelo> {
+  return request<ChamadaModelo>(
+    baseUrl,
+    `/api/runs/${encodeURIComponent(runId)}/chamadas/${encodeURIComponent(chamadaId)}`,
+  );
 }
 
 /** Estado da publicação no YouTube (`GET /api/runs/{run_id}/publication`). */

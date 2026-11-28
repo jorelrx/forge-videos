@@ -344,11 +344,59 @@ export interface StudioEvent {
   run_id: string | null;
   stage_run_id?: string | null;
   work_item_id?: string | null;
+  /** Nome da etapa do Studio a que o evento pertence. */
+  stage?: string | null;
   kind: string;
   level: string;
   message: string;
   payload: JsonObject;
   created_at: string;
+}
+
+export interface ChamadaTokens {
+  entrada: number | null;
+  saida: number | null;
+}
+
+export interface ChamadaTentativa {
+  max_tokens: number | null;
+  finish_reason: string | null;
+}
+
+/** Resumo de uma chamada ao modelo (`GET /api/runs/{id}/chamadas`). */
+export interface ChamadaResumo {
+  id: string;
+  etapa: string;
+  no: string | null;
+  subfase: string | null;
+  rodada: number | null;
+  tentativa_etapa: number | null;
+  provider: string;
+  modelo: string;
+  inicio: string;
+  duracao_ms: number | null;
+  desfecho: string;
+  erro: string | null;
+  finish_reason?: string | null;
+  previa?: string | null;
+  arquivo?: string | null;
+  tokens: ChamadaTokens;
+  tentativas: ChamadaTentativa[];
+  tamanhos: Record<string, number>;
+}
+
+export interface ChamadaMensagem {
+  papel: "system" | "user" | "assistant";
+  conteudo: string;
+}
+
+/** Chamada completa (`GET /api/runs/{id}/chamadas/{chamada_id}`). */
+export interface ChamadaModelo extends Omit<ChamadaResumo, "tamanhos"> {
+  schema?: JsonValue;
+  mensagens: ChamadaMensagem[];
+  resposta: string | null;
+  estruturado: JsonValue | null;
+  raciocinio: string | null;
 }
 
 export type PublicacaoEtapa = "enviando" | "thumbnail" | "legenda" | "concluida" | "falhou";

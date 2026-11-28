@@ -17,6 +17,8 @@ _CAMPOS_VIDEO = (
     "transcricao_estado", "transcricao_motivo", "outlier",
 )
 
+TEXTO_COMENTARIO_MAX = 500
+
 _CAMPOS_PRESERVADOS = ("outlier", "thumbnail_arquivo", "transcricao_estado", "transcricao_motivo")
 
 
@@ -280,13 +282,19 @@ class EstudosRepository:
         return dict(row) if row else None
 
     # --- transcrições e análises -----------------------------------------
-    def salvar_transcricao(self, canal: str, video_id: str, idioma: str | None, texto: str) -> None:
+    def salvar_transcricao(
+        self, canal: str, video_id: str, idioma: str | None, texto: str,
+        segmentos: list[dict] | None = None,
+    ) -> None:
         with self.db.transaction(immediate=True) as conn:
             conn.execute(
                 "INSERT INTO mente_canal_transcricoes (canal_id, video_id, idioma, texto, "
-                "coletada_em) VALUES (?, ?, ?, ?, ?) ON CONFLICT(canal_id, video_id) DO UPDATE "
-                "SET idioma=excluded.idioma, texto=excluded.texto, coletada_em=excluded.coletada_em",
-                (canal, video_id, idioma, texto, _agora()),
+                "segmentos_json, coletada_em) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(canal_id, video_id) DO UPDATE SET idioma=excluded.idioma, "
+                "texto=excluded.texto, segmentos_json=excluded.segmentos_json, "
+                "coletada_em=excluded.coletada_em",
+                (canal, video_id, idioma, texto,
+                 None if segmentos is None else _json(segmentos), _agora()),
             )
 
     def marcar_transcricao(
@@ -303,11 +311,87 @@ class EstudosRepository:
     def transcricao(self, canal: str, video_id: str) -> dict | None:
         with self.db.connection() as conn:
             row = conn.execute(
-                "SELECT video_id, idioma, texto, coletada_em FROM mente_canal_transcricoes "
+                "SELECT video_id, idioma, texto, segmentos_json, coletada_em "
+                "FROM mente_canal_transcricoes WHERE canal_id=? AND video_id=?",
+                (canal, video_id),
+            ).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        bruto = d.pop("segmentos_json")
+        d["segmentos"] = None if bruto is None else json.loads(bruto)
+        return d
+
+    # --- coleta aberta: heatmap e comentários ----------------------------
+    def salvar_heatmap(
+        self, canal: str, video_id: str, *, estado: str, pontos: list[dict] | None,
+        capitulos: list[dict], quando: datetime,
+    ) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO mente_canal_heatmaps (canal_id, video_id, estado, pontos_json, "
+                "capitulos_json, coletado_em) VALUES (?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(canal_id, video_id) DO UPDATE SET estado=excluded.estado, "
+                "pontos_json=excluded.pontos_json, capitulos_json=excluded.capitulos_json, "
+                "coletado_em=excluded.coletado_em",
+                (canal, video_id, estado, None if pontos is None else _json(pontos),
+                 _json(capitulos), _instante(quando)),
+            )
+
+    def heatmap(self, canal: str, video_id: str) -> dict | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT estado, pontos_json, capitulos_json, coletado_em "
+                "FROM mente_canal_heatmaps WHERE canal_id=? AND video_id=?",
+                (canal, video_id),
+            ).fetchone()
+        if row is None:
+            return None
+        return {
+            "estado": row["estado"],
+            "pontos": None if row["pontos_json"] is None else json.loads(row["pontos_json"]),
+            "capitulos": json.loads(row["capitulos_json"]),
+            "coletado_em": row["coletado_em"],
+        }
+
+    def substituir_comentarios(
+        self, canal: str, video_id: str, comentarios: list[dict], *, quando: datetime
+    ) -> None:
+        """Apaga os comentários do vídeo e grava os novos; o autor nunca é gravado."""
+        instante = _instante(quando)
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "DELETE FROM mente_canal_comentarios WHERE canal_id=? AND video_id=?",
+                (canal, video_id),
+            )
+            for c in comentarios:
+                conn.execute(
+                    "INSERT OR REPLACE INTO mente_canal_comentarios (canal_id, video_id, "
+                    "comentario_id, texto, curtidas, resposta, publicado_em, coletado_em) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (canal, video_id, c["comentario_id"], str(c["texto"])[:TEXTO_COMENTARIO_MAX],
+                     int(c.get("curtidas") or 0), 1 if c.get("resposta") else 0,
+                     c.get("publicado_em"), instante),
+                )
+
+    def comentarios(self, canal: str, video_id: str) -> list[dict]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT comentario_id, texto, curtidas, resposta, publicado_em, coletado_em "
+                "FROM mente_canal_comentarios WHERE canal_id=? AND video_id=? "
+                "ORDER BY curtidas DESC, comentario_id",
+                (canal, video_id),
+            ).fetchall()
+        return [{**dict(r), "resposta": bool(r["resposta"])} for r in rows]
+
+    def comentarios_coletados_em(self, canal: str, video_id: str) -> str | None:
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT MAX(coletado_em) FROM mente_canal_comentarios "
                 "WHERE canal_id=? AND video_id=?",
                 (canal, video_id),
             ).fetchone()
-        return dict(row) if row else None
+        return row[0]
 
     def gravar_analise(
         self, canal: str, video_id: str, sessao_id: str | None, analise: dict

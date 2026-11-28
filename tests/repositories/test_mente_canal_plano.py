@@ -54,6 +54,9 @@ def test_migracao_v14_preserva_aprovacoes(tmp_path):
     db = Database(tmp_path / "v13.db")
     migrations.migrate(db)
     with db.transaction(immediate=True) as conn:
+        for t in ("mente_canal_heatmaps", "mente_canal_comentarios", "demanda_termos"):
+            conn.execute(f"DROP TABLE {t}")
+        conn.execute("ALTER TABLE mente_canal_transcricoes DROP COLUMN segmentos_json")
         conn.execute("DROP TABLE mente_canal_decisoes")
         conn.execute("DROP TABLE mente_canal_publicacoes")
         conn.execute("DROP TABLE aprovacoes_pauta")
@@ -67,11 +70,11 @@ def test_migracao_v14_preserva_aprovacoes(tmp_path):
         _run(conn, "r1")
         conn.execute("INSERT INTO aprovacoes_pauta VALUES ('a1', ?, ?, 3, '{}', 'padrao', 'r1', 'x')", (CONTA, C))
         conn.execute("UPDATE schema_version SET version = 13")
-    assert migrations.migrate(db) == LATEST_SCHEMA_VERSION == 14
+    assert migrations.migrate(db) == LATEST_SCHEMA_VERSION == 15
     with db.connection() as conn:
         linha = conn.execute("SELECT * FROM aprovacoes_pauta WHERE id='a1'").fetchone()
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 14
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 15
     assert linha["origem"] == "criador" and linha["mente_sessao_id"] is None and linha["revisao"] == 3
     assert {"mente_canal_decisoes", "mente_canal_publicacoes"} <= tabelas
 

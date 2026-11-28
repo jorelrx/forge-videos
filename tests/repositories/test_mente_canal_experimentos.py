@@ -39,7 +39,7 @@ def test_migracao_v13_cria_tabelas(db):
     with db.connection() as conn:
         versao = conn.execute("SELECT version FROM schema_version").fetchone()[0]
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert versao == LATEST_SCHEMA_VERSION == 14
+    assert versao == LATEST_SCHEMA_VERSION == 15
     assert {"mente_canal_fluxo_versoes", "mente_canal_janelas", "mente_canal_formatos_video"} <= tabelas
 
 

@@ -21,6 +21,7 @@ APP_INDEXES = {
     "idx_aprovacoes_pauta_revisao": [("conta_id", "ASC"), ("canal_id", "ASC"), ("revisao", "ASC")],
     "idx_mente_canal_decisoes_run": [("canal_id", "ASC"), ("tipo", "ASC"), ("run_id", "ASC")],
     "idx_mente_canal_decisoes_promocao": [("canal_id", "ASC"), ("fluxo_id", "ASC"), ("versao", "ASC")],
+    "idx_mente_canal_comentarios_video": [("canal_id", "ASC"), ("video_id", "ASC")],
     "idx_shorts_lotes_run": [("run_id", "ASC")],
     "idx_shorts_lotes_gerando": [("run_id", "ASC")],
     "idx_runs_canal": [("canal_id", "ASC"), ("created_at", "DESC"), ("id", "DESC")],

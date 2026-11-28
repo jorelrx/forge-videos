@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 14
+LATEST_SCHEMA_VERSION = 15
 
 SCHEMA_SQL = (
     """
@@ -494,6 +494,27 @@ def _upgrade_v13_to_v14(conn: sqlite3.Connection) -> None:
         titulo TEXT NOT NULL, criada_em TEXT NOT NULL)""")
 
 
+def _upgrade_v14_to_v15(conn: sqlite3.Connection) -> None:
+    """Coleta aberta da Mente: heatmap, comentários, demanda e segmentos da transcrição."""
+    conn.execute("""CREATE TABLE mente_canal_heatmaps (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        estado TEXT NOT NULL CHECK (estado IN ('ok','sem_heatmap')),
+        pontos_json TEXT, capitulos_json TEXT NOT NULL DEFAULT '[]', coletado_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, video_id))""")
+    conn.execute("""CREATE TABLE mente_canal_comentarios (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL, comentario_id TEXT NOT NULL,
+        texto TEXT NOT NULL, curtidas INTEGER NOT NULL DEFAULT 0,
+        resposta INTEGER NOT NULL DEFAULT 0, publicado_em TEXT, coletado_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, comentario_id))""")
+    conn.execute("""CREATE INDEX idx_mente_canal_comentarios_video
+        ON mente_canal_comentarios(canal_id, video_id)""")
+    conn.execute("""CREATE TABLE demanda_termos (
+        termo TEXT NOT NULL, idioma TEXT NOT NULL, regiao TEXT NOT NULL,
+        sugestoes_json TEXT, busca_json TEXT, palavras_chave_json TEXT, coletado_em TEXT NOT NULL,
+        PRIMARY KEY (termo, idioma, regiao))""")
+    conn.execute("ALTER TABLE mente_canal_transcricoes ADD COLUMN segmentos_json TEXT")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -508,6 +529,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     11: _upgrade_v11_to_v12,
     12: _upgrade_v12_to_v13,
     13: _upgrade_v13_to_v14,
+    14: _upgrade_v14_to_v15,
 }
 
 

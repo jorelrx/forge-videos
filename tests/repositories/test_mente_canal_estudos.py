@@ -53,7 +53,8 @@ def test_migracao_v12_cria_tabelas_e_coluna_detalhe(tmp_path):
     with db.transaction(immediate=True) as conn:
         for t in novas:
             conn.execute(f"DROP TABLE {t}")
-        for t in ("mente_canal_decisoes", "mente_canal_publicacoes", "mente_canal_fluxo_versoes", "mente_canal_janelas", "mente_canal_formatos_video"):
+        for t in ("mente_canal_heatmaps", "mente_canal_comentarios", "demanda_termos",
+                  "mente_canal_decisoes", "mente_canal_publicacoes", "mente_canal_fluxo_versoes", "mente_canal_janelas", "mente_canal_formatos_video"):
             conn.execute(f"DROP TABLE {t}")
         conn.execute("ALTER TABLE mente_canal_eventos DROP COLUMN detalhe")
         conn.execute(
@@ -61,7 +62,7 @@ def test_migracao_v12_cria_tabelas_e_coluna_detalhe(tmp_path):
             "VALUES ('UC1', 'p', 'ativar', '2026-01-01T00:00:00+00:00')"
         )
         conn.execute("UPDATE schema_version SET version = 11")
-    assert migrate(db) == LATEST_SCHEMA_VERSION == 14
+    assert migrate(db) == LATEST_SCHEMA_VERSION == 15
     with db.connection() as conn:
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert set(novas) <= tabelas
@@ -190,3 +191,69 @@ def test_registrar_evento_com_detalhe(db):
     assert mente.eventos(C)[0]["detalhe"] == "UCx"
     with pytest.raises(ValueError):
         mente.registrar_evento(C, "pessoa", "inexistente", None)  # type: ignore[arg-type]
+
+
+def test_v15_cria_tabelas_e_coluna(tmp_path):
+    db = Database(tmp_path / "n.db")
+    migrate(db)
+    with db.connection() as c:
+        nomes = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        cols = {r[1] for r in c.execute("PRAGMA table_info(mente_canal_transcricoes)")}
+    assert {"mente_canal_heatmaps", "mente_canal_comentarios", "demanda_termos"} <= nomes
+    assert "segmentos_json" in cols
+
+
+def test_v14_para_v15_preserva_transcricoes(tmp_path):
+    db = Database(tmp_path / "v14.db")
+    migrate(db)
+    with db.transaction(immediate=True) as c:
+        for t in ("mente_canal_heatmaps", "mente_canal_comentarios", "demanda_termos"):
+            c.execute(f"DROP TABLE {t}")
+        c.execute("ALTER TABLE mente_canal_transcricoes DROP COLUMN segmentos_json")
+        c.execute(
+            "INSERT INTO mente_canal_transcricoes (canal_id, video_id, idioma, texto, coletada_em) "
+            "VALUES ('UC1', 'v1', 'pt', 'oi', 'x')"
+        )
+        c.execute("UPDATE schema_version SET version = 14")
+    assert migrate(db) == 15
+    t = EstudosRepository(db).transcricao("UC1", "v1")
+    assert t["texto"] == "oi" and t["segmentos"] is None
+
+
+def test_transcricao_com_segmentos_roundtrip(repo):
+    segs = [{"inicio": 0.0, "duracao": 2.5, "texto": "olá ção"}]
+    repo.salvar_transcricao(C, "v1", "pt", "olá ção", segmentos=segs)
+    assert repo.transcricao(C, "v1")["segmentos"] == segs
+    repo.salvar_transcricao(C, "v1", "pt", "outro")
+    assert repo.transcricao(C, "v1")["segmentos"] is None
+
+
+def test_comentario_cortado_em_500_e_substituido(repo):
+    quando = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    repo.substituir_comentarios(C, "v1", [
+        {"comentario_id": "a", "texto": "x" * 900, "curtidas": 5, "resposta": False},
+        {"comentario_id": "b", "texto": "oi", "curtidas": 9, "resposta": True,
+         "publicado_em": "2026-01-01T00:00:00+00:00", "autor": "nunca"},
+    ], quando=quando)
+    cs = repo.comentarios(C, "v1")
+    assert [c["comentario_id"] for c in cs] == ["b", "a"]
+    assert len(cs[1]["texto"]) == 500 and cs[0]["resposta"] is True
+    assert all("autor" not in c for c in cs)
+    assert repo.comentarios_coletados_em(C, "v1") is not None
+    repo.substituir_comentarios(C, "v1", [{"comentario_id": "c", "texto": "novo"}], quando=quando)
+    repo.substituir_comentarios(C, "v2", [{"comentario_id": "d", "texto": "outro"}], quando=quando)
+    assert [c["comentario_id"] for c in repo.comentarios(C, "v1")] == ["c"]
+    assert repo.comentarios_coletados_em(C, "vazio") is None
+
+
+def test_heatmap_sem_heatmap_roundtrip(repo):
+    quando = datetime(2026, 11, 28, 12, tzinfo=UTC)
+    assert repo.heatmap(C, "v1") is None
+    repo.salvar_heatmap(C, "v1", estado="sem_heatmap", pontos=None, capitulos=[], quando=quando)
+    h = repo.heatmap(C, "v1")
+    assert h["estado"] == "sem_heatmap" and h["pontos"] is None and h["capitulos"] == []
+    pontos = [{"start_time": 0.0, "end_time": 5.0, "value": 1.0}]
+    caps = [{"start_time": 0.0, "title": "Início", "end_time": 5.0}]
+    repo.salvar_heatmap(C, "v1", estado="ok", pontos=pontos, capitulos=caps, quando=quando)
+    h = repo.heatmap(C, "v1")
+    assert h["estado"] == "ok" and h["pontos"] == pontos and h["capitulos"] == caps

@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from forge.api.errors import not_found
 from forge.api.routes.sessao import conta_atual, exigir_canal
@@ -24,6 +24,7 @@ from forge.services.mente_canal import (
     executar_sessao,
     preparar_ciclo,
     preparar_conversa,
+    preparar_pedido_video,
 )
 
 mente_canal_router = APIRouter(prefix="/canais/{canal_id}/mente")
@@ -31,6 +32,15 @@ mente_canal_router = APIRouter(prefix="/canais/{canal_id}/mente")
 
 class Pergunta(BaseModel):
     pergunta: str = Field(min_length=1, max_length=4000)
+
+
+class PedidoVideo(BaseModel):
+    tema: str | None = Field(default=None, max_length=500)
+
+    @field_validator("tema")
+    @classmethod
+    def _aparar(cls, v: str | None) -> str | None:
+        return (v or "").strip() or None
 
 
 def _erro(codigo: str, mensagem: str) -> JSONResponse:
@@ -157,6 +167,19 @@ def ciclo(request: Request, canal_id: str, tarefas: BackgroundTasks):
     try:
         sid = preparar_ciclo(
             _repo(request), _settings(request), canal_id, "ciclo_manual", conta_atual(request)
+        )
+    except (MenteInativa, MentePausada, ValueError) as exc:
+        return _recusa(exc)
+    _agendar(request, tarefas, canal_id, sid)
+    return {"sessao_id": sid}
+
+
+@mente_canal_router.post("/pedidos-video", status_code=202)
+def pedido_video(request: Request, canal_id: str, corpo: PedidoVideo, tarefas: BackgroundTasks):
+    exigir_canal(request, canal_id)
+    try:
+        sid = preparar_pedido_video(
+            _repo(request), _settings(request), canal_id, conta_atual(request), corpo.tema
         )
     except (MenteInativa, MentePausada, ValueError) as exc:
         return _recusa(exc)

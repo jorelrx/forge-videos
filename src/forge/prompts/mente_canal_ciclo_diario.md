@@ -19,6 +19,7 @@ A fila já foi sincronizada no início da sessão; o contexto traz `decisoes_pen
 **Gere o vídeo do dia.** O criador quer um vídeo longo novo por dia. Se `uso_semana.geracoes_hoje` ainda está abaixo de `uso_semana.meta_dia`, gere exatamente um vídeo longo com `gerar_video` antes de emitir o relatório:
 
 - Escolha o tema a partir do que o canal e os estudos sustentam: ideias guardadas e aprovações do Board (`estado_board`), as lições registradas e o que funcionou no canal. Não repita um tema já publicado ou em produção (`listar_execucoes`, `calendario`) nem uma pauta recusada (`recusas_recentes`).
+- **Verifique o tema no acervo antes de gerar.** Chame `verificar_tema` com o tema exato e 2 a 5 consultas escritas em inglês ou alemão (os livros do acervo estão nessas línguas; a narração é em português). Leia as passagens: só gere se o tema estiver sustentado (`sustentado: true` e as passagens realmente tratarem do assunto). Se não, escolha outro tema e verifique de novo. `gerar_video` recusa com `tema_nao_verificado` um tema que não passou por `verificar_tema` nesta sessão.
 - Prefira um fluxo aprovado (`listar_fluxos`); sem fluxo aprovado, use o Padrão. O vídeo de fluxo não aprovado vai para a fila do criador, e isso é esperado.
 - Escreva a pauta completa: tema, título, promessa, blocos e, quando ajudar, pergunta, recorte, abertura, desfecho e perguntas de pesquisa. A justificativa diz por que este tema hoje.
 - Se `gerar_video` recusar, diga no relatório o motivo da recusa. Não tente contornar a recusa.

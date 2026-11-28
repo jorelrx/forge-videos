@@ -295,3 +295,53 @@ def test_sem_agendador_nao_promete_proximo_ciclo(client):
     assert ativada.json()["ativa"] is True
     assert ativada.json()["proximo_ciclo"] is None
     assert client.get(BASE).json()["proximo_ciclo"] is None
+
+
+# --- pedido de vídeo -------------------------------------------------------
+def test_pedido_de_video_202_roda_e_filtra_por_tipo(client):
+    _roteirizar(client, [AIMessage(content="O acervo não sustenta.")])
+    client.post(BASE + "/ativar")
+    r = client.post(BASE + "/pedidos-video", json={"tema": "  Buracos negros  "})
+    assert r.status_code == 202, r.text
+    sid = r.json()["sessao_id"]
+    sessao = client.get(f"{BASE}/sessoes/{sid}").json()
+    assert sessao["tipo"] == "pedido_video" and sessao["estado"] == "concluida"
+    assert sessao["mensagens"][0]["texto"] == "Pedido de vídeo: Buracos negros"
+    filtradas = client.get(BASE + "/sessoes", params={"tipo": "pedido_video"}).json()["sessoes"]
+    assert [s["id"] for s in filtradas] == [sid]
+
+
+def test_pedido_de_video_sem_corpo_de_tema_vale_tema_livre(client):
+    _roteirizar(client, [AIMessage(content="ok")])
+    client.post(BASE + "/ativar")
+    for corpo in ({"tema": None}, {"tema": "   "}):
+        r = client.post(BASE + "/pedidos-video", json=corpo)
+        assert r.status_code == 202, r.text
+        sessao = client.get(f"{BASE}/sessoes/{r.json()['sessao_id']}").json()
+        assert sessao["mensagens"][0]["texto"] == "Pedido de vídeo, tema livre"
+        _roteirizar(client, [AIMessage(content="ok")])
+
+
+def test_pedido_de_video_tema_longo_422(client):
+    client.post(BASE + "/ativar")
+    assert client.post(BASE + "/pedidos-video", json={"tema": "x" * 501}).status_code == 422
+    assert client.post(BASE + "/pedidos-video", json={"tema": "x" * 500}).status_code in (202, 409)
+
+
+def test_pedido_de_video_recusas_409(client, services):
+    r = client.post(BASE + "/pedidos-video", json={"tema": None})
+    assert r.status_code == 409 and _codigo(r) == "mente_inativa"
+    client.post(BASE + "/ativar")
+    client.post(BASE + "/pausar")
+    r = client.post(BASE + "/pedidos-video", json={"tema": None})
+    assert r.status_code == 409 and _codigo(r) == "mente_pausada"
+    client.post(BASE + "/retomar")
+    MenteRepository(services.commands.db).abrir_sessao(CANAL, "ciclo_diario", None, "claude-sonnet-5-5")
+    r = client.post(BASE + "/pedidos-video", json={"tema": None})
+    assert r.status_code == 409 and _codigo(r) == "mente_ocupada"
+
+
+def test_pedido_de_video_canal_sem_acesso_404(client, services):
+    insights = client.get("/api/canais/UC9/resumo")
+    r = client.post("/api/canais/UC9/mente/pedidos-video", json={"tema": None})
+    assert r.status_code == insights.status_code == 404

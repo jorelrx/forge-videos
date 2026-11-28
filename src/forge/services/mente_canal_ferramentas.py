@@ -27,6 +27,7 @@ from forge.domain.mente_canal_plano import (
     EstadoDecisao,
     NovaPautaMente,
     PropostaPromocao,
+    VerificarTema,
 )
 from forge.infrastructure.logging import get_logger
 from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
@@ -313,6 +314,17 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             lambda e: plano.calendario(),
         ),
         Ferramenta(
+            "verificar_tema",
+            "Confere no acervo de livros se um tema (até 200 caracteres) tem passagens que o "
+            "sustentam. Informe 2 a 5 consultas (3 a 300 caracteres cada), escritas nas línguas "
+            "dos livros do acervo (inglês e alemão), não em português. Devolve as passagens "
+            "(path, livro, autores, trecho), as fontes distintas, o mínimo exigido e se o tema "
+            "está sustentado. Sem sustentação, não gere o vídeo. Recusa: acervo_indisponivel. "
+            "Não gasta cota." + AVISO_DADOS,
+            VerificarTema,
+            plano.verificar_tema,
+        ),
+        Ferramenta(
             "propostas_short",
             "Propostas de Short derivadas de um vídeo longo concluído (run_id): gancho, ideia, "
             "estado e id de cada uma, para aprovar com aprovar_short." + AVISO_DADOS,
@@ -327,9 +339,13 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             "gerar_video",
             "Gera um vídeo longo a partir de uma pauta, pela fila do Studio (você não toca a "
             "GPU). Informe fluxo_id, tema, promessa, blocos, justificativa e, se houver, as "
-            "lições (ids). É a ferramenta do vídeo do dia (um longo por dia). Recusas: "
-            "fluxo_desconhecido, licao_desconhecida, sem_acesso, limite_semanal_geracoes (vídeos "
-            "longos em 7 dias), limite_diario_geracoes (meta do dia já cumprida)." + _NAO_APROVADO,
+            "lições (ids). É a ferramenta do vídeo do dia (um longo por dia) e do vídeo que o "
+            "criador pede. O tema tem de ter passado por verificar_tema nesta sessão, com o tema "
+            "exato e sustentado. Recusas: "
+            "fluxo_desconhecido, licao_desconhecida, tema_nao_verificado (chame verificar_tema "
+            "antes), sem_acesso, limite_semanal_geracoes (vídeos "
+            "longos em 7 dias), limite_diario_geracoes (meta do dia já cumprida; não vale para "
+            "um pedido do criador) e pedido_ja_atendido (um pedido gera um só vídeo)." + _NAO_APROVADO,
             NovaPautaMente,
             plano.gerar_video,
         ),
@@ -509,7 +525,7 @@ def montar_ferramentas(
             EntradaNota,
             gravar_nota,
         ))
-    if tipo != "conversa":
+    if tipo not in ("conversa", "pedido_video"):
         lista.append(Ferramenta(
             "emitir_relatorio",
             "Emite o relatório desta sessão: resumo, achados (com confiança e amostra) e "

@@ -41,7 +41,8 @@ class Cancelamentos:
             self.ids.append(video_id)
 
         return ExecutoresMente(gerar_lote=lambda *a: None, publicar=lambda *a: None,
-                               cancelar_agendamento=cancelar)
+                               cancelar_agendamento=cancelar,
+                               buscar_acervo=lambda q: [])
 
 
 def _run(services, *, canal=CANAL, snapshot=None, status="completed"):

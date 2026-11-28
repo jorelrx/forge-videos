@@ -8,7 +8,10 @@ from pathlib import Path
 import pytest
 
 from forge.domain.board_criativo import Pauta, RascunhoBoard
-from forge.domain.mente_canal_plano import AgendarPublicacao, DecisaoInvalida, NovaPautaMente, PropostaPromocao
+from forge.domain.mente_canal_plano import (
+    AgendarPublicacao, DecisaoInvalida, NovaPautaMente, PropostaPromocao, VerificarTema,
+)
+from forge.services.acervo import AcervoIndisponivel, Passagem
 from forge.domain.shorts import PropostaShort, TrechoBase
 from forge.infrastructure.config import Settings
 from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
@@ -35,6 +38,11 @@ CONTA = "dono"
 AGORA = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
 
 
+def _passagem(i, texto="texto"):
+    return Passagem(path=f"livro/{i}", book_id=i % 2, book_title=f"Livro {i % 2}", authors=["Autor"],
+                    text=texto)
+
+
 @dataclass
 class Falsos:
     lotes: list = field(default_factory=list)
@@ -42,6 +50,16 @@ class Falsos:
     cancelamentos: list = field(default_factory=list)
     erro_publicar: Exception | None = None
     cancelar_erro: Exception | None = None
+    acervo_erro: Exception | None = None
+    passagens: dict = field(default_factory=dict)  # consulta -> passagens; o resto cai em `padrao`
+    padrao: list = field(default_factory=lambda: [_passagem(i) for i in range(3)])
+    consultas: list = field(default_factory=list)
+
+    def _buscar(self, consulta) -> list:
+        self.consultas.append(consulta)
+        if self.acervo_erro is not None:
+            raise self.acervo_erro
+        return self.passagens.get(consulta, self.padrao)
 
     def _cancelar(self, video_id) -> None:
         if self.cancelar_erro is not None:
@@ -58,6 +76,7 @@ class Falsos:
             gerar_lote=lambda lote, run_dir, sha: self.lotes.append((lote, run_dir, sha)),
             publicar=self._publicar,
             cancelar_agendamento=self._cancelar,
+            buscar_acervo=self._buscar,
         )
 
 
@@ -73,6 +92,10 @@ def db(tmp_path):
         conn.execute(
             "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
             "VALUES ('s1', ?, 'ciclo_diario', 'em_andamento', 'm', 'x')", (C,))
+        for sessao in ("p1", "p2"):  # sessões de pedido de vídeo (a marca da run aponta para elas)
+            conn.execute(
+                "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
+                "VALUES (?, ?, 'pedido_video', 'fechada', 'm', 'x')", (sessao, C))
     return db
 
 
@@ -87,9 +110,16 @@ def falsos():
     return Falsos()
 
 
-def _plano(db, settings, falsos, *, dono=CONTA, canal=C, **kw):
-    return PlanoMente(db, settings, canal, dono=dono, sessao_id="s1", executores=falsos.executores(),
-                      agora=lambda: AGORA, **kw)
+def _plano(db, settings, falsos, *, dono=CONTA, canal=C, verificar=True, **kw):
+    plano = PlanoMente(db, settings, canal, dono=dono, sessao_id=kw.pop("sessao_id", "s1"),
+                       executores=falsos.executores(), agora=lambda: AGORA, **kw)
+    if verificar:
+        _verificar(plano)
+    return plano
+
+
+def _verificar(plano, tema="Tema"):
+    return plano.verificar_tema(VerificarTema(tema=tema, consultas=["consulta um", "consulta dois"]))
 
 
 def _pauta(**kw):
@@ -626,8 +656,11 @@ def test_limite_diario_de_video_longo(db, settings, falsos):
     with pytest.raises(RecusaRegra) as e:
         plano.gerar_video(_pauta())
     assert e.value.codigo == "limite_diario_geracoes"
+    with db.transaction(immediate=True) as conn:  # created_at é o relógio real; leva a run para o "hoje" do teste
+        conn.execute("UPDATE runs SET created_at=? WHERE created_at > ?", (AGORA.isoformat(), AGORA.isoformat()))
     amanha = PlanoMente(db, settings, C, dono=CONTA, sessao_id="s1", executores=falsos.executores(),
                         agora=lambda: AGORA + timedelta(days=1))
+    _verificar(amanha)
     assert amanha.video_do_dia_pendente() is True
     amanha.gerar_video(_pauta())
 
@@ -675,3 +708,129 @@ def test_meta_zero_desliga_o_teto_diario(db, settings, falsos):
     plano.gerar_video(_pauta())
     plano.gerar_video(_pauta())  # sem meta diária, só o teto de 7 dias vale
     assert plano.geracoes_hoje() == 2 and plano.video_do_dia_pendente() is False
+
+
+# --- pedido de vídeo e verificação no acervo ---------------------------------------
+def test_verificar_tema_funde(db, settings, falsos):
+    falsos.passagens = {
+        "aaa": [_passagem(1), _passagem(2, "x" * 500)],
+        "bbb": [_passagem(2), _passagem(3)],
+    }
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = plano.verificar_tema(VerificarTema(tema="  Tema X ", consultas=["aaa", "bbb"]))
+    assert r["tema"] == "Tema X" and r["consultas"] == ["aaa", "bbb"]
+    assert r["fontes_distintas"] == 3 and r["minimo"] == settings.research_min_sources
+    assert r["sustentado"] is True
+    assert sorted(p["path"] for p in r["passagens"]) == ["livro/1", "livro/2", "livro/3"]
+    longa = next(p for p in r["passagens"] if p["path"] == "livro/2")
+    assert len(longa["trecho"]) <= 300 and longa["livro"] == "Livro 0" and longa["autores"] == ["Autor"]
+    assert sorted(r["livros"]) == ["Livro 0", "Livro 1"]
+
+
+def test_verificar_tema_poucas_fontes_nao_sustenta(db, settings, falsos):
+    falsos.padrao = [_passagem(1), _passagem(2)]
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = plano.verificar_tema(VerificarTema(tema="Raro", consultas=["aaa"]))
+    assert r["sustentado"] is False and r["fontes_distintas"] == 2
+
+
+def test_verificar_tema_acervo_fora_do_ar(db, settings, falsos):
+    falsos.acervo_erro = AcervoIndisponivel("fora")
+    with pytest.raises(RecusaRegra) as e:
+        _plano(db, settings, falsos, verificar=False).verificar_tema(
+            VerificarTema(tema="T", consultas=["aaa"]))
+    assert e.value.codigo == "acervo_indisponivel"
+
+
+def test_verificar_tema_valida_entrada():
+    with pytest.raises(ValueError):
+        VerificarTema(tema="", consultas=["abc"])
+    with pytest.raises(ValueError):
+        VerificarTema(tema="t", consultas=[])
+    with pytest.raises(ValueError):
+        VerificarTema(tema="t", consultas=["abc"] * 6)
+    with pytest.raises(ValueError):
+        VerificarTema(tema="t", consultas=["ab"])
+    with pytest.raises(ValueError):
+        VerificarTema(tema="t", consultas=["abc"], extra=1)
+
+
+def test_gerar_video_sem_verificar_o_tema_e_recusado(db, settings, falsos):
+    plano = _plano(db, settings, falsos, verificar=False)
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "tema_nao_verificado" and "verificar_tema" in str(e.value)
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM aprovacoes_pauta").fetchone()[0] == 0
+
+
+def test_gerar_video_com_tema_verificado_mas_nao_sustentado_e_recusado(db, settings, falsos):
+    falsos.padrao = [_passagem(1)]
+    plano = _plano(db, settings, falsos, verificar=False)
+    assert _verificar(plano)["sustentado"] is False
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "tema_nao_verificado"
+
+
+def test_tema_verificado_vale_normalizado_e_so_para_o_mesmo_tema(db, settings, falsos):
+    plano = _plano(db, settings, falsos, verificar=False)
+    _verificar(plano, tema="  TEMA  ")
+    plano.gerar_video(_pauta(tema="tema"))
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(tema="Outro tema"))
+    assert e.value.codigo == "tema_nao_verificado"
+
+
+def test_fluxo_desconhecido_vem_antes_do_tema_nao_verificado(db, settings, falsos):
+    plano = _plano(db, settings, falsos, verificar=False)
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(fluxo_id="inexistente"))
+    assert e.value.codigo == "fluxo_desconhecido"
+
+
+def test_pedido_passa_com_o_video_do_dia_ja_gerado(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    _run(db, snapshot={MARCA_MENTE: {"sessao_id": "antiga"}}, criada_em=AGORA - timedelta(minutes=5))
+    pedido = _plano(db, settings, falsos, pedido=True, sessao_id="p1")
+    with pytest.raises(RecusaRegra) as e:  # o ciclo comum continua barrado pelo teto diário
+        _plano(db, settings, falsos).gerar_video(_pauta())
+    assert e.value.codigo == "limite_diario_geracoes"
+    r = pedido.gerar_video(_pauta())
+    with db.connection() as conn:
+        snap = json.loads(conn.execute("SELECT config_snapshot_json FROM runs WHERE id=?",
+                                       (r["run_id"],)).fetchone()[0])
+    assert snap[MARCA_MENTE] == {"sessao_id": "p1", "pedido": True}
+
+
+def test_pedido_nao_conta_no_video_do_dia_mas_conta_na_semana(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    pedido = _plano(db, settings, falsos, pedido=True, sessao_id="p1")
+    pedido.gerar_video(_pauta())
+    ciclo = _plano(db, settings, falsos)
+    assert ciclo.geracoes_hoje() == 0 and ciclo.video_do_dia_pendente() is True
+    assert ciclo.geracoes_semana() == 1
+    assert ciclo.uso_semana()["geracoes"] == 1 and ciclo.uso_semana()["geracoes_hoje"] == 0
+    ciclo.gerar_video(_pauta())  # o vídeo do dia ainda cabe depois do pedido
+    assert ciclo.geracoes_hoje() == 1
+
+
+def test_pedido_respeita_o_teto_semanal(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_geracoes_semana": 1})
+    _run(db, snapshot={MARCA_MENTE: {"sessao_id": "x"}}, criada_em=AGORA - timedelta(days=1))
+    with pytest.raises(RecusaRegra) as e:
+        _plano(db, settings, falsos, pedido=True, sessao_id="p1").gerar_video(_pauta())
+    assert e.value.codigo == "limite_semanal_geracoes"
+
+
+def test_pedido_gera_no_maximo_um_video(db, settings, falsos):
+    pedido = _plano(db, settings, falsos, pedido=True, sessao_id="p1")
+    pedido.gerar_video(_pauta())
+    with pytest.raises(RecusaRegra) as e:
+        pedido.gerar_video(_pauta())
+    assert e.value.codigo == "pedido_ja_atendido"
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
+    # outro pedido (outra sessão) é outro pedido
+    _plano(db, settings, falsos, pedido=True, sessao_id="p2").gerar_video(_pauta())

@@ -795,3 +795,117 @@ def test_ciclo_diario_com_video_do_dia_conclui(db, repo, settings, ativa):
 def test_prompts_mandam_gerar_o_video_do_dia():
     for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema"):
         assert "vídeo do dia" in load_prompt(nome)
+
+
+# --- pedido de vídeo --------------------------------------------------------
+def _executores_com_acervo(n=3):
+    from forge.services.acervo import Passagem
+    from forge.services.mente_canal_plano import ExecutoresMente
+
+    passagens = [Passagem(path=f"l/{i}", book_id=1, book_title="Livro", text="trecho") for i in range(n)]
+    return ExecutoresMente(gerar_lote=lambda *a: None, publicar=lambda *a: None,
+                           cancelar_agendamento=lambda *a: None, buscar_acervo=lambda q: passagens)
+
+
+PAUTA = {"fluxo_id": "padrao", "tema": "Tema do pedido", "promessa": "p", "blocos": ["b"],
+         "justificativa": "j"}
+
+
+def test_preparar_pedido_exige_ativa_e_nao_pausada(repo, settings):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    with pytest.raises(MenteInativa):
+        preparar_pedido_video(repo, settings, CANAL, DONO, "Tema")
+    repo.ativar(CANAL, DONO)
+    repo.pausar(CANAL, DONO)
+    with pytest.raises(MentePausada):
+        preparar_pedido_video(repo, settings, CANAL, DONO, "Tema")
+    repo.retomar(CANAL, DONO)
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "  Buracos negros  ")
+    linha = _linha(repo, sid)
+    assert linha["tipo"] == "pedido_video" and linha["conta_id"] == DONO
+    assert [(m["papel"], m["texto"]) for m in linha["mensagens"]] == [
+        ("criador", "Pedido de vídeo: Buracos negros")]
+    with pytest.raises(MenteOcupada):
+        preparar_pedido_video(repo, settings, CANAL, DONO, None)
+
+
+def test_pedido_sem_tema_grava_mensagem_de_tema_livre(repo, settings, ativa):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, None)
+    assert [m["texto"] for m in _linha(repo, sid)["mensagens"]] == ["Pedido de vídeo, tema livre"]
+
+
+def test_pedido_gera_video_fecha_concluida_sem_relatorio_nem_meta_do_dia(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO contas(id, nome) VALUES (?, ?)", (DONO, DONO))
+        conn.execute("INSERT INTO acesso_canais(conta_id, canal_id, titulo) VALUES (?, ?, 't')", (DONO, CANAL))
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("verificar_tema", {
+            "tema": "Tema do pedido", "consultas": ["black holes"]}, "c1")], usage_metadata=_uso(10, 5)),
+        AIMessage("", tool_calls=[_chamada("gerar_video", PAUTA, "c2")], usage_metadata=_uso(10, 5)),
+        AIMessage("Gerei o vídeo.", usage_metadata=_uso(10, 5)),
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    executores=_executores_com_acervo())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "concluida" and linha["erro_codigo"] is None
+    assert repo.ultimo_relatorio(CANAL) is None
+    passos = {p["ferramenta"]: p for p in linha["passos"]}
+    assert passos["gerar_video"]["estado"] == "ok", passos["gerar_video"]
+    with db.connection() as conn:
+        snap = json.loads(conn.execute(
+            "SELECT config_snapshot_json FROM runs WHERE canal_id=?", (CANAL,)).fetchone()[0])
+    assert snap["mente_canal"] == {"sessao_id": sid, "pedido": True}
+
+
+def test_pedido_recusado_por_falta_de_sustentacao_conclui_sem_gerar(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("verificar_tema", {
+            "tema": "Tema do pedido", "consultas": ["black holes"]}, "c1")], usage_metadata=_uso(10, 5)),
+        "O acervo não sustenta esse tema.",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    executores=_executores_com_acervo(n=1))
+    assert _linha(repo, sid)["estado"] == "concluida"
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+
+
+def test_pedido_leva_contexto_com_tema_e_sem_emitir_relatorio(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
+    modelo = ModeloRoteirizado(respostas=["nada a fazer"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    executores=_executores_com_acervo())
+    contexto = _contexto_do_ciclo(modelo, "mente_canal_pedido_video")
+    assert contexto["pedido"] == {"tema": "Tema do pedido"}
+    assert {"uso_semana", "decisoes_pendentes", "recusas_recentes", "licoes"} <= set(contexto)
+    nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
+    assert "emitir_relatorio" not in nomes and {"verificar_tema", "gerar_video"} <= nomes
+
+
+def test_pedido_sem_tema_leva_pedido_nulo(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, None)
+    modelo = ModeloRoteirizado(respostas=["ok"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    executores=_executores_com_acervo())
+    assert _contexto_do_ciclo(modelo, "mente_canal_pedido_video")["pedido"] == {"tema": None}
+
+
+def test_prompts_mandam_verificar_o_tema_no_acervo():
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema"):
+        assert "verificar_tema" in load_prompt(nome)
+    pedido = load_prompt("mente_canal_pedido_video")
+    assert "verificar_tema" in pedido and "gerar_video" in pedido and "uma vez" in pedido

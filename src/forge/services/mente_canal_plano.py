@@ -20,6 +20,7 @@ from forge.domain.mente_canal_plano import (
     EstadoDecisao,
     NovaPautaMente,
     PropostaPromocao,
+    VerificarTema,
     cabe_no_limite_semanal,
 )
 from forge.infrastructure.logging import get_logger
@@ -33,6 +34,7 @@ from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
 from forge.services.board_criativo import snapshot_de_pauta
+from forge.services.acervo import Acervo, AcervoIndisponivel, Passagem
 from forge.services.control_plane import ControlPlaneService
 from forge.services.mente_canal_execucao import RecusaRegra
 from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
@@ -78,6 +80,7 @@ class ExecutoresMente:
     gerar_lote: Callable[[str, Path, str], None]
     publicar: Callable[[Path, str, datetime], None]
     cancelar_agendamento: Callable[[str], None]
+    buscar_acervo: Callable[[str], list[Passagem]]
 
 
 def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -> ExecutoresMente:
@@ -100,7 +103,11 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
         credenciais = AcessoCanais(db, conta, settings).credenciais(canal)
         YouTubeClient(credenciais.access_token).cancelar_agendamento(video_id)
 
-    return ExecutoresMente(gerar_lote=gerar, publicar=publicar, cancelar_agendamento=cancelar)
+    acervo = Acervo(settings.acervo_url, timeout=settings.acervo_timeout)
+    return ExecutoresMente(
+        gerar_lote=gerar, publicar=publicar, cancelar_agendamento=cancelar,
+        buscar_acervo=lambda consulta: acervo.buscar(consulta, top=8),
+    )
 
 
 class PlanoMente:
@@ -108,6 +115,7 @@ class PlanoMente:
         self, db, settings, canal: str, *, dono: str, sessao_id: str | None = None,
         executores: ExecutoresMente | None = None, workflow_version: int = 1,
         git_commit: str = "scaffold", agora: Callable[[], datetime] = lambda: datetime.now(UTC),
+        pedido: bool = False,
     ) -> None:
         self.db = db
         self.settings = settings
@@ -118,6 +126,10 @@ class PlanoMente:
         self.workflow_version = workflow_version
         self.git_commit = git_commit
         self.agora = agora
+        # Pedido do criador: vídeo extra, fora do vídeo do dia e limitado a um por sessão.
+        self.pedido = pedido
+        # Temas que o acervo sustentou nesta sessão (`_normalizar`); `gerar_video` só aceita esses.
+        self._temas_verificados: set[str] = set()
 
     @property
     def executores(self) -> ExecutoresMente:
@@ -129,18 +141,23 @@ class PlanoMente:
         return Path(self.settings.studio_runs_dir) / run_id
 
     # --- limites --------------------------------------------------------------
-    def _geracoes(self, conn, *, short: bool, desde: datetime) -> int:
-        """Runs marcadas da Mente no formato pedido criadas a partir de `desde`."""
+    def _geracoes(self, conn, *, short: bool, desde: datetime, com_pedidos: bool = True) -> int:
+        """Runs marcadas da Mente no formato pedido criadas a partir de `desde`.
+
+        `com_pedidos=False` deixa de fora os vídeos pedidos pelo criador: eles são extras.
+        """
         if conn is None:
             with self.db.connection() as propria:
-                return self._geracoes(propria, short=short, desde=desde)
+                return self._geracoes(propria, short=short, desde=desde, com_pedidos=com_pedidos)
         linhas = conn.execute(
-            "SELECT created_at, json_extract(config_snapshot_json, '$.formato') FROM runs WHERE canal_id=? "
+            "SELECT created_at, json_extract(config_snapshot_json, '$.formato'), "
+            "json_extract(config_snapshot_json, ?) FROM runs WHERE canal_id=? "
             "AND json_extract(config_snapshot_json, ?) IS NOT NULL",
-            (self.canal, f"$.{MARCA_MENTE}"),
+            (f"$.{MARCA_MENTE}.pedido", self.canal, f"$.{MARCA_MENTE}"),
         ).fetchall()
-        return sum(1 for criada, formato in linhas
-                   if (formato == "short") == short and datetime.fromisoformat(criada) >= desde)
+        return sum(1 for criada, formato, pedido in linhas
+                   if (formato == "short") == short and datetime.fromisoformat(criada) >= desde
+                   and (com_pedidos or not pedido))
 
     def _inicio_do_dia(self) -> datetime:
         """Meia-noite de hoje no fuso da Mente: o dia do vídeo é o dia local do criador."""
@@ -152,8 +169,8 @@ class PlanoMente:
         return self._geracoes(conn, short=False, desde=self.agora() - SEMANA)
 
     def geracoes_hoje(self, conn=None) -> int:
-        """Vídeos longos gerados pela Mente desde a meia-noite local."""
-        return self._geracoes(conn, short=False, desde=self._inicio_do_dia())
+        """Vídeos longos da Mente desde a meia-noite local, sem os pedidos do criador."""
+        return self._geracoes(conn, short=False, desde=self._inicio_do_dia(), com_pedidos=False)
 
     def shorts_semana(self, conn=None) -> int:
         """Shorts derivados aprovados pela Mente nos últimos 7 dias; teto próprio."""
@@ -175,7 +192,8 @@ class PlanoMente:
             raise RecusaRegra(
                 "limite_semanal_geracoes", f"Limite de {limite} vídeos longos pela Mente em 7 dias.")
         por_dia = self.settings.mente_canal_videos_por_dia
-        if por_dia > 0 and self.geracoes_hoje(conn) >= por_dia:  # 0 desliga a meta e o teto do dia
+        # O pedido do criador é extra: o teto do dia não o barra (0 desliga a meta e o teto do dia).
+        if not self.pedido and por_dia > 0 and self.geracoes_hoje(conn) >= por_dia:
             raise RecusaRegra(
                 "limite_diario_geracoes", f"Limite de {por_dia} vídeo(s) longo(s) pela Mente por dia.")
 
@@ -186,7 +204,55 @@ class PlanoMente:
                 "limite_semanal_shorts", f"Limite de {limite} Shorts derivados pela Mente em 7 dias.")
 
     def _marca(self) -> dict:
-        return {MARCA_MENTE: {"sessao_id": self.sessao_id}}
+        marca = {"sessao_id": self.sessao_id}
+        if self.pedido:
+            marca["pedido"] = True
+        return {MARCA_MENTE: marca}
+
+    def _conferir_pedido_unico(self, conn) -> None:
+        """Um pedido gera no máximo um vídeo: conta, na transação da run, as já marcadas com a sessão."""
+        if not self.pedido:
+            return
+        ja = conn.execute(
+            "SELECT COUNT(*) FROM runs WHERE canal_id=? AND json_extract(config_snapshot_json, ?) = ?",
+            (self.canal, f"$.{MARCA_MENTE}.sessao_id", self.sessao_id),
+        ).fetchone()[0]
+        if ja:
+            raise RecusaRegra("pedido_ja_atendido", "Este pedido já gerou o vídeo; um pedido gera um só.")
+
+    # --- verificação no acervo ----------------------------------------------------
+    @staticmethod
+    def _normalizar(tema: str) -> str:
+        return tema.strip().casefold()
+
+    def verificar_tema(self, e: VerificarTema) -> dict:
+        """Roda as consultas no acervo e diz se o tema tem passagens que o sustentam."""
+        por_path: dict[str, Passagem] = {}
+        for consulta in e.consultas:
+            try:
+                achadas = self.executores.buscar_acervo(consulta)
+            except AcervoIndisponivel as erro:
+                raise RecusaRegra("acervo_indisponivel", f"O acervo não respondeu: {erro}") from None
+            for passagem in achadas:
+                por_path.setdefault(passagem.path, passagem)
+        minimo = self.settings.research_min_sources
+        sustentado = len(por_path) >= minimo
+        if sustentado:
+            self._temas_verificados.add(self._normalizar(e.tema))
+        log.info("mente_canal_tema_verificado", canal=self.canal, sessao_id=self.sessao_id,
+                 fontes=len(por_path), minimo=minimo, sustentado=sustentado)
+        return {
+            "tema": e.tema,
+            "consultas": e.consultas,
+            "passagens": [
+                {"path": p.path, "livro": p.book_title, "autores": p.authors, "trecho": p.text[:300]}
+                for p in list(por_path.values())[:15]
+            ],
+            "fontes_distintas": len(por_path),
+            "livros": sorted({p.book_title for p in por_path.values()}),
+            "minimo": minimo,
+            "sustentado": sustentado,
+        }
 
     # --- vídeo longo ----------------------------------------------------------
     def gerar_video(self, e: NovaPautaMente) -> dict:
@@ -204,11 +270,16 @@ class PlanoMente:
                 ).fetchall()
             if len(achadas) != len(licoes):
                 raise RecusaRegra("licao_desconhecida", "Alguma lição citada não existe neste canal.")
+        if self._normalizar(e.tema) not in self._temas_verificados:
+            raise RecusaRegra(
+                "tema_nao_verificado",
+                "Chame verificar_tema com este tema exato antes de gerar; o acervo precisa sustentá-lo.")
         pauta = e.pauta()
         estudos = EstudosRepository(self.db)
         criada: dict[str, str] = {}
 
         def criar_run(conn, aprovacao_id: str) -> str:
+            self._conferir_pedido_unico(conn)
             self._conferir_limite(conn)
             _, run = ControlPlaneService.enfileirar(
                 conn, tema=pauta.tema, tese=pauta.promessa, priority=50,

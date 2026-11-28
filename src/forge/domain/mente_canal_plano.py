@@ -85,3 +85,14 @@ class PropostaPromocao(BaseModel):
     fluxo_id: FluxoId
     versao: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{12}$")]
     argumento: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
+
+
+class VerificarTema(BaseModel):
+    """Consulta ao acervo que a Mente faz antes de gerar um vídeo sobre `tema`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tema: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    consultas: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
+    ] = Field(min_length=1, max_length=5)

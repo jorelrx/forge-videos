@@ -463,7 +463,7 @@ def test_nenhuma_ferramenta_muda_estado_de_fluxo(repo, sid):
 
 # --- plano e execução (Fase 4) ---------------------------------------------
 
-PLANO_LEITURA = {"listar_decisoes", "calendario", "propostas_short"}
+PLANO_LEITURA = {"listar_decisoes", "calendario", "propostas_short", "verificar_tema"}
 PLANO_ESCRITA = {
     "gerar_video", "gerar_shorts_derivados", "aprovar_short", "agendar_publicacao", "propor_promocao",
 }
@@ -492,6 +492,10 @@ class PlanoEspiao:
 
     def gerar_video(self, e):
         return {}
+
+    def verificar_tema(self, e):
+        self.chamadas.append(("verificar_tema", e.tema, e.consultas))
+        return {"sustentado": True}
 
     def agendar_publicacao(self, e):
         return {}
@@ -540,3 +544,26 @@ def test_escrita_recusada_se_a_mente_for_pausada_depois_da_montagem(repo, sid):
     assert passo["estado"] == "recusado"
     assert passo["saida"]["recusado"] == "mente_pausada"
     assert repo.notas("UC1") == []
+
+
+def test_verificar_tema_em_todos_os_tipos_inclusive_pausada(repo, sid):
+    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
+        for pausada in (False, True):
+            assert "verificar_tema" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
+    fs = _montar_plano(repo, sid)
+    assert AVISO_DADOS in fs["verificar_tema"].descricao
+    executar_ferramenta(repo, sid, fs, "verificar_tema", {"tema": " T ", "consultas": ["abc", "def"]})
+    assert _ultimo_passo(repo, sid)["saida"] == {"sustentado": True}
+    executar_ferramenta(repo, sid, fs, "verificar_tema", {"tema": "T", "consultas": []})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+
+
+def test_gerar_video_descreve_verificacao_e_recusas_novas(repo, sid):
+    descricao = _montar_plano(repo, sid)["gerar_video"].descricao
+    assert "verificar_tema" in descricao and "tema_nao_verificado" in descricao
+    assert "pedido_ja_atendido" in descricao
+
+
+def test_pedido_video_nao_oferece_relatorio_mas_oferece_o_plano(repo, sid):
+    fs = _montar_plano(repo, sid, tipo="pedido_video")
+    assert "emitir_relatorio" not in fs and "gerar_video" in fs

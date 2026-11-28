@@ -51,7 +51,12 @@ PROMPT_CICLO: dict[str, str] = {
     "ciclo_diario": "mente_canal_ciclo_diario",
     "ciclo_manual": "mente_canal_ciclo_manual",
     "ciclo_semanal": "mente_canal_ciclo_semanal",
+    "pedido_video": "mente_canal_pedido_video",
 }
+
+# Primeira mensagem do criador numa sessão `pedido_video`; o tema volta ao contexto a partir dela.
+PEDIDO_COM_TEMA = "Pedido de vídeo: "
+PEDIDO_TEMA_LIVRE = "Pedido de vídeo, tema livre"
 
 
 class MenteInativa(Exception):
@@ -93,6 +98,28 @@ def preparar_ciclo(
     if estado.pausada:
         raise MentePausada(canal)
     return repo.abrir_sessao(canal, tipo, conta, _modelo_com_preco(settings))
+
+
+def preparar_pedido_video(
+    repo: MenteRepository, settings, canal: str, conta: str, tema: str | None
+) -> str:
+    """Abre a sessão em que a Mente gera um vídeo a pedido do criador, com `tema` ou sem ele."""
+    estado = _exigir_ativa(repo, canal)
+    if estado.pausada:
+        raise MentePausada(canal)
+    tema = (tema or "").strip()
+    sessao_id = repo.abrir_sessao(canal, "pedido_video", conta, _modelo_com_preco(settings))
+    repo.adicionar_mensagem(sessao_id, "criador", PEDIDO_COM_TEMA + tema if tema else PEDIDO_TEMA_LIVRE)
+    return sessao_id
+
+
+def _tema_do_pedido(repo: MenteRepository, sessao_id: str) -> str | None:
+    for m in repo.mensagens(sessao_id):
+        if m["papel"] == "criador" and m["texto"].startswith(PEDIDO_COM_TEMA):
+            return m["texto"][len(PEDIDO_COM_TEMA):]
+        if m["papel"] == "criador":
+            return None
+    return None
 
 
 def preparar_conversa(
@@ -199,6 +226,9 @@ def _mensagens(
         "rebaixamentos_recentes": ExperimentosRepository(estudos_repo.db).rebaixamentos(canal, 10),
         **_contexto_do_plano(plano),
     }
+    if tipo == "pedido_video":
+        # O tema é do criador (o pedido dele), não texto de terceiros.
+        contexto["pedido"] = {"tema": _tema_do_pedido(repo, sessao_id)}
     texto = load_prompt(PROMPT_CICLO[tipo]) + "\n\n" + json.dumps(
         contexto, ensure_ascii=False, default=str
     )
@@ -274,6 +304,7 @@ def _executar(
     plano = PlanoMente(
         db, settings, canal, dono=estado.dono, sessao_id=sessao_id, executores=executores,
         workflow_version=workflow_version, git_commit=git_commit, agora=agora,
+        pedido=tipo == "pedido_video",
     )
     try:
         plano.sincronizar_decisoes()
@@ -305,7 +336,8 @@ def _executar(
         pausada=pausada,
         sessao_viva=sessao_viva,
     )
-    if resultado.estado == "concluida" and tipo != "conversa":
+    # Só os ciclos prestam contas por relatório; conversa e pedido terminam com uma mensagem.
+    if resultado.estado == "concluida" and tipo.startswith("ciclo_"):
         relatorio = repo.ultimo_relatorio(canal)
         if relatorio is None or relatorio["sessao_id"] != sessao_id:
             return _Desfecho("falhou", "sem_relatorio")

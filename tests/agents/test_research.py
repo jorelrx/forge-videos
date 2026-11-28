@@ -574,3 +574,23 @@ def test_acervo_sem_catalogo_nao_impede_a_pesquisa():
     bundle = pesquisar(_Gravador(), "tema", SoBusca())
 
     assert bundle.passage_count == 1
+
+
+def test_pesquisar_registra_queries_e_sintese(scripted, acervo_fake, tmp_path):
+    from forge.services.chamadas_modelo import RegistradorChamadas, instalar_registrador
+    from forge.services.redacao import Redactor
+
+    acervo = acervo_fake(por_query={"vontade": [_passagem("4363/ch2/p7", 0.81)]})
+    model = scripted(invoke_texts=["vontade", "notas densas"])
+    reg = RegistradorChamadas(
+        run_dir=tmp_path, etapa="pesquisa", tentativa_etapa=1, emit=None,
+        redactor=Redactor([]),
+    )
+    with instalar_registrador(reg):
+        pesquisar(model, "vontade de potência", acervo)
+
+    subfases = {
+        json.loads(p.read_text(encoding="utf-8"))["subfase"]
+        for p in (tmp_path / "chamadas").glob("*.json")
+    }
+    assert {"queries", "sintese"} <= subfases

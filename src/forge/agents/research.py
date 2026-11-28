@@ -19,6 +19,7 @@ from forge.infrastructure.logging import get_logger
 from forge.llms.parsing import MARCADOR_LISTA, _texto
 from forge.llms.model import invoke_structured
 from forge.prompts.loader import load_prompt
+from forge.services.chamadas_modelo import registrar_chamada
 from forge.services.acervo import AcervoIndisponivel, Acervo, Candidato, Passagem, fmt_catalogo
 from forge.services.lacunas import registrar_lacuna
 from forge.services.progresso import ProgressoLogger
@@ -355,7 +356,10 @@ def _prompt_queries(
 
 
 def _consultar_queries(model, prompt: str) -> list[str]:
-    resp = model.invoke([HumanMessage(content=prompt)])
+    msgs = [HumanMessage(content=prompt)]
+    with registrar_chamada(model, msgs, no="research", subfase="queries") as chamada:
+        resp = model.invoke(msgs)
+        chamada.concluir(resp)
     queries = _parse_queries(_texto(resp))
     logger.debug("Queries formuladas", queries=queries)
     return queries
@@ -471,7 +475,11 @@ def _sintetizar(model, tema: str, pedido: str | None, passagens: list[Passagem])
         pedido=_fmt_pedido(pedido),
         passagens=_fmt_passagens(passagens),
     )
-    return _texto(model.invoke([HumanMessage(content=prompt)]))
+    msgs = [HumanMessage(content=prompt)]
+    with registrar_chamada(model, msgs, no="research", subfase="sintese") as chamada:
+        resp = model.invoke(msgs)
+        chamada.concluir(resp)
+    return _texto(resp)
 
 
 def _fmt_passagens(passagens: list[Passagem]) -> str:

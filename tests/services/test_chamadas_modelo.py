@@ -37,7 +37,7 @@ def eventos():
 
 @pytest.fixture
 def reg(tmp_path, eventos):
-    def emit(kind, level, message, payload=None):
+    def emit(*, kind, level, message, payload):
         eventos.append({"kind": kind, "level": level, "message": message, "payload": payload})
 
     return RegistradorChamadas(

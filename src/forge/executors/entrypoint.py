@@ -80,9 +80,7 @@ def main(argv: list[str] | None = None) -> int:
             run_dir=snapshot.run_dir,
             etapa=stage.value,
             tentativa_etapa=snapshot.attempt,
-            emit=lambda kind, level, message, payload=None: emit(
-                kind=kind, level=level, message=message, payload=payload or {}
-            ),
+            emit=emit,
             redactor=redactor,
             provider=provider,
         )

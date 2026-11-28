@@ -84,7 +84,7 @@ def emitir_progresso(mensagem: str, *, level: str = "info", **payload: Any) -> N
     if reg is None or reg.emit is None:
         return
     try:
-        reg.emit("stage.progress", level, mensagem, payload)
+        reg.emit(kind="stage.progress", level=level, message=mensagem, payload=payload)
     except Exception as e:  # progresso nunca derruba a etapa
         logger.warning("progresso_nao_emitido", etapa=reg.etapa, erro=str(e))
 
@@ -281,10 +281,10 @@ class ChamadaEmCurso:
         }
         payload["chamada_id"] = entrada["id"]
         reg.emit(
-            "llm.call",
-            "error" if entrada["desfecho"] == "erro" else "info",
-            " · ".join(p for p in partes if p),
-            payload,
+            kind="llm.call",
+            level="error" if entrada["desfecho"] == "erro" else "info",
+            message=" · ".join(p for p in partes if p),
+            payload=payload,
         )
 
 

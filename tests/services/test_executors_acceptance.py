@@ -639,3 +639,201 @@ def test_short_derivado_ponta_a_ponta(tmp_path, monkeypatch):
     validacao = json.loads((pasta / "video" / "validation.json").read_text(encoding="utf-8"))
     assert validacao["approved"] is True
     assert worker.control_plane.get_run(longo_id).run.status is RunStatus.COMPLETED
+
+
+# ---------------------------------------------------------------------------
+# Aceite ponta a ponta das etapas paralelas (vídeo longo, imagens pelo Codex).
+#
+# As oito etapas reais sob o worker de `build_worker`, com o seletor de
+# produção (`image_provider="codex"`, `etapas_paralelas=True`). Áudio e Imagens
+# rodam cada uma na sua thread do worker, pelo mesmo `EtapaEmProcesso` dos
+# aceites acima. O TTS falso e o cliente Codex falso só seguem depois de se
+# encontrarem: rodando em série, a primeira esperaria a outra até o tempo
+# acabar, e a etapa falharia.
+# ---------------------------------------------------------------------------
+
+import dataclasses
+import threading
+
+from forge.domain.embalagem import EmbalagemProposta, RotuloCapitulo, ThumbnailProposta
+
+ENCONTRO_SEGUNDOS = 5
+
+
+class ModeloLongoFalso(ModeloShortFalso):
+    """O mesmo modelo falso, com as nove seções do longo e a embalagem longa."""
+
+    def __init__(self, roteiro) -> None:
+        super().__init__()
+        self.escritas = [
+            SecaoDraft(conteudo=secao.conteudo, blocos=list(secao.blocos))
+            for secao in roteiro.secoes
+        ]
+
+    def _responder(self, schema, prompt):
+        if schema is EmbalagemProposta:
+            return EmbalagemProposta(
+                titulos=[
+                    TituloProposto(texto="A parte do seu dia que nunca foi sua", angulo="pergunta"),
+                    TituloProposto(texto="O que Epicteto separa em duas listas", angulo="benefício"),
+                    TituloProposto(texto="Pare de carregar o que você não controla", angulo="contraintuitivo"),
+                ],
+                thumbnail=ThumbnailProposta(texto="Nunca foi seu", prompt="a lone figure on a hill"),
+                abertura="Epicteto separa o que depende de você do que não depende.",
+                resumo="Uma ideia estoica para devolver o peso ao mundo.",
+                capitulos=[
+                    RotuloCapitulo(secao="Gancho", titulo="A decisão alheia"),
+                    RotuloCapitulo(secao="Prova", titulo="As duas listas"),
+                    RotuloCapitulo(secao="Fecho", titulo="Devolver o peso"),
+                ],
+                tags=["estoicismo", "epicteto", "filosofia"],
+                hashtags=["#estoicismo", "#filosofia"],
+            )
+        return super()._responder(schema, prompt)
+
+
+class TtsQueEncontra(TtsFalso):
+    """TTS falso que só sintetiza o primeiro trecho com as Imagens já gerando."""
+
+    def __init__(self, encontro: threading.Barrier) -> None:
+        self.encontro = encontro
+        self._primeiro = True
+
+    def synthesize(self, request, servidor, destino):
+        if self._primeiro:
+            self._primeiro = False
+            self.encontro.wait()
+        return super().synthesize(request, servidor, destino)
+
+
+class CodexQueEncontra(ComfyFalso):
+    """Cliente Codex falso: sem rede, e a primeira imagem espera o TTS em curso."""
+
+    def __init__(self, settings, encontro: threading.Barrier) -> None:
+        super().__init__(settings)
+        self.encontro = encontro
+        self._primeiro = True
+        self.geradas = 0
+
+    def generate(self, prompt, seed=42, *, dest, **extras):
+        assert not extras, "Codex não recebe preset do ComfyUI"
+        if self._primeiro:
+            self._primeiro = False
+            self.encontro.wait()
+        self.geradas += 1
+        return super().generate(prompt, seed, dest=dest)
+
+
+class BrokerProibido:
+    """Imagens pelo Codex nunca tomam o slot de GPU (o TTS está residente)."""
+
+    def exclusivo(self, recurso):
+        raise AssertionError(f"broker tomado durante o paralelo: {recurso}")
+
+
+def _sonda_falsa_longa(caminho) -> MediaProbe:
+    """A sonda do Short, com o vídeo final na horizontal do longo."""
+    sonda = _sonda_falsa(caminho)
+    if sonda.has_video_stream and sonda.has_audio_stream:
+        return dataclasses.replace(sonda, width=1920, height=1080)
+    return sonda
+
+
+def test_run_longa_roda_audio_e_imagens_codex_em_paralelo(tmp_path, monkeypatch, acervo_fake):
+    from conftest import CAMINHO_PADRAO, _roteiro_longo
+
+    from forge.repositories.connection import Database
+
+    settings = Settings(
+        _env_file=None,
+        studio_db_path=tmp_path / "forge.db",
+        studio_runs_dir=tmp_path / "runs",
+        worker_lease_seconds=60,
+        worker_heartbeat_seconds=5,
+        research_min_sources=2,
+        juiz_relevancia=False,
+        trilhas_dir=tmp_path / "trilhas",
+        audio_generate_dir=tmp_path / "audio-generate",
+        image_provider="codex",
+        etapas_paralelas=True,
+    )
+    monkeypatch.setattr("forge.executors.validacao.probe_media", _sonda_falsa_longa)
+    real_run = subprocess.run
+
+    def run_sem_ffmpeg(argv, *args, **kwargs):
+        if argv and argv[0] == "ffmpeg":
+            Path(argv[-1]).write_bytes(b"jpg")
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+        return real_run(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run_sem_ffmpeg)
+
+    encontro = threading.Barrier(2, timeout=ENCONTRO_SEGUNDOS)
+    modelo = ModeloLongoFalso(_roteiro_longo())
+    acervo = acervo_fake(padrao=[_passagem(c) for c in (CAMINHO_PADRAO, *CAMINHOS)])
+    codex = CodexQueEncontra(settings, encontro)
+    implementacoes = {
+        StageName.PREPARACAO: PreparationExecutor(),
+        StageName.PESQUISA: ResearchExecutor(
+            model=modelo, acervo=acervo, settings=settings, minimum_sources=2,
+        ),
+        StageName.ROTEIRO: ScriptExecutor(model=modelo, settings=settings),
+        StageName.PLANO_MIDIA: MediaPlanExecutor(model=modelo, settings=settings),
+        StageName.AUDIO: AudioExecutor(
+            settings=settings, client=TtsQueEncontra(encontro), broker=SlotSemGpu(),
+            servidor_factory=FabricaDeServidor(),
+        ),
+        StageName.IMAGENS: ImageExecutor(client=codex, settings=settings, broker=BrokerProibido()),
+        StageName.MONTAGEM: ComposeExecutor(
+            settings=settings, runner=FfmpegFalso(), prober=_sonda_falsa_longa,
+        ),
+        StageName.VALIDACAO: ValidationExecutor(runner=lambda argv, **kw: (0, "", b"")),
+    }
+    executores = {
+        etapa: EtapaEmProcesso(etapa, implementacao, settings.studio_runs_dir)
+        for etapa, implementacao in implementacoes.items()
+    }
+    worker = build_worker(settings, executors=executores, worker_id="aceite-paralelo")
+    _, run = worker.control_plane.enqueue_video(
+        tema="O que depende de você", tese=None, priority=50,
+        config_snapshot={"preset": "local-recomendado-v1"},
+        workflow_version=1, git_commit="aceite",
+    )
+
+    # Um `run_once` por grupo: sete grupos (Áudio e Imagens num só), com folga.
+    for _ in range(len(ETAPAS) + 2):
+        worker.run_once()
+        if worker.control_plane.get_run(run.id).run.status is not RunStatus.RUNNING:
+            break
+
+    detalhe = worker.control_plane.get_run(run.id)
+    assert detalhe.run.status is RunStatus.COMPLETED, (
+        detalhe.run.failure_code, detalhe.run.failure_message,
+    )
+    assert [etapa.status for etapa in detalhe.stages] == [StageStatus.SUCCEEDED] * len(ETAPAS)
+    assert codex.geradas > 0
+
+    por_id = {etapa.id: etapa.stage for etapa in detalhe.stages}
+    with Database(settings.studio_db_path).connection() as conn:
+        linhas = conn.execute(
+            "SELECT id, kind, stage_run_id FROM events WHERE run_id = ? ORDER BY id",
+            (run.id,),
+        ).fetchall()
+    posicao = {
+        (por_id[linha["stage_run_id"]], linha["kind"]): linha["id"]
+        for linha in linhas
+        if linha["stage_run_id"] in por_id
+        and linha["kind"] in {"stage.started", "stage.succeeded"}
+    }
+    audio_ok = posicao[(StageName.AUDIO, "stage.succeeded")]
+    imagens_ok = posicao[(StageName.IMAGENS, "stage.succeeded")]
+    # Sobreposição: cada uma começou antes de a outra terminar.
+    assert posicao[(StageName.IMAGENS, "stage.started")] < audio_ok
+    assert posicao[(StageName.AUDIO, "stage.started")] < imagens_ok
+    # A Montagem só começa com as duas fechadas.
+    assert posicao[(StageName.MONTAGEM, "stage.started")] > max(audio_ok, imagens_ok)
+
+    pasta = settings.studio_runs_dir / run.id
+    assert (pasta / "video" / "final.mp4").is_file()
+    validacao = json.loads((pasta / "video" / "validation.json").read_text(encoding="utf-8"))
+    assert validacao["approved"] is True

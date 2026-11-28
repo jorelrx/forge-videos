@@ -595,6 +595,29 @@ describe("dashboard — comportamento completo (REAL)", () => {
     expect(log.textContent).not.toContain("Run concluída");
   });
 
+  it("abre o detalhe da chamada ao clicar em Ver chamada na Atividade", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({
+      ok: true, status: 200,
+      json: async () => ({
+        id: "003", etapa: "roteiro", no: "write", subfase: null, rodada: 1, tentativa_etapa: 1,
+        provider: "p", modelo: "m", inicio: "2026-11-28T00:00:00Z", duracao_ms: 10, desfecho: "ok", erro: null,
+        tokens: { entrada: 1, saida: 2 }, tentativas: [], mensagens: [], resposta: "texto da resposta",
+        estruturado: null, raciocinio: null,
+      }),
+    }));
+    const state = fullState({
+      events: [{ ...makeEvent(1, "llm.call", "info", "msg chamada"), run_id: "run-x", payload: { chamada_id: "003", previa: "previa" } } as any],
+    });
+    render(<DashboardView state={state} />);
+    await user.click(screen.getByRole("button", { name: /Atividade/ }));
+    await user.click(screen.getByRole("button", { name: /msg chamada/ }));
+    await user.click(screen.getByRole("button", { name: "Ver chamada" }));
+    expect(await screen.findByText("Chamada ao modelo")).not.toBeNull();
+    expect(await screen.findByText("texto da resposta")).not.toBeNull();
+    vi.unstubAllGlobals();
+  });
+
   it("mantém o aviso de falha visível fora da Produção", async () => {
     const user = userEvent.setup();
     const refresh = vi.fn().mockResolvedValue(undefined);

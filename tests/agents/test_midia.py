@@ -592,3 +592,33 @@ def test_prompt_beats_short_tem_placeholders_do_longo():
     assert campos(load_prompt("beats")) == {
         "secao", "rubrica", "blocos", "quantidade", "alvo_segundos",
     }
+
+
+def test_planejar_midia_emite_progresso_por_secao(scripted, tmp_path):
+    from forge.agents.midia import planejar_midia
+    from forge.services.chamadas_modelo import RegistradorChamadas, instalar_registrador
+    from forge.services.redacao import Redactor
+
+    eventos = []
+
+    def coletar(*, kind, level, message, payload):
+        eventos.append((kind, message, payload))
+
+    model = scripted(structured=[
+        BeatsDaSecao(beats=[BeatProposto(bloco_id="b001", prompt="a car")]),
+        BeatsDaSecao(beats=[BeatProposto(bloco_id="b002", prompt="a scale")]),
+    ])
+    reg = RegistradorChamadas(
+        run_dir=tmp_path, etapa="plano_midia", tentativa_etapa=1, emit=coletar,
+        redactor=Redactor([]),
+    )
+    with instalar_registrador(reg):
+        planejar_midia(model, _roteiro_de_duas_secoes())
+
+    beats = [(m, p) for k, m, p in eventos if k == "stage.progress" and m.startswith("beats · ")]
+    assert [m for m, _ in beats] == [
+        "beats · Hook · início", "beats · Hook · 1 beats",
+        "beats · Problema · início", "beats · Problema · 1 beats",
+    ]
+    assert beats[1][1] == {"secao": "Hook", "beats": 1}
+    assert beats[3][1]["beats"] == 1

@@ -17,6 +17,7 @@ _EVENT_FIELDS = (
     "id",
     "run_id",
     "stage_run_id",
+    "stage",
     "work_item_id",
     "kind",
     "level",

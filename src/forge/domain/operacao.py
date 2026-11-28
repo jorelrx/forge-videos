@@ -228,6 +228,7 @@ class Event(BaseModel):
     id: int
     run_id: str | None = None
     stage_run_id: str | None = None
+    stage: str | None = None
     work_item_id: str | None = None
     kind: str
     level: str

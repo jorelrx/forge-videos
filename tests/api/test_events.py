@@ -70,3 +70,11 @@ def _create_video(client: TestClient, tema: str = "eventos"):
     )
     assert resp.status_code == 201, resp.text
     return resp.json()["run"]["id"]
+
+
+def test_event_history_traz_stage(client: TestClient) -> None:
+    rid = _create_video(client, "com-stage")
+    items = client.get(f"/api/runs/{rid}/events").json()["items"]
+    queued = next(i for i in items if i["kind"] == "run.queued")
+    assert "stage" in queued
+    assert queued["stage"] is None

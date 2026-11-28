@@ -39,8 +39,9 @@ import {
 import { runTone, serviceTone } from "./status-badge";
 import { useDashboard, type DashboardState } from "../hooks/use-dashboard";
 import { screenHref, useScreen } from "../hooks/use-screen";
-import { createStudioApi, type StudioApi } from "../lib/api";
-import type { Artifact, ServiceHealth, StageName } from "../lib/contracts";
+import { ChamadaDetalhe } from "./chamada-detalhe";
+import { createStudioApi, listRunEvents, type StudioApi } from "../lib/api";
+import type { Artifact, ServiceHealth, StageName, StudioEvent } from "../lib/contracts";
 import { serviceStatusLabel, stageStatus } from "../lib/stage-map";
 
 export interface DashboardProps {
@@ -212,6 +213,21 @@ function ServicesStrip({
   );
 }
 
+const LIMITE_HISTORICO = 1000;
+
+/** Pagina os eventos persistidos da run até o fim ou até o limite. */
+async function carregarHistorico(runId: string): Promise<StudioEvent[]> {
+  const todos: StudioEvent[] = [];
+  let antes: number | undefined;
+  while (todos.length < LIMITE_HISTORICO) {
+    const pagina = await listRunEvents(runId, antes);
+    todos.push(...pagina.items);
+    if (pagina.next_before_id == null || pagina.items.length === 0) break;
+    antes = pagina.next_before_id;
+  }
+  return todos;
+}
+
 export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: DashboardViewProps) {
   const focusRun = state.focusRun;
   const formRef = React.useRef<HTMLFormElement>(null);
@@ -219,6 +235,8 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
   const [focusFormPending, setFocusFormPending] = React.useState(false);
   const [dockOpen, setDockOpen] = useDockPreference();
   const [publishRunId, setPublishRunId] = React.useState<string | null>(null);
+  // Chamada ao modelo aberta pelo dock; renderizada pelo detalhe da chamada.
+  const [chamadaAberta, setChamadaAberta] = React.useState<{ runId: string; chamadaId: string } | null>(null);
   const canal = channelBase?.match(/^\/canais\/([^/]+)/)?.[1];
   const catalogo = useCatalogoCanal(canal ? decodeURIComponent(canal) : null);
   React.useEffect(() => {
@@ -624,7 +642,12 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
           runLabels={runLabels}
           focusRunId={focusRun?.run?.id ?? null}
           onClose={() => setDockOpen(false)}
+          onOpenChamada={(runId, chamadaId) => setChamadaAberta({ runId, chamadaId })}
+          loadHistory={carregarHistorico}
         />
+      )}
+      {chamadaAberta && (
+        <ChamadaDetalhe runId={chamadaAberta.runId} chamadaId={chamadaAberta.chamadaId} onClose={() => setChamadaAberta(null)} />
       )}
     </div>
   );

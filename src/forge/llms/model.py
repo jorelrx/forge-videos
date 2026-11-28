@@ -9,6 +9,7 @@ logger = get_logger(__name__)
 
 
 from forge.llms.parsing import _texto
+from forge.services.chamadas_modelo import registrador_atual, registrar_chamada
 
 
 def _finish_reason(raw: object) -> str | None:
@@ -43,44 +44,57 @@ def invoke_structured(
     local inference calls.
     """
     budget = initial_max_tokens
-    while True:
-        bounded = model.bind(max_tokens=budget) if hasattr(model, "bind") else model
-        try:
-            structured = bounded.with_structured_output(schema, include_raw=True)
-        except TypeError:
-            # Compatibility with older LangChain adapters and the project's
-            # small scripted test model.  Real local models use include_raw.
-            structured = bounded.with_structured_output(schema)
-        response = structured.invoke(messages)
-        if isinstance(response, dict):
-            parsed = response.get("parsed")
-            raw = response.get("raw")
-            parse_error = response.get("parsing_error")
-        else:
-            parsed = response
-            raw = response
-            parse_error = None
-        thinking = extract_thinking(raw) if raw is not None else ""
-        # Preserve the reasoning channel for callers/adapters that expose a
-        # run log without ever mixing it into the parsed content.
-        if thinking:
-            logger.debug("Structured model reasoning captured", chars=len(thinking))
-            if run_dir is not None:
-                from forge.services.progresso import ProgressoLogger
+    with registrar_chamada(
+        model,
+        messages,
+        no=etapa,
+        subfase=subfase,
+        schema=getattr(schema, "__name__", None),
+    ) as chamada:
+        while True:
+            bounded = model.bind(max_tokens=budget) if hasattr(model, "bind") else model
+            try:
+                structured = bounded.with_structured_output(schema, include_raw=True)
+            except TypeError:
+                # Compatibility with older LangChain adapters and the project's
+                # small scripted test model.  Real local models use include_raw.
+                structured = bounded.with_structured_output(schema)
+            response = structured.invoke(messages)
+            if isinstance(response, dict):
+                parsed = response.get("parsed")
+                raw = response.get("raw")
+                parse_error = response.get("parsing_error")
+            else:
+                parsed = response
+                raw = response
+                parse_error = None
+            chamada.tentativa(budget, raw)
+            thinking = extract_thinking(raw) if raw is not None else ""
+            # Preserve the reasoning channel for callers/adapters that expose a
+            # run log without ever mixing it into the parsed content. Com
+            # registrador instalado o raciocínio já vai na entrada da chamada.
+            if thinking:
+                logger.debug("Structured model reasoning captured", chars=len(thinking))
+                if run_dir is not None and registrador_atual() is None:
+                    from forge.services.progresso import ProgressoLogger
 
-                ProgressoLogger(run_dir).log(
-                    etapa, subfase + "_thinking", thinking=thinking,
-                )
-        if parsed is not None:
-            return parsed
-        if _finish_reason(raw) == "length" and budget < ceiling_max_tokens:
-            budget = min(budget * 2, ceiling_max_tokens)
-            continue
-        if _finish_reason(raw) == "length":
-            raise RuntimeError("llm_output_truncated")
-        if parse_error is not None:
-            raise parse_error
-        raise RuntimeError("structured output ausente")
+                    ProgressoLogger(run_dir).log(
+                        etapa, subfase + "_thinking", thinking=thinking,
+                    )
+            if parsed is not None:
+                chamada.concluir(raw, parsed)
+                return parsed
+            if _finish_reason(raw) == "length" and budget < ceiling_max_tokens:
+                budget = min(budget * 2, ceiling_max_tokens)
+                continue
+            if _finish_reason(raw) == "length":
+                chamada.concluir(raw)
+                raise RuntimeError("llm_output_truncated")
+            if parse_error is not None:
+                chamada.concluir(raw)
+                raise parse_error
+            chamada.concluir(raw)
+            raise RuntimeError("structured output ausente")
 
 
 def extract_thinking(resp) -> str:
@@ -118,7 +132,9 @@ def invoke_with_thinking(model, messages, *, run_dir=None, etapa="llm", subfase=
     if progresso:
         progresso.log(etapa, subfase, prompt=prompt_text)
 
-    resp = model.invoke(messages)
+    with registrar_chamada(model, messages, no=etapa, subfase=subfase) as chamada:
+        resp = model.invoke(messages)
+        chamada.concluir(resp)
 
     thinking = extract_thinking(resp)
     if progresso and thinking:

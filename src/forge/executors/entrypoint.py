@@ -11,7 +11,13 @@ from typing import Any
 
 from forge.domain.execucao import FailureClass, FailureDetail, GateFinding, GateResult, RunSnapshot, StageChildResult
 from forge.domain.operacao import StageName
+from forge.infrastructure.config import Settings
+from forge.infrastructure.logging import get_logger
+from forge.services.chamadas_modelo import RegistradorChamadas, instalar_registrador
 from forge.services.codex_native import CodexUnavailableError
+from forge.services.redacao import Redactor
+
+logger = get_logger(__name__)
 
 IMPLEMENTATIONS = {
     StageName.PREPARACAO: "forge.executors.preparacao:PreparationExecutor",
@@ -62,7 +68,25 @@ def main(argv: list[str] | None = None) -> int:
                 f"{snapshot.stage.value!r}"
             )
         implementation = _implementation(stage)
-        child_result = StageChildResult.model_validate(implementation.run(snapshot, emit))
+        try:
+            settings = Settings()
+            redactor = Redactor(settings.secret_values())
+            provider = settings.provider
+        except Exception as error:  # noqa: BLE001 - registrar não pode impedir a etapa
+            logger.warning("settings_indisponiveis_para_registro", erro=str(error))
+            redactor = Redactor([])
+            provider = None
+        registrador = RegistradorChamadas(
+            run_dir=snapshot.run_dir,
+            etapa=stage.value,
+            tentativa_etapa=snapshot.attempt,
+            emit=emit,
+            redactor=redactor,
+            provider=provider,
+        )
+        with instalar_registrador(registrador):
+            resultado = implementation.run(snapshot, emit)
+        child_result = StageChildResult.model_validate(resultado)
     except CodexUnavailableError as error:
         failure = FailureDetail(
             code="codex_unavailable",

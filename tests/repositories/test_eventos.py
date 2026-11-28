@@ -145,3 +145,24 @@ def test_page_and_latest_stage_metrics(db):
         assert [e.id for e in page] == [first.id, second.id]
         older = repo.page(run.id, before_id=second.id, limit=2)
         assert older == [first]
+
+
+def test_eventos_trazem_a_etapa_do_stage_run(db):
+    with db.transaction(immediate=True) as conn:
+        run = create_run(OperacaoRepository(conn), tema="Etapa")
+        repo = EventosRepository(conn)
+        stage_run_id = conn.execute(
+            "SELECT id FROM stage_runs WHERE run_id = ? AND stage = 'roteiro'", (run.id,)
+        ).fetchone()["id"]
+        com = repo.append(
+            kind="x", level="info", message="m", payload={},
+            run_id=run.id, stage_run_id=stage_run_id,
+        )
+        sem = repo.append(kind="y", level="info", message="m", payload={}, run_id=run.id)
+
+        por_id = {e.id: e for e in repo.after(0)}
+        assert por_id[com.id].stage == "roteiro"
+        assert por_id[sem.id].stage is None
+        assert repo.page(run.id)[0].stage == "roteiro"
+        canal = conn.execute("SELECT canal_id FROM runs WHERE id = ?", (run.id,)).fetchone()["canal_id"]
+        assert [e.id for e in repo.after(0, canal_id=canal)] == [com.id, sem.id]

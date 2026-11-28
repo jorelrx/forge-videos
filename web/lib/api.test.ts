@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createStudioApi, listRunArtifacts } from "./api";
+import { createStudioApi, getChamada, listRunArtifacts, listRunEvents } from "./api";
 
 function jsonResponse(payload: unknown, status = 200): Response {
   return new Response(JSON.stringify(payload), {
@@ -61,6 +61,28 @@ describe("createStudioApi", () => {
     expect(fetchMock).toHaveBeenCalledWith(
       "http://127.0.0.1:8765/api/runs/run%201/artifacts",
       expect.objectContaining({ cache: "no-store" }),
+    );
+  });
+
+  it("pagina os eventos da run com limite e cursor", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ items: [], next_before_id: null }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listRunEvents("r 1", 50, "http://127.0.0.1:8765");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/api/runs/r%201/events?limit=200&before_id=50",
+      expect.anything(),
+    );
+  });
+
+  it("lê uma chamada ao modelo pelo id", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: "003" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getChamada("r1", "003", "http://127.0.0.1:8765");
+    expect(fetchMock).toHaveBeenCalledWith(
+      "http://127.0.0.1:8765/api/runs/r1/chamadas/003",
+      expect.anything(),
     );
   });
 });

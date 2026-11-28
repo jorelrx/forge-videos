@@ -574,3 +574,149 @@ def test_acervo_sem_catalogo_nao_impede_a_pesquisa():
     bundle = pesquisar(_Gravador(), "tema", SoBusca())
 
     assert bundle.passage_count == 1
+
+
+def test_pesquisar_registra_queries_e_sintese(scripted, acervo_fake, tmp_path):
+    from forge.services.chamadas_modelo import RegistradorChamadas, instalar_registrador
+    from forge.services.redacao import Redactor
+
+    acervo = acervo_fake(por_query={"vontade": [_passagem("4363/ch2/p7", 0.81)]})
+    model = scripted(invoke_texts=["vontade", "notas densas"])
+    reg = RegistradorChamadas(
+        run_dir=tmp_path, etapa="pesquisa", tentativa_etapa=1, emit=None,
+        redactor=Redactor([]),
+    )
+    with instalar_registrador(reg):
+        pesquisar(model, "vontade de potência", acervo)
+
+    subfases = {
+        json.loads(p.read_text(encoding="utf-8"))["subfase"]
+        for p in (tmp_path / "chamadas").glob("*.json")
+    }
+    assert {"queries", "sintese"} <= subfases
+
+
+def _coletor_de_eventos(tmp_path):
+    from forge.services.chamadas_modelo import RegistradorChamadas
+    from forge.services.redacao import Redactor
+
+    eventos = []
+
+    def coletar(*, kind, level, message, payload):
+        eventos.append({"kind": kind, "level": level, "message": message, "payload": payload})
+
+    reg = RegistradorChamadas(
+        run_dir=tmp_path, etapa="pesquisa", tentativa_etapa=1, emit=coletar,
+        redactor=Redactor([]),
+    )
+    return eventos, reg
+
+
+def test_pesquisar_emite_progresso_por_query_e_juiz(scripted, acervo_fake, tmp_path):
+    from forge.agents.research import pesquisar
+    from forge.domain.models import VeredictoRelevancia
+    from forge.infrastructure.config import Settings
+    from forge.services.chamadas_modelo import instalar_registrador
+
+    s = Settings(_env_file=None, gaps_file=tmp_path / "gaps.txt",
+                 respostas_ruins_file=tmp_path / "ruins.jsonl")
+    acervo = acervo_fake(por_query={
+        "q1": [_passagem("p1", 0.9), _passagem("p2", 0.8)],
+        "q2": [],
+    })
+    model = scripted(
+        invoke_texts=["q1\nq2", "notas densas"],
+        structured=[VeredictoRelevancia(relevantes=[0, 1], motivo="ok")],
+    )
+    eventos, reg = _coletor_de_eventos(tmp_path)
+
+    with instalar_registrador(reg):
+        pesquisar(model, "vontade", acervo, settings=s)
+
+    mensagens = [e["message"] for e in eventos if e["kind"] == "stage.progress"]
+    assert "acervo · q1 · 2 passagens" in mensagens
+    assert "acervo · q2 · 0 passagens" in mensagens
+    assert "juiz · 2/2 aprovadas" in mensagens
+
+
+def test_juiz_que_falha_emite_aviso(acervo_fake, tmp_path):
+    from forge.agents.research import pesquisar
+    from forge.infrastructure.config import Settings
+    from forge.services.chamadas_modelo import instalar_registrador
+
+    s = Settings(_env_file=None, gaps_file=tmp_path / "gaps.txt",
+                 respostas_ruins_file=tmp_path / "ruins.jsonl")
+    acervo = acervo_fake(por_query={"q": [_passagem("p1", 0.9)]})
+
+    class ModeloComJuizQuebrado:
+        def __init__(self):
+            self.textos = ["q", "notas densas"]
+
+        def invoke(self, messages):
+            from langchain_core.messages import AIMessage
+
+            return AIMessage(content=self.textos.pop(0))
+
+        def with_structured_output(self, schema):
+            class _Estoura:
+                def invoke(self, messages):
+                    raise RuntimeError("juiz fora do ar")
+
+            return _Estoura()
+
+    eventos, reg = _coletor_de_eventos(tmp_path)
+    with instalar_registrador(reg):
+        pesquisar(ModeloComJuizQuebrado(), "vontade", acervo, settings=s)
+
+    avisos = [e for e in eventos if e["kind"] == "stage.progress" and e["level"] == "warning"]
+    assert [a["message"] for a in avisos] == ["juiz falhou · pool mantido"]
+    assert avisos[0]["payload"]["recebidas"] == 1
+
+
+def test_juiz_que_falha_na_complementar_diz_sem_passagens(tmp_path):
+    from forge.agents.research import _julgar_e_registrar
+    from forge.infrastructure.config import Settings
+    from forge.services.chamadas_modelo import instalar_registrador
+
+    s = Settings(_env_file=None, gaps_file=tmp_path / "gaps.txt",
+                 respostas_ruins_file=tmp_path / "ruins.jsonl")
+
+    class M:
+        def with_structured_output(self, schema):
+            class _E:
+                def invoke(self, messages):
+                    raise RuntimeError("x" * 500)
+
+            return _E()
+
+    eventos, reg = _coletor_de_eventos(tmp_path)
+    with instalar_registrador(reg):
+        r = _julgar_e_registrar(
+            M(), "t", [_passagem("p1", 0.9)], {"q": [_passagem("p1", 0.9)]}, s,
+            aceitar_pool_sem_juiz=False,
+        )
+    assert r == []
+    [aviso] = [e for e in eventos if e["level"] == "warning"]
+    assert aviso["message"] == "juiz falhou · sem passagens"
+    assert len(aviso["payload"]["erro"]) <= 280
+
+
+def test_piso_do_pool_emite_linha_de_veredito_descartado(scripted, acervo_fake, tmp_path):
+    from forge.agents.research import POOL_MINIMO_PARA_DESCONFIAR_DO_JUIZ
+    from forge.domain.models import VeredictoRelevancia
+    from forge.infrastructure.config import Settings
+    from forge.services.chamadas_modelo import instalar_registrador
+
+    s = Settings(_env_file=None, gaps_file=tmp_path / "gaps.txt",
+                 respostas_ruins_file=tmp_path / "ruins.jsonl")
+    acervo = _acervo_com_pool(acervo_fake, POOL_MINIMO_PARA_DESCONFIAR_DO_JUIZ)
+    model = scripted(
+        invoke_texts=["q", "notas densas"],
+        structured=[VeredictoRelevancia(relevantes=[], motivo="nada serve")],
+    )
+    eventos, reg = _coletor_de_eventos(tmp_path)
+    with instalar_registrador(reg):
+        pesquisar(model, "vontade", acervo, settings=s)
+    ev = [e for e in eventos if e["message"] == "juiz · veredito descartado · pool mantido"]
+    assert len(ev) == 1
+    assert ev[0]["payload"]["recebidas"] == POOL_MINIMO_PARA_DESCONFIAR_DO_JUIZ

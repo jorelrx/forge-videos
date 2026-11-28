@@ -58,12 +58,12 @@ class EventosRepository:
     ) -> list:
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
-        query = "SELECT * FROM events WHERE run_id = ?"
+        query = _SELECT + " WHERE events.run_id = ?"
         params: list = [run_id]
         if before_id is not None:
-            query += " AND id < ?"
+            query += " AND events.id < ?"
             params.append(before_id)
-        query += " ORDER BY id DESC LIMIT ?"
+        query += " ORDER BY events.id DESC LIMIT ?"
         params.append(limit)
         rows = self.conn.execute(query, params).fetchall()
         return list(reversed([_event_from_row(row) for row in rows]))
@@ -98,17 +98,23 @@ class EventosRepository:
         if not 1 <= limit <= 1000:
             raise ValueError("limit must be between 1 and 1000")
 
-        query = "SELECT * FROM events WHERE id > ?"
+        query = _SELECT + " WHERE events.id > ?"
         params: tuple[object, ...] = (cursor,)
         if canal_id is not None:
-            query += " AND run_id IN (SELECT id FROM runs WHERE canal_id = ?)"
+            query += " AND events.run_id IN (SELECT id FROM runs WHERE canal_id = ?)"
             params += (canal_id,)
         if run_id is not None:
-            query += " AND run_id = ?"
+            query += " AND events.run_id = ?"
             params += (run_id,)
-        query += " ORDER BY id ASC LIMIT ?"
+        query += " ORDER BY events.id ASC LIMIT ?"
         rows = self.conn.execute(query, (*params, limit)).fetchall()
         return [_event_from_row(row) for row in rows]
+
+
+_SELECT = (
+    "SELECT events.*, stage_runs.stage AS stage FROM events "
+    "LEFT JOIN stage_runs ON stage_runs.id = events.stage_run_id"
+)
 
 
 def _now() -> datetime:
@@ -128,6 +134,7 @@ def _event_from_row(row: sqlite3.Row) -> Event:
         id=row["id"],
         run_id=row["run_id"],
         stage_run_id=row["stage_run_id"],
+        stage=row["stage"] if "stage" in row.keys() else None,
         work_item_id=row["work_item_id"],
         kind=row["kind"],
         level=row["level"],

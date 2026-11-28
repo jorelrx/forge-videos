@@ -103,7 +103,7 @@ Algoritmos que os testes não determinam sozinhos:
 - `picos_heatmap`: limiar = percentil 90 dos `value` (`statistics.quantiles(values, n=10)[-1]`; com menos de 10 pontos, o máximo); pontos com `value >= limiar` contíguos (`end_time` de um == `start_time` do próximo) fundem num pico com `valor` = máximo; ordena por `valor` desc e corta em `top`. Lista vazia devolve `[]`.
 - `queda_abertura`: média dos `value` com `start_time < segundos` dividida pela mediana de todos; `None` se não houver pontos ou mediana 0.
 - `trecho_do_pico`: junta `text` dos segmentos que se sobrepõem a `[inicio, fim]`, corta em `limite`; `None` se nenhum.
-- `concorrencia`: `{"total", "recentes_90d", "sem_data", "mediana_taxa", "canais_distintos_top10"}`; taxa = `views / sqrt(max(1, idade_dias))` (mesma da Fase 2), só para quem tem `views` e `publicado_em`; `mediana_taxa` `None` com menos de 3.
+- `concorrencia`: `{"total", "recentes_90d", "sem_data", "mediana_views", "mediana_taxa", "canais_distintos_top10"}`; `mediana_views` = mediana dos `views` não nulos (`None` com menos de 3) — a busca plana do yt-dlp não traz data (spike), então `mediana_views` é o sinal que sempre existe; taxa = `views / sqrt(max(1, idade_dias))` (mesma da Fase 2), só para quem tem `views` e `publicado_em`; `mediana_taxa` `None` com menos de 3.
 - `demanda`: `{"termo", "total_sugestoes", "contem_termo", "interrogativas", "modificadores", "rotulo": ROTULO_DEMANDA}`; `interrogativas` = sugestões que começam com algum `INTERROGATIVOS`; `modificadores` = palavras (≥ 3 letras, fora do termo e de uma lista curta de stopwords pt definida no módulo) mais frequentes nas sugestões, top 10.
 - `nivel_demanda`: `None` ou `total_sugestoes == 0` → 0; 1–3 → 1; 4–7 → 2; ≥ 8 → 3.
 - `perguntas`: texto aparado que termina em `?` ou começa (casefold) com interrogativo; dedup por casefold; ordena por `curtidas` desc; corta texto em `corte`; até `limite`.
@@ -136,7 +136,10 @@ def test_concorrencia_conta_recentes_e_mediana():
     rs.append({"video_id": "x", "canal_id": "c9", "views": None, "publicado_em": None})
     c = concorrencia(rs, agora)
     assert (c["total"], c["recentes_90d"], c["sem_data"], c["canais_distintos_top10"]) == (4, 3, 1, 3)
-    assert c["mediana_taxa"] == pytest.approx(1000.0)
+    assert c["mediana_taxa"] == pytest.approx(1000.0) and c["mediana_views"] == 1000
+    sem_datas = concorrencia([{"video_id": f"s{i}", "canal_id": "c", "views": v, "publicado_em": None}
+                              for i, v in enumerate([10, 20, 30])], agora)
+    assert (sem_datas["sem_data"], sem_datas["recentes_90d"], sem_datas["mediana_taxa"], sem_datas["mediana_views"]) == (3, 0, None, 20)
 
 def test_demanda_e_nivel():
     d = demanda("Estoicismo", ["estoicismo como praticar", "o que é estoicismo", "estoicismo marco aurélio"])
@@ -195,7 +198,8 @@ Regras:
 - `settings.mente_canal_coleta_aberta is False` → `indisponivel`, motivo `coleta_aberta_desligada`.
 - `import yt_dlp` dentro da fábrica padrão; `ImportError` → `indisponivel`, motivo `yt_dlp_ausente`.
 - Opções yt-dlp: `{"skip_download": True, "quiet": True, "no_warnings": True, "ignoreconfig": True, "noplaylist": True}`; comentários: `getcomments: True`, `extractor_args: {"youtube": {"max_comments": [str(maximo)], "comment_sort": ["top"]}}`; busca: `extract_flat: "in_playlist"` com URL `f"ytsearch{maximo}:{consulta}"`. `heatmap` ausente → `None`.
-- Autocomplete: `GET https://suggestqueries-clients6.youtube.com/complete/search` com `client=firefox, ds=yt, hl=<idioma>, gl=<regiao>, q=<termo>`; resposta JSON `[termo, [sugestões], ...]`; corpo inválido → `erro`; status 429 → `bloqueado`.
+- Autocomplete: `GET https://suggestqueries.google.com/complete/search` com `client=firefox, ds=yt, hl=<idioma>, gl=<regiao>, q=<termo>` (URL confirmada no spike; a `suggestqueries-clients6.youtube.com` dá 400); resposta JSON `[termo, [sugestões], [], {...}]` servida como `text/javascript`; decodificar os bytes tentando utf-8 e caindo para latin-1; corpo inválido → `erro`; status 429 → `bloqueado`.
+- Busca plana: as entradas trazem `view_count`, `channel_id`, `duration`, mas **sem data**; `publicado_em` sai `None` (não fazer extração completa por resultado).
 
 - [ ] **Step 1: Testes** (fábrica falsa `lambda opts: YdlFalso(opts, info=..., erro=...)` com `extract_info(url, download=False)`; `httpx.MockTransport` para o autocomplete; `tmp_path` para o estado)
 

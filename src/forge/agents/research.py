@@ -19,7 +19,7 @@ from forge.infrastructure.logging import get_logger
 from forge.llms.parsing import MARCADOR_LISTA, _texto
 from forge.llms.model import invoke_structured
 from forge.prompts.loader import load_prompt
-from forge.services.chamadas_modelo import registrar_chamada
+from forge.services.chamadas_modelo import emitir_progresso, registrar_chamada
 from forge.services.acervo import AcervoIndisponivel, Acervo, Candidato, Passagem, fmt_catalogo
 from forge.services.lacunas import registrar_lacuna
 from forge.services.progresso import ProgressoLogger
@@ -122,6 +122,11 @@ def pesquisar(
             if top is not None
             else colher_por_query(acervo, queries)
         )
+        for query, achadas_da_query in achadas.items():
+            emitir_progresso(
+                f"acervo · {query[:80]} · {len(achadas_da_query)} passagens",
+                query=query, passagens=len(achadas_da_query),
+            )
         por_query.update(achadas)
         pool = _fundir(achadas.values())
         if progresso:
@@ -225,6 +230,10 @@ def _julgar_e_registrar(
             model, tema, passagens, queries=queries, pedido=pedido, run_dir=run_dir
         )
     except Exception as e:
+        emitir_progresso(
+            "juiz falhou · pool mantido", level="warning",
+            recebidas=len(passagens), erro=str(e),
+        )
         # Timeout de 10 min, `400 Model unloaded by user` (que o cliente OpenAI
         # não retenta), validação de structured output que o modelo local erra:
         # qualquer uma matava o grafo duas horas run adentro. Falhar em produzir
@@ -241,6 +250,10 @@ def _julgar_e_registrar(
         )
         return passagens
 
+    emitir_progresso(
+        f"juiz · {len(aprovadas)}/{len(passagens)} aprovadas",
+        recebidas=len(passagens), aprovadas=len(aprovadas),
+    )
     if (
         aceitar_pool_sem_juiz
         and not aprovadas

@@ -26,6 +26,7 @@ from forge.narracao.fatiar import (
     texto_narravel,
 )
 from forge.prompts.loader import load_prompt
+from forge.services.chamadas_modelo import emitir_progresso
 from forge.services.persistencia import carregar_modelo, gravar_modelo
 
 logger = get_logger(__name__)
@@ -124,9 +125,13 @@ def planejar_midia(
                 "Dê a cada beat uma função na narração: cena, exemplo, virada ou retorno. "
                 "No Fecho, retome o elemento visual da abertura com o novo sentido."
             )
+        emitir_progresso(f"beats · {nome} · início")
         propostos = propor_beats(
             model, nome, rubrica, da_secao, alvo_segundos=alvo_segundos,
             run_dir=run_dir, prompt_beats=prompt_beats,
+        )
+        emitir_progresso(
+            f"beats · {nome} · {len(propostos)} beats", secao=nome, beats=len(propostos),
         )
         if direcao_editorial and propostos:
             # A montagem começa a narrar no primeiro beat de cada seção.

@@ -386,3 +386,12 @@ def test_montar_broker_sem_base_usa_a_raiz_do_output(tmp_path):
 
     assert broker.lock_path == tmp_path / "saida" / ".gpu.lock"
     assert broker.estado_path == tmp_path / "saida" / ".gpu-residente.json"
+
+
+def test_montar_broker_imagem_codex_nao_disputa_o_slot(tmp_path):
+    """Imagem pelo Codex roda na nuvem: não ocupa a placa nem o slot."""
+    codex = montar_broker(_settings(image_provider="codex"), base=tmp_path)
+    comfy = montar_broker(_settings(image_provider="comfyui"), base=tmp_path)
+
+    assert "imagem" in codex.sem_gpu
+    assert "imagem" not in comfy.sem_gpu

@@ -494,6 +494,9 @@ def montar_broker(settings: Settings, *, base: Path | None = None) -> Broker:
         # despejaria um TTS ou um SDXL residente por nada, e ainda serializaria
         # um run na nuvem contra o trabalho local de GPU.
         sem_gpu.add("llm")
+    if settings.image_provider == "codex":
+        # Imagem pelo Codex roda na nuvem: não usa a placa e pode andar junto do TTS.
+        sem_gpu.add("imagem")
     # Um literal relativo ("output") daria arquivos de lock diferentes para
     # processos iniciados de diretórios diferentes, e cada um acharia que é dono
     # da placa. `output_dir.parent` é a mesma raiz que `criar_run_dir` usa.

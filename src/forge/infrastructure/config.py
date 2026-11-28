@@ -228,6 +228,7 @@ class Settings(BaseSettings):
     tts_sample_rate: int = Field(default=24000, gt=0)
     comfy_url: str = "http://127.0.0.1:8188"
     image_provider: Literal["comfyui", "codex"] = "comfyui"
+    etapas_paralelas: bool = True
     # Preset de imagem: Cosmos Interior
     image_width: int = 1024
     image_height: int = 576

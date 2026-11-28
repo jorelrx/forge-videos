@@ -320,3 +320,10 @@ def test_tts_server_binary_padrao_fica_no_runtime(tmp_path):
 def test_tts_server_binary_explicito_vence_o_padrao(tmp_path):
     s = Settings(_env_file=None, audio_generate_dir=tmp_path, tts_server_binary=tmp_path / "x.exe")
     assert s.resolved_tts_server_binary == tmp_path / "x.exe"
+
+
+def test_config_etapas_paralelas_padrao_e_env(monkeypatch):
+    monkeypatch.delenv("FORGE_ETAPAS_PARALELAS", raising=False)
+    assert Settings(_env_file=None).etapas_paralelas is True
+    monkeypatch.setenv("FORGE_ETAPAS_PARALELAS", "false")
+    assert Settings(_env_file=None).etapas_paralelas is False

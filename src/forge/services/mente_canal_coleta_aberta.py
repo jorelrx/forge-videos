@@ -33,7 +33,6 @@ T = TypeVar("T")
 EstadoAberto = Literal["ok", "sem_dado", "bloqueado", "indisponivel", "erro", "limite"]
 
 URL_AUTOCOMPLETE = "https://suggestqueries.google.com/complete/search"
-ESTADO_PADRAO = Path("output/.coleta-aberta.json")
 OPCOES_BASE: dict[str, Any] = {
     "skip_download": True,
     "quiet": True,
@@ -90,6 +89,15 @@ class _Falha(Exception):
         self.resultado = resultado
 
 
+def caminho_estado(settings: Settings) -> Path:
+    """Arquivo do disjuntor, na mesma raiz do `.gpu.lock` e do `.tts-servidor.json`.
+
+    `output_dir` é `output/roteiros`; um literal relativo daria um disjuntor por
+    diretório de trabalho, e a CLI e a API discordariam sobre o bloqueio.
+    """
+    return settings.output_dir.parent / ".coleta-aberta.json"
+
+
 def _fabrica_padrao() -> Callable[[dict], Any]:
     import yt_dlp  # noqa: PLC0415 - dependência opcional, ImportError vira indisponivel
 
@@ -131,8 +139,13 @@ class _ColetorAbertoReal:
         return ate if ate.tzinfo else ate.replace(tzinfo=UTC)
 
     def _bloqueio_ativo(self) -> datetime | None:
-        with self._lock:
-            ate = self._ler_bloqueio()
+        # Trava que não abre (disco, permissão) conta como sem bloqueio: o coletor nunca levanta.
+        try:
+            with self._lock:
+                ate = self._ler_bloqueio()
+        except OSError as erro:
+            log.warning("mente_canal_coleta_aberta_estado_nao_lido", motivo=type(erro).__name__)
+            return None
         return ate if ate and ate > self._agora() else None
 
     def _abrir_disjuntor(self, motivo: str) -> None:
@@ -216,12 +229,13 @@ class _ColetorAbertoReal:
                 "getcomments": True,
                 "extractor_args": {"youtube": {"max_comments": [str(maximo)],
                                                "comment_sort": ["top"]}}})
-            # Nenhum campo de autor é copiado, de propósito.
-            return [{"comentario_id": c.get("id"), "texto": c.get("text") or "",
+            # Nenhum campo de autor é copiado, de propósito. Sem id o comentário não tem
+            # chave para gravar (`comentario_id` é NOT NULL) e fica de fora.
+            return [{"comentario_id": c["id"], "texto": c.get("text") or "",
                      "curtidas": c.get("like_count") or 0,
-                     "resposta": c.get("parent", "root") != "root",
+                     "resposta": c.get("parent") not in (None, "root"),
                      "publicado_em": _iso_utc(c.get("timestamp"))}
-                    for c in (info or {}).get("comments") or []]
+                    for c in (info or {}).get("comments") or [] if c and c.get("id")]
 
         return self._ir("aberta.comentarios", corpo, usa_ydl=True)
 
@@ -265,19 +279,17 @@ class _ColetorAbertoReal:
         return self._ir("aberta.sugestoes", corpo, usa_ydl=False)
 
     def estado(self) -> dict:
-        with self._lock:
-            ate = self._ler_bloqueio()
-        ativo = ate if ate and ate > self._agora() else None
+        ativo = self._bloqueio_ativo()
         return {"ligada": self._cfg.mente_canal_coleta_aberta,
                 "bloqueado_ate": ativo.isoformat() if ativo else None,
                 "chamadas": self._chamadas,
                 "max_chamadas": self._cfg.mente_canal_max_chamadas_abertas}
 
 
-def ler_estado_disjuntor(estado_path: Path | None = None, *, agora: datetime | None = None) -> str | None:
+def ler_estado_disjuntor(estado_path: Path, *, agora: datetime | None = None) -> str | None:
     """`bloqueado_ate` (ISO) se o disjuntor ainda está aberto, senão None. Só lê o arquivo."""
     try:
-        bruto = json.loads((estado_path or ESTADO_PADRAO).read_text(encoding="utf-8"))
+        bruto = json.loads(estado_path.read_text(encoding="utf-8"))
         ate = datetime.fromisoformat(bruto["bloqueado_ate"])
     except (OSError, ValueError, KeyError, TypeError):
         return None
@@ -291,4 +303,4 @@ def coletor_aberto_real(settings: Settings, *, ydl_factory=None, http: httpx.Cli
                         estado_path: Path | None = None) -> ColetorAberto:
     return _ColetorAbertoReal(settings, ydl_factory, http,
                               agora or (lambda: datetime.now(UTC)), dormir,
-                              estado_path or ESTADO_PADRAO)
+                              estado_path or caminho_estado(settings))

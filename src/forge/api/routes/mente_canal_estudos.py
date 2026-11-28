@@ -26,7 +26,7 @@ from forge.repositories.demanda import DemandaRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.services.catalogo_canal import ContextoCanal
 from forge.services.mente_canal_coleta import coletor_real
-from forge.services.mente_canal_coleta_aberta import ler_estado_disjuntor
+from forge.services.mente_canal_coleta_aberta import caminho_estado, ler_estado_disjuntor
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
 
@@ -250,8 +250,9 @@ def demanda_recente(request: Request, canal_id: str, limite: int = Query(default
 @mente_canal_estudos_router.get("/coleta-aberta")
 def estado_coleta_aberta(request: Request, canal_id: str) -> dict:
     exigir_canal(request, canal_id)
+    settings = _settings(request)
     return {
-        "ligada": _settings(request).mente_canal_coleta_aberta,
-        "bloqueado_ate": ler_estado_disjuntor(),
+        "ligada": settings.mente_canal_coleta_aberta,
+        "bloqueado_ate": ler_estado_disjuntor(caminho_estado(settings)),
         "yt_dlp": importlib.util.find_spec("yt_dlp") is not None,
     }

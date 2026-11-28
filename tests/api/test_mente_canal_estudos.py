@@ -317,13 +317,13 @@ def test_demanda_lista_recentes_com_rotulo(client, services):
     assert client.get(BASE + "/demanda", params={"limite": 0}).status_code == 422
 
 
-def test_coleta_aberta_estado_bloqueado(client, tmp_path, monkeypatch):
+def test_coleta_aberta_estado_bloqueado(client, settings, tmp_path, monkeypatch):
     from datetime import UTC, datetime, timedelta
 
-    from forge.services import mente_canal_coleta_aberta as mod
-
-    arquivo = tmp_path / "estado.json"
-    monkeypatch.setattr(mod, "ESTADO_PADRAO", arquivo)
+    # O disjuntor mora ao lado do `.gpu.lock`: `output_dir.parent`, não um literal relativo.
+    monkeypatch.setattr(settings, "output_dir", tmp_path / "saida" / "roteiros")
+    arquivo = tmp_path / "saida" / ".coleta-aberta.json"
+    arquivo.parent.mkdir()
     r = client.get(BASE + "/coleta-aberta").json()
     assert r["bloqueado_ate"] is None
     assert set(r) == {"ligada", "bloqueado_ate", "yt_dlp"}

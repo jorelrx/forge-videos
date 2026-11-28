@@ -107,6 +107,47 @@ def test_comentarios_sem_autor(tmp_path):
     assert r.operacao == "aberta.comentarios"
 
 
+def test_comentarios_sem_id_ficam_de_fora_e_parent_nulo_nao_e_resposta(tmp_path):
+    info = {"comments": [
+        {"text": "sem id", "like_count": 1, "parent": "root"},
+        {"id": None, "text": "id nulo", "parent": "root"},
+        {"id": "c2", "text": "sem parent"},
+        {"id": "c3", "text": "parent nulo", "parent": None},
+        {"id": "c4", "text": "resposta", "parent": "c2"},
+    ]}
+    r = coletor(tmp_path, info=info).comentarios("abc12345678", 50)
+    assert [c["comentario_id"] for c in r.dados] == ["c2", "c3", "c4"]
+    assert [c["resposta"] for c in r.dados] == [False, False, True]
+
+
+def test_trava_do_disjuntor_que_falha_nao_levanta(tmp_path, monkeypatch):
+    from forge.services import mente_canal_coleta_aberta as mod
+
+    c = coletor(tmp_path, info=INFO_VIDEO)
+
+    class TravaQuebrada:
+        def __enter__(self):
+            raise PermissionError("trava inacessível")
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(c, "_lock", TravaQuebrada())
+    assert c.video("abc12345678").estado == "ok"
+    assert c.estado()["bloqueado_ate"] is None
+    assert mod.ler_estado_disjuntor(tmp_path / "nao-existe.json") is None
+
+
+def test_disjuntor_padrao_mora_ao_lado_do_gpu_lock(tmp_path):
+    from forge.services.mente_canal_coleta_aberta import caminho_estado
+
+    s = settings(output_dir=tmp_path / "saida" / "roteiros")
+    assert caminho_estado(s) == tmp_path / "saida" / ".coleta-aberta.json"
+    c = coletor_aberto_real(s, ydl_factory=lambda o: YdlFalso(o, info=INFO_VIDEO),
+                            agora=Relogio(), dormir=Dormir())
+    assert c._estado_path == tmp_path / "saida" / ".coleta-aberta.json"
+
+
 def test_busca_modo_plano(tmp_path):
     reg = []
     info = {"entries": [{"id": "v1", "title": "T", "channel_id": "UC1", "view_count": 10,

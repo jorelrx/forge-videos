@@ -988,3 +988,65 @@ def test_prompts_mandam_consultar_o_catalogo_e_limitam_as_verificacoes():
         texto = load_prompt(nome)
         assert "catalogo_acervo" in texto, nome
         assert "max_verificacoes" in texto or "verificações" in texto, nome
+
+
+class _AbertoFalso:
+    def __init__(self, bloqueado_ate):
+        self.bloqueado_ate = bloqueado_ate
+
+    def estado(self):
+        return {"ligada": True, "bloqueado_ate": self.bloqueado_ate, "chamadas": 0,
+                "max_chamadas": 60}
+
+
+def _ciclo_com_aberto(db, repo, settings, aberto):
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    estudos = EstudosMente(
+        EstudosRepository(db), ColetorFalso(), CANAL, sessao_id=sid, orcamento=None,
+        settings=settings, agora=lambda: datetime.now(UTC), aberto=aberto,
+    )
+    modelo = ModeloRoteirizado(respostas=["sem relatório"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(), estudos=estudos)
+    return sid, modelo
+
+
+def test_contexto_mostra_coleta_bloqueada(db, repo, settings, ativa):
+    ate = (datetime.now(UTC) + timedelta(hours=3)).isoformat()
+    _, modelo = _ciclo_com_aberto(db, repo, settings, _AbertoFalso(ate))
+    assert _contexto_do_ciclo(modelo)["coleta_aberta"] == f"bloqueada até {ate}"
+
+
+def test_contexto_sem_bloqueio_nao_traz_coleta(db, repo, settings, ativa):
+    passado = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    for aberto in (_AbertoFalso(None), _AbertoFalso(passado)):
+        _, modelo = _ciclo_com_aberto(db, repo, settings, aberto)
+        assert "coleta_aberta" not in _contexto_do_ciclo(modelo)
+
+
+def test_estudos_da_sessao_montam_coletor_aberto_e_cota_zero(db, settings, monkeypatch):
+    from forge.services import mente_canal as mc
+
+    montados = []
+
+    class Coletor(_AbertoFalso):
+        pass
+
+    monkeypatch.setattr(mc, "coletor_aberto_real", lambda s: montados.append(1) or Coletor(None))
+    monkeypatch.setattr(mc, "coletor_real", lambda yt: ColetorFalso())
+    leitores = _leitores(youtube=lambda: object())
+    repo_estudos = EstudosRepository(db)
+    estudos = mc._montar_estudos(db, settings, repo_estudos, leitores, CANAL, "s1", None,
+                                 lambda: datetime.now(UTC))
+    assert montados == [1] and estudos.aberto is not None and estudos.demanda is not None
+    assert estudos.no_catalogo("dQw4w9WgXcQ") is False
+    estudos.demanda.ao_chamar("aberta.sugestoes")
+    with db.connection() as conn:
+        linhas = conn.execute(
+            "SELECT sessao_id, operacao, unidades FROM mente_canal_cota WHERE canal_id=?", (CANAL,)
+        ).fetchall()
+    assert [tuple(r) for r in linhas] == [("s1", "aberta.sugestoes", 0)]
+
+    desligada = settings.model_copy(update={"mente_canal_coleta_aberta": False})
+    sem = mc._montar_estudos(db, desligada, repo_estudos, leitores, CANAL, "s2", None,
+                             lambda: datetime.now(UTC))
+    assert sem.aberto is None and sem.demanda is None and montados == [1]

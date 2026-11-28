@@ -32,7 +32,10 @@ from forge.prompts.loader import load_prompt
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.repositories.mente_canal_experimentos import ExperimentosRepository
+from forge.repositories.demanda import DemandaRepository
+from forge.services.demanda import DemandaService
 from forge.services.mente_canal_coleta import coletor_real
+from forge.services.mente_canal_coleta_aberta import coletor_aberto_real
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento
 from forge.services.mente_canal_experimentos import ExperimentosMente
@@ -183,6 +186,44 @@ def _resumo_experimentos(experimentos: ExperimentosMente | None) -> list[dict]:
     return [v for v in experimentos.placar_compacto() if v["atual"] or v["runs"]]
 
 
+def _montar_estudos(
+    db, settings, estudos_repo: EstudosRepository, leitores: LeitoresMente, canal: str,
+    sessao_id: str, orcamento: Orcamento, agora: Callable[[], datetime],
+) -> EstudosMente:
+    """Estudos da sessão; com a coleta aberta ligada, o coletor aberto é um só por sessão."""
+    aberto = demanda = None
+    no_catalogo: Callable[[str], bool] = lambda _: False  # noqa: E731
+    if settings.mente_canal_coleta_aberta:
+        aberto = coletor_aberto_real(settings)
+        demanda = DemandaService(
+            DemandaRepository(db), aberto, settings, agora=agora,
+            ao_chamar=lambda operacao: estudos_repo.registrar_cota(
+                canal, sessao_id, operacao, 0, quando=agora()),
+        )
+        formatos = ExperimentosRepository(db)
+        # Leitura local: só os vídeos que o canal já mediu no placar; nada de rede.
+        no_catalogo = lambda video_id: video_id in formatos.formatos(canal)  # noqa: E731
+    return EstudosMente(
+        estudos_repo, coletor_real(leitores.youtube()), canal,
+        sessao_id=sessao_id, orcamento=orcamento, settings=settings, agora=agora,
+        aberto=aberto, demanda=demanda, no_catalogo=no_catalogo,
+    )
+
+
+def _contexto_da_coleta_aberta(estudos: EstudosMente | None, agora: datetime) -> dict:
+    """Linha de contexto só quando o coletor aberto está bloqueado; falha vira log."""
+    aberto = getattr(estudos, "aberto", None)
+    if aberto is None:
+        return {}
+    try:
+        ate = aberto.estado().get("bloqueado_ate")
+        if ate and datetime.fromisoformat(ate) > agora:
+            return {"coleta_aberta": f"bloqueada até {ate}"}
+    except Exception as e:  # noqa: BLE001 - o contexto nunca derruba a sessão
+        log.warning("mente_canal_contexto_coleta_falhou", tipo_erro=type(e).__name__)
+    return {}
+
+
 def _contexto_do_plano(plano: PlanoMente | None) -> dict:
     """Fila, recusas e uso da semana; qualquer falha vira log e o ciclo segue sem esse bloco."""
     if plano is None:
@@ -212,6 +253,8 @@ def _mensagens(
     hoje,
     experimentos: ExperimentosMente | None = None,
     plano: PlanoMente | None = None,
+    estudos: EstudosMente | None = None,
+    agora: datetime | None = None,
 ) -> list[BaseMessage]:
     sistema = _sistema(repo, canal, dono)
     if tipo == "conversa":
@@ -225,6 +268,7 @@ def _mensagens(
         "experimentos": _resumo_experimentos(experimentos),
         "rebaixamentos_recentes": ExperimentosRepository(estudos_repo.db).rebaixamentos(canal, 10),
         **_contexto_do_plano(plano),
+        **_contexto_da_coleta_aberta(estudos, agora or datetime.now(UTC)),
     }
     if tipo == "pedido_video":
         # O tema é do criador (o pedido dele), não texto de terceiros.
@@ -310,9 +354,8 @@ def _executar(
     estudos_repo = EstudosRepository(db)
     if estudos is None and leitores.youtube is not None:
         # Mesmo ContextoCanal dos leitores: a cota gasta conta no orçamento desta sessão.
-        estudos = EstudosMente(
-            estudos_repo, coletor_real(leitores.youtube()), canal,
-            sessao_id=sessao_id, orcamento=orcamento, settings=settings, agora=agora,
+        estudos = _montar_estudos(
+            db, settings, estudos_repo, leitores, canal, sessao_id, orcamento, agora
         )
     experimentos = ExperimentosMente(
         db, settings, canal, sessao_id=sessao_id, orcamento=orcamento, agora=agora
@@ -345,7 +388,8 @@ def _executar(
     resultado = executar_loop(
         modelo,
         ferramentas,
-        _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos, plano),
+        _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos, plano,
+                   estudos, agora()),
         repo=repo,
         sessao_id=sessao_id,
         orcamento=orcamento,

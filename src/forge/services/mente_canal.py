@@ -194,20 +194,51 @@ def _montar_estudos(
     aberto = demanda = None
     no_catalogo: Callable[[str], bool] = lambda _: False  # noqa: E731
     if settings.mente_canal_coleta_aberta:
-        aberto = coletor_aberto_real(settings)
-        demanda = DemandaService(
-            DemandaRepository(db), aberto, settings, agora=agora,
-            ao_chamar=lambda operacao: estudos_repo.registrar_cota(
-                canal, sessao_id, operacao, 0, quando=agora()),
-        )
-        formatos = ExperimentosRepository(db)
-        # Leitura local: só os vídeos que o canal já mediu no placar; nada de rede.
-        no_catalogo = lambda video_id: video_id in formatos.formatos(canal)  # noqa: E731
+        try:
+            aberto = coletor_aberto_real(settings)
+            demanda = DemandaService(
+                DemandaRepository(db), aberto, settings, agora=agora,
+                ao_chamar=lambda operacao: estudos_repo.registrar_cota(
+                    canal, sessao_id, operacao, 0, quando=agora()),
+            )
+            formatos = ExperimentosRepository(db)
+            # Leitura local: só os vídeos que o canal já mediu no placar; nada de rede.
+            no_catalogo = lambda video_id: video_id in formatos.formatos(canal)  # noqa: E731
+        except Exception as e:  # noqa: BLE001 - sem coletor aberto, a sessão segue sem as ferramentas abertas
+            log.warning("mente_canal_coleta_aberta_indisponivel", canal=canal, sessao_id=sessao_id,
+                        tipo_erro=type(e).__name__)
+            aberto = demanda = None
+            no_catalogo = lambda _: False  # noqa: E731
     return EstudosMente(
         estudos_repo, coletor_real(leitores.youtube()), canal,
         sessao_id=sessao_id, orcamento=orcamento, settings=settings, agora=agora,
         aberto=aberto, demanda=demanda, no_catalogo=no_catalogo,
     )
+
+
+def _ligar_demanda_ao_plano(
+    plano: PlanoMente, estudos: EstudosMente | None, repo: MenteRepository, canal: str,
+) -> None:
+    """`verificar_tema` usa a demanda da sessão e respeita a pausa no momento da chamada.
+
+    O serviço é o dos estudos (o de `_montar_estudos`): cada ida à rede fica em
+    `mente_canal_cota` e o teto de chamadas abertas é um só por sessão. A ferramenta
+    continua de leitura para a regra da pausa, mas a parte de demanda é pulada com a
+    Mente pausada: ela vai à rede.
+    """
+    servico = getattr(estudos, "demanda", None)
+    base = servico.pesquisar if servico is not None else plano.executores.pesquisar_demanda
+    if base is None:
+        return
+
+    def pesquisar(termo: str) -> dict | None:
+        atual = repo.estado(canal)
+        if atual is not None and atual.pausada:
+            log.info("mente_canal_demanda_pulada_pausa", canal=canal)
+            return None
+        return base(termo)
+
+    plano.usar_demanda(pesquisar)
 
 
 def _contexto_da_coleta_aberta(estudos: EstudosMente | None, agora: datetime) -> dict:
@@ -365,6 +396,7 @@ def _executar(
         workflow_version=workflow_version, git_commit=git_commit, agora=agora,
         pedido=tipo == "pedido_video",
     )
+    _ligar_demanda_ao_plano(plano, estudos, repo, canal)
     try:
         plano.sincronizar_decisoes()
     except Exception as e:  # noqa: BLE001 - a fila é do criador; sem ela a sessão segue

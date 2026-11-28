@@ -1051,3 +1051,98 @@ def test_estudos_da_sessao_montam_coletor_aberto_e_cota_zero(db, settings, monke
     sem = mc._montar_estudos(db, desligada, repo_estudos, leitores, CANAL, "s2", None,
                              lambda: datetime.now(UTC))
     assert sem.aberto is None and sem.demanda is None and montados == [1]
+
+
+class _AbertoComDemanda(_AbertoFalso):
+    """Coletor aberto falso que responde à demanda e conta as idas à rede."""
+
+    def __init__(self):
+        super().__init__(None)
+        self.idas = []
+
+    def sugestoes(self, termo):
+        from forge.services.mente_canal_coleta_aberta import ResultadoAberto
+
+        self.idas.append(("sugestoes", termo))
+        return ResultadoAberto("ok", [f"{termo} explicado"], operacao="aberta.sugestoes")
+
+    def buscar_videos(self, consulta, maximo):
+        from forge.services.mente_canal_coleta_aberta import ResultadoAberto
+
+        self.idas.append(("busca", consulta))
+        return ResultadoAberto("ok", [], operacao="aberta.busca")
+
+
+def _sessao_com_coleta_aberta(monkeypatch, settings):
+    from forge.services import mente_canal as mc
+
+    coletor = _AbertoComDemanda()
+    monkeypatch.setattr(mc, "coletor_aberto_real", lambda s: coletor)
+    monkeypatch.setattr(mc, "coletor_real", lambda yt: ColetorFalso())
+    ligada = settings.model_copy(update={"mente_canal_coleta_aberta": True})
+    return coletor, ligada, _leitores(youtube=lambda: object())
+
+
+def _cota(db):
+    with db.connection() as conn:
+        return [tuple(r) for r in conn.execute(
+            "SELECT sessao_id, operacao, unidades FROM mente_canal_cota WHERE canal_id=? ORDER BY id",
+            (CANAL,))]
+
+
+VERIFICACAO = {"tema": "Buracos negros", "consultas": ["black holes"]}
+
+
+def test_verificar_tema_na_sessao_usa_a_demanda_da_sessao_e_registra_cota(
+        db, repo, settings, ativa, monkeypatch):
+    coletor, ligada, leitores = _sessao_com_coleta_aberta(monkeypatch, settings)
+    sid = preparar_ciclo(repo, ligada, CANAL, "ciclo_manual", DONO)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("verificar_tema", VERIFICACAO, "c1")]),
+        "fim",
+    ])
+    executar_sessao(db, ligada, CANAL, sid, modelo=modelo, leitores=leitores,
+                    executores=_executores_com_acervo())
+    passo = _linha(repo, sid)["passos"][0]
+    assert passo["ferramenta"] == "verificar_tema" and passo["estado"] == "ok"
+    assert "demanda" in json.dumps(passo["saida"], ensure_ascii=False)
+    assert [nome for nome, _ in coletor.idas] == ["sugestoes", "busca"]
+    assert _cota(db) == [(sid, "aberta.sugestoes", 0), (sid, "aberta.busca", 0)]
+
+
+def test_verificar_tema_com_mente_pausada_pula_a_demanda(db, repo, settings, ativa, monkeypatch):
+    coletor, ligada, leitores = _sessao_com_coleta_aberta(monkeypatch, settings)
+    repo.pausar(CANAL, DONO)
+    sid = preparar_conversa(repo, ligada, CANAL, DONO, "O acervo cobre buracos negros?", None)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("verificar_tema", VERIFICACAO, "c1")]),
+        "Cobre.",
+    ])
+    executar_sessao(db, ligada, CANAL, sid, modelo=modelo, leitores=leitores,
+                    executores=_executores_com_acervo())
+    passo = _linha(repo, sid)["passos"][0]
+    assert passo["ferramenta"] == "verificar_tema" and passo["estado"] == "ok"
+    saida = json.dumps(passo["saida"])
+    assert "sustentado" in saida and "demanda" not in saida
+    assert coletor.idas == [] and _cota(db) == []
+
+
+def test_coletor_aberto_que_falha_ao_montar_deixa_a_sessao_sem_ferramentas_abertas(
+        db, settings, monkeypatch):
+    from forge.services import mente_canal as mc
+    from forge.services.mente_canal_ferramentas import montar_ferramentas
+
+    def quebra(s):
+        raise RuntimeError("yt-dlp ausente")
+
+    monkeypatch.setattr(mc, "coletor_aberto_real", quebra)
+    monkeypatch.setattr(mc, "coletor_real", lambda yt: ColetorFalso())
+    ligada = settings.model_copy(update={"mente_canal_coleta_aberta": True})
+    estudos = mc._montar_estudos(db, ligada, EstudosRepository(db), _leitores(youtube=lambda: object()),
+                                 CANAL, "s1", None, lambda: datetime.now(UTC))
+    assert estudos.aberto is None and estudos.demanda is None
+    assert estudos.no_catalogo("dQw4w9WgXcQ") is False
+    fs = montar_ferramentas(_leitores(), MenteRepository(db), CANAL, "s1", tipo="ciclo_manual",
+                            pausada=False, estudos=estudos)
+    assert "estudar_video" in fs
+    assert not {"pesquisar_demanda", "buscar_videos", "ler_comentarios"} & set(fs)

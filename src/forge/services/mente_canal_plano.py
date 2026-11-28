@@ -5,7 +5,7 @@ import json
 import threading
 from collections.abc import Callable
 from contextlib import nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -39,7 +39,6 @@ from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
 from forge.services.board_criativo import snapshot_de_pauta
 from forge.services.acervo import Acervo, AcervoIndisponivel, Livro, Passagem
 from forge.services.control_plane import ControlPlaneService
-from forge.services.demanda import demanda_service_padrao
 from forge.services.mente_canal_execucao import RecusaRegra
 from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
 from forge.services.publicacao import (
@@ -90,8 +89,9 @@ class ExecutoresMente:
     # (tema, consultas, passagens) -> as que o juiz de relevância aprova.
     julgar_passagens: Callable[[str, list[str], list[Passagem]], list[Passagem]]
     livros_acervo: Callable[[], list[Livro]]
-    # termo -> resultado de `DemandaService.pesquisar`; None quando a coleta aberta está desligada.
-    pesquisar_demanda: Callable[[str], dict] | None = None
+    # termo -> resultado de `DemandaService.pesquisar` (None = pulado, como na pausa). A sessão
+    # injeta o serviço dela (`PlanoMente.usar_demanda`); fora de sessão não há demanda.
+    pesquisar_demanda: Callable[[str], dict | None] | None = None
 
 
 def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -> ExecutoresMente:
@@ -137,12 +137,11 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
             aprovadas, _ = julgar_relevancia(build_chat_model(settings), tema, passagens, queries=consultas)
         return aprovadas
 
-    servico_demanda = demanda_service_padrao(db, settings)
-
+    # Sem `pesquisar_demanda`: a demanda de `verificar_tema` é a da sessão (cota registrada e
+    # teto de chamadas abertas único), injetada por `PlanoMente.usar_demanda`.
     return ExecutoresMente(
         gerar_lote=gerar, publicar=publicar, cancelar_agendamento=cancelar,
         buscar_acervo=buscar, julgar_passagens=julgar, livros_acervo=lambda: cliente().livros(),
-        pesquisar_demanda=servico_demanda.pesquisar if servico_demanda is not None else None,
     )
 
 
@@ -173,6 +172,10 @@ class PlanoMente:
         if self._executores is None:
             self._executores = executores_reais(self.db, self.settings, self.canal, self.dono)
         return self._executores
+
+    def usar_demanda(self, pesquisar: Callable[[str], dict | None] | None) -> None:
+        """Troca só a demanda dos executores; o resto (acervo, publicação) fica como estava."""
+        self._executores = replace(self.executores, pesquisar_demanda=pesquisar)
 
     def _run_dir(self, run_id: str) -> Path:
         return Path(self.settings.studio_runs_dir) / run_id
@@ -335,7 +338,9 @@ class PlanoMente:
         pesquisar = self.executores.pesquisar_demanda
         if sustentado and pesquisar is not None:
             try:
-                saida["demanda"] = pesquisar(e.tema)
+                resultado = pesquisar(e.tema)
+                if resultado is not None:
+                    saida["demanda"] = resultado
             except Exception as erro:  # noqa: BLE001 - sinal extra, nunca derruba a verificação
                 log.warning("mente_canal_demanda_falhou", canal=self.canal, tipo_erro=type(erro).__name__)
         return saida

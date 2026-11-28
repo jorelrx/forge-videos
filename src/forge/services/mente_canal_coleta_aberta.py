@@ -244,7 +244,7 @@ class _ColetorAbertoReal:
             info = self._extrair(f"ytsearch{maximo}:{consulta}", {"extract_flat": "in_playlist"})
             # A busca plana não traz data: publicado_em fica None.
             return [{"video_id": e.get("id"), "titulo": e.get("title"),
-                     "channel_id": e.get("channel_id"), "views": e.get("view_count"),
+                     "canal_id": e.get("channel_id"), "views": e.get("view_count"),
                      "duracao": e.get("duration"), "publicado_em": None}
                     for e in (info or {}).get("entries") or [] if e and e.get("id")]
 

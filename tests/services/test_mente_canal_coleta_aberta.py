@@ -155,7 +155,7 @@ def test_busca_modo_plano(tmp_path):
     r = coletor(tmp_path, info=info, registro=reg).buscar_videos("cosmos", 10)
     assert reg[0].opts["extract_flat"] == "in_playlist"
     assert reg[0].url.startswith("ytsearch10:")
-    assert r.dados == [{"video_id": "v1", "titulo": "T", "channel_id": "UC1", "views": 10,
+    assert r.dados == [{"video_id": "v1", "titulo": "T", "canal_id": "UC1", "views": 10,
                         "duracao": 90, "publicado_em": None}]
     assert r.operacao == "aberta.busca"
 

@@ -17,7 +17,7 @@ class ColetorFalso:
         self.sug = sug or ResultadoAberto("ok", ["estoicismo na prática", "como estoicismo"],
                                           operacao="aberta.sugestoes")
         self.bus = bus or ResultadoAberto(
-            "ok", [{"video_id": f"v{i}", "titulo": f"Estoicismo e calma {i}", "channel_id": f"c{i}",
+            "ok", [{"video_id": f"v{i}", "titulo": f"Estoicismo e calma {i}", "canal_id": f"c{i}",
                     "views": 1000 * (i + 1), "duracao": 600, "publicado_em": None}
                    for i in range(4)], operacao="aberta.busca")
         self.idas = 0

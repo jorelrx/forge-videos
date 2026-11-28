@@ -6,7 +6,7 @@ import { ApiError, studioRequest } from "./api";
  * testes trocarem a rede por funções falsas.
  */
 
-export type TipoSessao = "ciclo_diario" | "ciclo_manual" | "ciclo_semanal" | "conversa";
+export type TipoSessao = "ciclo_diario" | "ciclo_manual" | "ciclo_semanal" | "pedido_video" | "conversa";
 export type EstadoSessao = "em_andamento" | "concluida" | "falhou" | "pausada" | "orcamento_esgotado";
 export type Confianca = "baixa" | "media" | "alta";
 export type AcaoMente =
@@ -121,6 +121,8 @@ export interface FontesMente {
   estado(canal: string): Promise<EstadoMente>;
   acao(canal: string, acao: AcaoMente): Promise<EstadoMente>;
   iniciarCiclo(canal: string): Promise<{ sessao_id: string }>;
+  /** Pede à Mente um vídeo longo agora; `tema` nulo deixa a escolha com ela. */
+  pedirVideo(canal: string, tema: string | null): Promise<{ sessao_id: string }>;
   sessoes(canal: string, tipo?: TipoSessao, antes?: string): Promise<PaginaSessoes>;
   /** Sessão mais recente de qualquer tipo; a Visão geral lê dela o erro de conexão. */
   ultimaSessao(canal: string): Promise<SessaoResumo | null>;
@@ -146,6 +148,9 @@ export const fontesMente: FontesMente = {
   estado: (canal) => studioRequest(urlMente(canal)),
   acao: (canal, acao) => studioRequest(urlMente(canal, "/" + acao), post),
   iniciarCiclo: (canal) => studioRequest(urlMente(canal, "/ciclos"), post),
+  pedirVideo: (canal, tema) => studioRequest(urlMente(canal, "/pedidos-video"), {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tema }),
+  }),
   sessoes: (canal, tipo, antes) => studioRequest(urlMente(canal, "/sessoes" + consulta({ tipo, antes }))),
   async ultimaSessao(canal) {
     const pagina = await studioRequest<PaginaSessoes>(urlMente(canal, "/sessoes?limite=1"));
@@ -189,7 +194,7 @@ export function mensagemDeErro(erro: unknown, padrao: string): string {
   switch (erro.failure.code) {
     case "mente_ocupada": return "A Mente já está trabalhando neste canal. Acompanhe a sessão em andamento pelo Log.";
     case "mente_inativa": return "A Mente está desligada. Ative-a primeiro.";
-    case "mente_pausada": return "A Mente está pausada. Retome-a para rodar um ciclo.";
+    case "mente_pausada": return "A Mente está pausada. Retome-a para rodar um ciclo ou pedir um vídeo.";
     case "configuracao": return "Configuração da Mente incompleta: " + erro.failure.message;
     default: return erro.failure.message || padrao;
   }

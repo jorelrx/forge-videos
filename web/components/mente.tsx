@@ -9,6 +9,7 @@ import { MenteDecisoes } from "./mente-decisoes";
 import { MenteEstudos } from "./mente-estudos";
 import { MenteExperimentos } from "./mente-experimentos";
 import { MenteLog } from "./mente-log";
+import { MentePedidoVideo } from "./mente-pedido-video";
 import { MenteVisaoGeral } from "./mente-visao-geral";
 
 export type AbaMente = "visao" | "decisoes" | "calendario" | "experimentos" | "estudos" | "log";
@@ -35,6 +36,7 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
   /** Sessão que o Log abre ao ser selecionada ("Ver no Log"). */
   const [sessaoAberta, setSessaoAberta] = useState<string | null>(null);
   const [conversaAberta, setConversaAberta] = useState(false);
+  const [pedidoAberto, setPedidoAberto] = useState(false);
   const [versao, setVersao] = useState(0);
   /**
    * Cada leitura e cada ação tomam um número; só a mais recente grava estado.
@@ -130,11 +132,16 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     <CabecalhoMente>
       {!estado.ativa ? <button type="button" className="btn btn-primary" disabled={ocupado} onClick={() => void mudar("ativar")}>
         <IconPlay size={15}/>Ativar</button>
-        : estado.pausada ? <button type="button" className="btn btn-primary" disabled={ocupado} onClick={() => void mudar("retomar")}>
-          <IconPlay size={15}/>Retomar</button>
+        : estado.pausada ? <>
+          <button type="button" className="btn btn-primary" disabled={ocupado} onClick={() => void mudar("retomar")}>
+            <IconPlay size={15}/>Retomar</button>
+          <button type="button" className="btn" disabled>Pedir vídeo</button>
+        </>
           : <>
             <button type="button" className="btn btn-primary" disabled={ocupado || !!estado.sessao_em_andamento}
               onClick={() => void rodarCiclo()}><IconRefresh size={15}/>Rodar ciclo agora</button>
+            <button type="button" className="btn" disabled={ocupado || !!estado.sessao_em_andamento}
+              aria-expanded={pedidoAberto} onClick={() => setPedidoAberto((aberto) => !aberto)}>Pedir vídeo</button>
             <button type="button" className="btn" disabled={ocupado} onClick={() => void mudar("pausar")}>
               <IconPause size={15}/>Pausar mente</button>
           </>}
@@ -145,6 +152,9 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     {aviso && <div className="insight-alert mente-alerta" role="alert">{aviso}
       <button type="button" className="btn btn-sm btn-icon" aria-label="Dispensar aviso" onClick={() => setAviso("")}>
         <IconClose size={14}/></button></div>}
+
+    {pedidoAberto && estado.ativa && !estado.pausada && <MentePedidoVideo key={canal} canal={canal} fontes={fontes}
+      onFechar={() => setPedidoAberto(false)} onVerNoLog={abrirSessao} onMudou={recarregar}/>}
 
     <div className="mente-corpo">
       <div className="mente-principal">

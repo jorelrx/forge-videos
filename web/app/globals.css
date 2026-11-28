@@ -2659,3 +2659,12 @@ button.nav-item {
 .mente-dec-item + .mente-dec-item { border-top: 1px solid var(--border); }
 .mente-dec-fluxo, .mente-dec-aviso { margin: 0; }
 .mente-precisa p, .mente-uso dl { margin: 0; }
+
+.mente-pedido { display: grid; gap: var(--s-3); padding: var(--s-5); margin-bottom: var(--s-4); }
+.mente-pedido-ajuda { margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.mente-pedido-campo { display: grid; gap: var(--s-1); }
+.mente-pedido-campo textarea { width: 100%; resize: vertical; }
+.mente-pedido-contagem { color: var(--muted); font-variant-numeric: tabular-nums; justify-self: end; }
+.mente-pedido-acoes { display: flex; align-items: center; justify-content: flex-end; gap: var(--s-2); }
+.mente-pedido-resultado { display: grid; gap: var(--s-1); }
+.mente-pedido-resultado h3, .mente-pedido-resultado p { margin: 0; }

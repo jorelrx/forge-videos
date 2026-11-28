@@ -42,6 +42,7 @@ function fontes(estado: EstadoMente, extra: Partial<FontesMente> = {}): FontesMe
     estado: vi.fn(async () => estado),
     acao: vi.fn(async () => estado),
     iniciarCiclo: vi.fn(async () => ({ sessao_id: "s9" })),
+    pedirVideo: vi.fn(async () => ({ sessao_id: "p1" })),
     sessoes: vi.fn(async () => ({ sessoes: [], proximo: null })),
     ultimaSessao: vi.fn(async () => null),
     sessao: vi.fn(async () => { throw new Error("não usado"); }),

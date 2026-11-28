@@ -24,7 +24,7 @@ function detalhe(parcial: Partial<SessaoDetalhe> = {}): SessaoDetalhe {
 
 function fontes(extra: Partial<FontesMente> = {}): FontesMente {
   return {
-    estado: vi.fn(), acao: vi.fn(), iniciarCiclo: vi.fn(), sessoes: vi.fn(), ultimaSessao: vi.fn(),
+    estado: vi.fn(), acao: vi.fn(), iniciarCiclo: vi.fn(), pedirVideo: vi.fn(), sessoes: vi.fn(), ultimaSessao: vi.fn(),
     sessao: vi.fn(async () => detalhe()),
     perguntar: vi.fn(async () => ({ sessao_id: "c1" })),
     eventos: vi.fn(),

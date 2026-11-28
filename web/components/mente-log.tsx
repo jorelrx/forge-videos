@@ -16,12 +16,13 @@ const FILTROS: { id: Filtro; rotulo: string }[] = [
   { id: "ciclo_diario", rotulo: "Só ciclos diários" },
   { id: "ciclo_manual", rotulo: "Só ciclos manuais" },
   { id: "ciclo_semanal", rotulo: "Só ciclos semanais" },
+  { id: "pedido_video", rotulo: "Só pedidos de vídeo" },
   { id: "conversa", rotulo: "Só conversas" },
   { id: "acoes", rotulo: "Suas ações" },
 ];
 
 const TIPOS: Record<TipoSessao, string> = {
-  ciclo_diario: "Ciclo diário", ciclo_manual: "Ciclo manual", ciclo_semanal: "Ciclo semanal", conversa: "Conversa",
+  ciclo_diario: "Ciclo diário", ciclo_manual: "Ciclo manual", ciclo_semanal: "Ciclo semanal", pedido_video: "Pedido de vídeo", conversa: "Conversa",
 };
 
 const ESTADOS: Record<EstadoSessao, string> = {

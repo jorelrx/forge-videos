@@ -23,6 +23,7 @@ function fontes(extra: Partial<FontesMente> = {}): FontesMente {
     estado: vi.fn(async () => { throw new Error("não usado"); }),
     acao: vi.fn(async () => { throw new Error("não usado"); }),
     iniciarCiclo: vi.fn(async () => ({ sessao_id: "s9" })),
+    pedirVideo: vi.fn(async () => ({ sessao_id: "p1" })),
     sessoes: vi.fn(async () => ({ sessoes: [], proximo: null })),
     ultimaSessao: vi.fn(async () => null),
     sessao: vi.fn(async () => detalhe()),
@@ -201,5 +202,23 @@ describe("aba Log da Mente", () => {
     expect(f.eventos).toHaveBeenCalledWith("UC1");
     expect(await screen.findByText(/pessoa/)).not.toBeNull();
     expect(screen.getByText(/pausou/)).not.toBeNull();
+  });
+});
+
+describe("pedidos de vídeo no Log", () => {
+  it("rotula e filtra o tipo Pedido de vídeo", async () => {
+    const user = userEvent.setup();
+    const f = fontes({
+      sessoes: vi.fn(async (_c, tipo) => ({
+        sessoes: tipo === "pedido_video" ? [resumo({ id: "p1", tipo: "pedido_video" })] : [resumo()],
+        proximo: null,
+      })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    await screen.findByText("Ciclo diário");
+    await user.selectOptions(screen.getByLabelText("Tipo"), "pedido_video");
+    expect(f.sessoes).toHaveBeenLastCalledWith("UC1", "pedido_video", undefined);
+    expect(await screen.findByText("Pedido de vídeo")).not.toBeNull();
+    expect(screen.getByRole("option", { name: "Só pedidos de vídeo" })).not.toBeNull();
   });
 });

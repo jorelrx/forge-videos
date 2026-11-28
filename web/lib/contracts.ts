@@ -371,8 +371,8 @@ export interface ChamadaResumo {
   subfase: string | null;
   rodada: number | null;
   tentativa_etapa: number | null;
-  provider: string;
-  modelo: string;
+  provider: string | null;
+  modelo: string | null;
   inicio: string;
   duracao_ms: number | null;
   desfecho: string;

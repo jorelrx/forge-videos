@@ -222,7 +222,7 @@ async function carregarHistorico(runId: string): Promise<StudioEvent[]> {
   while (todos.length < LIMITE_HISTORICO) {
     const pagina = await listRunEvents(runId, antes);
     todos.push(...pagina.items);
-    if (pagina.next_before_id === null) break;
+    if (pagina.next_before_id == null || pagina.items.length === 0) break;
     antes = pagina.next_before_id;
   }
   return todos;

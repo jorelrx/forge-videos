@@ -6,13 +6,28 @@ import type { ChamadaModelo } from "../lib/contracts";
 
 type Secao = { titulo: string; texto: string };
 
+const PAPEIS: Record<string, string> = {
+  system: "Sistema",
+  user: "Usuário",
+  assistant: "Assistente",
+};
+
+function modeloDa(chamada: ChamadaModelo): string {
+  return [chamada.provider, chamada.modelo].filter(Boolean).join(" / ") || "—";
+}
+
+function tentativasDa(chamada: ChamadaModelo): string {
+  const lista = chamada.tentativas ?? [];
+  if (lista.length === 0) return "0";
+  return lista
+    .map((t, i) => `${i + 1}: max_tokens ${num(t.max_tokens)} · ${t.finish_reason ?? "—"}`)
+    .join("; ");
+}
+
 function secoesDa(chamada: ChamadaModelo): Secao[] {
   const secoes: Secao[] = [];
   for (const m of chamada.mensagens) {
-    if (m.papel === "system") secoes.push({ titulo: "Sistema", texto: m.conteudo });
-  }
-  for (const m of chamada.mensagens) {
-    if (m.papel === "user") secoes.push({ titulo: "Usuário", texto: m.conteudo });
+    secoes.push({ titulo: PAPEIS[m.papel] ?? String(m.papel), texto: m.conteudo });
   }
   if (chamada.resposta) secoes.push({ titulo: "Resposta", texto: chamada.resposta });
   if (chamada.estruturado !== null && chamada.estruturado !== undefined) {
@@ -88,11 +103,11 @@ export function ChamadaDetalhe({
             <div><dt>Nó</dt><dd>{chamada.no ?? "—"}</dd></div>
             <div><dt>Subfase</dt><dd>{chamada.subfase ?? "—"}</dd></div>
             <div><dt>Rodada</dt><dd>{num(chamada.rodada)}</dd></div>
-            <div><dt>Modelo</dt><dd>{chamada.provider} / {chamada.modelo}</dd></div>
+            <div><dt>Modelo</dt><dd>{modeloDa(chamada)}</dd></div>
             <div><dt>Duração</dt><dd>{duracao(chamada.duracao_ms)}</dd></div>
             <div><dt>Tokens</dt><dd>{num(chamada.tokens?.entrada)} entrada · {num(chamada.tokens?.saida)} saída</dd></div>
             <div><dt>Desfecho</dt><dd>{chamada.desfecho}</dd></div>
-            <div><dt>Tentativas</dt><dd>{chamada.tentativas?.length ?? 0}</dd></div>
+            <div><dt>Tentativas</dt><dd>{tentativasDa(chamada)}</dd></div>
             {chamada.erro && <div><dt>Erro</dt><dd>{chamada.erro}</dd></div>}
           </dl>
           {secoesDa(chamada).map((secao, indice) => (

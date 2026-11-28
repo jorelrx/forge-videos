@@ -86,4 +86,27 @@ describe("ActivityDock detalhado", () => {
     expect(loadHistory).toHaveBeenCalledTimes(1);
     expect(loadHistory).toHaveBeenCalledWith("r1");
   });
+
+  it("agrupa antes de cortar: 130 planejados não expulsam as linhas anteriores", () => {
+    const antes = [ev(1), ev(2), ev(3)];
+    const planejados = Array.from({ length: 130 }, (_, i) =>
+      ev(10 + i, { kind: "item.planned", stage_run_id: "sr1", message: `item ${i}` }),
+    );
+    render(<ActivityDock events={[...antes, ...planejados]} connection="live" />);
+    expect(screen.getByText("msg 1")).not.toBeNull();
+    expect(screen.getByText("130 itens planejados")).not.toBeNull();
+  });
+
+  it("etapa fora do escopo não filtra e filtros vazios têm mensagem própria", () => {
+    const eventos = [ev(1, { run_id: "r1", stage: "roteiro" }), ev(2, { run_id: "r2", stage: "audio" })];
+    const { rerender } = render(<ActivityDock events={eventos} connection="live" focusRunId="r2" />);
+    fireEvent.click(screen.getByRole("button", { name: "Em foco" }));
+    fireEvent.change(screen.getByLabelText("Etapa"), { target: { value: "audio" } });
+    rerender(<ActivityDock events={eventos} connection="live" focusRunId="r1" />);
+    expect((screen.getByLabelText("Etapa") as HTMLSelectElement).value).toBe("");
+    expect(screen.getByText("msg 1")).not.toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Nível"), { target: { value: "problemas" } });
+    expect(screen.getByText("Nenhum evento corresponde aos filtros.")).not.toBeNull();
+  });
 });

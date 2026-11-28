@@ -139,12 +139,14 @@ export function ActivityDock({
   const scoped =
     effectiveScope === "foco" ? merged.filter((e) => e.run_id === focusRunId) : merged;
   const etapas = [...new Set(scoped.map((e) => e.stage).filter((v): v is string => !!v))];
+  // Etapa que saiu do escopo (trocou de foco) não filtra em silêncio.
+  const etapaEfetiva = etapas.includes(etapa) ? etapa : "";
   const filtered = scoped.filter(
     (e) =>
-      (!etapa || e.stage === etapa) && (nivel === "tudo" || NIVEIS_DE_PROBLEMA.has(e.level)),
+      (!etapaEfetiva || e.stage === etapaEfetiva) && (nivel === "tudo" || NIVEIS_DE_PROBLEMA.has(e.level)),
   );
-  const visible = filtered.slice(-120);
-  const linhas = agrupar(visible);
+  // Agrupa antes de cortar: um grupo de itens planejados vale uma linha.
+  const linhas = agrupar(filtered).slice(-120);
   const today = new Date().toDateString();
 
   const alternar = (chave: string) =>
@@ -158,7 +160,7 @@ export function ActivityDock({
   React.useEffect(() => {
     const el = logRef.current;
     if (el && stickToEnd.current) el.scrollTop = el.scrollHeight;
-  }, [visible.length, effectiveScope]);
+  }, [linhas.length, effectiveScope]);
 
   return (
     <aside className="dock" id="painel-atividade" aria-label="Atividade">
@@ -189,7 +191,7 @@ export function ActivityDock({
       <div className="log-filters">
         <label>
           Etapa
-          <select value={etapa} onChange={(event) => setEtapa(event.target.value)}>
+          <select value={etapaEfetiva} onChange={(event) => setEtapa(event.target.value)}>
             <option value="">Todas</option>
             {etapas.map((nome) => (
               <option key={nome} value={nome}>
@@ -222,9 +224,11 @@ export function ActivityDock({
       >
         {linhas.length === 0 ? (
           <p className="log-empty">
-            {effectiveScope === "foco"
-              ? "Nenhum evento desta execução desde que o painel abriu."
-              : "Nenhum evento ainda. O progresso de pesquisa, áudio, imagens e montagem aparece aqui enquanto o worker trabalha."}
+            {scoped.length > 0
+              ? "Nenhum evento corresponde aos filtros."
+              : effectiveScope === "foco"
+                ? "Nenhum evento desta execução desde que o painel abriu."
+                : "Nenhum evento ainda. O progresso de pesquisa, áudio, imagens e montagem aparece aqui enquanto o worker trabalha."}
           </p>
         ) : (
           linhas.map((linha) => {

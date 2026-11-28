@@ -42,4 +42,44 @@ describe("ChamadaDetalhe", () => {
     render(<ChamadaDetalhe runId="run" chamadaId="c1" onClose={() => {}} />);
     expect((await screen.findByRole("alert")).textContent).toContain("409");
   });
+
+  it("mantém a ordem das mensagens e rotula o assistente", async () => {
+    getChamada.mockResolvedValue({
+      ...base,
+      mensagens: [
+        { papel: "system", conteudo: "sis" },
+        { papel: "user", conteudo: "u1" },
+        { papel: "assistant", conteudo: "a1" },
+        { papel: "user", conteudo: "u2" },
+      ],
+    });
+    render(<ChamadaDetalhe runId="run" chamadaId="c1" onClose={() => {}} />);
+    await screen.findByText("Assistente");
+    const titulos = Array.from(document.querySelectorAll(".chamada-secao summary > span")).map(
+      (e) => e.textContent,
+    );
+    expect(titulos.slice(0, 4)).toEqual(["Sistema", "Usuário", "Assistente", "Usuário"]);
+  });
+
+  it("mostra max_tokens e finish_reason de cada tentativa", async () => {
+    getChamada.mockResolvedValue({
+      ...base,
+      tentativas: [
+        { max_tokens: 4096, finish_reason: "length" },
+        { max_tokens: 8192, finish_reason: "stop" },
+      ],
+    });
+    render(<ChamadaDetalhe runId="run" chamadaId="c1" onClose={() => {}} />);
+    await screen.findByText("Tentativas");
+    const texto = document.body.textContent ?? "";
+    expect(texto).toContain("max_tokens 4096 · length");
+    expect(texto).toContain("max_tokens 8192 · stop");
+  });
+
+  it("não renderiza barra quando provider e modelo faltam", async () => {
+    getChamada.mockResolvedValue({ ...base, provider: null, modelo: null });
+    render(<ChamadaDetalhe runId="run" chamadaId="c1" onClose={() => {}} />);
+    const dt = await screen.findByText("Modelo");
+    expect(dt.nextElementSibling?.textContent).toBe("—");
+  });
 });

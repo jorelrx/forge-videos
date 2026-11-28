@@ -35,6 +35,13 @@ _STOPWORDS = frozenset(
     }
 )  # fmt: skip
 _PALAVRA = re.compile(r"\w+")
+_INTERROGATIVO = re.compile(
+    "^(?:" + "|".join(re.escape(i) for i in INTERROGATIVOS) + r")(?=\W|$)"
+)
+
+
+def _comeca_com_interrogativo(texto: str) -> bool:
+    return _INTERROGATIVO.match(texto.casefold()) is not None
 _TOLERANCIA = 1e-6
 _RECENTES_DIAS = 90
 
@@ -49,6 +56,8 @@ def picos_heatmap(pontos: list[dict], *, top: int = 3) -> list[dict]:
         return []
     ordenados = sorted(pontos, key=lambda p: p["start_time"])
     valores = [p["value"] for p in ordenados]
+    if max(valores) == min(valores):
+        return []  # sem pico: tudo igual
     if len(valores) < 10:
         limiar = max(valores)
     else:
@@ -114,7 +123,7 @@ def concorrencia(resultados: list[dict], agora: datetime) -> dict:
         "sem_data": sem_data,
         "mediana_views": mediana(views) if len(views) >= AMOSTRA_MINIMA_CALCULO else None,
         "mediana_taxa": mediana(taxas) if len(taxas) >= AMOSTRA_MINIMA_CALCULO else None,
-        "canais_distintos_top10": len({r.get("canal_id") for r in resultados[:10]}),
+        "canais_distintos_top10": len({r["canal_id"] for r in resultados[:10] if r.get("canal_id") is not None}),
     }
 
 
@@ -134,7 +143,7 @@ def demanda(termo: str, sugestoes: list[str]) -> dict:
         "interrogativas": [
             original
             for original, s in zip(sugestoes, normalizadas)
-            if any(s.startswith(i) for i in INTERROGATIVOS)
+            if _comeca_com_interrogativo(s)
         ],
         "modificadores": [p for p, _ in contador.most_common(10)],
         "rotulo": ROTULO_DEMANDA,
@@ -159,7 +168,7 @@ def perguntas(comentarios: list[dict], *, limite: int = 30, corte: int = 300) ->
         if not texto:
             continue
         chave = texto.casefold()
-        if not (texto.endswith("?") or any(chave.startswith(i) for i in INTERROGATIVOS)):
+        if not (texto.endswith("?") or _comeca_com_interrogativo(chave)):
             continue
         curtidas = c.get("curtidas") or 0
         anterior = melhores.get(chave)

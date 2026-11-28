@@ -75,5 +75,24 @@ def test_palavras_chave_saem_do_corpus():
     assert palavras_chave([]) == []
 
 
+def test_interrogativo_exige_limite_de_palavra():
+    cs = [{"texto": "Qualidade ótima", "curtidas": 1}, {"texto": "Comovente demais", "curtidas": 1},
+          {"texto": "Como faço?", "curtidas": 1}]
+    assert [p["texto"] for p in perguntas(cs)] == ["Como faço?"]
+    d = demanda("estoicismo", ["qualidade do estoicismo", "como estoicismo"])
+    assert d["interrogativas"] == ["como estoicismo"]
+
+
+def test_concorrencia_ignora_canal_nulo():
+    rs = [{"video_id": "a", "canal_id": None, "views": 1, "publicado_em": None},
+          {"video_id": "b", "canal_id": "c1", "views": 1, "publicado_em": None}]
+    assert concorrencia(rs, datetime(2026, 11, 28, tzinfo=timezone.utc))["canais_distintos_top10"] == 1
+
+
+def test_picos_heatmap_valores_iguais_sem_pico():
+    pontos = [{"start_time": i, "end_time": i + 1, "value": 0.5} for i in range(12)]
+    assert picos_heatmap(pontos) == []
+
+
 def test_normalizar_termo():
     assert normalizar_termo("  Estoicismo   Prático ") == "estoicismo prático"

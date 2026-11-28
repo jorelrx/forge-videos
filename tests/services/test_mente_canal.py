@@ -761,6 +761,10 @@ def test_prompts_falam_de_plano_e_execucao():
     sistema = load_prompt("mente_canal_sistema")
     assert "12 horas" in sistema and "recusou" in sistema and "contorná-la" in sistema
     assert "agendar_publicacao" in load_prompt("mente_canal_ciclo_diario")
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal"):
+        prompt = load_prompt(nome)
+        assert "aprovar_short" in prompt and "gerar_shorts_derivados" in prompt
+        assert "propostas_short" in prompt
     assert "propor_promocao" in load_prompt("mente_canal_ciclo_semanal")
     assert "agende" in load_prompt("mente_canal_ciclo_manual")
 

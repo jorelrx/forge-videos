@@ -27,6 +27,13 @@ A fila já foi sincronizada no início da sessão; o contexto traz `decisoes_pen
 
 Se a meta do dia já foi cumprida, não gere outro longo.
 
+**Cuide do Short do dia.** Shorts derivados têm teto semanal próprio (`uso_semana.shorts` contra `uso_semana.max_shorts`) e não contam no vídeo do dia. Enquanto o teto permitir, aprove no máximo um Short por dia:
+
+- Veja os vídeos longos concluídos (`listar_execucoes`, `status` `completed` e `formato` `longo`) e as propostas de cada um com `propostas_short`. Ignore lote `desatualizado`, lote que ainda está `gerando` e proposta que não esteja no estado `proposta`.
+- Se houver proposta pronta, aprove a melhor com `aprovar_short`: gancho forte, ideia que se sustenta sozinha em até 3 minutos, de preferência de um longo que ainda não deu Short. Não aprove duas propostas da mesma ideia nem uma ideia que repita pauta recusada (`recusas_recentes`).
+- Se nenhum longo concluído tiver proposta pronta, abra um lote com `gerar_shorts_derivados` para o longo concluído mais recente que ainda não tenha lote. A geração é assíncrona: não espere por ela nesta sessão, as propostas ficam para o próximo ciclo.
+- Se `aprovar_short` ou `gerar_shorts_derivados` recusar, diga no relatório o motivo. Não tente contornar a recusa.
+
 ## Como terminar
 
 - Termine chamando `emitir_relatorio` **exatamente uma vez**, com o resumo, os achados (cada um com evidência, confiança e amostra) e as recomendações. Não chame `emitir_relatorio` mais de uma vez nem deixe de chamá-lo.

@@ -135,3 +135,12 @@ describe("RunOutputs", () => {
     expect(longo.container.querySelector(".video-output")?.getAttribute("data-formato")).toBeNull();
   });
 });
+
+describe("RunOutputs aba Chamadas", () => {
+  it("abre a lista de chamadas", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200, text: async () => "[]", json: async () => [] }));
+    render(<RunOutputs run={makeRun()} />);
+    fireEvent.click(screen.getByRole("tab", { name: "Chamadas" }));
+    expect(await screen.findByText("Nenhuma chamada ao modelo registrada nesta execução.")).not.toBeNull();
+  });
+});

@@ -2715,3 +2715,35 @@ button.nav-item {
 .mente-texto ol { list-style: decimal; }
 .mente-texto li { display: list-item; padding: 0; border: 0; }
 .mente-texto code { font-family: var(--font-mono, monospace); font-size: 0.9em; }
+
+/* Chamadas ao modelo */
+.chamadas-run { display: grid; gap: 16px; }
+.chamadas-vazio { margin: 0; color: var(--muted); font: var(--text-sm)/1.5 var(--font-sans); }
+.chamadas-grupo h3 { margin: 0 0 6px; font: 600 var(--text-sm)/1.4 var(--font-sans); color: var(--text-2); text-transform: capitalize; }
+.chamadas-grupo ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.chamadas-linha {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto auto auto; gap: 12px; align-items: center;
+  width: 100%; padding: 6px 10px; text-align: left; cursor: pointer;
+  background: transparent; color: var(--text); border: 1px solid transparent; border-radius: 6px;
+  font: var(--text-sm)/1.4 var(--font-sans);
+}
+.chamadas-linha:hover { background: var(--surface-2); border-color: var(--border); }
+.chamadas-no { overflow-wrap: anywhere; }
+.chamadas-desfecho { color: var(--muted); }
+.chamada-detalhe {
+  width: min(860px, 94vw); max-height: 88vh; overflow: auto; padding: 16px;
+  background: var(--surface); color: var(--text); border: 1px solid var(--border-strong); border-radius: 10px;
+}
+.chamada-detalhe::backdrop { background: color-mix(in oklch, var(--bg) 70%, transparent); }
+.chamada-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.chamada-head h2 { margin: 0; font: 600 1rem/1.3 var(--font-sans); }
+.chamada-erro { color: var(--fail); }
+.chamada-meta { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px 16px; margin: 0 0 12px; }
+.chamada-meta dt { color: var(--muted); font: 0.75rem/1.3 var(--font-sans); }
+.chamada-meta dd { margin: 0; overflow-wrap: anywhere; }
+.chamada-secao { border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: var(--surface-0); }
+.chamada-secao summary { display: flex; justify-content: space-between; align-items: center; padding: 8px 10px; cursor: pointer; }
+.chamada-secao pre {
+  margin: 0; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere;
+  font: var(--text-sm)/1.5 ui-monospace, monospace; border-top: 1px solid var(--border);
+}

@@ -39,6 +39,7 @@ import {
 import { runTone, serviceTone } from "./status-badge";
 import { useDashboard, type DashboardState } from "../hooks/use-dashboard";
 import { screenHref, useScreen } from "../hooks/use-screen";
+import { ChamadaDetalhe } from "./chamada-detalhe";
 import { createStudioApi, listRunEvents, type StudioApi } from "../lib/api";
 import type { Artifact, ServiceHealth, StageName, StudioEvent } from "../lib/contracts";
 import { serviceStatusLabel, stageStatus } from "../lib/stage-map";

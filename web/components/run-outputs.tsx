@@ -6,15 +6,18 @@ import React from "react";
 import { studioFetch,  artifactContentUrl } from "../lib/api";
 import { ehShort } from "./formato-video";
 import { ShortsRun } from "./shorts-run";
+import { ChamadasRun } from "./chamadas-run";
 import type { Artifact, RunView, StageName, WorkItem } from "../lib/contracts";
 
-type OutputTab = "roteiro" | "audios" | "imagens" | "video";
+type ArtifactTab = "roteiro" | "audios" | "imagens" | "video";
+type OutputTab = ArtifactTab | "chamadas";
 
 const TABS: { id: OutputTab; label: string }[] = [
   { id: "roteiro", label: "Roteiro" },
   { id: "audios", label: "Áudios" },
   { id: "imagens", label: "Imagens" },
   { id: "video", label: "Vídeo" },
+  { id: "chamadas", label: "Chamadas" },
 ];
 
 type ScriptBlock = {
@@ -39,7 +42,7 @@ type ScriptDocument = {
 
 const REF_MARKER = /\[([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)+|\d+(?:\.\d+)*(?:\.f\d+)?)\]/g;
 
-function artifactType(artifact: Artifact): OutputTab | null {
+function artifactType(artifact: Artifact): ArtifactTab | null {
   if (artifact.relative_path === "roteiro.md" || artifact.relative_path === "video/roteiro.json" || artifact.kind.startsWith("roteiro")) return "roteiro";
   if (artifact.mime_type.startsWith("audio/")) return "audios";
   if (artifact.mime_type.startsWith("image/")) return "imagens";
@@ -313,7 +316,7 @@ export function RunOutputs({ run, onOpenRun }: { run: RunView; onOpenRun?: (runI
     [run.artifacts, run.run.id],
   );
   const grouped = React.useMemo(() => {
-    const result: Record<OutputTab, Artifact[]> = { roteiro: [], audios: [], imagens: [], video: [] };
+    const result: Record<ArtifactTab, Artifact[]> = { roteiro: [], audios: [], imagens: [], video: [] };
     for (const artifact of artifacts) {
       const type = artifactType(artifact);
       if (type) result[type].push(artifact);
@@ -331,8 +334,8 @@ export function RunOutputs({ run, onOpenRun }: { run: RunView; onOpenRun?: (runI
       <header className="run-outputs-head"><h2>Saídas</h2><small>{artifacts.length} {artifacts.length === 1 ? "arquivo" : "arquivos"}</small></header>
       <div className="output-tabs" role="tablist" aria-label="Tipos de saída">
         {TABS.map((item) => {
-          const count = item.id === "audios" ? grouped.audios.length : item.id === "imagens" ? grouped.imagens.length : item.id === "video" ? grouped.video.length : grouped.roteiro.length;
-          return <button key={item.id} id={`output-tab-${item.id}`} role="tab" type="button" aria-selected={tab === item.id} aria-controls="output-tabpanel" onClick={() => setTab(item.id)}>{item.label}<span>{count}</span></button>;
+          const count = item.id === "chamadas" ? null : item.id === "audios" ? grouped.audios.length : item.id === "imagens" ? grouped.imagens.length : item.id === "video" ? grouped.video.length : grouped.roteiro.length;
+          return <button key={item.id} id={`output-tab-${item.id}`} role="tab" type="button" aria-selected={tab === item.id} aria-controls="output-tabpanel" onClick={() => setTab(item.id)}>{item.label}{count !== null && <span>{count}</span>}</button>;
         })}
       </div>
       <div id="output-tabpanel" role="tabpanel" aria-labelledby={`output-tab-${tab}`} className="output-panel">
@@ -340,6 +343,7 @@ export function RunOutputs({ run, onOpenRun }: { run: RunView; onOpenRun?: (runI
         {tab === "audios" && <AudioOutputs run={run} artifacts={grouped.audios} />}
         {tab === "imagens" && <ImageOutputs run={run} artifacts={grouped.imagens} />}
         {tab === "video" && <VideoOutputs run={run} artifact={finalVideo} />}
+        {tab === "chamadas" && <ChamadasRun runId={run.run.id} />}
       </div>
     </section>
     {run.run.status === "completed" && !ehShort(run.run) && <ShortsRun runId={run.run.id} onOpenRun={onOpenRun} />}

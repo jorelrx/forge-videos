@@ -567,3 +567,27 @@ def test_gerar_video_descreve_verificacao_e_recusas_novas(repo, sid):
 def test_pedido_video_nao_oferece_relatorio_mas_oferece_o_plano(repo, sid):
     fs = _montar_plano(repo, sid, tipo="pedido_video")
     assert "emitir_relatorio" not in fs and "gerar_video" in fs
+
+
+PEDIDO_VIDEO_FERRAMENTAS = {
+    "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
+    "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
+    "listar_decisoes", "calendario", "verificar_tema", "gerar_video",
+}
+
+
+def test_pedido_video_so_oferece_leituras_verificar_gerar_e_nota(repo, sid):
+    fs = montar_ferramentas(
+        _leitores(janelas=lambda: "fonte"), repo, "UC1", sid, tipo="pedido_video", pausada=False,
+        estudos=EstudosEspiao(), experimentos=ExperimentosEspiao(), plano=PlanoEspiao())
+    assert set(fs) == PEDIDO_VIDEO_FERRAMENTAS
+    pausada = montar_ferramentas(
+        _leitores(janelas=lambda: "fonte"), repo, "UC1", sid, tipo="pedido_video", pausada=True,
+        estudos=EstudosEspiao(), experimentos=ExperimentosEspiao(), plano=PlanoEspiao())
+    assert set(pausada) == PEDIDO_VIDEO_FERRAMENTAS - {"gravar_nota", "gerar_video"}
+
+
+def test_descricao_de_verificar_tema_fala_da_execucao_e_do_tema_curto(repo, sid):
+    descricao = _montar_plano(repo, sid)["verificar_tema"].descricao
+    assert "nesta execução" in descricao and "mesmo turno" in descricao
+    assert "nesta sessão" not in _montar_plano(repo, sid)["gerar_video"].descricao

@@ -235,6 +235,22 @@ def _mensagens(
     return [sistema, HumanMessage(texto)]
 
 
+CAUSAS_DA_FALTA_DE_VIDEO = frozenset({"acervo_indisponivel", "tema_nao_verificado"})
+
+
+def _causa_da_falta_de_video(repo: MenteRepository, canal: str, sessao_id: str) -> str:
+    """Por que o vídeo do dia não saiu, quando o último passo de verificar ou gerar foi recusado por regra."""
+    sessao = repo.sessao(canal, sessao_id) or {}
+    passos = [p for p in sessao.get("passos", []) if p["ferramenta"] in ("verificar_tema", "gerar_video")]
+    if not passos or passos[-1]["estado"] != "recusado":
+        return ""
+    saida = passos[-1]["saida"]
+    codigo = saida.get("recusado") if isinstance(saida, dict) else None
+    if codigo not in CAUSAS_DA_FALTA_DE_VIDEO:
+        return ""
+    return f" Último passo ({passos[-1]['ferramenta']}) recusado: {codigo}."
+
+
 def _executar(
     db,
     settings,
@@ -346,7 +362,8 @@ def _executar(
         if tipo in TIPOS_COM_VIDEO_DO_DIA and plano.video_do_dia_pendente():
             return _Desfecho(
                 "falhou", "sem_video_do_dia",
-                "O ciclo terminou sem gerar o vídeo longo do dia.",
+                "O ciclo terminou sem gerar o vídeo longo do dia."
+                + _causa_da_falta_de_video(repo, canal, sessao_id),
             )
     return _Desfecho(resultado.estado, resultado.erro_codigo, resultado.erro)
 

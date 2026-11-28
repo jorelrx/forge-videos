@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -23,7 +24,9 @@ from forge.domain.mente_canal_plano import (
     VerificarTema,
     cabe_no_limite_semanal,
 )
+from forge.gpu.liberadores import montar_broker
 from forge.infrastructure.logging import get_logger
+from forge.llms.model import build_chat_model
 from forge.repositories.acesso_canais import AcessoCanais
 from forge.repositories.board_criativo import aprovar_pela_mente
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
@@ -81,6 +84,8 @@ class ExecutoresMente:
     publicar: Callable[[Path, str, datetime], None]
     cancelar_agendamento: Callable[[str], None]
     buscar_acervo: Callable[[str], list[Passagem]]
+    # (tema, consultas, passagens) -> as que o juiz de relevância aprova.
+    julgar_passagens: Callable[[str, list[str], list[Passagem]], list[Passagem]]
 
 
 def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -> ExecutoresMente:
@@ -103,10 +108,29 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
         credenciais = AcessoCanais(db, conta, settings).credenciais(canal)
         YouTubeClient(credenciais.access_token).cancelar_agendamento(video_id)
 
-    acervo = Acervo(settings.acervo_url, timeout=settings.acervo_timeout)
+    # Estes executores são montados a cada leitura de decisões e calendário: o cliente do
+    # acervo só nasce na primeira busca e é reaproveitado por esta instância.
+    acervo: list[Acervo] = []
+    trava = threading.Lock()
+
+    def buscar(consulta: str) -> list[Passagem]:
+        with trava:
+            if not acervo:
+                acervo.append(Acervo(settings.acervo_url, timeout=settings.acervo_timeout))
+        return acervo[0].buscar(consulta, top=8)
+
+    def julgar(tema: str, consultas: list[str], passagens: list[Passagem]) -> list[Passagem]:
+        from forge.agents.research import julgar_relevancia
+
+        # Mesmo modelo do escritor; com o LM Studio ele disputa a GPU, então vai pelo broker.
+        slot = montar_broker(settings).exclusivo("llm") if settings.provider == "lm-studio" else nullcontext()
+        with slot:
+            aprovadas, _ = julgar_relevancia(build_chat_model(settings), tema, passagens, queries=consultas)
+        return aprovadas
+
     return ExecutoresMente(
         gerar_lote=gerar, publicar=publicar, cancelar_agendamento=cancelar,
-        buscar_acervo=lambda consulta: acervo.buscar(consulta, top=8),
+        buscar_acervo=buscar, julgar_passagens=julgar,
     )
 
 
@@ -214,7 +238,8 @@ class PlanoMente:
         if not self.pedido:
             return
         ja = conn.execute(
-            "SELECT COUNT(*) FROM runs WHERE canal_id=? AND json_extract(config_snapshot_json, ?) = ?",
+            "SELECT COUNT(*) FROM runs WHERE canal_id=? AND json_extract(config_snapshot_json, ?) = ? "
+            "AND COALESCE(json_extract(config_snapshot_json, '$.formato'), 'longo') != 'short'",
             (self.canal, f"$.{MARCA_MENTE}.sessao_id", self.sessao_id),
         ).fetchone()[0]
         if ja:
@@ -235,12 +260,22 @@ class PlanoMente:
                 raise RecusaRegra("acervo_indisponivel", f"O acervo não respondeu: {erro}") from None
             for passagem in achadas:
                 por_path.setdefault(passagem.path, passagem)
+        pool = list(por_path.values())
+        aprovadas, juiz = pool, "desligado"
+        if self.settings.juiz_relevancia and pool:
+            try:
+                aprovadas = self.executores.julgar_passagens(e.tema, e.consultas, pool)
+                juiz = "aplicado"
+            except Exception as erro:  # noqa: BLE001 - como a pesquisa: sem juiz, vale o pool inteiro
+                juiz = "falhou"
+                log.warning("mente_canal_juiz_falhou", canal=self.canal, tipo_erro=type(erro).__name__)
+        por_path = {p.path: p for p in aprovadas}
         minimo = self.settings.research_min_sources
         sustentado = len(por_path) >= minimo
         if sustentado:
             self._temas_verificados.add(self._normalizar(e.tema))
         log.info("mente_canal_tema_verificado", canal=self.canal, sessao_id=self.sessao_id,
-                 fontes=len(por_path), minimo=minimo, sustentado=sustentado)
+                 recebidas=len(pool), fontes=len(por_path), minimo=minimo, juiz=juiz, sustentado=sustentado)
         return {
             "tema": e.tema,
             "consultas": e.consultas,
@@ -248,6 +283,9 @@ class PlanoMente:
                 {"path": p.path, "livro": p.book_title, "autores": p.authors, "trecho": p.text[:300]}
                 for p in list(por_path.values())[:15]
             ],
+            "recebidas": len(pool),
+            "aprovadas": len(por_path),
+            "juiz": juiz,
             "fontes_distintas": len(por_path),
             "livros": sorted({p.book_title for p in por_path.values()}),
             "minimo": minimo,

@@ -129,3 +129,11 @@ describe("pedido de vídeo à Mente", () => {
     await waitFor(() => expect((screen.getByRole("textbox", { name: /Tema ou ideia/ }) as HTMLTextAreaElement).value).toBe("Meu tema"));
   });
 });
+
+describe("estado da Mente com pedido em andamento", () => {
+  it("a Visão geral diz Pedido em andamento, não Ciclo", async () => {
+    render(<Mente canal="UC1" fontes={fontes({ ...ATIVA, sessao_em_andamento: { id: "p1", tipo: "pedido_video" } })} />);
+    expect(await screen.findByText("Pedido em andamento")).not.toBeNull();
+    expect(screen.queryByText("Ciclo em andamento")).toBeNull();
+  });
+});

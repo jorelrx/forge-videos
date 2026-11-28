@@ -315,11 +315,15 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
         ),
         Ferramenta(
             "verificar_tema",
-            "Confere no acervo de livros se um tema (até 200 caracteres) tem passagens que o "
-            "sustentam. Informe 2 a 5 consultas (3 a 300 caracteres cada), escritas nas línguas "
-            "dos livros do acervo (inglês e alemão), não em português. Devolve as passagens "
-            "(path, livro, autores, trecho), as fontes distintas, o mínimo exigido e se o tema "
-            "está sustentado. Sem sustentação, não gere o vídeo. Recusa: acervo_indisponivel. "
+            "Confere no acervo de livros se um tema (curto, até 200 caracteres) tem passagens que "
+            "o sustentam; um juiz de relevância descarta as que não tratam do assunto. A "
+            "verificação vale só nesta execução (numa conversa, no mesmo turno) e gerar_video "
+            "exige exatamente o mesmo texto de tema. Informe 2 a 5 consultas (3 a 300 caracteres "
+            "cada), escritas nas línguas dos livros do acervo (inglês e alemão), não em "
+            "português. Devolve as passagens aprovadas (path, livro, autores, trecho), quantas "
+            "foram recebidas e aprovadas, o juiz (aplicado, desligado ou falhou), as fontes "
+            "distintas, o mínimo exigido e se o tema está sustentado. Sem sustentação, não gere "
+            "o vídeo. Recusa: acervo_indisponivel. "
             "Não gasta cota." + AVISO_DADOS,
             VerificarTema,
             plano.verificar_tema,
@@ -340,8 +344,8 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             "Gera um vídeo longo a partir de uma pauta, pela fila do Studio (você não toca a "
             "GPU). Informe fluxo_id, tema, promessa, blocos, justificativa e, se houver, as "
             "lições (ids). É a ferramenta do vídeo do dia (um longo por dia) e do vídeo que o "
-            "criador pede. O tema tem de ter passado por verificar_tema nesta sessão, com o tema "
-            "exato e sustentado. Recusas: "
+            "criador pede. O tema tem de ter passado por verificar_tema nesta execução (numa conversa, no "
+            "mesmo turno), com o tema exato e sustentado. Recusas: "
             "fluxo_desconhecido, licao_desconhecida, tema_nao_verificado (chame verificar_tema "
             "antes), sem_acesso, limite_semanal_geracoes (vídeos "
             "longos em 7 dias), limite_diario_geracoes (meta do dia já cumprida; não vale para "
@@ -388,6 +392,14 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
     ]
     return lista
 
+
+# O que a Mente enxerga num pedido do criador: ler o canal, verificar o tema no acervo, gerar o
+# vídeo e anotar. Nada de publicar, estudar, criar fluxo ou gastar cota.
+PEDIDO_VIDEO = frozenset({
+    "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
+    "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
+    "listar_decisoes", "calendario", "verificar_tema", "gerar_video",
+})
 
 # Ferramentas que escrevem, gastam cota ou geram trabalho. A montagem já as omite com a Mente
 # pausada, mas uma conversa em andamento monta o conjunto uma vez: a pausa pode chegar depois.
@@ -540,7 +552,10 @@ def montar_ferramentas(
         lista += _ferramentas_de_experimento(experimentos, leitores, pausada=pausada)
     if plano is not None:
         lista += _ferramentas_de_plano(plano, pausada=pausada)
-    return {f.nome: _com_trava_de_pausa(f, repo, canal) for f in lista}
+    return {
+        f.nome: _com_trava_de_pausa(f, repo, canal)
+        for f in lista if tipo != "pedido_video" or f.nome in PEDIDO_VIDEO
+    }
 
 
 # --- leitores reais -----------------------------------------------------------

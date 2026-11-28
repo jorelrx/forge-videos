@@ -804,7 +804,8 @@ def _executores_com_acervo(n=3):
 
     passagens = [Passagem(path=f"l/{i}", book_id=1, book_title="Livro", text="trecho") for i in range(n)]
     return ExecutoresMente(gerar_lote=lambda *a: None, publicar=lambda *a: None,
-                           cancelar_agendamento=lambda *a: None, buscar_acervo=lambda q: passagens)
+                           cancelar_agendamento=lambda *a: None, buscar_acervo=lambda q: passagens,
+                           julgar_passagens=lambda t, c, p: p)
 
 
 PAUTA = {"fluxo_id": "padrao", "tema": "Tema do pedido", "promessa": "p", "blocos": ["b"],
@@ -909,3 +910,69 @@ def test_prompts_mandam_verificar_o_tema_no_acervo():
         assert "verificar_tema" in load_prompt(nome)
     pedido = load_prompt("mente_canal_pedido_video")
     assert "verificar_tema" in pedido and "gerar_video" in pedido and "uma vez" in pedido
+
+
+def test_pedido_pausado_no_meio_para_como_os_ciclos(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
+
+    def resumo(inicio, fim):
+        repo.pausar(CANAL, DONO)
+        return {"views": 1}
+
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage(content="", tool_calls=[_chamada("resumo_canal")]),
+        "nunca",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(resumo_canal=resumo),
+                    executores=_executores_com_acervo())
+    assert _linha(repo, sid)["estado"] == "pausada" and len(modelo.recebidas) == 1
+
+
+@pytest.mark.parametrize("ferramenta,args,causa", [
+    ("gerar_video", PAUTA, "tema_nao_verificado"),
+    ("verificar_tema", {"tema": "Tema do pedido", "consultas": ["black holes"]}, "acervo_indisponivel"),
+])
+def test_ciclo_sem_video_do_dia_diz_a_causa_da_recusa(db, repo, settings, ativa, ferramenta, args, causa):
+    from forge.services.acervo import AcervoIndisponivel
+
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO contas(id, nome) VALUES (?, ?)", (DONO, DONO))
+        conn.execute("INSERT INTO acesso_canais(conta_id, canal_id, titulo) VALUES (?, ?, 't')", (DONO, CANAL))
+    executores = _executores_com_acervo()
+    if causa == "acervo_indisponivel":
+        def fora(q):
+            raise AcervoIndisponivel("fora")
+        executores = type(executores)(
+            gerar_lote=executores.gerar_lote, publicar=executores.publicar,
+            cancelar_agendamento=executores.cancelar_agendamento, buscar_acervo=fora,
+            julgar_passagens=executores.julgar_passagens)
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada(ferramenta, args, "c1")], usage_metadata=_uso(10, 5)),
+        AIMessage("", tool_calls=[_chamada("emitir_relatorio", RELATORIO, "c2")], usage_metadata=_uso(10, 5)),
+        "fim",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(), executores=executores)
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou" and linha["erro_codigo"] == "sem_video_do_dia"
+    assert causa in linha["erro"]
+
+
+def test_ciclo_sem_video_do_dia_sem_recusa_nao_cita_causa(db, repo, settings, ativa):
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    executar_sessao(db, settings, CANAL, sid, modelo=_modelo_que_emite_relatorio(), leitores=_leitores())
+    erro = _linha(repo, sid)["erro"]
+    assert "tema_nao_verificado" not in erro and "acervo_indisponivel" not in erro
+
+
+def test_prompts_dizem_que_o_tema_e_curto_e_igual_nos_dois_passos():
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_pedido_video",
+                 "mente_canal_sistema"):
+        texto = load_prompt(nome)
+        assert "200 caracteres" in texto and "exatamente o mesmo" in texto, nome
+        if nome != "mente_canal_pedido_video":
+            assert "nesta execução" in texto, nome

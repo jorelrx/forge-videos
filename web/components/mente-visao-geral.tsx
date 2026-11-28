@@ -20,6 +20,11 @@ const ERRO_CONEXAO: Record<string, { texto: string; analytics: boolean }> = {
   },
 };
 
+const ROTULO_ANDAMENTO: Record<string, string> = {
+  conversa: "Conversa em andamento",
+  pedido_video: "Pedido em andamento",
+};
+
 const ROTULO_FALHA: Record<string, string> = {
   falhou: "falhou",
   orcamento_esgotado: "parou no limite de gasto",
@@ -61,7 +66,7 @@ export function MenteVisaoGeral({ estado, onAbrirSessao, ultimaSessao = null, ca
         <span className={"badge " + tom}><span className="badge-dot" aria-hidden="true"/>{rotulo}</span>
         {andamento && <span className="mente-andamento" role="status">
           <span className="badge badge-live"><span className="badge-dot" aria-hidden="true"/>
-            {andamento.tipo === "conversa" ? "Conversa em andamento" : "Ciclo em andamento"}</span>
+            {ROTULO_ANDAMENTO[andamento.tipo] ?? "Ciclo em andamento"}</span>
           <button type="button" className="btn btn-sm" onClick={() => onAbrirSessao(andamento.id)}>Ver no Log</button>
         </span>}
       </div>

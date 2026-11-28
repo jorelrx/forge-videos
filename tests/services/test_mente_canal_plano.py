@@ -54,6 +54,15 @@ class Falsos:
     passagens: dict = field(default_factory=dict)  # consulta -> passagens; o resto cai em `padrao`
     padrao: list = field(default_factory=lambda: [_passagem(i) for i in range(3)])
     consultas: list = field(default_factory=list)
+    juiz: object = None  # (tema, consultas, passagens) -> aprovadas; None aprova tudo
+    juiz_erro: Exception | None = None
+    julgamentos: list = field(default_factory=list)
+
+    def _julgar(self, tema, consultas, passagens) -> list:
+        self.julgamentos.append((tema, consultas, len(passagens)))
+        if self.juiz_erro is not None:
+            raise self.juiz_erro
+        return self.juiz(tema, consultas, passagens) if self.juiz else list(passagens)
 
     def _buscar(self, consulta) -> list:
         self.consultas.append(consulta)
@@ -77,6 +86,7 @@ class Falsos:
             publicar=self._publicar,
             cancelar_agendamento=self._cancelar,
             buscar_acervo=self._buscar,
+            julgar_passagens=self._julgar,
         )
 
 
@@ -95,7 +105,7 @@ def db(tmp_path):
         for sessao in ("p1", "p2"):  # sessões de pedido de vídeo (a marca da run aponta para elas)
             conn.execute(
                 "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
-                "VALUES (?, ?, 'pedido_video', 'fechada', 'm', 'x')", (sessao, C))
+                "VALUES (?, ?, 'pedido_video', 'concluida', 'm', 'x')", (sessao, C))
     return db
 
 
@@ -697,7 +707,7 @@ def test_uso_semana_traz_meta_do_dia_e_shorts(db, settings, falsos):
 def test_padroes_de_um_video_por_dia():
     s = Settings(_env_file=None)
     assert s.mente_canal_videos_por_dia == 1
-    assert s.mente_canal_max_geracoes_semana == 7
+    assert s.mente_canal_max_geracoes_semana == 10
     assert s.mente_canal_max_shorts_semana == 7
     assert s.mente_canal_max_publicacoes_semana == 14
 
@@ -834,3 +844,106 @@ def test_pedido_gera_no_maximo_um_video(db, settings, falsos):
         assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 1
     # outro pedido (outra sessão) é outro pedido
     _plano(db, settings, falsos, pedido=True, sessao_id="p2").gerar_video(_pauta())
+
+
+# --- revisão: juiz de relevância, formato, acervo preguiçoso ---------------------
+def test_verificar_tema_juiz_reprova_tudo_nao_sustenta(db, settings, falsos):
+    falsos.juiz = lambda tema, consultas, passagens: []
+    r = _plano(db, settings, falsos, verificar=False).verificar_tema(
+        VerificarTema(tema="Tema", consultas=["aaa"]))
+    assert r["sustentado"] is False and r["juiz"] == "aplicado"
+    assert r["recebidas"] == 3 and r["aprovadas"] == 0 and r["passagens"] == []
+    assert falsos.julgamentos == [("Tema", ["aaa"], 3)]
+
+
+def test_verificar_tema_juiz_aprova_o_bastante_sustenta(db, settings, falsos):
+    falsos.padrao = [_passagem(i) for i in range(5)]
+    falsos.juiz = lambda tema, consultas, passagens: passagens[:3]
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = plano.verificar_tema(VerificarTema(tema="Tema", consultas=["aaa"]))
+    assert r["sustentado"] is True and r["recebidas"] == 5 and r["aprovadas"] == 3
+    assert r["fontes_distintas"] == 3 and [p["path"] for p in r["passagens"]] == ["livro/0", "livro/1", "livro/2"]
+    plano.gerar_video(_pauta())
+
+
+def test_verificar_tema_juiz_aprova_pouco_nao_libera_a_geracao(db, settings, falsos):
+    falsos.padrao = [_passagem(i) for i in range(5)]
+    falsos.juiz = lambda tema, consultas, passagens: passagens[:2]
+    plano = _plano(db, settings, falsos, verificar=False)
+    assert plano.verificar_tema(VerificarTema(tema="Tema", consultas=["aaa"]))["sustentado"] is False
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "tema_nao_verificado"
+
+
+def test_verificar_tema_juiz_que_falha_cai_para_o_pool_e_avisa(db, settings, falsos):
+    falsos.juiz_erro = RuntimeError("modelo fora")
+    r = _plano(db, settings, falsos, verificar=False).verificar_tema(
+        VerificarTema(tema="Tema", consultas=["aaa"]))
+    assert r["juiz"] == "falhou" and r["sustentado"] is True and r["aprovadas"] == 3
+
+
+def test_verificar_tema_juiz_desligado_nao_chama_o_juiz(db, settings, falsos):
+    settings = settings.model_copy(update={"juiz_relevancia": False})
+    r = _plano(db, settings, falsos, verificar=False).verificar_tema(
+        VerificarTema(tema="Tema", consultas=["aaa"]))
+    assert r["juiz"] == "desligado" and falsos.julgamentos == [] and r["sustentado"] is True
+
+
+def test_pedido_unico_conta_so_videos_longos_da_sessao(db, settings, falsos):
+    _run(db, snapshot={"formato": "short", MARCA_MENTE: {"sessao_id": "p1", "pedido": True}})
+    r = _plano(db, settings, falsos, pedido=True, sessao_id="p1").gerar_video(_pauta())
+    assert r["run_id"]
+
+
+def test_executores_reais_so_constroi_o_acervo_na_primeira_busca(db, settings, monkeypatch):
+    from forge.services import mente_canal_plano as modulo
+
+    criados = []
+
+    class AcervoFalso:
+        def __init__(self, url, *, timeout):
+            criados.append((url, timeout))
+
+        def buscar(self, consulta, *, top):
+            return [_passagem(1)]
+
+    monkeypatch.setattr(modulo, "Acervo", AcervoFalso)
+    executores = modulo.executores_reais(db, settings, C, CONTA)
+    assert criados == []
+    assert executores.buscar_acervo("abc")[0].path == "livro/1"
+    executores.buscar_acervo("def")
+    assert criados == [(settings.acervo_url, settings.acervo_timeout)]
+
+
+def test_juiz_real_usa_o_modelo_do_escritor_e_o_broker_no_lm_studio(db, settings, monkeypatch):
+    from contextlib import contextmanager
+
+    from forge.services import mente_canal_plano as modulo
+
+    eventos = []
+
+    class Broker:
+        @contextmanager
+        def exclusivo(self, nome):
+            eventos.append(("entrou", nome))
+            yield
+            eventos.append(("saiu", nome))
+
+    monkeypatch.setattr(modulo, "montar_broker", lambda s: Broker())
+    monkeypatch.setattr(modulo, "build_chat_model", lambda s: "modelo")
+    chamadas = []
+
+    def julgar(model, tema, passagens, *, queries):
+        chamadas.append((model, tema, queries))
+        return passagens[:1], "motivo"
+
+    monkeypatch.setattr("forge.agents.research.julgar_relevancia", julgar)
+    lm = settings.model_copy(update={"provider": "lm-studio"})
+    aprovadas = modulo.executores_reais(db, lm, C, CONTA).julgar_passagens("T", ["q"], [_passagem(1), _passagem(2)])
+    assert [p.path for p in aprovadas] == ["livro/1"]
+    assert chamadas == [("modelo", "T", ["q"])] and eventos == [("entrou", "llm"), ("saiu", "llm")]
+    eventos.clear()
+    modulo.executores_reais(db, settings.model_copy(update={"provider": "anthropic"}), C, CONTA).julgar_passagens(
+        "T", ["q"], [_passagem(1)])
+    assert eventos == []

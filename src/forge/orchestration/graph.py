@@ -24,7 +24,9 @@ from forge.domain.pauta import PautaEpisodio
 from forge.domain.shorts import PropostaShort
 from forge.domain.models import Fonte
 from forge.services.acervo import Acervo
+from forge.orchestration.resumo_no import resumir_no
 from forge.services.artefatos import gravar_artefato, gravar_bruto
+from forge.services.chamadas_modelo import emitir_progresso, no_do_grafo
 
 def com_wrapper(nome, fn, le, *, max_passos: int | None = None):
     """Estreita o state pelo LE do agente, grava o artefato, conta o passo.
@@ -34,9 +36,23 @@ def com_wrapper(nome, fn, le, *, max_passos: int | None = None):
     `passos` nem existe, e um handoff pedido por ele (`write -> research`)
     seguiria para sempre sem passar por `rotear`.
     """
+    def concluir(state, atualizacao, destino, rodada):
+        try:
+            mensagem, payload = resumir_no(nome, state, atualizacao, destino)
+        except Exception as e:  # resumo é cosmético, nunca derruba o nó
+            logger.warning("resumo_no_falhou", no=nome, erro=str(e))
+            mensagem, payload = f"{nome} · concluído", {}
+        emitir_progresso(mensagem, no=nome, fase="fim", rodada=rodada, **payload)
+
     def wrapped(state):
         entrada = {k: state[k] for k in le if k in state}
-        resultado = fn(entrada)
+        rodada = state.get("rounds", 0) + 1
+        emitir_progresso(
+            f"{nome} · início", no=nome, fase="inicio", rodada=rodada,
+            passos=state.get("passos", 0),
+        )
+        with no_do_grafo(nome, rodada):
+            resultado = fn(entrada)
         if isinstance(resultado, Command):
             atualizacao = dict(resultado.update or {})
             bruto = atualizacao.pop("_raw", None)
@@ -61,6 +77,7 @@ def com_wrapper(nome, fn, le, *, max_passos: int | None = None):
                 )
                 destino = "review"
                 atualizacao["pedido"] = None
+            concluir(state, atualizacao, destino, rodada)
             return Command(
                 graph=resultado.graph,
                 resume=resultado.resume,
@@ -71,6 +88,7 @@ def com_wrapper(nome, fn, le, *, max_passos: int | None = None):
         gravar_artefato(state["run_dir"], nome, resultado)
         if bruto is not None:
             gravar_bruto(state["run_dir"], nome, bruto)
+        concluir(state, resultado, None, rodada)
         return {**resultado, "passos": state.get("passos", 0) + 1}
     return wrapped
 
@@ -84,6 +102,12 @@ def orcamento_estourado(state: dict, max_passos: int) -> bool:
     return state.get("passos", 0) >= max_passos
 
 
+def _rota(destino: str, motivo: str) -> str:
+    legivel = "fim" if destino == END else destino
+    emitir_progresso(f"rotear → {legivel}", no="rotear", destino=legivel, motivo=motivo)
+    return destino
+
+
 def rotear(state: dict, max_rounds: int, max_passos: int) -> str:
     if orcamento_estourado(state, max_passos):
         logger.warning(
@@ -91,27 +115,27 @@ def rotear(state: dict, max_rounds: int, max_passos: int) -> str:
             passos=state.get("passos", 0),
             max=max_passos,
         )
-        return END
+        return _rota(END, "orcamento")
 
     review = state.get("review")
     rounds = state.get("rounds", 0)
     if review is None:
-        return "write"
+        return _rota("write", "sem_review")
 
     if review.verificar:
         logger.info("Handoff to research", alegacoes=len(review.verificar))
-        return "research"
+        return _rota("research", "verificar")
 
     if review.aprovado:
         logger.info("Review approved - stopping", round=rounds)
-        return END
+        return _rota(END, "aprovado")
 
     if rounds >= max_rounds:
         logger.warning("Max review rounds reached", round=rounds, max=max_rounds)
-        return END
+        return _rota(END, "max_rodadas")
 
     logger.debug("Continuing to write phase", round=rounds)
-    return "write"
+    return _rota("write", "revisar")
 
 def _diretrizes_do_short_derivado(proposta: PropostaShort, origem_tema: str | None) -> str:
     return "\n".join([

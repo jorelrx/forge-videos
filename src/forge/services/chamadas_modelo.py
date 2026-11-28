@@ -186,7 +186,8 @@ class ChamadaEmCurso:
         raw = self.raw
         meta = _meta(raw)
         resposta = raciocinio = None
-        if raw is not None:
+        # Modelo falso de teste devolve o objeto já parseado, sem `.content`.
+        if raw is not None and hasattr(raw, "content"):
             from forge.llms.model import extract_thinking
             from forge.llms.parsing import _texto
 

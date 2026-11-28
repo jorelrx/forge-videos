@@ -6,6 +6,10 @@ from forge.agents import plan, review, write
 from forge.domain.fluxo_geracao import FLUXOS_INICIAIS
 from forge.infrastructure.config import Settings
 from forge.llms.model import invoke_structured
+from forge.services.redacao import Redactor
+from forge.services.chamadas_modelo import (
+    RegistradorChamadas, instalar_registrador, listar_chamadas,
+)
 from forge.orchestration.graph import rotear, build_graph
 from forge.domain.models import (
     BlocoRoteiro, ReviewResult, Nota, Plano, SecaoDraft,
@@ -112,7 +116,26 @@ def test_grafo_aprova_apos_uma_reprovacao(scripted, tmp_path, grafo_com_acervo, 
     )
     settings = Settings(_env_file=None, max_review_rounds=8, juiz_relevancia=False)
     graph = build_graph(model, settings)
-    final = graph.invoke({"tema": "tema dado", "rounds": 0, "run_dir": tmp_path, "passos": 0})
+    eventos = []
+
+    def coletar(*, kind, level, message, payload):
+        eventos.append((kind, message, payload))
+
+    with instalar_registrador(RegistradorChamadas(
+        run_dir=tmp_path, etapa="roteiro", tentativa_etapa=1,
+        emit=coletar, redactor=Redactor([]),
+    )):
+        final = graph.invoke({"tema": "tema dado", "rounds": 0, "run_dir": tmp_path, "passos": 0})
+    progresso = [(p.get("no"), p.get("fase")) for k, _, p in eventos if k == "stage.progress"]
+    for esperado in [("plan", "inicio"), ("plan", "fim"), ("write", "fim"), ("review", "fim")]:
+        assert esperado in progresso
+    rotas = [p for k, _, p in eventos if p.get("no") == "rotear"]
+    assert rotas[-1]["motivo"] == "aprovado"
+    assert rotas[0]["motivo"] == "revisar"
+    writes = [c for c in listar_chamadas(tmp_path) if c["etapa"] == "roteiro" and c["no"] == "write"]
+    assert len(writes) == 10
+    assert [c["rodada"] for c in writes] == [1] * 9 + [2]
+    assert {c["no"] for c in listar_chamadas(tmp_path) if c["rodada"] == 1} >= {"write", "review"}
     assert final["review"].aprovado is True
     assert final["rounds"] == 2
     assert final["roteiro"].secoes[0].nome == "Gancho"

@@ -130,14 +130,19 @@ def _plan_work_items(plan: PlanoMidia) -> list[WorkItemPlan]:
 log = get_logger(__name__)
 
 
-def _demanda(run_dir: Path, tema: str, settings: Settings) -> tuple[list[str], str]:
+def demanda_da_run(run_dir: Path, tema: str, settings: Settings) -> tuple[list[str], str]:
     """Termos que o público digita sobre o tema, e o estado da coleta.
 
     `video/demanda.json` guarda o resultado inteiro mais `termos`; só um
     resultado `ok` é reaproveitado (um bloqueio gravado travaria a run para
     sempre), e arquivo ilegível é recalculado. Sem coleta aberta ou sem banco do
     Studio é `desligada`; nenhuma falha daqui derruba a etapa.
+
+    O switch vem antes do arquivo: desligada, a run volta exatamente ao
+    comportamento anterior, sem termos nem de um `demanda.json` antigo.
     """
+    if not settings.mente_canal_coleta_aberta:
+        return [], "desligada"
     caminho = run_dir / "video" / "demanda.json"
     if caminho.is_file():
         try:
@@ -158,11 +163,16 @@ def _demanda(run_dir: Path, tema: str, settings: Settings) -> tuple[list[str], s
         termos = termos_do_publico(resumo)
         estado = str(resumo.get("estado") or "erro")
         if estado == "ok":
-            caminho.parent.mkdir(parents=True, exist_ok=True)
-            caminho.write_text(
-                json.dumps({**resumo, "termos": termos}, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            # Disco que falha perde só o cache: os termos já calculados seguem para a embalagem.
+            try:
+                caminho.parent.mkdir(parents=True, exist_ok=True)
+                caminho.write_text(
+                    json.dumps({**resumo, "termos": termos}, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+            except OSError as erro:
+                log.warning("demanda_json_nao_gravado", caminho=str(caminho),
+                            tipo_erro=type(erro).__name__)
         return termos, estado
     except Exception as erro:  # noqa: BLE001 - demanda é sinal extra, nunca derruba a etapa
         log.warning("demanda_indisponivel", tipo_erro=type(erro).__name__, error=str(erro))
@@ -412,7 +422,7 @@ class MediaPlanExecutor(StageImplementation):
             if proposta_editorial else None
         )
         diretrizes = {"diretrizes_editoriais": direcao} if direcao else {}
-        termos, self._estado_demanda = _demanda(context.run_dir, roteiro.tema, settings)
+        termos, self._estado_demanda = demanda_da_run(context.run_dir, roteiro.tema, settings)
         if termos:
             diretrizes["termos_publico"] = termos
         embalagem = embalar(

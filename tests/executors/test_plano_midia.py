@@ -187,7 +187,8 @@ def _com_demanda(monkeypatch, tmp_path, resumo, chamadas, *, db=True):
         "forge.executors.plano_midia.demanda_service_padrao",
         lambda db, settings: Servico(),
     )
-    return Settings(_env_file=None, provider="anthropic", studio_db_path=db_path)
+    return Settings(_env_file=None, provider="anthropic", studio_db_path=db_path,
+                    mente_canal_coleta_aberta=True)
 
 
 def _rodar(tmp_path, scripted, settings):
@@ -272,6 +273,34 @@ def test_plano_midia_coleta_desligada_sem_aviso(tmp_path, monkeypatch, scripted)
 
     assert result.gate.approved
     assert "demanda_ausente" not in [f.code for f in result.gate.findings]
+
+
+def test_demanda_da_run_desligada_ignora_demanda_json_gravado(tmp_path, monkeypatch):
+    from forge.executors.plano_midia import demanda_da_run
+
+    chamadas = []
+    ligada = _com_demanda(monkeypatch, tmp_path, {"estado": "ok", "sugestoes": ["x"]}, chamadas)
+    run_dir = tmp_path / "run"
+    (run_dir / "video").mkdir(parents=True)
+    (run_dir / "video" / "demanda.json").write_text(
+        json.dumps({"estado": "ok", "termos": ["antigo"]}), encoding="utf-8")
+    assert demanda_da_run(run_dir, "Tema", ligada) == (["antigo"], "ok")
+    desligada = ligada.model_copy(update={"mente_canal_coleta_aberta": False})
+    assert demanda_da_run(run_dir, "Tema", desligada) == ([], "desligada")
+    assert chamadas == []
+
+
+def test_demanda_da_run_que_nao_grava_mantem_os_termos(tmp_path, monkeypatch):
+    from forge.executors.plano_midia import demanda_da_run
+
+    chamadas = []
+    resumo = {"estado": "ok", "sugestoes": ["estoicismo prático"], "palavras_chave": []}
+    settings = _com_demanda(monkeypatch, tmp_path, resumo, chamadas)
+    run_dir = tmp_path / "run"
+    # Um diretório no lugar do arquivo: a escrita levanta OSError.
+    (run_dir / "video" / "demanda.json").mkdir(parents=True)
+    assert demanda_da_run(run_dir, "Tema", settings) == (["estoicismo prático"], "ok")
+    assert chamadas == ["Tema"]
 
 
 def test_plano_midia_sem_banco_do_studio_sem_aviso(tmp_path, monkeypatch, scripted):

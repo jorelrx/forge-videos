@@ -206,6 +206,9 @@ def _servico_demanda(settings):
     from forge.repositories.schema import init_db
     from forge.services.demanda import demanda_service_padrao
 
+    # Desligada, nem o banco é tocado: `forge temas` volta ao comportamento anterior.
+    if not settings.mente_canal_coleta_aberta:
+        return None
     try:
         # Sem banco do Studio não há cache de demanda; não cria um só para isto.
         if not settings.studio_db_path.is_file():
@@ -437,7 +440,6 @@ def _embalagem(model, settings, run_dir: Path, final: dict,
     o roteiro aprovado é o entregável e a embalagem pode ser refeita.
     """
     from forge.agents import embalagem as embalagem_mod
-    from forge.executors.plano_midia import _demanda
     from forge.services.citacoes import derivar_citacoes, gravar_citacoes
 
     if aprovado is not True:
@@ -449,7 +451,9 @@ def _embalagem(model, settings, run_dir: Path, final: dict,
             final["roteiro"], final.get("research_passages") or []
         )
         gravar_citacoes(run_dir, citacoes)
-        termos, estado = _demanda(run_dir, final["roteiro"].tema, settings)
+        from forge.executors.plano_midia import demanda_da_run
+
+        termos, estado = demanda_da_run(run_dir, final["roteiro"].tema, settings)
         logger.info("Termos do público", estado=estado, termos=len(termos))
         extra = {"termos_publico": termos} if termos else {}
         embalagem = embalagem_mod.embalar(

@@ -411,6 +411,20 @@ def test_cli_temas_mostra_demanda(monkeypatch, tmp_path, capsys):
     assert "demanda 3/3" in capsys.readouterr().out
 
 
+def test_servico_demanda_desligado_nao_toca_o_banco(monkeypatch, tmp_path):
+    from forge.infrastructure.config import Settings
+    from forge.repositories import schema
+
+    banco = tmp_path / "forge.db"
+    banco.write_bytes(b"")
+    tocado = []
+    monkeypatch.setattr(schema, "init_db", lambda db: tocado.append(db))
+    desligada = Settings(_env_file=None, studio_db_path=banco, mente_canal_coleta_aberta=False)
+    assert cli._servico_demanda(desligada) is None and tocado == []
+    ligada = desligada.model_copy(update={"mente_canal_coleta_aberta": True})
+    assert cli._servico_demanda(ligada) is not None and len(tocado) == 1
+
+
 def test_cli_temas_sem_sustentacao_sai_1(monkeypatch, tmp_path, capsys):
     from forge.agents import tema as tema_mod
     from forge.agents.tema import Sugestoes

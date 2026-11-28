@@ -8,7 +8,7 @@ de buscas soma dali) e para o `Orcamento` da sessão, quando há um.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -24,9 +24,20 @@ from forge.domain.mente_canal_estudos import (
     mediana_views,
     pontuacoes_outlier,
 )
+from forge.domain.mente_canal_demanda import (
+    HEATMAP_VALIDADE_DIAS,
+    ROTULO_HEATMAP,
+    concorrencia,
+    perguntas,
+    picos_heatmap,
+    queda_abertura,
+    trecho_do_pico,
+)
 from forge.infrastructure.logging import get_logger
 from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.services.demanda import DemandaService
 from forge.services.mente_canal_coleta import Coleta, ColetorPublico
+from forge.services.mente_canal_coleta_aberta import ColetorAberto, ResultadoAberto
 from forge.services.mente_canal_execucao import Orcamento, RecusaRegra
 
 log = get_logger(__name__)
@@ -35,6 +46,10 @@ IDADE_MAXIMA_RETRATO = timedelta(days=30)
 INTERVALO_MINIMO_RETRATO = timedelta(hours=20)
 LIMITE_TRECHO_TRANSCRICAO = 6000
 TOP_OUTLIERS = 10
+COMENTARIOS_VALIDADE = timedelta(days=7)
+TEXTO_COMENTARIO_MODELO = 300
+MAX_PERGUNTAS = 30
+MAX_MAIS_CURTIDOS = 20
 
 
 def _data(iso: str) -> datetime:
@@ -61,7 +76,13 @@ class EstudosMente:
         orcamento: Orcamento | None,
         settings,
         agora: Callable[[], datetime],
+        aberto: ColetorAberto | None = None,
+        demanda: DemandaService | None = None,
+        no_catalogo: Callable[[str], bool] = lambda _: False,
     ) -> None:
+        self.aberto = aberto
+        self.demanda = demanda
+        self.no_catalogo = no_catalogo
         self.repo = repo
         self.coletor = coletor
         self.canal = canal
@@ -80,6 +101,23 @@ class EstudosMente:
             self.orcamento.registrar_cota(coleta.unidades)
         self._unidades += coleta.unidades
         return coleta.dados
+
+    def _registrar_aberta(self, resultado: ResultadoAberto) -> None:
+        """Chamada aberta não gasta cota da Data API: entra com 0 unidades, só para contar."""
+        if resultado.operacao:
+            self.repo.registrar_cota(
+                self.canal, self.sessao_id, resultado.operacao, 0, quando=self.agora())
+
+    def _recusar_se_barrado(self, estado: str) -> None:
+        if estado == "bloqueado":
+            coletor = self.aberto or getattr(self.demanda, "coletor", None)
+            ate = coletor.estado().get("bloqueado_ate") if coletor is not None else None
+            raise RecusaRegra(
+                "coleta_aberta_bloqueada",
+                f"coleta aberta bloqueada até {ate}" if ate else "coleta aberta bloqueada",
+            )
+        if estado == "limite":
+            raise RecusaRegra("limite_coleta_aberta", "limite de chamadas abertas atingido")
 
     # --- referências -----------------------------------------------------
     def resolver_referencia(self, texto: str, conta: str) -> dict:
@@ -286,20 +324,139 @@ class EstudosMente:
         if video["transcricao_estado"] != "ok":
             r = self.coletor.transcricao(video_id)
             if r.estado == "ok" and r.texto:
-                self.repo.salvar_transcricao(self.canal, video_id, r.idioma, r.texto)
+                self.repo.salvar_transcricao(
+                    self.canal, video_id, r.idioma, r.texto, r.segmentos)
                 self.repo.marcar_transcricao(self.canal, video_id, "ok", None)
             else:
                 self.repo.marcar_transcricao(
                     self.canal, video_id, "sem_transcricao", r.motivo or "TranscricaoVazia")
             video = self.repo.video(self.canal, video_id)
+        elif self.aberto is not None:  # os segmentos só servem ao trecho dos picos
+            self._completar_segmentos(video_id)
 
         return {
             "video": video,
             "transcricao": self._transcricao_resumida(video),
+            "aberto": self._heatmap_do_video(video_id) if self.aberto is not None else None,
             "analise_anterior": self.repo.ultima_analise(self.canal, video_id),
             "licoes": self.repo.licoes(self.canal, video_id=video_id),
             "cota_usada": self._unidades - inicio,
         }
+
+    def _completar_segmentos(self, video_id: str) -> None:
+        """Transcrição antiga sem segmentos: uma nova busca completa só `segmentos_json`."""
+        guardada = self.repo.transcricao(self.canal, video_id)
+        if guardada is None or guardada["segmentos"] is not None:
+            return
+        r = self.coletor.transcricao(video_id)
+        if r.estado == "ok" and r.segmentos:
+            self.repo.salvar_transcricao(
+                self.canal, video_id, guardada["idioma"], guardada["texto"], r.segmentos)
+
+    def _vencido(self, coletado_em: str | None, validade: timedelta) -> bool:
+        if not coletado_em:
+            return True
+        try:
+            coletado = _data(coletado_em)
+        except ValueError:
+            return True
+        if coletado.tzinfo is None:
+            coletado = coletado.replace(tzinfo=UTC)
+        return self.agora() - coletado >= validade
+
+    def _heatmap_do_video(self, video_id: str) -> dict:
+        """Heatmap e capítulos do yt-dlp; falha degrada para `estado` sem derrubar o estudo."""
+        gravado = self.repo.heatmap(self.canal, video_id)
+        estado, motivo = "ok", None
+        if gravado is None or self._vencido(
+            gravado["coletado_em"], timedelta(days=HEATMAP_VALIDADE_DIAS)
+        ):
+            resultado = self.aberto.video(video_id)
+            self._registrar_aberta(resultado)
+            if resultado.estado in ("ok", "sem_dado"):
+                dados = resultado.dados or {}
+                pontos = dados.get("heatmap") or None
+                self.repo.salvar_heatmap(
+                    self.canal, video_id, estado="ok" if pontos else "sem_heatmap",
+                    pontos=pontos, capitulos=dados.get("capitulos") or [], quando=self.agora())
+                gravado = self.repo.heatmap(self.canal, video_id)
+            else:
+                estado, motivo = resultado.estado, resultado.motivo
+        if estado == "ok" and (gravado is None or gravado["estado"] != "ok"):
+            estado = "sem_dado"
+        pontos = gravado["pontos"] if gravado and gravado["estado"] == "ok" else None
+        heatmap = None
+        if pontos:
+            guardada = self.repo.transcricao(self.canal, video_id)
+            segmentos = (guardada or {}).get("segmentos") or []
+            heatmap = {
+                "rotulo": ROTULO_HEATMAP,
+                "picos": [
+                    {**pico, "trecho": trecho_do_pico(pico, segmentos)}
+                    for pico in picos_heatmap(pontos)
+                ],
+                "queda_abertura": queda_abertura(pontos),
+            }
+        return {
+            "estado": estado, "motivo": motivo, "heatmap": heatmap,
+            "capitulos": gravado["capitulos"] if gravado else [],
+        }
+
+    # --- coleta aberta ---------------------------------------------------
+    def ler_comentarios(self, video_id: str, limite: int) -> dict:
+        if self.repo.video(self.canal, video_id) is None and not self.no_catalogo(video_id):
+            raise RecusaRegra("video_nao_estudado", video_id)
+        estado, do_cache = "ok", True
+        if self._vencido(self.repo.comentarios_coletados_em(self.canal, video_id),
+                         COMENTARIOS_VALIDADE):
+            if self.aberto is None:
+                raise RecusaRegra("coleta_aberta_desligada", "coleta aberta desligada")
+            do_cache = False
+            resultado = self.aberto.comentarios(
+                video_id, self.settings.mente_canal_max_comentarios)
+            self._registrar_aberta(resultado)
+            self._recusar_se_barrado(resultado.estado)
+            estado = resultado.estado
+            if estado == "ok":
+                self.repo.substituir_comentarios(
+                    self.canal, video_id, resultado.dados or [], quando=self.agora())
+        comentarios = self.repo.comentarios(self.canal, video_id)
+        curtidos = sorted(comentarios, key=lambda c: c["curtidas"], reverse=True)
+        return {
+            "video_id": video_id,
+            "estado": estado,
+            "do_cache": do_cache,
+            "perguntas": perguntas(comentarios, limite=MAX_PERGUNTAS,
+                                   corte=TEXTO_COMENTARIO_MODELO),
+            "mais_curtidos": [
+                {"texto": c["texto"][:TEXTO_COMENTARIO_MODELO], "curtidas": c["curtidas"],
+                 "resposta": c["resposta"]}
+                for c in curtidos[: min(limite, MAX_MAIS_CURTIDOS)]
+            ],
+            "total": len(comentarios),
+        }
+
+    def buscar_videos(self, consulta: str, maximo: int) -> dict:
+        if self.aberto is None:
+            raise RecusaRegra("coleta_aberta_desligada", "coleta aberta desligada")
+        resultado = self.aberto.buscar_videos(consulta, maximo)
+        self._registrar_aberta(resultado)
+        self._recusar_se_barrado(resultado.estado)
+        resultados = list(resultado.dados or []) if resultado.estado == "ok" else []
+        return {
+            "consulta": consulta,
+            "estado": resultado.estado,
+            "resultados": resultados,
+            "concorrencia": concorrencia(resultados, self.agora()),
+        }
+
+    def pesquisar_demanda(self, termo: str) -> dict:
+        # A cota das chamadas abertas é registrada por `DemandaService.ao_chamar`.
+        if self.demanda is None:
+            raise RecusaRegra("coleta_aberta_desligada", "coleta aberta desligada")
+        resposta = self.demanda.pesquisar(termo)
+        self._recusar_se_barrado(resposta["estado"])
+        return resposta
 
     def _destino_thumbnail(self, video_id: str) -> Path:
         pasta = Path(self.settings.mente_canal_estudos_dir) / self.canal / "thumbs"

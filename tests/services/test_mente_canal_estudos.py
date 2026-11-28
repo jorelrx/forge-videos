@@ -450,3 +450,183 @@ def test_listagens_sem_cota(repo, relogio, tmp_path):
     assert [c["ref_canal_id"] for c in r["canais"]] == [REF]
     assert {x["ref_canal_id"] for x in estudos.listar_referencias()["referencias"]} == {REF, OUTRO}
     assert len(coletor.chamadas) == antes
+
+
+# --- coleta aberta ----------------------------------------------------------
+from forge.domain.mente_canal_demanda import ROTULO_HEATMAP  # noqa: E402
+from forge.repositories.demanda import DemandaRepository  # noqa: E402
+from forge.services.demanda import DemandaService  # noqa: E402
+from forge.services.mente_canal_coleta_aberta import ResultadoAberto  # noqa: E402
+
+PONTOS = [{"start_time": float(i * 10), "end_time": float(i * 10 + 10),
+           "value": 1.0 if i != 3 else 5.0} for i in range(10)]
+SEGMENTOS = [{"start": 30.0, "duration": 8.0, "text": "fala do pico"},
+             {"start": 0.0, "duration": 5.0, "text": "abertura"}]
+TRANSCRICAO_OK = ResultadoTranscricao(
+    "ok", idioma="pt", texto="abertura fala do pico", segmentos=SEGMENTOS)
+
+
+class Aberto:
+    def __init__(self, video=None, comentarios=None, busca=None):
+        self.r_video = video or ResultadoAberto(
+            "ok", {"video_id": "v1", "heatmap": PONTOS, "capitulos": [{"title": "c"}]},
+            operacao="aberta.video")
+        self.r_comentarios = comentarios or ResultadoAberto(
+            "ok", [{"comentario_id": "c1", "texto": "Como funciona?", "curtidas": 3,
+                    "resposta": False, "publicado_em": None},
+                   {"comentario_id": "c2", "texto": "x" * 400, "curtidas": 9,
+                    "resposta": False, "publicado_em": None}],
+            operacao="aberta.comentarios")
+        self.r_busca = busca or ResultadoAberto(
+            "ok", [{"video_id": "b1", "titulo": "t", "channel_id": "x", "views": 10,
+                    "duracao": 60, "publicado_em": None}], operacao="aberta.busca")
+        self.chamadas: list[str] = []
+
+    def video(self, video_id):
+        self.chamadas.append("video")
+        return self.r_video
+
+    def comentarios(self, video_id, maximo):
+        self.chamadas.append("comentarios")
+        self.maximo = maximo
+        return self.r_comentarios
+
+    def buscar_videos(self, consulta, maximo):
+        self.chamadas.append("busca")
+        return self.r_busca
+
+    def sugestoes(self, termo):
+        return ResultadoAberto("ok", [termo + " a"], operacao="aberta.sugestoes")
+
+    def estado(self):
+        return {"bloqueado_ate": "2026-11-26T18:00:00+00:00"}
+
+
+def _com_aberto(repo, relogio, tmp_path, aberto, coletor=None, **kw):
+    coletor = coletor or Coletor(transcricoes={"v1": TRANSCRICAO_OK})
+    return coletor, EstudosMente(
+        repo, coletor, C, sessao_id=None, orcamento=None,
+        settings=_settings(tmp_path), agora=lambda: relogio[0], aberto=aberto, **kw)
+
+
+def test_estudar_video_traz_picos_com_trecho(repo, relogio, tmp_path):
+    _, estudos = _com_aberto(repo, relogio, tmp_path, Aberto())
+    r = estudos.estudar_video("v1")
+    heat = r["aberto"]["heatmap"]
+    assert heat["rotulo"] == ROTULO_HEATMAP
+    assert heat["picos"][0]["trecho"] == "fala do pico"
+    assert r["aberto"]["estado"] == "ok" and r["aberto"]["capitulos"] == [{"title": "c"}]
+
+
+def test_estudar_video_sem_aberto_devolve_none(repo, relogio, tmp_path):
+    r = _estudos(repo, Coletor(), relogio, tmp_path).estudar_video("v1")
+    assert r["aberto"] is None
+
+
+def test_estudar_video_sem_heatmap_grava_estado(repo, relogio, tmp_path):
+    aberto = Aberto(video=ResultadoAberto("sem_dado", operacao="aberta.video"))
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto)
+    r = estudos.estudar_video("v1")
+    assert repo.heatmap(C, "v1")["estado"] == "sem_heatmap"
+    assert r["aberto"]["estado"] == "sem_dado" and r["aberto"]["heatmap"] is None
+    estudos.estudar_video("v1")
+    assert aberto.chamadas == ["video"]
+
+
+def test_estudar_video_bloqueado_segue_sem_aberto(repo, relogio, tmp_path):
+    aberto = Aberto(video=ResultadoAberto("bloqueado", motivo="disjuntor_aberto"))
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto)
+    r = estudos.estudar_video("v1")
+    assert r["aberto"]["estado"] == "bloqueado" and r["aberto"]["heatmap"] is None
+    assert r["video"]["video_id"] == "v1" and r["transcricao"]["estado"] == "ok"
+    assert repo.heatmap(C, "v1") is None
+
+
+def test_estudar_video_recoleta_heatmap_vencido(repo, relogio, tmp_path):
+    aberto = Aberto()
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto)
+    estudos.estudar_video("v1")
+    relogio[0] = AGORA + timedelta(days=8)
+    estudos.estudar_video("v1")
+    assert aberto.chamadas == ["video", "video"]
+
+
+def test_estudar_video_completa_segmentos_antigos(repo, relogio, tmp_path):
+    coletor, estudos = _com_aberto(repo, relogio, tmp_path, Aberto())
+    estudos.estudar_video("v1")
+    repo.salvar_transcricao(C, "v1", "pt", "abertura fala do pico", None)
+    antes = coletor.chamadas.count("transcricao")
+    estudos.estudar_video("v1")
+    assert coletor.chamadas.count("transcricao") == antes + 1
+    assert repo.transcricao(C, "v1")["segmentos"] == SEGMENTOS
+
+
+def test_registra_chamada_aberta_na_cota_com_zero(repo, relogio, tmp_path):
+    _, estudos = _com_aberto(repo, relogio, tmp_path, Aberto())
+    estudos.estudar_video("v1")
+    with repo.db.connection() as conn:
+        linhas = conn.execute(
+            "SELECT unidades FROM mente_canal_cota WHERE operacao='aberta.video'").fetchall()
+    assert [linha[0] for linha in linhas] == [0]
+
+
+def test_ler_comentarios_aceita_catalogo_proprio(repo, relogio, tmp_path):
+    _, estudos = _com_aberto(repo, relogio, tmp_path, Aberto(),
+                             no_catalogo=lambda v: v == "propriovid01")
+    r = estudos.ler_comentarios("propriovid01", 5)
+    assert r["estado"] == "ok" and r["total"] == 2 and not r["do_cache"]
+    assert r["mais_curtidos"][0]["curtidas"] == 9
+    assert len(r["mais_curtidos"][0]["texto"]) == 300
+    assert [p["texto"] for p in r["perguntas"]] == ["Como funciona?"]
+
+
+def test_ler_comentarios_recusa_desconhecido(repo, relogio, tmp_path):
+    _, estudos = _com_aberto(repo, relogio, tmp_path, Aberto())
+    with pytest.raises(RecusaRegra) as e:
+        estudos.ler_comentarios("desconhecido", 5)
+    assert e.value.codigo == "video_nao_estudado"
+
+
+def test_ler_comentarios_cache_7_dias(repo, relogio, tmp_path):
+    aberto = Aberto()
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto)
+    estudos.estudar_video("v1")
+    estudos.ler_comentarios("v1", 5)
+    assert estudos.ler_comentarios("v1", 5)["do_cache"] is True
+    relogio[0] = AGORA + timedelta(days=8)
+    assert estudos.ler_comentarios("v1", 5)["do_cache"] is False
+    assert aberto.chamadas.count("comentarios") == 2
+    assert aberto.maximo == 200
+
+
+def test_buscar_videos_bloqueado_vira_recusa(repo, relogio, tmp_path):
+    aberto = Aberto(busca=ResultadoAberto("bloqueado", motivo="disjuntor_aberto"))
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto)
+    with pytest.raises(RecusaRegra) as e:
+        estudos.buscar_videos("tema", 5)
+    assert e.value.codigo == "coleta_aberta_bloqueada" and "18:00" in str(e.value)
+
+
+def test_buscar_videos_limite_e_ok(repo, relogio, tmp_path):
+    aberto = Aberto(busca=ResultadoAberto("limite", motivo="limite_coleta_aberta"))
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto)
+    with pytest.raises(RecusaRegra) as e:
+        estudos.buscar_videos("tema", 5)
+    assert e.value.codigo == "limite_coleta_aberta"
+    _, ok = _com_aberto(repo, relogio, tmp_path, Aberto())
+    r = ok.buscar_videos("tema", 5)
+    assert r["estado"] == "ok" and r["concorrencia"]["total"] == 1
+
+
+def test_pesquisar_demanda(repo, db, relogio, tmp_path):
+    _, sem = _com_aberto(repo, relogio, tmp_path, None)
+    with pytest.raises(RecusaRegra) as e:
+        sem.pesquisar_demanda("x")
+    assert e.value.codigo == "coleta_aberta_desligada"
+    aberto = Aberto()
+    servico = DemandaService(DemandaRepository(db), aberto, _settings(tmp_path),
+                             agora=lambda: relogio[0])
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto, demanda=servico)
+    assert estudos.pesquisar_demanda("Tema")["termo"] == "tema"
+    with repo.db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM mente_canal_cota").fetchone()[0] == 0

@@ -965,16 +965,30 @@ def test_catalogo_acervo_mapeia_os_livros(db, settings, falsos):
         Livro(id=2, title="Meditationen", authors=[], languages=["de"], subjects=[]),
     ]
     r = _plano(db, settings, falsos, verificar=False).catalogo_acervo()
-    assert r["total"] == 2
+    assert r["total"] == 2 and r["listados"] == 2
     assert r["livros"][0] == {"titulo": "Tao Te Ching", "autores": ["Laozi"], "idiomas": ["en"],
-                              "assuntos": ["Taoism", "x" * 60]}
+                              "assuntos": ["Taoism", "x" * 30]}
     assert r["livros"][1]["titulo"] == "Meditationen" and r["livros"][1]["idiomas"] == ["de"]
 
 
-def test_catalogo_acervo_limita_a_lista_e_os_assuntos(db, settings, falsos):
-    falsos.livros = [Livro(id=i, title=f"L{i}", subjects=[f"s{j}" for j in range(20)]) for i in range(250)]
+def test_catalogo_acervo_limita_o_tamanho_da_saida_e_diz_quando_cortou(db, settings, falsos):
+    import json
+
+    falsos.livros = [
+        Livro(id=i, title="T" * 300, authors=["A" * 100] * 5, languages=["en"],
+              subjects=["S" * 100] * 10) for i in range(200)]
     r = _plano(db, settings, falsos, verificar=False).catalogo_acervo()
-    assert r["total"] == 250 and len(r["livros"]) == 200 and len(r["livros"][0]["assuntos"]) <= 5
+    assert len(json.dumps(r, ensure_ascii=False)) < 7500
+    assert r["total"] == 200 and r["listados"] == len(r["livros"]) < r["total"]
+    primeiro = r["livros"][0]
+    assert len(primeiro["titulo"]) <= 80 and len(primeiro["autores"]) == 2 and len(primeiro["assuntos"]) == 3
+    assert all(len(a) <= 30 for a in primeiro["assuntos"])
+
+
+def test_catalogo_pequeno_vem_inteiro(db, settings, falsos):
+    falsos.livros = [Livro(id=i, title=f"L{i}") for i in range(41)]
+    r = _plano(db, settings, falsos, verificar=False).catalogo_acervo()
+    assert r["total"] == r["listados"] == 41
 
 
 def test_catalogo_acervo_fora_do_ar(db, settings, falsos):

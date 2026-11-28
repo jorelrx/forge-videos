@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { render } from "@testing-library/react";
 import { TextoMente } from "./texto-mente";
@@ -16,12 +18,14 @@ describe("TextoMente", () => {
     expect(ps[1].textContent).toBe("Outro parágrafo");
   });
 
-  it("renderiza negrito, itálico e código", () => {
+  it("renderiza negrito e código; asteriscos simples seguem como texto (sem itálico)", () => {
     const raiz = html("Isso é **forte**, *leve* e `codigo()`.");
     expect(raiz.querySelector("strong")!.textContent).toBe("forte");
-    expect(raiz.querySelector("em")!.textContent).toBe("leve");
+    expect(raiz.querySelector("em")).toBeNull();
     expect(raiz.querySelector("code")!.textContent).toBe("codigo()");
+    expect(raiz.textContent).toContain("*leve*");
     expect(raiz.textContent).not.toContain("**");
+    expect(html("Arquivos *.md e *.txt").textContent).toBe("Arquivos *.md e *.txt");
   });
 
   it("renderiza lista com marcadores - e *", () => {
@@ -51,5 +55,28 @@ describe("TextoMente", () => {
 
   it("asteriscos soltos continuam texto", () => {
     expect(html("2 * 3 = 6 e a ** b").textContent).toBe("2 * 3 = 6 e a ** b");
+  });
+});
+
+describe("CSS do Log e da conversa", () => {
+  // jsdom não calcula o CSS do app: confere o texto das regras para a lista da Mente não herdar o item do Log.
+  const css = readFileSync(resolve(__dirname, "../app/globals.css"), "utf-8");
+
+  it("as regras de mensagem do Log valem só para filhos diretos", () => {
+    expect(css).not.toMatch(/\.mente-log-mensagens\s+(li|p)/);
+    expect(css).toMatch(/\.mente-log-mensagens > li \{/);
+    expect(css).toMatch(/\.mente-log-mensagens > li > p \{/);
+  });
+
+  it("a lista do TextoMente tem marcadores próprios", () => {
+    expect(css).toMatch(/\.mente-texto ul \{ list-style: disc; \}/);
+    expect(css).toMatch(/\.mente-texto ol \{ list-style: decimal; \}/);
+  });
+
+  it("o TextoMente fica dentro do item do Log e da conversa sem herdar o p do item", () => {
+    const { container } = render(<ol className="mente-log-mensagens"><li data-papel="mente"><TextoMente texto={"- a" + String.fromCharCode(10) + "- b"}/></li></ol>);
+    const texto = container.querySelector("li > .mente-texto")!;
+    expect(texto.querySelectorAll("ul > li")).toHaveLength(2);
+    expect(container.querySelector(".mente-log-mensagens > li > p")).toBeNull();
   });
 });

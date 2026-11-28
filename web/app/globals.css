@@ -2562,9 +2562,9 @@ button.nav-item {
 .mente-log-evento { display: flex; justify-content: space-between; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-top: 1px solid var(--border); color: var(--text-2); }
 .mente-log-conteudo { display: grid; gap: var(--s-4); }
 .mente-log-conteudo h3, .mente-log-conteudo h4 { margin: 0; }
-.mente-log-mensagens li { display: grid; gap: var(--s-1); padding: var(--s-2) var(--s-3); border-left: 2px solid var(--border); }
-.mente-log-mensagens li[data-papel="mente"] { border-left-color: var(--accent); }
-.mente-log-mensagens p { margin: 0; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
+.mente-log-mensagens > li { display: grid; gap: var(--s-1); padding: var(--s-2) var(--s-3); border-left: 2px solid var(--border); }
+.mente-log-mensagens > li[data-papel="mente"] { border-left-color: var(--accent); }
+.mente-log-mensagens > li > p { margin: 0; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
 .mente-log-passos > li { display: grid; gap: var(--s-1); padding-block: var(--s-2); border-top: 1px solid var(--border); }
 .mente-log-passo-cabeca { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); color: var(--text-2); }
 .mente-log-ordem { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -2671,5 +2671,8 @@ button.nav-item {
 
 .mente-texto { display: grid; gap: var(--s-2); }
 .mente-texto p, .mente-texto ul, .mente-texto ol { margin: 0; }
-.mente-texto ul, .mente-texto ol { padding-left: 1.25rem; }
+.mente-texto ul, .mente-texto ol { display: block; padding-left: 1.25rem; }
+.mente-texto ul { list-style: disc; }
+.mente-texto ol { list-style: decimal; }
+.mente-texto li { display: list-item; padding: 0; border: 0; }
 .mente-texto code { font-family: var(--font-mono, monospace); font-size: 0.9em; }

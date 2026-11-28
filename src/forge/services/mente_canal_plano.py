@@ -62,6 +62,7 @@ log = get_logger(__name__)
 
 MARCA_MENTE = "mente_canal"
 _MOTIVO_MAX = 500
+_CATALOGO_BYTES = 7000  # abaixo de LIMITE_SAIDA, com folga
 _LIVROS_MAX = 200  # o catálogo devolvido à Mente tem teto, como toda saída de ferramenta
 _EM_PRODUCAO = ("queued", "preparing", "running", "pausing", "paused", "validating")
 # O limite semanal é conferido e consumido sem intervalo: dois pedidos simultâneos não furam o teto.
@@ -262,14 +263,19 @@ class PlanoMente:
             livros = self.executores.livros_acervo()
         except AcervoIndisponivel as erro:
             raise RecusaRegra("acervo_indisponivel", f"O acervo não respondeu: {erro}") from None
-        return {
-            "total": len(livros),
-            "livros": [
-                {"titulo": livro.title, "autores": livro.authors, "idiomas": livro.languages,
-                 "assuntos": [assunto[:60] for assunto in livro.subjects[:5]]}
-                for livro in livros[:_LIVROS_MAX]
-            ],
-        }
+        # A saída da ferramenta é cortada em LIMITE_SAIDA (8000): corta-se aqui, por tamanho,
+        # para o JSON chegar inteiro e a Mente saber (total x listados) que a lista foi aparada.
+        saida = {"total": len(livros), "listados": 0, "livros": []}
+        for livro in livros[:_LIVROS_MAX]:
+            entrada = {
+                "titulo": livro.title[:80], "autores": [a[:60] for a in livro.authors[:2]],
+                "idiomas": livro.languages[:3], "assuntos": [a[:30] for a in livro.subjects[:3]],
+            }
+            if len(json.dumps({**saida, "livros": [*saida["livros"], entrada]}, ensure_ascii=False)) > _CATALOGO_BYTES:
+                break
+            saida["livros"].append(entrada)
+            saida["listados"] = len(saida["livros"])
+        return saida
 
     def verificar_tema(self, e: VerificarTema) -> dict:
         """Roda as consultas no acervo e diz se o tema tem passagens que o sustentam."""

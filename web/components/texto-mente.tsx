@@ -2,17 +2,16 @@ import React from "react";
 
 /**
  * Texto da Mente com o markdown mínimo que ela escreve: parágrafos, quebras de
- * linha, listas, **negrito**, *itálico* e `código`. Tudo vira elemento React,
+ * linha, listas, **negrito** e `código`. Tudo vira elemento React,
  * nunca HTML: um `<script>` no texto aparece como texto.
  */
 
-const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`|\*[^*\s][^*\n]*\*)/g;
+const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
 
 function inline(texto: string): React.ReactNode[] {
   return texto.split(INLINE).map((parte, i) => {
     if (parte.startsWith("**") && parte.endsWith("**") && parte.length > 4) return <strong key={i}>{parte.slice(2, -2)}</strong>;
     if (parte.startsWith("`") && parte.endsWith("`") && parte.length > 2) return <code key={i}>{parte.slice(1, -1)}</code>;
-    if (parte.startsWith("*") && parte.endsWith("*") && parte.length > 2) return <em key={i}>{parte.slice(1, -1)}</em>;
     return parte;
   });
 }

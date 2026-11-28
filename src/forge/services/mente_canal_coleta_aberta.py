@@ -274,6 +274,18 @@ class _ColetorAbertoReal:
                 "max_chamadas": self._cfg.mente_canal_max_chamadas_abertas}
 
 
+def ler_estado_disjuntor(estado_path: Path | None = None, *, agora: datetime | None = None) -> str | None:
+    """`bloqueado_ate` (ISO) se o disjuntor ainda está aberto, senão None. Só lê o arquivo."""
+    try:
+        bruto = json.loads((estado_path or ESTADO_PADRAO).read_text(encoding="utf-8"))
+        ate = datetime.fromisoformat(bruto["bloqueado_ate"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if ate.tzinfo is None:
+        ate = ate.replace(tzinfo=UTC)
+    return ate.isoformat() if ate > (agora or datetime.now(UTC)) else None
+
+
 def coletor_aberto_real(settings: Settings, *, ydl_factory=None, http: httpx.Client | None = None,
                         agora=None, dormir=time.sleep,
                         estado_path: Path | None = None) -> ColetorAberto:

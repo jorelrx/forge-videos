@@ -91,7 +91,50 @@ export interface DetalheVideo {
   analise: { criada_em: string; analise: AnaliseVideo | string } | null;
   licoes: LicaoEstudo[];
   transcricao: { estado: string | null; idioma: string | null; texto: string | null; motivo: string | null };
+  /** Coleta aberta (yt-dlp): ausente/nulo quando ainda não coletada. */
+  heatmap?: HeatmapVideo | null;
+  comentarios?: ComentariosVideo | null;
 }
+
+export interface PontoHeatmap { start_time: number; end_time: number; value: number }
+export interface PicoHeatmap { inicio: number; fim: number; valor: number; trecho: string | null }
+export interface CapituloVideo { start_time: number; end_time: number | null; title: string }
+
+export interface HeatmapVideo {
+  estado: string;
+  rotulo: string;
+  pontos: PontoHeatmap[] | null;
+  picos: PicoHeatmap[];
+  capitulos: CapituloVideo[];
+  coletado_em: string;
+}
+
+export interface ComentarioVideo { texto: string; curtidas: number; resposta?: boolean }
+
+export interface ComentariosVideo {
+  perguntas: ComentarioVideo[];
+  mais_curtidos: ComentarioVideo[];
+  coletado_em: string;
+}
+
+export interface TermoDemanda {
+  termo: string;
+  idioma: string;
+  regiao: string;
+  sugestoes: string[];
+  busca: Record<string, unknown>[];
+  palavras_chave: string[];
+  coletado_em: string;
+  demanda: { total_sugestoes: number; contem_termo: number; interrogativas: string[]; modificadores: string[] };
+  concorrencia: {
+    total: number; recentes_90d: number; sem_data: number; mediana_views: number | null;
+    mediana_taxa: number | null; canais_distintos_top10: number;
+  };
+}
+
+export interface DemandaResposta { termos: TermoDemanda[]; rotulo: string }
+
+export interface EstadoColetaAberta { ligada: boolean; bloqueado_ate: string | null; yt_dlp: boolean }
 
 export interface FiltroVideos {
   ref?: string;
@@ -132,6 +175,8 @@ export const fontesEstudos = {
     return (await studioRequest<{ videos: VideoEstudado[] }>(urlMente(canal, "/estudos/videos" + consulta(filtro)))).videos;
   },
   detalhe: (canal: string, id: string) => studioRequest<DetalheVideo>(urlMente(canal, "/estudos/videos/" + encodeURIComponent(id))),
+  demanda: (canal: string) => studioRequest<DemandaResposta>(urlMente(canal, "/demanda?limite=50")),
+  coletaAberta: (canal: string) => studioRequest<EstadoColetaAberta>(urlMente(canal, "/coleta-aberta")),
   async licoes(canal: string): Promise<LicaoEstudo[]> {
     return (await studioRequest<{ licoes: LicaoEstudo[] }>(urlMente(canal, "/estudos/licoes"))).licoes;
   },
@@ -172,4 +217,10 @@ export function rotuloOrigem(
     case "estudo": return "estudo";
     default: return "criador";
   }
+}
+
+export function formatarSegundos(total: number): string {
+  const t = Math.max(0, Math.round(total));
+  const m = Math.floor(t / 60), seg = t % 60;
+  return `${m}:${String(seg).padStart(2, "0")}`;
 }

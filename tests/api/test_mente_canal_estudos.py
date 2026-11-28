@@ -253,3 +253,92 @@ def test_video_id_com_barra_ou_ponto_ponto_e_recusado(client, settings, tmp_path
     for ruim in ("..%2F..%2Fsegredo", "..", "a.b", "a%2Fb", "x" * 65):
         r = client.get(f"{BASE}/estudos/videos/{ruim}/thumbnail")
         assert r.status_code == 404, ruim
+
+
+def _pontos():
+    return [{"start_time": float(i), "end_time": float(i + 1), "value": 0.1} for i in range(9)] + [
+        {"start_time": 9.0, "end_time": 10.0, "value": 1.0}
+    ]
+
+
+def test_detalhe_video_traz_heatmap_e_comentarios(client, services):
+    from datetime import UTC, datetime
+
+    repo = _repo(services)
+    repo.salvar_video(CANAL, _video("v1"))
+    quando = datetime(2026, 11, 28, tzinfo=UTC)
+    repo.salvar_heatmap(CANAL, "v1", estado="ok", pontos=_pontos(),
+                        capitulos=[{"start_time": 0, "title": "Abertura", "end_time": 5}], quando=quando)
+    repo.salvar_transcricao(CANAL, "v1", "pt", "texto", [{"start": 9.0, "duration": 1.0, "text": "o grande trecho"}])
+    comentarios = [{"comentario_id": f"c{i}", "texto": f"comentario {i}", "curtidas": i} for i in range(25)]
+    comentarios += [{"comentario_id": "q", "texto": "Como isso funciona? " + "x" * 400, "curtidas": 1}]
+    repo.substituir_comentarios(CANAL, "v1", comentarios, quando=quando)
+
+    d = client.get(BASE + "/estudos/videos/v1").json()
+    h = d["heatmap"]
+    assert h["estado"] == "ok"
+    assert h["rotulo"] == "replays relativos, não retenção"
+    assert len(h["pontos"]) == 10
+    assert h["picos"][0]["inicio"] == 9.0 and h["picos"][0]["trecho"] == "o grande trecho"
+    assert h["capitulos"][0]["title"] == "Abertura"
+    assert h["coletado_em"]
+    c = d["comentarios"]
+    assert len(c["mais_curtidos"]) == 20
+    assert c["mais_curtidos"][0]["curtidas"] == 24
+    assert all(len(x["texto"]) <= 300 for x in c["mais_curtidos"] + c["perguntas"])
+    assert c["perguntas"] and c["perguntas"][0]["texto"].startswith("Como isso funciona?")
+    assert not any("autor" in k for x in c["mais_curtidos"] for k in x)
+    assert c["coletado_em"]
+
+
+def test_detalhe_video_sem_dados_abertos_vem_null(client, services):
+    _repo(services).salvar_video(CANAL, _video("v1"))
+    d = client.get(BASE + "/estudos/videos/v1").json()
+    assert d["heatmap"] is None
+    assert d["comentarios"] is None
+
+
+def test_demanda_lista_recentes_com_rotulo(client, services):
+    from datetime import UTC, datetime
+
+    from forge.repositories.demanda import DemandaRepository
+
+    DemandaRepository(services.commands.db).salvar(
+        "buraco negro", "pt", "BR", sugestoes=["buraco negro o que e", "como buraco negro nasce"],
+        busca=[{"titulo": "x", "views": 10, "canal_id": "UCz", "publicado_em": "2026-11-01"}],
+        palavras_chave=["buraco"], quando=datetime(2026, 11, 28, tzinfo=UTC),
+    )
+    r = client.get(BASE + "/demanda", params={"limite": 10}).json()
+    assert r["rotulo"] == "sinais relativos, sem volume de busca"
+    assert [t["termo"] for t in r["termos"]] == ["buraco negro"]
+    t = r["termos"][0]
+    assert t["demanda"]["total_sugestoes"] == 2 and t["demanda"]["interrogativas"] == ["como buraco negro nasce"]
+    assert t["concorrencia"]["total"] == 1 and t["palavras_chave"] == ["buraco"]
+    assert client.get(BASE + "/demanda", params={"limite": 0}).status_code == 422
+
+
+def test_coleta_aberta_estado_bloqueado(client, tmp_path, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from forge.services import mente_canal_coleta_aberta as mod
+
+    arquivo = tmp_path / "estado.json"
+    monkeypatch.setattr(mod, "ESTADO_PADRAO", arquivo)
+    r = client.get(BASE + "/coleta-aberta").json()
+    assert r["bloqueado_ate"] is None
+    assert set(r) == {"ligada", "bloqueado_ate", "yt_dlp"}
+    assert isinstance(r["yt_dlp"], bool)
+
+    ate = datetime.now(UTC) + timedelta(hours=3)
+    arquivo.write_text(json.dumps({"bloqueado_ate": ate.isoformat()}), encoding="utf-8")
+    assert client.get(BASE + "/coleta-aberta").json()["bloqueado_ate"] == ate.isoformat()
+
+    passado = datetime.now(UTC) - timedelta(hours=1)
+    arquivo.write_text(json.dumps({"bloqueado_ate": passado.isoformat()}), encoding="utf-8")
+    assert client.get(BASE + "/coleta-aberta").json()["bloqueado_ate"] is None
+
+
+def test_rotas_novas_exigem_canal(client):
+    outro = "/api/canais/UC9/mente"
+    assert client.get(outro + "/demanda").status_code == 404
+    assert client.get(outro + "/coleta-aberta").status_code == 404

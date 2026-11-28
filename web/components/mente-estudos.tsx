@@ -2,19 +2,29 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatarDataHora, mensagemDeErro, rotuloAmostra, rotuloConfianca } from "../lib/mente";
+import { MenteDemanda } from "./mente-demanda";
+import { MenteHeatmap } from "./mente-heatmap";
 import {
-  CAMPOS_ANALISE, fontesEstudos, formatarNumero, rotuloFrequencia, rotuloOrigem, rotuloOutlier, urlCanal,
+  CAMPOS_ANALISE, formatarSegundos, type EstadoColetaAberta, fontesEstudos, formatarNumero, rotuloFrequencia, rotuloOrigem, rotuloOutlier, urlCanal,
   urlThumbnail, type AnaliseVideo, type CanalEstudado, type DetalheVideo, type FiltroVideos, type FormatoVideo,
   type LicaoEstudo, type Referencia, type Retrato, type VideoEstudado,
 } from "../lib/mente-estudos";
 
-type Vista = "canais" | "videos" | "licoes";
+type Vista = "canais" | "videos" | "licoes" | "demanda";
 
 const VISTAS: { id: Vista; rotulo: string }[] = [
   { id: "canais", rotulo: "Canais" },
   { id: "videos", rotulo: "Vídeos" },
   { id: "licoes", rotulo: "Lições" },
+  { id: "demanda", rotulo: "Demanda" },
 ];
+
+function rotuloColeta(e: EstadoColetaAberta): string {
+  if (!e.ligada) return "Coleta aberta desligada";
+  if (!e.yt_dlp) return "Coleta aberta indisponível (yt-dlp ausente)";
+  if (e.bloqueado_ate) return `Coleta aberta bloqueada até ${formatarDataHora(e.bloqueado_ate)}`;
+  return "Coleta aberta ativa";
+}
 
 const nomeRef = (r: Referencia) => r.titulo ?? (r.handle ? "@" + r.handle : r.ref_canal_id);
 const dataCurta = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString("pt-BR") : "—");
@@ -52,11 +62,18 @@ export function MenteEstudos({ canal }: { canal: string }) {
   const [entrada, setEntrada] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
+  const [coleta, setColeta] = useState<EstadoColetaAberta | null>(null);
   const pedidoVideos = useRef(0);
 
   const carregarReferencias = useCallback(async () => {
     try { setReferencias(await fontesEstudos.referencias(canal)); }
     catch (e) { setErro(mensagemDeErro(e, "Não foi possível carregar as referências.")); }
+  }, [canal]);
+
+  useEffect(() => {
+    let vivo = true;
+    fontesEstudos.coletaAberta(canal).then((e) => { if (vivo) setColeta(e); }, () => { /* selo é só informativo */ });
+    return () => { vivo = false; };
   }, [canal]);
 
   useEffect(() => {
@@ -132,6 +149,7 @@ export function MenteEstudos({ canal }: { canal: string }) {
 
   return <div className="mente-estudos">
     {erro && <div className="insight-alert mente-alerta" role="alert">{erro}</div>}
+    {coleta && <p><span className="badge" data-coleta-aberta={coleta.bloqueado_ate ? "bloqueada" : coleta.ligada && coleta.yt_dlp ? "ativa" : "inativa"}>{rotuloColeta(coleta)}</span></p>}
 
     <section className="panel mente-refs" aria-labelledby="mente-refs-titulo">
       <h2 id="mente-refs-titulo">Referências</h2>
@@ -171,7 +189,8 @@ export function MenteEstudos({ canal }: { canal: string }) {
         onClick={() => { setVista(v.id); setAberto(null); }}>{v.rotulo}</button>)}
     </div>
 
-    {canais === null || videos === null ? <p className="empty-state" role="status">Carregando…</p>
+    {vista === "demanda" ? <MenteDemanda canal={canal}/>
+      : canais === null || videos === null ? <p className="empty-state" role="status">Carregando…</p>
       : vazio ? <p className="empty-state">
         A Mente ainda não estudou nenhum canal. Adicione referências acima; o ciclo semanal estuda a lista.</p>
         : vista === "canais" ? <section className="panel mente-estudos-canais" aria-label="Canais estudados">
@@ -257,7 +276,7 @@ function DetalheDoVideo({ canal, id, nomeDoCanal, onVoltar, onAbrir }: {
   if (erro) return <section className="panel mente-estudos-detalhe">{voltar}<div className="insight-alert" role="alert">{erro}</div></section>;
   if (!detalhe) return <section className="panel mente-estudos-detalhe">{voltar}<p className="empty-state" role="status">Carregando…</p></section>;
 
-  const { video: v, analise, licoes, transcricao } = detalhe;
+  const { video: v, analise, licoes, transcricao, heatmap, comentarios } = detalhe;
   // Retrato com estatística oculta não tem ponto na curva.
   const retratos = detalhe.retratos.filter((r) => r.views !== null);
   return <section className="panel mente-estudos-detalhe" aria-label="Detalhe do vídeo">
@@ -281,6 +300,28 @@ function DetalheDoVideo({ canal, id, nomeDoCanal, onVoltar, onAbrir }: {
 
     <h4>Views ao longo do tempo</h4>
     {retratos.length < 2 ? <p className="empty-state">Sem histórico ainda</p> : <CurvaDeViews retratos={retratos}/>}
+
+    <section aria-labelledby="mente-estudos-heatmap-titulo">
+      <h4 id="mente-estudos-heatmap-titulo">Heatmap de replays</h4>
+      {heatmap ? <MenteHeatmap heatmap={heatmap}/> : <p className="empty-state">Heatmap ainda não coletado.</p>}
+      {heatmap && heatmap.capitulos.length > 0 && <>
+        <h5>Capítulos</h5>
+        <ul className="mente-estudos-capitulos">{heatmap.capitulos.map((c) => <li key={`${c.start_time}-${c.title}`}>
+          {formatarSegundos(c.start_time)} {c.title}</li>)}</ul></>}
+    </section>
+
+    <section aria-labelledby="mente-estudos-comentarios-titulo">
+      <h4 id="mente-estudos-comentarios-titulo">Comentários</h4>
+      {comentarios ? <>
+        <h5>Perguntas</h5>
+        {comentarios.perguntas.length === 0 ? <p className="empty-state">Nenhuma pergunta entre os comentários.</p>
+          : <ul className="mente-estudos-comentarios">{comentarios.perguntas.map((c, i) => <li key={i}>
+            {c.texto} <small>{formatarNumero(c.curtidas)} curtidas</small></li>)}</ul>}
+        <h5>Mais curtidos</h5>
+        <ul className="mente-estudos-comentarios">{comentarios.mais_curtidos.map((c, i) => <li key={i}>
+          {c.texto} <small>{formatarNumero(c.curtidas)} curtidas{c.resposta ? " · resposta" : ""}</small></li>)}</ul>
+      </> : <p className="empty-state">Comentários ainda não coletados.</p>}
+    </section>
 
     <section aria-labelledby="mente-estudos-analise-titulo">
       <h4 id="mente-estudos-analise-titulo">Análise da Mente</h4>

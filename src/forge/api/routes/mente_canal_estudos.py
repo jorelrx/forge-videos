@@ -7,6 +7,7 @@ cota do YouTube esgotada vira 429 `cota_youtube`.
 """
 from __future__ import annotations
 
+import importlib.util
 import re
 from datetime import UTC, datetime
 from pathlib import Path
@@ -18,15 +19,23 @@ from pydantic import BaseModel, Field
 
 from forge.api.routes.mente_canal import _erro, _repo, _settings
 from forge.api.routes.sessao import conta_atual, exigir_canal
+from forge.domain.mente_canal_demanda import (
+    ROTULO_DEMANDA, ROTULO_HEATMAP, concorrencia, demanda, perguntas, picos_heatmap, trecho_do_pico,
+)
+from forge.repositories.demanda import DemandaRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.services.catalogo_canal import ContextoCanal
 from forge.services.mente_canal_coleta import coletor_real
+from forge.services.mente_canal_coleta_aberta import ler_estado_disjuntor
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
 
 mente_canal_estudos_router = APIRouter(prefix="/canais/{canal_id}/mente")
 
 _VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_TEXTO_COMENTARIO = 300
+_MAX_PERGUNTAS = 30
+_MAX_MAIS_CURTIDOS = 20
 
 
 class NovaReferencia(BaseModel):
@@ -145,6 +154,37 @@ def listar_videos(
     return {"videos": videos}
 
 
+def _bloco_heatmap(repo: EstudosRepository, canal_id: str, video_id: str) -> dict | None:
+    h = repo.heatmap(canal_id, video_id)
+    if h is None:
+        return None
+    pontos = h["pontos"]
+    picos = picos_heatmap(pontos) if pontos else []
+    if picos:
+        guardada = repo.transcricao(canal_id, video_id)
+        segmentos = (guardada or {}).get("segmentos") or []
+        picos = [{**p, "trecho": trecho_do_pico(p, segmentos) if segmentos else None} for p in picos]
+    return {
+        "estado": h["estado"], "rotulo": ROTULO_HEATMAP, "pontos": pontos, "picos": picos,
+        "capitulos": h["capitulos"], "coletado_em": h["coletado_em"],
+    }
+
+
+def _bloco_comentarios(repo: EstudosRepository, canal_id: str, video_id: str) -> dict | None:
+    coletado_em = repo.comentarios_coletados_em(canal_id, video_id)
+    if coletado_em is None:
+        return None
+    comentarios = repo.comentarios(canal_id, video_id)  # já por curtidas, sem autor
+    return {
+        "perguntas": perguntas(comentarios, limite=_MAX_PERGUNTAS, corte=_TEXTO_COMENTARIO),
+        "mais_curtidos": [
+            {"texto": c["texto"][:_TEXTO_COMENTARIO], "curtidas": c["curtidas"], "resposta": c["resposta"]}
+            for c in comentarios[:_MAX_MAIS_CURTIDOS]
+        ],
+        "coletado_em": coletado_em,
+    }
+
+
 @mente_canal_estudos_router.get("/estudos/videos/{video_id}")
 def detalhe_video(request: Request, canal_id: str, video_id: str) -> dict:
     exigir_canal(request, canal_id)
@@ -164,6 +204,8 @@ def detalhe_video(request: Request, canal_id: str, video_id: str) -> dict:
             "texto": texto["texto"] if texto else None,
             "motivo": video.get("transcricao_motivo"),
         },
+        "heatmap": _bloco_heatmap(repo, canal_id, video_id),
+        "comentarios": _bloco_comentarios(repo, canal_id, video_id),
     }
 
 
@@ -186,3 +228,30 @@ def licoes(
 ) -> dict:
     exigir_canal(request, canal_id)
     return {"licoes": _estudos_repo(request).licoes(canal_id, 50, video_id)}
+
+
+@mente_canal_estudos_router.get("/demanda")
+def demanda_recente(request: Request, canal_id: str, limite: int = Query(default=50, ge=1, le=200)) -> dict:
+    exigir_canal(request, canal_id)
+    repo = DemandaRepository(request.app.state.services.commands.db)
+    agora = datetime.now(UTC)
+    termos = []
+    for t in repo.recentes(limite):
+        sugestoes = [x for x in (t["sugestoes"] or []) if isinstance(x, str)]
+        busca = [x for x in (t["busca"] or []) if isinstance(x, dict)]
+        # Mesma forma da resposta da ferramenta `pesquisar_demanda`, calculada do que está gravado.
+        termos.append({
+            **t, "sugestoes": sugestoes, "busca": busca, "palavras_chave": t["palavras_chave"] or [],
+            "demanda": demanda(t["termo"], sugestoes), "concorrencia": concorrencia(busca, agora),
+        })
+    return {"termos": termos, "rotulo": ROTULO_DEMANDA}
+
+
+@mente_canal_estudos_router.get("/coleta-aberta")
+def estado_coleta_aberta(request: Request, canal_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    return {
+        "ligada": _settings(request).mente_canal_coleta_aberta,
+        "bloqueado_ate": ler_estado_disjuntor(),
+        "yt_dlp": importlib.util.find_spec("yt_dlp") is not None,
+    }

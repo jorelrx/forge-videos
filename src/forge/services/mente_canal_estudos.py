@@ -50,6 +50,10 @@ COMENTARIOS_VALIDADE = timedelta(days=7)
 TEXTO_COMENTARIO_MODELO = 300
 MAX_PERGUNTAS = 30
 MAX_MAIS_CURTIDOS = 20
+# Capítulos que voltam ao modelo: o bloco aberto vem antes da transcrição e tem de caber
+# inteiro no `LIMITE_SAIDA`, senão os picos são cortados.
+MAX_CAPITULOS_MODELO = 20
+TITULO_CAPITULO_MODELO = 80
 
 
 def _data(iso: str) -> datetime:
@@ -334,10 +338,12 @@ class EstudosMente:
         elif self.aberto is not None:  # os segmentos só servem ao trecho dos picos
             self._completar_segmentos(video_id)
 
+        # `aberto` antes da transcrição: a saída ao modelo é cortada em `LIMITE_SAIDA`, e o
+        # trecho de até 6000 caracteres empurrava os picos para fora do corte.
         return {
             "video": video,
+            "aberto": self._aberto_do_video(video_id) if self.aberto is not None else None,
             "transcricao": self._transcricao_resumida(video),
-            "aberto": self._heatmap_do_video(video_id) if self.aberto is not None else None,
             "analise_anterior": self.repo.ultima_analise(self.canal, video_id),
             "licoes": self.repo.licoes(self.canal, video_id=video_id),
             "cota_usada": self._unidades - inicio,
@@ -363,6 +369,15 @@ class EstudosMente:
         if coletado.tzinfo is None:
             coletado = coletado.replace(tzinfo=UTC)
         return self.agora() - coletado >= validade
+
+    def _aberto_do_video(self, video_id: str) -> dict:
+        """O bloco aberto nunca derruba o estudo: exceção vira `estado: erro`."""
+        try:
+            return self._heatmap_do_video(video_id)
+        except Exception as e:  # noqa: BLE001 - heatmap é sinal extra; o estudo segue sem ele
+            log.warning("mente_canal_heatmap_falhou", canal=self.canal, video_id=video_id,
+                        tipo_erro=type(e).__name__)
+            return {"estado": "erro", "motivo": type(e).__name__, "heatmap": None, "capitulos": []}
 
     def _heatmap_do_video(self, video_id: str) -> dict:
         """Heatmap e capítulos do yt-dlp; falha degrada para `estado` sem derrubar o estudo."""
@@ -397,9 +412,14 @@ class EstudosMente:
                 ],
                 "queda_abertura": queda_abertura(pontos),
             }
+        capitulos = (gravado["capitulos"] if gravado else None) or []
         return {
             "estado": estado, "motivo": motivo, "heatmap": heatmap,
-            "capitulos": gravado["capitulos"] if gravado else [],
+            "capitulos": [
+                {**c, "title": c["title"][:TITULO_CAPITULO_MODELO]}
+                if isinstance(c, dict) and isinstance(c.get("title"), str) else c
+                for c in capitulos[:MAX_CAPITULOS_MODELO]
+            ],
         }
 
     # --- coleta aberta ---------------------------------------------------

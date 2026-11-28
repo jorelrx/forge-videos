@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import json
 import statistics
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -516,6 +517,42 @@ def test_estudar_video_traz_picos_com_trecho(repo, relogio, tmp_path):
     assert heat["rotulo"] == ROTULO_HEATMAP
     assert heat["picos"][0]["trecho"] == "fala do pico"
     assert r["aberto"]["estado"] == "ok" and r["aberto"]["capitulos"] == [{"title": "c"}]
+
+
+def test_estudar_video_leva_os_picos_dentro_do_limite_de_saida(repo, relogio, tmp_path):
+    from forge.services.mente_canal_execucao import LIMITE_SAIDA, _normalizar, _texto_para_modelo
+
+    longa = ResultadoTranscricao("ok", idioma="pt", texto="palavra " * 1000, segmentos=SEGMENTOS)
+    coletor = Coletor(videos={"v1": _video_api("v1", 2, 1000, descricao="d" * 3000)},
+                      transcricoes={"v1": longa})
+    _, estudos = _com_aberto(repo, relogio, tmp_path, Aberto(), coletor=coletor)
+    saida = _normalizar(estudos.estudar_video("v1"))
+    texto = _texto_para_modelo(saida)
+    assert len(json.dumps(saida, ensure_ascii=False)) > LIMITE_SAIDA  # o corte acontece
+    assert "…[truncado:" in texto and '"picos"' in texto and "fala do pico" in texto
+
+
+def test_estudar_video_limita_capitulos_ao_modelo(repo, relogio, tmp_path):
+    capitulos = [{"start_time": float(i), "title": f"{i}-" + "t" * 200, "end_time": float(i + 1)}
+                 for i in range(30)]
+    aberto = Aberto(video=ResultadoAberto(
+        "ok", {"video_id": "v1", "heatmap": PONTOS, "capitulos": capitulos}, operacao="aberta.video"))
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto)
+    devolvidos = estudos.estudar_video("v1")["aberto"]["capitulos"]
+    assert len(devolvidos) == 20 and all(len(c["title"]) == 80 for c in devolvidos)
+    assert devolvidos[0]["start_time"] == 0.0
+    assert len(repo.heatmap(C, "v1")["capitulos"]) == 30  # o gravado fica inteiro
+
+
+def test_estudar_video_com_heatmap_quebrado_segue_o_estudo(repo, relogio, tmp_path):
+    class Quebrado(Aberto):
+        def video(self, video_id):
+            raise RuntimeError("extração inesperada")
+
+    _, estudos = _com_aberto(repo, relogio, tmp_path, Quebrado())
+    r = estudos.estudar_video("v1")
+    assert r["aberto"]["estado"] == "erro" and r["aberto"]["heatmap"] is None
+    assert r["video"]["video_id"] == "v1" and r["transcricao"]["estado"] == "ok"
 
 
 def test_estudar_video_sem_aberto_devolve_none(repo, relogio, tmp_path):

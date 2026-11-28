@@ -167,3 +167,43 @@ def test_preparation_rejects_unknown_format(tmp_path):
     )
     assert not result.gate.approved
     assert result.gate.code == "preparation_snapshot_invalid"
+
+
+def test_preparation_accepts_run_created_by_the_mente(tmp_path):
+    """Snapshot real de `PlanoMente.gerar_video` (marca da Mente, pedido) e de Short aprovado pela Mente.
+
+    Sem isso o worker reprovava toda run da Mente com `extra_forbidden` em `StudioPreset`.
+    """
+    from forge.domain.mente_canal_plano import NovaPautaMente
+    from forge.infrastructure.config import Settings
+    from forge.services.mente_canal_plano import MARCA_MENTE, ExecutoresMente, PlanoMente
+
+    db = Database(tmp_path / "m.db")
+    init_db(db)
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO contas (id, nome) VALUES ('dono', 'n')")
+        conn.execute("INSERT INTO acesso_canais (conta_id, canal_id, titulo) VALUES ('dono', 'UC1', 't')")
+        conn.execute("INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
+                     "VALUES ('s1', 'UC1', 'pedido_video', 'em_andamento', 'm', 'x')")
+    nada = lambda *a, **k: []  # noqa: E731
+    plano = PlanoMente(db, Settings(_env_file=None, studio_runs_dir=tmp_path / "runs"), "UC1", dono="dono",
+                       sessao_id="s1", pedido=True,
+                       executores=ExecutoresMente(gerar_lote=nada, publicar=nada, cancelar_agendamento=nada,
+                                                  buscar_acervo=nada, julgar_passagens=nada, livros_acervo=nada))
+    plano._temas_verificados.add("tema")
+    r = plano.gerar_video(NovaPautaMente(fluxo_id="padrao", tema="Tema", promessa="P", blocos=["b"],
+                                         justificativa="j"))
+    with db.connection() as conn:
+        bruto = OperacaoRepository(conn).get_run(r["run_id"]).config_snapshot
+    assert MARCA_MENTE in bruto
+
+    longo = _snapshot(tmp_path, config_snapshot=bruto)
+    assert PreparationExecutor().run(longo, _events()[1]).gate.approved
+    sem_marca = {k: v for k, v in bruto.items() if k != MARCA_MENTE}
+    assert (PreparationExecutor().prepare(longo).input_hash
+            == PreparationExecutor().prepare(_snapshot(tmp_path, config_snapshot=sem_marca)).input_hash)
+
+    short = _snapshot(tmp_path, run_id="run-2", run_dir=tmp_path / "runs" / "run-2", config_snapshot={
+        "preset": "local-recomendado-v1", "formato": "short", "origem_run_id": "r0", "origem_tema": "t",
+        "proposta_short": {"gancho": "G?"}, MARCA_MENTE: {"sessao_id": "s1"}})
+    assert PreparationExecutor().run(short, _events()[1]).gate.approved

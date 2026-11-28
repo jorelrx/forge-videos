@@ -54,6 +54,10 @@ CHAVES_DA_PAUTA = ("pauta_aprovada", "pauta_decidida", "decisao_pauta")
 # etapas por `RunSnapshot`, e também não pertencem ao preset estrito.
 CHAVES_DO_DERIVADO = ("origem_run_id", "origem_tema", "proposta_short")
 
+# Marca de autoria da Mente do canal (`MARCA_MENTE`): diz quem criou a run e é
+# lida pela Mente (limites, fila, calendário); não muda a geração nem o hash.
+CHAVES_DA_MENTE = ("mente_canal",)
+
 
 class PreparationExecutor(StageImplementation):
     def _snapshot_input(self, context: RunSnapshot) -> PreparationInput:
@@ -66,7 +70,7 @@ class PreparationExecutor(StageImplementation):
         formato = formato_da_run({"formato": raw.pop("formato", "longo")})
         revisao_editorial = raw.pop("revisao_editorial", False)
         referencias_editoriais = raw.pop("referencias_editoriais", None)
-        for chave in (*CHAVES_DA_PAUTA, *CHAVES_DO_DERIVADO):
+        for chave in (*CHAVES_DA_PAUTA, *CHAVES_DO_DERIVADO, *CHAVES_DA_MENTE):
             raw.pop(chave, None)
         return PreparationInput(
             run_id=context.run_id,

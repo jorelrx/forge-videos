@@ -573,3 +573,124 @@ def test_cross_payload_idempotency_conflict_propagates_without_side_effects(cont
     assert control_plane.get_run(run.id).run.status is RunStatus.PAUSING
     assert count_rows(db, "commands", run.id) == 1
     assert control_plane.events_after(0, run_id=run.id) == before_events
+
+
+def _preparar_paralelas(db, run_id, status_run, **por_etapa):
+    """Run com as etapas até plano_midia concluídas e o resto como pedido."""
+    base = {
+        StageName.PREPARACAO: StageStatus.SUCCEEDED,
+        StageName.PESQUISA: StageStatus.SUCCEEDED,
+        StageName.ROTEIRO: StageStatus.SUCCEEDED,
+        StageName.PLANO_MIDIA: StageStatus.SUCCEEDED,
+    }
+    base.update({StageName(nome): status for nome, status in por_etapa.items()})
+    save_run_status(db, run_id, status_run)
+    with db.transaction(immediate=True) as conn:
+        repo = OperacaoRepository(conn)
+        for nome, status in base.items():
+            atual = stage_for(db, run_id, nome)
+            repo.save_stage(atual.model_copy(update={
+                "status": status,
+                "current_items": 3, "total_items": 5, "progress": 0.6,
+                "started_at": FIXED_NOW,
+                "finished_at": FIXED_NOW if status is not StageStatus.RUNNING else None,
+            }))
+
+
+def _artefato_corrente(db, run_id, nome, artifact_id):
+    etapa = stage_for(db, run_id, nome)
+    with db.transaction(immediate=True) as conn:
+        OperacaoRepository(conn).register_artifact(
+            artifact_for(run_id, etapa.id, artifact_id=artifact_id)
+        )
+
+
+@pytest.mark.parametrize(
+    ("refeita", "mantida", "invalidadas"),
+    [
+        (StageName.AUDIO, StageName.IMAGENS, ["audio", "montagem", "validacao"]),
+        (StageName.IMAGENS, StageName.AUDIO, ["imagens", "montagem", "validacao"]),
+    ],
+)
+def test_retry_de_uma_paralela_mantem_a_outra(control_plane, db, refeita, mantida, invalidadas):
+    # Grafo: Áudio e Imagens são irmãs; refazer uma não invalida a outra.
+    _, run = enqueue(control_plane)
+    _preparar_paralelas(
+        db, run.id, RunStatus.COMPLETED,
+        audio=StageStatus.SUCCEEDED, imagens=StageStatus.SUCCEEDED,
+        montagem=StageStatus.SUCCEEDED, validacao=StageStatus.SUCCEEDED,
+    )
+    _artefato_corrente(db, run.id, mantida, "mantido")
+
+    control_plane.request_retry_stage(run.id, refeita, idempotency_key="k")
+
+    assert stage_for(db, run.id, mantida).status is StageStatus.SUCCEEDED
+    assert stage_for(db, run.id, refeita).status is StageStatus.PENDING
+    with db.connection() as conn:
+        artefatos = {
+            a.id: a.is_current
+            for a in OperacaoRepository(conn).list_artifacts(run.id, current_only=False)
+        }
+    assert artefatos["mantido"] is True
+    evento = [
+        e for e in control_plane.events_after(0, run_id=run.id) if e.kind == "stages.invalidated"
+    ][-1]
+    assert evento.payload == {"stages": invalidadas}
+
+
+def test_retry_reseta_irma_parada(control_plane, db):
+    _, run = enqueue(control_plane)
+    _preparar_paralelas(
+        db, run.id, RunStatus.FAILED,
+        audio=StageStatus.SUCCEEDED, imagens=StageStatus.FAILED,
+    )
+    with db.transaction(immediate=True) as conn:
+        repo = OperacaoRepository(conn)
+        repo.save_stage(stage_for(db, run.id, StageName.IMAGENS).model_copy(
+            update={"failure_code": "boom", "failure_message": "falhou"}))
+
+    control_plane.request_retry_stage(run.id, StageName.AUDIO, idempotency_key="k")
+
+    imagens = stage_for(db, run.id, StageName.IMAGENS)
+    assert imagens.status is StageStatus.PENDING
+    assert (imagens.progress, imagens.current_items, imagens.total_items) == (0, 0, 0)
+    assert imagens.failure_code is None and imagens.started_at is None
+    evento = [
+        e for e in control_plane.events_after(0, run_id=run.id) if e.kind == "stages.invalidated"
+    ][-1]
+    assert evento.payload["stages"] == ["audio", "imagens", "montagem", "validacao"]
+
+
+def test_resume_reseta_todas_as_paradas(control_plane, db):
+    _, run = enqueue(control_plane)
+    _preparar_paralelas(
+        db, run.id, RunStatus.INTERRUPTED,
+        audio=StageStatus.INTERRUPTED, imagens=StageStatus.PAUSED,
+    )
+
+    control_plane.request_resume(run.id, idempotency_key="k")
+
+    for nome in (StageName.AUDIO, StageName.IMAGENS):
+        etapa = stage_for(db, run.id, nome)
+        assert etapa.status is StageStatus.PENDING
+        assert etapa.progress == 0 and etapa.current_items == 0
+
+
+def test_interrupt_orphan_interrompe_todas_as_running(control_plane, db):
+    _, run = enqueue(control_plane)
+    _preparar_paralelas(
+        db, run.id, RunStatus.RUNNING,
+        audio=StageStatus.RUNNING, imagens=StageStatus.RUNNING,
+    )
+    ids = [stage_for(db, run.id, n).id for n in (StageName.AUDIO, StageName.IMAGENS)]
+
+    interrupted = control_plane.interrupt_orphan_stages(run.id, ids)
+
+    assert interrupted is not None and interrupted.status is RunStatus.INTERRUPTED
+    for nome in (StageName.AUDIO, StageName.IMAGENS):
+        assert stage_for(db, run.id, nome).status is StageStatus.INTERRUPTED
+    eventos = [
+        e for e in control_plane.events_after(0, run_id=run.id) if e.kind == "run.interrupted"
+    ]
+    assert len(eventos) == 1
+    assert eventos[0].payload == {"reason": "owner_lost", "stages": ["audio", "imagens"]}

@@ -338,17 +338,29 @@ class OperacaoRepository:
 
         stage_ids = []
         for row in rows:
-            expected_statuses = _CURRENT_STAGE_STATUSES[RunStatus(row["status"])]
-            current_stage = next(
-                (
-                    stage
-                    for stage in self.current_stages(row["id"])
-                    if stage.status in expected_statuses
-                ),
-                None,
-            )
-            if current_stage is not None:
-                stage_ids.append(current_stage.id)
+            status = RunStatus(row["status"])
+            correntes = self.current_stages(row["id"])
+            # Etapas paralelas: pode haver mais de uma em execução. Só o
+            # PREPARING (nada rodando ainda) e o PAUSING sem nenhuma em
+            # execução ficam com a primeira pending.
+            alvos = []
+            if status is not RunStatus.PREPARING:
+                alvos = [
+                    item
+                    for item in correntes
+                    if item.status in {StageStatus.RUNNING, StageStatus.PAUSING}
+                ]
+            if not alvos:
+                primeira = next(
+                    (
+                        item
+                        for item in correntes
+                        if item.status in _CURRENT_STAGE_STATUSES[status]
+                    ),
+                    None,
+                )
+                alvos = [] if primeira is None else [primeira]
+            stage_ids.extend(item.id for item in alvos)
 
         if stage_ids:
             stage_placeholders = ", ".join("?" for _ in stage_ids)

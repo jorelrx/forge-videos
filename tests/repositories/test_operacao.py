@@ -458,3 +458,54 @@ def test_count_run_get_artifact_and_current_items(db):
         assert repo.get_artifact("missing-id") is None
         # list_current_work_items retorna vazio para run sem work_items
         assert repo.list_current_work_items(run.id) == []
+
+
+def _estados(conn, run_id, **por_etapa):
+    for nome, status in por_etapa.items():
+        conn.execute(
+            "UPDATE stage_runs SET status = ? WHERE run_id = ? AND stage = ?",
+            (status.value, run_id, nome),
+        )
+
+
+def test_interrupt_expired_marca_todas_as_running(db):
+    expired_at = datetime(2026, 9, 12, 15, 30, tzinfo=UTC)
+    with db.transaction(immediate=True) as conn:
+        repo = OperacaoRepository(conn)
+        _, run = create_run(repo)
+        repo.claim_next("worker-a", lease_seconds=60)
+        conn.execute(
+            "UPDATE runs SET status = ?, lease_expires_at = ? WHERE id = ?",
+            (RunStatus.RUNNING.value, (expired_at - timedelta(seconds=1)).isoformat(), run.id),
+        )
+        _estados(
+            conn, run.id,
+            preparacao=StageStatus.SUCCEEDED, pesquisa=StageStatus.SUCCEEDED,
+            roteiro=StageStatus.SUCCEEDED, plano_midia=StageStatus.SUCCEEDED,
+            audio=StageStatus.RUNNING, imagens=StageStatus.RUNNING,
+        )
+        repo.interrupt_expired(expired_at)
+        por_etapa = {item.stage: item.status for item in repo.current_stages(run.id)}
+
+    assert por_etapa[StageName.AUDIO] is StageStatus.INTERRUPTED
+    assert por_etapa[StageName.IMAGENS] is StageStatus.INTERRUPTED
+    assert por_etapa[StageName.MONTAGEM] is StageStatus.PENDING
+
+
+def test_interrupt_expired_preparing_so_a_primeira_pending(db):
+    expired_at = datetime(2026, 9, 12, 15, 30, tzinfo=UTC)
+    with db.transaction(immediate=True) as conn:
+        repo = OperacaoRepository(conn)
+        _, run = create_run(repo)
+        repo.claim_next("worker-a", lease_seconds=60)
+        conn.execute(
+            "UPDATE runs SET status = ?, lease_expires_at = ? WHERE id = ?",
+            (RunStatus.PREPARING.value, (expired_at - timedelta(seconds=1)).isoformat(), run.id),
+        )
+        repo.interrupt_expired(expired_at)
+        por_etapa = {item.stage: item.status for item in repo.current_stages(run.id)}
+
+    assert por_etapa[StageName.PREPARACAO] is StageStatus.INTERRUPTED
+    assert [s for s, st in por_etapa.items() if st is StageStatus.INTERRUPTED] == [
+        StageName.PREPARACAO
+    ]

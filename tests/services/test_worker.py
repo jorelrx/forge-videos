@@ -669,3 +669,29 @@ def test_stage_context_carries_the_run_dir_so_artifacts_resolve_inside_it(
     with db.connection() as conn:
         artefatos = OperacaoRepository(conn).list_artifacts(run.id)
     assert [a.relative_path for a in artefatos] == ["video/roteiro.json"]
+
+
+def test_run_once_interrompe_todas_as_orfas(db, control_plane):
+    run = enqueue(control_plane)
+    worker = StudioWorker(
+        db, worker_id="worker-a", lease_seconds=45, executors={}, now=lambda: FIXED_NOW
+    )
+    claimed = control_plane.claim_next("worker-a", lease_seconds=45)
+    assert claimed is not None
+    with db.transaction(immediate=True) as conn:
+        operacao = OperacaoRepository(conn)
+        for item in operacao.current_stages(run.id):
+            if item.stage in {StageName.AUDIO, StageName.IMAGENS}:
+                operacao.save_stage(
+                    item.model_copy(update={"status": StageStatus.RUNNING, "started_at": FIXED_NOW})
+                )
+            elif item.stage in {
+                StageName.PREPARACAO, StageName.PESQUISA, StageName.ROTEIRO, StageName.PLANO_MIDIA,
+            }:
+                operacao.save_stage(item.model_copy(update={"status": StageStatus.SUCCEEDED}))
+
+    processada = worker.run_once()
+
+    assert processada is not None and processada.status is RunStatus.INTERRUPTED
+    assert stage_for(control_plane, run.id, StageName.AUDIO).status is StageStatus.INTERRUPTED
+    assert stage_for(control_plane, run.id, StageName.IMAGENS).status is StageStatus.INTERRUPTED

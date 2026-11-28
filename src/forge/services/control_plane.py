@@ -19,6 +19,7 @@ from forge.domain.operacao import (
     StageRun,
     StageStatus,
     Video,
+    ETAPAS,
     dependentes_de,
 )
 from forge.repositories.comandos import ComandosRepository
@@ -26,6 +27,28 @@ from forge.repositories.connection import Database
 from forge.repositories.eventos import EventosRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.services.maquina_estados import TransicaoInvalida, mudar_etapa, mudar_run
+
+
+_ETAPAS_PARADAS = frozenset(
+    {StageStatus.PAUSED, StageStatus.FAILED, StageStatus.INTERRUPTED}
+)
+
+
+def _resetar_etapa_parada(stage: StageRun) -> StageRun:
+    """Devolve a etapa parada (pausada, falha ou interrompida) a `pending` zerada."""
+    return stage.model_copy(
+        update={
+            "status": mudar_etapa(stage.status, StageStatus.PENDING),
+            "current_items": 0,
+            "total_items": 0,
+            "progress": 0,
+            "gate_status": None,
+            "started_at": None,
+            "finished_at": None,
+            "failure_code": None,
+            "failure_message": None,
+        }
+    )
 
 
 class HistoricoSomenteLeitura(Exception):
@@ -161,32 +184,41 @@ class ControlPlaneService:
             return runs
 
     def interrupt_orphan_stage(self, run_id: str, stage_id: str) -> Run | None:
-        """Interrompe a run cuja etapa corrente ficou RUNNING sem dono.
+        """Atalho de `interrupt_orphan_stages` para uma etapa só."""
+        return self.interrupt_orphan_stages(run_id, [stage_id])
+
+    def interrupt_orphan_stages(
+        self, run_id: str, stage_ids: list[str]
+    ) -> Run | None:
+        """Interrompe a run cujas etapas correntes ficaram RUNNING sem dono.
 
         O lease ainda é válido (o dono morreu com ele, ou outro processo assumiu
-        a run), então `interrupt_expired` não vê nada. Sem esta transição a
-        etapa ficaria RUNNING para sempre e o `resume` do painel não a
+        a run), então `interrupt_expired` não vê nada. Sem esta transição as
+        etapas ficariam RUNNING para sempre e o `resume` do painel não as
         resetaria — `request_resume` só reinicia PAUSED/FAILED/INTERRUPTED —, o
-        que deixava a run travada.
+        que deixava a run travada. Com etapas paralelas pode haver mais de uma.
         """
         with self.db.transaction(immediate=True) as conn:
             operacao = OperacaoRepository(conn)
             run = operacao.get_run(run_id)
             if run is None:
                 return None
-            stage = next(
-                (item for item in operacao.current_stages(run_id) if item.id == stage_id),
-                None,
-            )
-            if stage is None or stage.status is not StageStatus.RUNNING:
+            pedidas = set(stage_ids)
+            running = [
+                item
+                for item in operacao.current_stages(run_id)
+                if item.id in pedidas and item.status is StageStatus.RUNNING
+            ]
+            if not running:
                 return None
             now = self.now()
-            operacao.save_stage(
-                stage.model_copy(
-                    update={"status": mudar_etapa(stage.status, StageStatus.INTERRUPTED),
-                            "finished_at": now}
+            for stage in running:
+                operacao.save_stage(
+                    stage.model_copy(
+                        update={"status": mudar_etapa(stage.status, StageStatus.INTERRUPTED),
+                                "finished_at": now}
+                    )
                 )
-            )
             interrupted = operacao.save_run(
                 run.model_copy(
                     update={
@@ -199,10 +231,13 @@ class ControlPlaneService:
             EventosRepository(conn).append(
                 kind="run.interrupted",
                 level="warning",
-                message="Etapa corrente sem dono; run interrompida",
-                payload={"reason": "owner_lost", "stage": stage.stage.value},
+                message="Etapas correntes sem dono; run interrompida",
+                payload={
+                    "reason": "owner_lost",
+                    "stages": [item.stage.value for item in running],
+                },
                 run_id=run_id,
-                stage_run_id=stage.id,
+                stage_run_id=running[0].id,
             )
             return interrupted
 
@@ -256,19 +291,11 @@ class ControlPlaneService:
             run = operacao.get_run(run_id)
             if run.config_snapshot.get("aguardando_editorial"):
                 raise TransicaoInvalida("Conclua a revisão editorial para continuar")
-            resumable_stage = next(
-                (
-                    stage
-                    for stage in operacao.current_stages(run_id)
-                    if stage.status
-                    in {
-                        StageStatus.PAUSED,
-                        StageStatus.FAILED,
-                        StageStatus.INTERRUPTED,
-                    }
-                ),
-                None,
-            )
+            resumable_stages = [
+                stage
+                for stage in operacao.current_stages(run_id)
+                if stage.status in _ETAPAS_PARADAS
+            ]
             queued = run.model_copy(
                 update={
                     "status": mudar_run(run.status, RunStatus.QUEUED),
@@ -280,24 +307,8 @@ class ControlPlaneService:
                     "failure_message": None,
                 }
             )
-            if resumable_stage is not None:
-                operacao.save_stage(
-                    resumable_stage.model_copy(
-                        update={
-                            "status": mudar_etapa(
-                                resumable_stage.status, StageStatus.PENDING
-                            ),
-                            "current_items": 0,
-                            "total_items": 0,
-                            "progress": 0,
-                            "gate_status": None,
-                            "started_at": None,
-                            "finished_at": None,
-                            "failure_code": None,
-                            "failure_message": None,
-                        }
-                    )
-                )
+            for resumable_stage in resumable_stages:
+                operacao.save_stage(_resetar_etapa_parada(resumable_stage))
             operacao.save_run(queued)
             # Uma pausa aceita antes da queda do worker deixa de valer quando
             # o usuário retoma a run. Sem revogá-la, o próximo término de etapa
@@ -367,6 +378,17 @@ class ControlPlaneService:
                     snapshot.pop("aguardando_editorial", None)
             operacao.invalidate_from_stage(run_id, stage)
             operacao.invalidate_artifacts(run_id, dependent_stages)
+            # Etapa parada fora do fecho (irmã em paralelo, ex.: Imagens falhou
+            # e o usuário refaz o Áudio) não é invalidada, mas ficaria parada
+            # com a run em fila: volta a pending como na retomada.
+            irmas = [
+                item
+                for item in operacao.current_stages(run_id)
+                if item.stage not in dependent_stages and item.status in _ETAPAS_PARADAS
+            ]
+            for irma in irmas:
+                operacao.save_stage(_resetar_etapa_parada(irma))
+            reiniciadas = set(dependent_stages) | {item.stage for item in irmas}
             operacao.save_run(
                 run.model_copy(
                     update={
@@ -386,7 +408,7 @@ class ControlPlaneService:
                 kind="stages.invalidated",
                 level="info",
                 message="Etapas invalidadas para nova tentativa",
-                payload={"stages": [item.value for item in dependent_stages]},
+                payload={"stages": [item.value for item in ETAPAS if item in reiniciadas]},
                 run_id=run_id,
             )
             eventos.append(

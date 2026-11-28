@@ -153,18 +153,20 @@ class StudioWorker:
         self.control_plane.interrupt_expired()
         run = self._active_run_owned_by_worker()
         if run is not None:
-            orfa = self._orphan_running_stage(run.id)
-            if orfa is not None:
+            orfas = self._orphan_running_stages(run.id)
+            if orfas:
                 # `run_once` é síncrono: nenhuma etapa DESTE worker pode estar
-                # em execução no começo de uma iteração. Uma etapa RUNNING aqui
-                # é órfã de um dono que morreu com o lease ainda válido.
+                # em execução no começo de uma iteração. Etapas RUNNING aqui
+                # são órfãs de um dono que morreu com o lease ainda válido.
                 logger.warning(
-                    "Etapa órfã em execução; interrompendo a run",
+                    "Etapas órfãs em execução; interrompendo a run",
                     run_id=run.id,
-                    stage=orfa.stage.value,
-                    stage_run_id=orfa.id,
+                    stages=[item.stage.value for item in orfas],
+                    stage_run_ids=[item.id for item in orfas],
                 )
-                return self.control_plane.interrupt_orphan_stage(run.id, orfa.id)
+                return self.control_plane.interrupt_orphan_stages(
+                    run.id, [item.id for item in orfas]
+                )
         if run is None:
             run = self.control_plane.claim_next(
                 self.worker_id, lease_seconds=self.lease_seconds
@@ -246,15 +248,11 @@ class StudioWorker:
             return stage if stage.status is StageStatus.PENDING else None
         return None
 
-    def _orphan_running_stage(self, run_id: str) -> StageRun | None:
-        """Etapa RUNNING registrada quando este worker assume a run."""
+    def _orphan_running_stages(self, run_id: str) -> list[StageRun]:
+        """Etapas RUNNING registradas quando este worker assume a run."""
         with self.db.connection() as conn:
             stages = OperacaoRepository(conn).current_stages(run_id)
-        for stage in stages:
-            if stage.status is StageStatus.SUCCEEDED:
-                continue
-            return stage if stage.status is StageStatus.RUNNING else None
-        return None
+        return [item for item in stages if item.status is StageStatus.RUNNING]
 
     def _start_stage(self, run: Run, stage: StageRun) -> StageContext | Run:
         now = self.now()

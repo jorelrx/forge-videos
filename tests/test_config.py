@@ -327,3 +327,17 @@ def test_config_etapas_paralelas_padrao_e_env(monkeypatch):
     assert Settings(_env_file=None).etapas_paralelas is True
     monkeypatch.setenv("FORGE_ETAPAS_PARALELAS", "false")
     assert Settings(_env_file=None).etapas_paralelas is False
+
+
+def test_coleta_aberta_padroes():
+    s = Settings(_env_file=None)
+    assert s.mente_canal_coleta_aberta is True
+    assert (s.mente_canal_aberta_pausa_s, s.mente_canal_aberta_bloqueio_horas) == (2, 6)
+    assert (s.mente_canal_max_chamadas_abertas, s.mente_canal_max_comentarios) == (60, 200)
+    assert s.mente_canal_demanda_validade_dias == 7
+    assert (s.mente_canal_demanda_idioma, s.mente_canal_demanda_regiao) == ("pt", "BR")
+
+
+def test_coleta_aberta_desligavel(monkeypatch):
+    monkeypatch.setenv("FORGE_MENTE_CANAL_COLETA_ABERTA", "false")
+    assert Settings(_env_file=None).mente_canal_coleta_aberta is False

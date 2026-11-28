@@ -22,6 +22,8 @@ dependencies = [
     "authlib>=1.6,<2",
     "tzdata>=2026.6",
     "youtube-transcript-api>=1.2",
+    "yt-dlp>=2026.11.23",
+    "yake>=0.6",
 ]
 
 [project.scripts]

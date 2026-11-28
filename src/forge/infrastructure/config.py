@@ -139,6 +139,17 @@ class Settings(BaseSettings):
     mente_canal_max_verificacoes: int = Field(4, ge=1)
     mente_canal_max_shorts_semana: int = Field(7, ge=0)  # Shorts derivados em 7 dias, teto próprio
     mente_canal_max_publicacoes_semana: int = Field(14, ge=0)
+    # Coleta aberta (yt-dlp, sem credencial): pausa entre chamadas, tempo de
+    # bloqueio após resposta de robô, teto de chamadas por execução e de
+    # comentários por vídeo, e a demanda (autocomplete) com validade e locale.
+    mente_canal_coleta_aberta: bool = True
+    mente_canal_aberta_pausa_s: float = Field(2, ge=0)
+    mente_canal_aberta_bloqueio_horas: float = Field(6, gt=0)
+    mente_canal_max_chamadas_abertas: int = Field(60, ge=0)
+    mente_canal_max_comentarios: int = Field(200, ge=0)
+    mente_canal_demanda_validade_dias: int = Field(7, gt=0)
+    mente_canal_demanda_idioma: str = "pt"
+    mente_canal_demanda_regiao: str = "BR"
     lm_studio_base_url: str = "http://localhost:1234/v1"
     # Nativo: HTTP/OAuth próprio, sem Hermes nem CLI em execução.
     codex_transport: Literal["native", "cli"] = "native"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,7 @@ def embalagem_pronta(monkeypatch):
     monkeypatch.setattr(
         "forge.executors.plano_midia.embalar", lambda *args, **kwargs: pronta,
     )
+    return pronta
 
 
 def _snapshot(tmp_path: Path) -> RunSnapshot:
@@ -168,3 +170,114 @@ def test_media_plan_rejects_crossed_block_and_beat_id_prefixes(tmp_path, monkeyp
     }
     assert not [event for event in events if event["kind"] == "item.planned"]
     assert not (snapshot.run_dir / "video" / "midia.json").exists()
+
+
+def _com_demanda(monkeypatch, tmp_path, resumo, chamadas, *, db=True):
+    """Troca o serviço de demanda por um falso e devolve Settings com banco."""
+    db_path = tmp_path / "forge.db"
+    if db:
+        db_path.touch()
+
+    class Servico:
+        def pesquisar(self, termo):
+            chamadas.append(termo)
+            return resumo
+
+    monkeypatch.setattr(
+        "forge.executors.plano_midia.demanda_service_padrao",
+        lambda db, settings: Servico(),
+    )
+    return Settings(_env_file=None, provider="anthropic", studio_db_path=db_path)
+
+
+def _rodar(tmp_path, scripted, settings):
+    snapshot = _snapshot(tmp_path)
+    result = MediaPlanExecutor(model=_model(scripted), settings=settings).run(
+        snapshot, lambda **event: None
+    )
+    return snapshot, result
+
+
+def test_plano_midia_grava_e_reusa_demanda_json(tmp_path, monkeypatch, scripted, embalagem_pronta):
+    chamadas = []
+    resumo = {"estado": "ok", "sugestoes": ["estoicismo prático"], "palavras_chave": ["calma"]}
+    settings = _com_demanda(monkeypatch, tmp_path, resumo, chamadas)
+    termos_vistos = []
+    monkeypatch.setattr(
+        "forge.executors.plano_midia.embalar",
+        lambda *a, **k: termos_vistos.append(k.get("termos_publico")) or embalagem_pronta,
+    )
+
+    snapshot, result = _rodar(tmp_path, scripted, settings)
+    gravado = json.loads((snapshot.run_dir / "video" / "demanda.json").read_text(encoding="utf-8"))
+    assert gravado["termos"] == ["estoicismo prático", "calma"]
+    assert gravado["estado"] == "ok"
+    assert chamadas == ["Tema"]
+
+    MediaPlanExecutor(model=_model(scripted), settings=settings).run(snapshot, lambda **e: None)
+
+    assert chamadas == ["Tema"]
+    assert termos_vistos == [["estoicismo prático", "calma"]] * 2
+    assert result.gate.approved
+
+
+def test_plano_midia_demanda_json_corrompido_e_recalculado(tmp_path, monkeypatch, scripted):
+    chamadas = []
+    resumo = {"estado": "ok", "sugestoes": ["a"], "palavras_chave": []}
+    settings = _com_demanda(monkeypatch, tmp_path, resumo, chamadas)
+    snapshot = _snapshot(tmp_path)
+    (snapshot.run_dir / "video" / "demanda.json").write_text("{nao e json", encoding="utf-8")
+
+    MediaPlanExecutor(model=_model(scripted), settings=settings).run(snapshot, lambda **e: None)
+
+    assert chamadas == ["Tema"]
+
+
+def test_plano_midia_demanda_bloqueada_vira_aviso(tmp_path, monkeypatch, scripted):
+    chamadas = []
+    resumo = {"estado": "bloqueado", "sugestoes": [], "palavras_chave": []}
+    settings = _com_demanda(monkeypatch, tmp_path, resumo, chamadas)
+
+    snapshot, result = _rodar(tmp_path, scripted, settings)
+
+    assert result.gate.approved
+    assert "demanda_ausente" in [f.code for f in result.gate.findings]
+    assert not (snapshot.run_dir / "video" / "demanda.json").exists()
+
+
+def test_plano_midia_excecao_da_demanda_vira_erro_sem_derrubar(tmp_path, monkeypatch, scripted):
+    settings = _com_demanda(monkeypatch, tmp_path, {}, [])
+
+    class Quebrado:
+        def pesquisar(self, termo):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(
+        "forge.executors.plano_midia.demanda_service_padrao", lambda db, s: Quebrado()
+    )
+
+    _, result = _rodar(tmp_path, scripted, settings)
+
+    assert result.gate.approved
+    assert "demanda_ausente" in [f.code for f in result.gate.findings]
+
+
+def test_plano_midia_coleta_desligada_sem_aviso(tmp_path, monkeypatch, scripted):
+    settings = _com_demanda(monkeypatch, tmp_path, {}, [])
+    monkeypatch.setattr(
+        "forge.executors.plano_midia.demanda_service_padrao", lambda db, s: None
+    )
+
+    _, result = _rodar(tmp_path, scripted, settings)
+
+    assert result.gate.approved
+    assert "demanda_ausente" not in [f.code for f in result.gate.findings]
+
+
+def test_plano_midia_sem_banco_do_studio_sem_aviso(tmp_path, monkeypatch, scripted):
+    settings = _com_demanda(monkeypatch, tmp_path, {}, [], db=False)
+
+    _, result = _rodar(tmp_path, scripted, settings)
+
+    assert result.gate.approved
+    assert result.gate.findings == []

@@ -459,3 +459,52 @@ def test_gravar_embalagem_short_nao_escreve_secoes_do_longo(scripted, roteiro_sh
     markdown = caminho_md.read_text(encoding="utf-8")
     assert "## Títulos" in markdown and "## Tags" in markdown
     assert "## Thumbnail" not in markdown and "## Comentário fixado" not in markdown
+
+
+def _capturar_prompts(monkeypatch):
+    from forge.agents import embalagem
+
+    prompts = []
+
+    def invoke(model, schema, messages, **kwargs):
+        prompts.append(messages[0].content)
+        return _proposta()
+
+    monkeypatch.setattr(embalagem, "invoke_structured", invoke)
+    return prompts
+
+
+def test_embalar_inclui_termos_no_prompt(monkeypatch, roteiro_longo):
+    prompts = _capturar_prompts(monkeypatch)
+
+    embalar(object(), roteiro_longo(), CITACOES, termos_publico=["estoicismo prático", "calma"])
+
+    assert "## Termos que o público digita" in prompts[0]
+    assert "- estoicismo prático" in prompts[0]
+    assert "- calma" in prompts[0]
+    assert "sem volume de busca" in prompts[0]
+
+
+def test_embalar_sem_termos_prompt_igual_ao_de_hoje(monkeypatch, roteiro_longo):
+    prompts = _capturar_prompts(monkeypatch)
+    roteiro = roteiro_longo()
+
+    embalar(object(), roteiro, CITACOES)
+    embalar(object(), roteiro, CITACOES, termos_publico=[])
+    embalar(object(), roteiro, CITACOES, termos_publico=None)
+
+    assert "Termos que o público digita" not in prompts[0]
+    assert prompts[0] == prompts[1] == prompts[2]
+
+
+def test_termos_do_publico_dedup_e_limite():
+    from forge.agents.embalagem import termos_do_publico
+
+    resumo = {
+        "sugestoes": ["Estoicismo", "calma"],
+        "palavras_chave": ["estoicismo", "paz", " ", "Calma", "foco"],
+    }
+
+    assert termos_do_publico(resumo) == ["Estoicismo", "calma", "paz", "foco"]
+    assert termos_do_publico(resumo, maximo=2) == ["Estoicismo", "calma"]
+    assert termos_do_publico({}) == []

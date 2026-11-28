@@ -15,7 +15,9 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
-from forge.agents.embalagem import EmbalagemReprovada, embalar, gravar_embalagem
+from forge.agents.embalagem import (
+    EmbalagemReprovada, embalar, gravar_embalagem, termos_do_publico,
+)
 from forge.agents.midia import (
     CoberturaInsuficiente,
     _conferir_cobertura_relativa,
@@ -43,9 +45,12 @@ from forge.executors.abertura import aplicar_direcao_visual, renderizar_abertura
 from forge.executors.lm_studio import LMStudioManager
 from forge.gpu.liberadores import montar_broker
 from forge.infrastructure.config import Settings
+from forge.infrastructure.logging import get_logger
 from forge.llms.model import build_chat_model
+from forge.repositories.connection import Database
 from forge.services.artefatos import _parse_blocos
 from forge.services.citacoes import citacoes_da_run
+from forge.services.demanda import demanda_service_padrao
 from forge.services.persistencia import carregar_modelo, gravar_modelo
 from forge.services.worker import EventSink
 
@@ -122,6 +127,48 @@ def _plan_work_items(plan: PlanoMidia) -> list[WorkItemPlan]:
     ]
 
 
+log = get_logger(__name__)
+
+
+def _demanda(run_dir: Path, tema: str, settings: Settings) -> tuple[list[str], str]:
+    """Termos que o público digita sobre o tema, e o estado da coleta.
+
+    `video/demanda.json` guarda o resultado inteiro mais `termos`; só um
+    resultado `ok` é reaproveitado (um bloqueio gravado travaria a run para
+    sempre), e arquivo ilegível é recalculado. Sem coleta aberta ou sem banco do
+    Studio é `desligada`; nenhuma falha daqui derruba a etapa.
+    """
+    caminho = run_dir / "video" / "demanda.json"
+    if caminho.is_file():
+        try:
+            gravado = json.loads(caminho.read_text(encoding="utf-8"))
+            termos = [str(t) for t in gravado["termos"]]
+            if gravado.get("estado") == "ok":
+                return termos, "ok"
+        except (OSError, ValueError, KeyError, TypeError):
+            log.warning("demanda_json_ilegivel", caminho=str(caminho))
+    try:
+        db_path = Path(settings.studio_db_path)
+        if not db_path.is_file():
+            return [], "desligada"
+        servico = demanda_service_padrao(Database(db_path), settings)
+        if servico is None:
+            return [], "desligada"
+        resumo = servico.pesquisar(tema)
+        termos = termos_do_publico(resumo)
+        estado = str(resumo.get("estado") or "erro")
+        if estado == "ok":
+            caminho.parent.mkdir(parents=True, exist_ok=True)
+            caminho.write_text(
+                json.dumps({**resumo, "termos": termos}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
+        return termos, estado
+    except Exception as erro:  # noqa: BLE001 - demanda é sinal extra, nunca derruba a etapa
+        log.warning("demanda_indisponivel", tipo_erro=type(erro).__name__, error=str(erro))
+        return [], "erro"
+
+
 class MediaPlanExecutor(StageImplementation):
     def __init__(
         self,
@@ -138,6 +185,7 @@ class MediaPlanExecutor(StageImplementation):
         self._plano: PlanoMidia | None = None
         self._work_item_plans: list[WorkItemPlan] = []
         self._pre_gate: GateResult | None = None
+        self._estado_demanda = "desligada"
 
     @property
     def work_item_plans(self) -> list[WorkItemPlan]:
@@ -216,6 +264,7 @@ class MediaPlanExecutor(StageImplementation):
         self._plano = None
         self._work_item_plans = []
         self._pre_gate = None
+        self._estado_demanda = "desligada"
         # Tudo daqui em diante lê as settings do perfil da run: no Short, o alvo
         # de mídia e as dimensões da imagem mudam; no longo, ficam como estão.
         settings = context.perfil.aplicar(self.settings)
@@ -363,6 +412,9 @@ class MediaPlanExecutor(StageImplementation):
             if proposta_editorial else None
         )
         diretrizes = {"diretrizes_editoriais": direcao} if direcao else {}
+        termos, self._estado_demanda = _demanda(context.run_dir, roteiro.tema, settings)
+        if termos:
+            diretrizes["termos_publico"] = termos
         embalagem = embalar(
             model, roteiro, citacoes_da_run(context.run_dir, roteiro),
             aviso_ia=settings.aviso_ia, run_dir=context.run_dir, perfil=perfil, **diretrizes,
@@ -471,9 +523,21 @@ class MediaPlanExecutor(StageImplementation):
                 findings=findings,
                 metrics={"blocks": len(plano.blocos), "beats": len(plano.beats)},
             )
+        avisos: list[GateFinding] = []
+        if self._estado_demanda not in ("ok", "desligada"):
+            avisos.append(
+                GateFinding(
+                    code="demanda_ausente",
+                    message=(
+                        "Embalagem sem termos do público: coleta aberta "
+                        f"{self._estado_demanda}"
+                    ),
+                )
+            )
         return GateResult(
             approved=True,
             code="media_plan_approved",
+            findings=avisos,
             metrics={"blocks": len(plano.blocos), "beats": len(plano.beats)},
         )
 

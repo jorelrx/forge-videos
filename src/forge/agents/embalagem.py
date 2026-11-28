@@ -293,6 +293,34 @@ def _fmt_achados(report: ScriptGateReport | None) -> str:
     )
 
 
+def termos_do_publico(resumo: dict, *, maximo: int = 15) -> list[str]:
+    """Termos do resumo de demanda: sugestões primeiro, depois palavras-chave.
+
+    Sem duplicata (casefold) e no máximo `maximo`; é o insumo de título e tags.
+    """
+    vistos: set[str] = set()
+    termos: list[str] = []
+    for chave in ("sugestoes", "palavras_chave"):
+        for termo in resumo.get(chave) or []:
+            texto = str(termo).strip()
+            if not texto or texto.casefold() in vistos:
+                continue
+            vistos.add(texto.casefold())
+            termos.append(texto)
+            if len(termos) >= maximo:
+                return termos
+    return termos
+
+
+def _bloco_termos(termos: list[str]) -> str:
+    lista = "\n".join(f"- {termo}" for termo in termos)
+    return (
+        "\n\n## Termos que o público digita\n\n" + lista
+        + "\n\nSinais relativos do autocomplete do YouTube, sem volume de busca. "
+        "Use como insumo de título e tags só quando o roteiro cumpre o que o termo promete."
+    )
+
+
 def embalar(
     model,
     roteiro: Roteiro,
@@ -301,6 +329,7 @@ def embalar(
     aviso_ia: bool = True,
     run_dir: Path | None = None,
     diretrizes_editoriais: str = "",
+    termos_publico: list[str] | None = None,
     perfil: PerfilFormato = PERFIL_LONGO,
 ) -> Embalagem:
     """Propõe, monta e confere a embalagem; uma segunda tentativa se reprovar.
@@ -323,6 +352,8 @@ def embalar(
         )
         if diretrizes_editoriais:
             prompt += "\n\n## Proposta editorial aprovada\n\n" + diretrizes_editoriais
+        if termos_publico:
+            prompt += _bloco_termos(termos_publico)
         proposta = invoke_structured(
             model, schema, [HumanMessage(content=prompt)],
             run_dir=run_dir, etapa="embalagem", subfase=f"tentativa{tentativa}",

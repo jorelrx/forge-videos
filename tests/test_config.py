@@ -329,7 +329,8 @@ def test_config_etapas_paralelas_padrao_e_env(monkeypatch):
     assert Settings(_env_file=None).etapas_paralelas is False
 
 
-def test_coleta_aberta_padroes():
+def test_coleta_aberta_padroes(monkeypatch):
+    monkeypatch.delenv("FORGE_MENTE_CANAL_COLETA_ABERTA", raising=False)
     s = Settings(_env_file=None)
     assert s.mente_canal_coleta_aberta is True
     assert (s.mente_canal_aberta_pausa_s, s.mente_canal_aberta_bloqueio_horas) == (2, 6)

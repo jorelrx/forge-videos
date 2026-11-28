@@ -46,6 +46,8 @@ class YdlFalso:
 
 def settings(**kw):
     kw.setdefault("mente_canal_aberta_pausa_s", 0)
+    # A suíte desliga a coleta por ambiente; aqui ela é o objeto do teste (rede é falsa).
+    kw.setdefault("mente_canal_coleta_aberta", True)
     return Settings(_env_file=None, anthropic_api_key="k", **kw)
 
 

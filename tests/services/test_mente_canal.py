@@ -1035,7 +1035,8 @@ def test_estudos_da_sessao_montam_coletor_aberto_e_cota_zero(db, settings, monke
     monkeypatch.setattr(mc, "coletor_real", lambda yt: ColetorFalso())
     leitores = _leitores(youtube=lambda: object())
     repo_estudos = EstudosRepository(db)
-    estudos = mc._montar_estudos(db, settings, repo_estudos, leitores, CANAL, "s1", None,
+    ligada = settings.model_copy(update={"mente_canal_coleta_aberta": True})
+    estudos = mc._montar_estudos(db, ligada, repo_estudos, leitores, CANAL, "s1", None,
                                  lambda: datetime.now(UTC))
     assert montados == [1] and estudos.aberto is not None and estudos.demanda is not None
     assert estudos.no_catalogo("dQw4w9WgXcQ") is False
@@ -1046,7 +1047,7 @@ def test_estudos_da_sessao_montam_coletor_aberto_e_cota_zero(db, settings, monke
         ).fetchall()
     assert [tuple(r) for r in linhas] == [("s1", "aberta.sugestoes", 0)]
 
-    desligada = settings.model_copy(update={"mente_canal_coleta_aberta": False})
+    desligada = ligada.model_copy(update={"mente_canal_coleta_aberta": False})
     sem = mc._montar_estudos(db, desligada, repo_estudos, leitores, CANAL, "s2", None,
                              lambda: datetime.now(UTC))
     assert sem.aberto is None and sem.demanda is None and montados == [1]

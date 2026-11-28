@@ -94,6 +94,20 @@ def lacunas_em_tmp_path(monkeypatch, tmp_path):
     )
 
 
+@pytest.fixture(autouse=True)
+def coleta_aberta_desligada(monkeypatch):
+    """Nenhum teste chega ao YouTube ou ao autocomplete do Google por omissão.
+
+    A coleta aberta nasce ligada em `Settings`, e caminhos como o
+    `plano_midia` a acionam sozinhos quando há banco do Studio. Um 429 real
+    ainda gravaria o disjuntor no diretório de saída. Mesmo desenho da
+    fixture acima: variável de ambiente, para valer em toda construção de
+    `Settings`; o teste que precisa do coletor passa
+    `mente_canal_coleta_aberta=True` no construtor.
+    """
+    monkeypatch.setenv("FORGE_MENTE_CANAL_COLETA_ABERTA", "false")
+
+
 # ---------------------------------------------------------------------------
 # Roteiro no tamanho do canal (11-16 min). Os alvos por seção passaram de
 # dezenas para centenas de palavras; montar isso à mão em cada teste esconderia

@@ -103,6 +103,11 @@ def trecho_do_pico(pico: dict, segmentos: list[dict], *, limite: int = 300) -> s
     return " ".join(falas)[:limite]
 
 
+def busca_incompleta(resultados: list[dict]) -> bool:
+    """Busca com resultados, mas nenhum com views: a concorrência não sai dela."""
+    return bool(resultados) and all(r.get("views") is None for r in resultados)
+
+
 def concorrencia(resultados: list[dict], agora: datetime) -> dict:
     taxas: list[float] = []
     recentes = 0

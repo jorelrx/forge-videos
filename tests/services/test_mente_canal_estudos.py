@@ -653,6 +653,17 @@ def test_buscar_videos_limite_e_ok(repo, relogio, tmp_path):
     _, ok = _com_aberto(repo, relogio, tmp_path, Aberto())
     r = ok.buscar_videos("tema", 5)
     assert r["estado"] == "ok" and r["concorrencia"]["total"] == 1
+    assert r["motivo"] is None
+
+
+def test_buscar_videos_incompleta_diz_o_motivo(repo, relogio, tmp_path):
+    sem_views = [{"video_id": "v1", "titulo": "T", "canal_id": None, "views": None,
+                  "duracao": 90, "publicado_em": None}]
+    aberto = Aberto(busca=ResultadoAberto("ok", sem_views, motivo="busca_incompleta",
+                                          operacao="aberta.busca"))
+    _, estudos = _com_aberto(repo, relogio, tmp_path, aberto)
+    r = estudos.buscar_videos("tema", 5)
+    assert r["motivo"] == "busca_incompleta" and r["resultados"][0]["video_id"] == "v1"
 
 
 def test_pesquisar_demanda(repo, db, relogio, tmp_path):

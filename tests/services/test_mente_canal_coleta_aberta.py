@@ -160,6 +160,58 @@ def test_busca_modo_plano(tmp_path):
     assert r.operacao == "aberta.busca"
 
 
+class YdlSequencia:
+    """Fábrica que devolve um `info` diferente a cada extração."""
+
+    def __init__(self, infos):
+        self.infos = list(infos)
+        self.registro = []
+
+    def __call__(self, opts):
+        return YdlFalso(opts, info=self.infos.pop(0), registro=self.registro)
+
+
+def _entradas(n, *, views):
+    return {"entries": [{"id": f"v{i}", "title": f"T{i}",
+                         "channel_id": f"UC{i}" if views else None,
+                         "view_count": 100 * (i + 1) if views else None, "duration": 90}
+                        for i in range(n)]}
+
+
+def test_busca_sem_views_tenta_de_novo_uma_vez(tmp_path):
+    fabrica = YdlSequencia([_entradas(3, views=False), _entradas(3, views=True)])
+    c = coletor(tmp_path, fabrica=fabrica)
+    r = c.buscar_videos("cosmos", 3)
+    assert len(fabrica.registro) == 2
+    assert r.estado == "ok" and r.motivo is None
+    assert [x["views"] for x in r.dados] == [100, 200, 300]
+    assert c.estado()["chamadas"] == 2
+
+
+def test_busca_sem_views_duas_vezes_marca_incompleta(tmp_path):
+    fabrica = YdlSequencia([_entradas(3, views=False), _entradas(3, views=False)])
+    r = coletor(tmp_path, fabrica=fabrica).buscar_videos("cosmos", 3)
+    assert len(fabrica.registro) == 2
+    assert r.estado == "ok" and r.motivo == "busca_incompleta"
+    assert [x["video_id"] for x in r.dados] == ["v0", "v1", "v2"]
+
+
+def test_busca_sem_views_respeita_teto_na_nova_tentativa(tmp_path):
+    fabrica = YdlSequencia([_entradas(3, views=False)])
+    r = coletor(tmp_path, fabrica=fabrica, mente_canal_max_chamadas_abertas=1).buscar_videos(
+        "cosmos", 3)
+    assert len(fabrica.registro) == 1
+    assert r.estado == "ok" and r.motivo == "busca_incompleta"
+
+
+def test_busca_com_alguma_view_nao_repete(tmp_path):
+    info = _entradas(3, views=True)
+    info["entries"][0]["view_count"] = None
+    fabrica = YdlSequencia([info])
+    r = coletor(tmp_path, fabrica=fabrica).buscar_videos("cosmos", 3)
+    assert len(fabrica.registro) == 1 and r.motivo is None
+
+
 def http_sugestoes(corpo: bytes, status=200, vistos=None):
     def handler(request):
         if vistos is not None:

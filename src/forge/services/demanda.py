@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 
 from forge.domain.mente_canal_demanda import (
     ROTULO_DEMANDA,
+    busca_incompleta,
     concorrencia,
     demanda,
     normalizar_termo,
@@ -24,6 +25,7 @@ log = get_logger(__name__)
 MAX_RESULTADOS_BUSCA = 20
 # Do mais grave para o menos grave: é a ordem em que o estado das duas falhas é escolhido.
 _PIOR_PRIMEIRO = ("bloqueado", "limite", "indisponivel", "erro", "sem_dado")
+_DEFINITIVOS = ("ok", "sem_dado")
 
 
 def _pior_estado(estados: list[str]) -> str:
@@ -100,9 +102,18 @@ class DemandaService:
         textos = [r.get("titulo") or "" for r in busca] + sugestoes
         chaves = palavras_chave(textos, idioma=idioma)
         quando = self.agora()
-        self.repo.salvar(termo, idioma, regiao, sugestoes=sugestoes, busca=busca,
-                         palavras_chave=chaves, quando=quando)
-        log.info("demanda_coletada", termo=termo, sugestoes=len(sugestoes), busca=len(busca))
+        # Só vai ao cache o que é resposta definitiva das duas metades (`ok` ou
+        # `sem_dado`) e uma busca com views: o cache vale 7 dias, e uma metade
+        # que falhou ou veio incompleta deixaria a concorrência vazia esse tempo todo.
+        definitiva = (
+            sug.estado in _DEFINITIVOS and bus.estado in _DEFINITIVOS
+            and not busca_incompleta(busca)
+        )
+        if definitiva:
+            self.repo.salvar(termo, idioma, regiao, sugestoes=sugestoes, busca=busca,
+                             palavras_chave=chaves, quando=quando)
+        log.info("demanda_coletada", termo=termo, sugestoes=len(sugestoes), busca=len(busca),
+                 gravada=definitiva)
         return self._resposta(
             termo, "ok", False, quando.astimezone(UTC).isoformat(timespec="microseconds"),
             sugestoes, busca, chaves,

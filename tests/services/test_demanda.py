@@ -76,13 +76,35 @@ def test_pior_estado_ordem(tmp_path):
     assert s.pesquisar("x")["estado"] == "indisponivel"
 
 
-def test_parcial_grava_e_marca_ok(tmp_path):
+def test_parcial_responde_ok_mas_nao_grava(tmp_path):
+    # Uma metade que falhou ficaria 7 dias no cache: a próxima chamada tenta de novo.
     coletor = ColetorFalso(bus=ResultadoAberto("erro", operacao="aberta.busca"))
     s, _, _, repo = _montar(tmp_path, coletor)
     r = s.pesquisar("estoicismo")
     assert r["estado"] == "ok" and r["concorrencia"]["total"] == 0
+    assert r["sugestoes"] and r["do_cache"] is False
+    assert repo.ler("estoicismo", "pt", "BR") is None
+    assert s.pesquisar("estoicismo")["do_cache"] is False
+
+
+def test_sem_dado_e_resposta_definitiva_e_grava(tmp_path):
+    coletor = ColetorFalso(bus=ResultadoAberto("sem_dado", operacao="aberta.busca"))
+    s, _, _, repo = _montar(tmp_path, coletor)
+    assert s.pesquisar("estoicismo")["estado"] == "ok"
     assert repo.ler("estoicismo", "pt", "BR") is not None
-    assert s.pesquisar("estoicismo")["do_cache"] is True
+
+
+def test_busca_incompleta_nao_grava(tmp_path):
+    # O YouTube às vezes devolve a busca plana sem views nem canal; a concorrência
+    # sairia vazia e ficaria no cache por 7 dias.
+    sem_views = [{"video_id": f"v{i}", "titulo": f"T{i}", "canal_id": None, "views": None,
+                  "duracao": 600, "publicado_em": None} for i in range(4)]
+    coletor = ColetorFalso(bus=ResultadoAberto("ok", sem_views, motivo="busca_incompleta",
+                                               operacao="aberta.busca"))
+    s, _, _, repo = _montar(tmp_path, coletor)
+    r = s.pesquisar("estoicismo")
+    assert r["estado"] == "ok" and r["concorrencia"]["mediana_views"] is None
+    assert repo.ler("estoicismo", "pt", "BR") is None
 
 
 def test_ao_chamar_recebe_operacoes(tmp_path):

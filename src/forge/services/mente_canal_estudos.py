@@ -466,6 +466,9 @@ class EstudosMente:
         return {
             "consulta": consulta,
             "estado": resultado.estado,
+            # `busca_incompleta`: o YouTube devolveu a busca sem views; os vídeos valem,
+            # a concorrência não.
+            "motivo": resultado.motivo if resultado.estado == "ok" else None,
             "resultados": resultados,
             "concorrencia": concorrencia(resultados, self.agora()),
         }

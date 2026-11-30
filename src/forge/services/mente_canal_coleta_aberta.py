@@ -16,7 +16,7 @@ import json
 import os
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Generic, Literal, Protocol, TypeVar
@@ -24,6 +24,7 @@ from typing import Any, Generic, Literal, Protocol, TypeVar
 import httpx
 from filelock import FileLock
 
+from forge.domain.mente_canal_demanda import busca_incompleta
 from forge.infrastructure.config import Settings
 from forge.infrastructure.logging import get_logger
 
@@ -248,7 +249,18 @@ class _ColetorAbertoReal:
                      "duracao": e.get("duration"), "publicado_em": None}
                     for e in (info or {}).get("entries") or [] if e and e.get("id")]
 
-        return self._ir("aberta.busca", corpo, usa_ydl=True)
+        primeira = self._ir("aberta.busca", corpo, usa_ydl=True)
+        if primeira.estado != "ok" or not busca_incompleta(primeira.dados or []):
+            return primeira
+        # Medido ao vivo em 2026-11-30: parte das respostas da busca plana chega sem
+        # views nem canal (variação do lado do YouTube), e a concorrência sairia vazia.
+        # Uma nova tentativa, que conta no teto e respeita a pausa como qualquer ida.
+        log.info("mente_canal_busca_incompleta", consulta_chars=len(consulta))
+        segunda = self._ir("aberta.busca", corpo, usa_ydl=True)
+        if segunda.estado == "ok" and not busca_incompleta(segunda.dados or []):
+            return segunda
+        melhor = segunda if segunda.estado == "ok" else primeira
+        return replace(melhor, motivo="busca_incompleta")
 
     def sugestoes(self, termo: str) -> ResultadoAberto[list[str]]:
         def corpo():

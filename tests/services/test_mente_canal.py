@@ -642,6 +642,17 @@ def test_contexto_do_ciclo_traz_experimentos_e_rebaixamentos(db, repo, settings,
     assert "instrucoes" not in entrada
 
 
+def test_prompts_falam_de_demanda_e_coleta_aberta():
+    diario = load_prompt("mente_canal_ciclo_diario")
+    assert "pesquisar_demanda" in diario and "sem volume de busca" in diario
+    assert diario.index("pesquisar_demanda") < diario.index("Verifique o tema no acervo")
+    for nome in ("mente_canal_ciclo_semanal", "mente_canal_pedido_video"):
+        assert "pesquisar_demanda" in load_prompt(nome)
+    sistema = load_prompt("mente_canal_sistema")
+    assert "replays relativos, não retenção" in sistema
+    assert "evidência no texto de uma análise ou lição" in sistema
+
+
 def test_prompts_falam_de_experimentos():
     assert "nunca aprova, rebaixa nem promove" in load_prompt("mente_canal_sistema")
     assert "atualizar_placar" in load_prompt("mente_canal_ciclo_diario")

@@ -46,8 +46,10 @@ export function MenteVisaoGeral({ estado, onAbrirSessao, ultimaSessao = null, ca
 }) {
   const { rotulo, tom } = situacao(estado);
   const andamento = estado.sessao_em_andamento;
-  const conexao = ultimaSessao?.erro_codigo ? ERRO_CONEXAO[ultimaSessao.erro_codigo] : undefined;
-  const falha = !conexao && ultimaSessao && !andamento ? ROTULO_FALHA[ultimaSessao.estado] : undefined;
+  const erroConexao = ultimaSessao?.erro_codigo ? ERRO_CONEXAO[ultimaSessao.erro_codigo] : undefined;
+  // Falha de conexão já resolvida (canal reconectado depois do ciclo) não vira aviso.
+  const conexao = erroConexao && estado.conexao_dono !== "ok" ? erroConexao : undefined;
+  const falha = !erroConexao && ultimaSessao && !andamento ? ROTULO_FALHA[ultimaSessao.estado] : undefined;
   const fracao = estado.limite_dia_usd > 0 ? Math.min(1, estado.custo_hoje_usd / estado.limite_dia_usd) : 0;
   const relatorio = estado.ultimo_relatorio;
 

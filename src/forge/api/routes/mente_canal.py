@@ -89,6 +89,7 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "ultimo_relatorio": None,
         "uso_semana": None,
         "decisoes_pendentes": 0,
+        "conexao_dono": None,
     }
     from forge.repositories.mente_canal_plano import PlanoRepository
     from forge.services.mente_canal_plano import PlanoMente
@@ -115,7 +116,26 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "custo_hoje_usd": repo.custo_do_dia(canal_id, agora.astimezone(fuso).date(), fuso),
         "sessao_em_andamento": repo.sessao_em_andamento(canal_id),
         "ultimo_relatorio": repo.ultimo_relatorio(canal_id),
+        "conexao_dono": _conexao_dono(db, settings, estado.dono, canal_id),
     }
+
+
+def _conexao_dono(db, settings, dono: str | None, canal_id: str) -> str | None:
+    """Estado atual do vínculo que os ciclos usam (o do dono), sem rede.
+
+    O aviso de conexão da Mente vem do erro da última sessão; sem isto ele ficava
+    na tela depois da reconexão, até o próximo ciclo rodar.
+    """
+    from forge.repositories.acesso_canais import conectado
+
+    if not dono:
+        return None
+    with db.connection() as conn:
+        row = conn.execute("SELECT credencial, escopos FROM acesso_canais WHERE conta_id=? AND canal_id=?",
+                           (dono, canal_id)).fetchone()
+    if row is None:
+        return "sem_vinculo"
+    return "ok" if conectado(row["credencial"], row["escopos"], settings) else "reconectar"
 
 
 def _agendar(request: Request, tarefas: BackgroundTasks, canal_id: str, sessao_id: str) -> None:

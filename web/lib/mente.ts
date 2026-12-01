@@ -60,6 +60,8 @@ export interface EstadoMente {
   ultimo_relatorio: RelatorioGravado | null;
   uso_semana?: UsoSemana | null;
   decisoes_pendentes?: number;
+  /** Vínculo do dono (o que os ciclos usam) agora: "ok" esconde aviso de conexão antigo. */
+  conexao_dono?: "ok" | "reconectar" | "sem_vinculo" | null;
 }
 
 export interface SessaoResumo {

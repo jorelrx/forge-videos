@@ -158,6 +158,16 @@ describe("página da Mente", () => {
     expect(screen.getByRole("region", { name: "Último relatório" })).not.toBeNull();
   });
 
+  it("esconde o aviso de conexão quando o canal já foi reconectado depois da falha", async () => {
+    const f = fontes({ ...ATIVA, conexao_dono: "ok" }, {
+      ultimaSessao: vi.fn(async () => sessao({ estado: "falhou", erro_codigo: "reconectar", erro: "Credencial expirada." })),
+    });
+    render(<Mente canal="UC1" fontes={f} />);
+    await screen.findByRole("region", { name: "Estado da Mente" });
+    await waitFor(() => expect(f.ultimaSessao).toHaveBeenCalled());
+    expect(screen.queryByRole("region", { name: "Conexão do canal" })).toBeNull();
+  });
+
   it("pede para reconectar o canal quando a última sessão perdeu o acesso", async () => {
     const f = fontes(ATIVA, {
       ultimaSessao: vi.fn(async () => sessao({ estado: "falhou", erro_codigo: "reconectar", erro: "Credencial expirada." })),

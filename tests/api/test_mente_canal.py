@@ -72,6 +72,24 @@ def test_estado_inicial_desligada(client):
     assert corpo["modelo"] == "claude-sonnet-5-5"
 
 
+def test_estado_diz_a_conexao_atual_do_dono(client, tmp_path):
+    import json
+
+    from forge.services.youtube_auth import ESCOPOS_CANAL
+    assert client.get(BASE).json()["conexao_dono"] is None  # desligada: sem dono
+    client.post(BASE + "/ativar")
+    # Vínculo sem credencial (ciclo falharia com `reconectar`).
+    assert client.get(BASE).json()["conexao_dono"] == "reconectar"
+    token = tmp_path / "token.json"
+    token.write_text(json.dumps({"cliente": "studio", "tokens": {
+        "access_token": "a", "refresh_token": "r"}}), encoding="utf-8")
+    with client.app.state.services.commands.db.transaction() as conn:
+        conn.execute("UPDATE acesso_canais SET credencial=?, escopos=? WHERE canal_id=?",
+                     (str(token), " ".join(ESCOPOS_CANAL), CANAL))
+    # Reconectado: o aviso de uma falha de conexão anterior deixa de valer.
+    assert client.get(BASE).json()["conexao_dono"] == "ok"
+
+
 def test_ativar_e_rodar_ciclo_grava_sessao(client):
     _roteirizar(client, _ciclo_ok())
     ativada = client.post(BASE + "/ativar")

@@ -91,7 +91,7 @@ def _verificar(resposta: httpx.Response) -> httpx.Response:
         )
     if resposta.status_code == 401:
         raise YouTubeAuthError(
-            "Sessão Google recusada pela API; execute forge auth youtube login"
+            "Sessão Google recusada pela API; reconecte o canal pelo aviso no topo do Studio"
         )
     raise YouTubeError(f"YouTube recusou ({resposta.status_code} {motivo}): {mensagem}".strip(),
                        status=resposta.status_code)

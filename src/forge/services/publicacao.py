@@ -449,9 +449,7 @@ class Publicador:
     def __init__(self, settings, *, canais=None, cliente_factory=None,
                  iniciar_thread=None):
         self.settings = settings
-        if canais is None:
-            from forge.services.youtube_canais import CanaisYouTube
-            canais = CanaisYouTube(settings)
+        # Vínculos de `acesso_canais` (`AcessoCanais`); sem padrão: quem publica diz de qual conta.
         self.canais = canais
         if cliente_factory is None:
             from forge.services.youtube import YouTubeClient
@@ -466,7 +464,7 @@ class Publicador:
         threading.Thread(target=alvo, name="forge-publicacao", daemon=True).start()
 
     def conectado(self) -> bool:
-        return bool(self.canais.listar())
+        return bool(self.canais and self.canais.listar())
 
     def em_andamento(self, run_dir: Path) -> bool:
         with self._trava:
@@ -492,10 +490,10 @@ class Publicador:
                 raise PublicacaoEmAndamento("Publicação desta run já está em andamento")
             verificar_pedido(run_dir, titulo=titulo, publicar_em=publicar_em,
                              agora=datetime.now(timezone.utc))
-            if not canais.listar():
+            if canais is None or not canais.listar():
                 raise YouTubeAuthError(
-                    "Nenhum canal do YouTube conectado. Conecte uma conta Google na aba "
-                    "Publicação ou rode forge auth youtube login")
+                    "Nenhum canal do YouTube conectado. Conecte o canal pelo Studio "
+                    "(Entrar com Google ou aviso no topo da página)")
             # O que já subiu pertence ao canal gravado; o pedido só vale do zero.
             canal = canal_da_retomada(run_dir) or canal_id or canais.padrao()
             try:

@@ -23,6 +23,7 @@ from forge.api.routes import publication
 from forge.api.routes import youtube
 from forge.api.routes import sessao
 from forge.services.sessao_studio import SessaoStudio, GoogleOIDC
+from forge.services.vinculo_google import VinculoGoogle
 from forge.services.maquina_estados import TransicaoInvalida
 from forge.repositories.board_criativo import liberar_analises_orfas
 from forge.repositories.shorts import liberar_lotes_orfaos
@@ -45,9 +46,9 @@ class ApiServices:
     workflow_version: int = 1
     # Publicação no YouTube; `None` cria o padrão a partir de `settings`.
     publicador: Any = None
-    # Canais do YouTube e login pelo painel; `None` cria o padrão.
-    youtube: Any = None
     oidc: Any = None
+    # Passo do canal do login (`VinculoGoogle`); `None` cria o padrão.
+    vinculo: Any = None
 
 
 def build_api_services(settings: Any) -> ApiServices:
@@ -71,12 +72,12 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     resolved = services or build_api_services(None)
     app = FastAPI(title="Forge Video Studio", version="1")
     app.state.services = resolved
-    app.state.tentativas_youtube = {}
     app.state.sessoes = SessaoStudio(resolved.commands.db)
     liberar_analises_orfas(resolved.commands.db)
     liberar_lotes_orfaos(resolved.commands.db)
     liberar_sessoes_orfas(resolved.commands.db)
     app.state.oidc = resolved.oidc or GoogleOIDC(resolved.settings)
+    app.state.vinculo = resolved.vinculo or VinculoGoogle(resolved.settings)
 
     @app.exception_handler(KeyError)
     async def key_error(request, exc):

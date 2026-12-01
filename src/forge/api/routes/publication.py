@@ -41,8 +41,8 @@ def _publicador(request: Request) -> Publicador:
         return services.publicador
     publicador = getattr(request.app.state, "publicador_padrao", None)
     if publicador is None:
-        from forge.api.routes.youtube import conta_youtube
-        publicador = Publicador(services.settings, canais=conta_youtube(request).canais)
+        # Sem canais próprios: cada pedido leva os da conta (`_canais`).
+        publicador = Publicador(services.settings)
         request.app.state.publicador_padrao = publicador
     return publicador
 

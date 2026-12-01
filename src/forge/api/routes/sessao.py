@@ -94,6 +94,11 @@ async def callback(request: Request):
                  if len(estados) == 1 else None)
     if not tentativa:
         raise HTTPException(400, "Tentativa de login inválida ou expirada")
+    if tentativa["tipo"] == "canal":
+        from forge.api.routes.youtube import concluir_vinculo
+        resposta = await concluir_vinculo(request, tentativa)
+        resposta.delete_cookie(COOKIE_LOGIN, path=CALLBACK)
+        return resposta
     if params.get("error") == "access_denied":
         raise HTTPException(400, "O Google recusou ou cancelou a autorização.")
     if "error" in params or len(params.getlist("code")) != 1:
@@ -107,10 +112,32 @@ async def callback(request: Request):
                                                 info.get("picture"), anterior=request.cookies.get(COOKIE, ""))
     except Exception:
         raise HTTPException(400, "Falha na validação do login Google") from None
-    resposta = RedirectResponse(origem + tentativa["retorno"], 303)
-    resposta.delete_cookie(COOKIE_LOGIN, path=CALLBACK)
+    resposta = _encadear_canal(request, sub, token, tentativa["retorno"])
+    if resposta is None:
+        resposta = RedirectResponse(origem + tentativa["retorno"], 303)
+        resposta.delete_cookie(COOKIE_LOGIN, path=CALLBACK)
     _cookie(resposta, origem, COOKIE, token, DURACAO)
     return resposta
+
+
+def _encadear_canal(request, conta_id, token, retorno):
+    """Sem canal utilizável, o login segue direto para o consentimento do YouTube.
+
+    Quem já tem canal conectado volta ao Studio sem passar pelo Google de novo;
+    canal expirado ou incompleto é reconectado pelo aviso do cabeçalho.
+    """
+    from forge.api.routes.youtube import iniciar_vinculo
+    from forge.repositories.acesso_canais import AcessoCanais
+    from forge.services.sessao_studio import digest
+
+    services = request.app.state.services
+    painel = AcessoCanais(services.commands.db, conta_id, services.settings).painel()
+    if any(c["conectado"] for c in painel["canais"]):
+        return None
+    try:
+        return iniciar_vinculo(request, retorno, digest(token))
+    except HTTPException:
+        return None
 
 
 @sessao_router.post("/sessao/sair", status_code=204)

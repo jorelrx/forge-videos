@@ -268,7 +268,7 @@ describe("Publicar no YouTube", () => {
   it("oferece reconexão e bloqueia envio até conectar o canal da aba", async () => {
     stubPublication([res(200, {estado:null, em_andamento:false, conectado:false})]);
     render(<Publication runs={RUNS} loadArtifacts={async () => FULL} />);
-    await screen.findByRole("button", {name:"Reconectar YouTube"});
+    await screen.findByText("Reconecte o canal pelo aviso no topo da página.");
     expect((screen.getByRole("button", {name:"Enviar ao YouTube"}) as HTMLButtonElement).disabled).toBe(true);
   });
 

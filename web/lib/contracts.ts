@@ -483,21 +483,14 @@ export interface YouTubeCanal {
   titulo: string;
   thumbnail: string | null;
   padrao: boolean;
+  /** Credencial utilizável e com todas as permissões; falso pede reconexão pelo cabeçalho. */
+  conectado: boolean;
 }
 
-export type YouTubeLoginStatus = "inativo" | "aguardando" | "concluido" | "falhou";
-
-export interface YouTubeLogin {
-  status: YouTubeLoginStatus;
-  url: string | null;
-  erro: string | null;
-  canal_id: string | null;
-}
-
+/** `GET /api/canais`: os vínculos da conta da sessão. */
 export interface YouTubeView {
-  cliente_configurado: boolean;
   canais: YouTubeCanal[];
-  login: YouTubeLogin;
+  ultimo_canal_id: string | null;
 }
 
 /** Propostas de Short derivadas de uma run longa (`/api/runs/{id}/shorts`). */

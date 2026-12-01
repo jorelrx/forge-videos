@@ -6,17 +6,14 @@ import {
   type Confianca, type EstadoMente, type SessaoResumo,
 } from "../lib/mente";
 import { MenteVisaoPlano } from "./mente-visao-plano";
-import { VinculoCanal } from "./vinculo-canal";
 
 /** Erros de sessão que só se resolvem vinculando o canal de novo. */
-const ERRO_CONEXAO: Record<string, { texto: string; analytics: boolean }> = {
+const ERRO_CONEXAO: Record<string, { texto: string }> = {
   reconectar: {
-    texto: "A conexão do YouTube expirou e a Mente não conseguiu ler o canal no último ciclo. Reconecte o canal para os próximos ciclos funcionarem.",
-    analytics: false,
+    texto: "A conexão do YouTube expirou e a Mente não conseguiu ler o canal no último ciclo. Reconecte o canal pelo aviso no topo da página para os próximos ciclos funcionarem.",
   },
   sem_autorizacao: {
-    texto: "O canal não autorizou a leitura do YouTube Analytics, e a Mente depende dela para ler o desempenho. Habilite os indicadores para os próximos ciclos funcionarem.",
-    analytics: true,
+    texto: "O canal não autorizou a leitura do YouTube Analytics, e a Mente depende dela para ler o desempenho. Reconecte o canal pelo aviso no topo da página para os próximos ciclos funcionarem.",
   },
 };
 
@@ -39,13 +36,12 @@ function situacao(estado: EstadoMente): { rotulo: string; tom: string } {
   return { rotulo: "Ativa", tom: "badge-ok" };
 }
 
-export function MenteVisaoGeral({ estado, onAbrirSessao, ultimaSessao = null, canal, onReconectado, onAbrirDecisoes }: {
+export function MenteVisaoGeral({ estado, onAbrirSessao, ultimaSessao = null, canal, onAbrirDecisoes }: {
   estado: EstadoMente;
   onAbrirSessao: (id: string) => void;
   /** Sessão mais recente; dela sai o aviso de conexão e a última falha. */
   ultimaSessao?: SessaoResumo | null;
   canal?: string;
-  onReconectado?: () => void;
   onAbrirDecisoes?: () => void;
 }) {
   const { rotulo, tom } = situacao(estado);
@@ -58,7 +54,6 @@ export function MenteVisaoGeral({ estado, onAbrirSessao, ultimaSessao = null, ca
   return <div className="mente-visao">
     {conexao && <section className="mente-aviso" aria-label="Conexão do canal">
       <p>{conexao.texto}</p>
-      <VinculoCanal canalId={canal} analytics={conexao.analytics} onComplete={onReconectado}/>
     </section>}
 
     <section className="panel mente-estado" aria-label="Estado da Mente">

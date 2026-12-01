@@ -8,7 +8,6 @@ import {
 } from "../lib/api";
 import type { Artifact, PublicacaoView, RunSummary, ShortDerivado } from "../lib/contracts";
 import { serviceStatusLabel } from "../lib/stage-map";
-import { VinculoCanal } from "./vinculo-canal";
 import { PageHeader } from "./screens";
 import { DatasVideo, TagFormato, formatoDaRun, publicacaoDe } from "./formato-video";
 import type { VideoPublicado } from "../lib/midia-mapa";
@@ -303,7 +302,7 @@ function PublishPanel({ runId, titulos, short = false }: { runId: string; titulo
   const podeEnviar = view?.conectado && canalId !== null && !busy && titulo !== "" && !semLongo && (!agendar || quandoIso !== null);
   const alerta = error && <p className="pub-warning" role="alert">{error}</p>;
 
-  const accountBlock = !view?.conectado && canalId && <VinculoCanal canalId={canalId} />;
+  const accountBlock = !view?.conectado && canalId && <p className="pub-muted">Reconecte o canal pelo aviso no topo da página.</p>;
 
   let body: React.ReactNode;
   if (!loaded) {

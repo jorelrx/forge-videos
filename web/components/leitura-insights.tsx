@@ -2,7 +2,6 @@
 import { useEffect, useState } from "react";
 import { ApiError, studioRequest } from "../lib/api";
 import { comConsulta, dataCivil, numero, somentePeriodo, type Dia, type Observacao } from "../lib/insights";
-import { VinculoCanal } from "./vinculo-canal";
 import { IconRefresh } from "./icons";
 
 export function useLeitura<T>(url: string, versao: number) {
@@ -56,9 +55,9 @@ export function Atualizacao({canal,consulta,estado,estadoCatalogo,ultima,atualiz
     <span>{ultima ? "Última atualização válida · "+new Date(ultima).toLocaleString("pt-BR") : "Ainda sem leitura confirmada"}</span>
     <button className="btn" onClick={sincronizar} disabled={enviando || pendente}><IconRefresh size={15}/>{enviando || pendente ? "Atualizando…" : "Atualizar histórico"}</button>
     {[...new Set([estado,estadoCatalogo])].map(s=>s && estados[s] && <span key={s} role="status">{estados[s]}</span>)}
-    {estado === "sem_autorizacao" && <VinculoCanal canalId={canal} analytics onComplete={atualizar}/>}
     {estado === "api_desativada" && <a href="https://console.cloud.google.com/apis/library/youtubeanalytics.googleapis.com" target="_blank" rel="noreferrer">Abrir configuração no Google Cloud</a>}
-    {(estado === "reconectar" || estadoCatalogo === "reconectar") && <VinculoCanal canalId={canal} onComplete={atualizar}/>}
+    {(estado === "reconectar" || estado === "sem_autorizacao" || estadoCatalogo === "reconectar")
+      && <span>Reconecte o canal pelo aviso no topo da página.</span>}
     {erro && <span role="alert">{erro}</span>}
   </div>;
 }

@@ -165,8 +165,9 @@ describe("página da Mente", () => {
     render(<Mente canal="UC1" fontes={f} />);
 
     const aviso = await screen.findByRole("region", { name: "Conexão do canal" });
-    expect(aviso.textContent).toMatch(/reconecte/i);
-    expect(within(aviso).getByRole("button", { name: "Reconectar YouTube" })).not.toBeNull();
+    expect(aviso.textContent).toMatch(/aviso no topo da página/);
+    // A reconexão é só pelo aviso do cabeçalho: a Mente não tem fluxo de login próprio.
+    expect(within(aviso).queryByRole("button")).toBeNull();
   });
 
   it("abre e fecha o painel Perguntar à Mente", async () => {

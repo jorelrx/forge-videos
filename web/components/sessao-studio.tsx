@@ -5,7 +5,8 @@ import { IconArrowRight } from "./icons";
 import { Sidebar } from "./sidebar";
 import { DashboardProvider } from "./dashboard-provider";
 import { ApiError, cancelarRequisicoes, SESSAO_EXPIRADA, studioRequest } from "../lib/api";
-import { VinculoCanal } from "./vinculo-canal";
+import { LinkVinculo } from "./link-vinculo";
+import { mensagemVinculo, semVinculo, type AvisoVinculo } from "../lib/vinculo";
 
 interface Conta { id: string; nome: string; avatar: string | null }
 interface Canal { thumbnail?: string | null; id: string; titulo: string; conectado: boolean }
@@ -29,6 +30,14 @@ function Entrada({ canalId, children }: {canalId?: string; children?: ReactNode}
   const [erro, setErro] = useState("");
   const [versao, setVersao] = useState(0);
   const [ocupado, setOcupado] = useState(false);
+  const [aviso, setAviso] = useState<AvisoVinculo | null>(null);
+  useEffect(() => {
+    // Resultado do passo do canal, devolvido pelo callback do Google: lido uma vez só.
+    const codigo = new URLSearchParams(location.search).get("vinculo");
+    if (codigo === null) return;
+    setAviso(mensagemVinculo(codigo));
+    history.replaceState(history.state, "", semVinculo(location.pathname, location.search, location.hash));
+  }, []);
   const revalidar = useCallback(() => {
     setAnonimo(false);
     setErro("");
@@ -145,7 +154,7 @@ function Entrada({ canalId, children }: {canalId?: string; children?: ReactNode}
       {atual && <details className="channel-settings">
         <summary>Gerenciar canais</summary>
         <div className="channel-settings-panel">
-          <VinculoCanal onComplete={revalidar}/>
+          <LinkVinculo>Vincular outro canal</LinkVinculo>
           <button className="btn" type="button" onClick={() => void desvincular(atual.id)}>Desvincular canal atual</button>
         </div>
       </details>}
@@ -153,17 +162,19 @@ function Entrada({ canalId, children }: {canalId?: string; children?: ReactNode}
       <button type="button" className="btn" onClick={sair} disabled={ocupado}>Sair</button>
     </header>
     {erro && <p className="app-alert" role="alert">{erro}</p>}
+    {aviso && <p className="app-alert" role={aviso.ok ? "status" : "alert"}>{aviso.texto}
+      <button type="button" className="btn btn-sm" onClick={() => setAviso(null)}>Fechar</button></p>}
     {atual && base ? <DashboardProvider key={atual.id}><div className={producao ? "channel-production" : "channel-body"}>
       {producao ? null : <Sidebar channelBase={base} boardAtivo={pathname === base + "/proximo-video"} mapaAtivo={pathname === base + "/mapa"}
         menteAtivo={pathname === base + "/mente"}/>}
       <div className="channel-content">
-        {!atual.conectado && <aside className="channel-notice">Conexão do YouTube expirada. <VinculoCanal canalId={atual.id} onComplete={revalidar}/></aside>}
+        {!atual.conectado && <aside className="channel-notice">Conexão do YouTube expirada ou incompleta. <LinkVinculo canalId={atual.id} primario>Reconectar</LinkVinculo></aside>}
         {children}
       </div>
     </div></DashboardProvider> : <main className="studio-entry"><div className="entry-card">
       <h1>{canalId ? "Canal sem acesso" : acesso.canais.length ? "Escolha um canal" : "Vincule seu canal do YouTube"}</h1>
       {canalId && <a href="/">Voltar aos canais autorizados</a>}
-      <VinculoCanal onComplete={revalidar}/>
+      <LinkVinculo primario={!acesso.canais.length}>Vincular canal</LinkVinculo>
     </div></main>}
   </div>;
 }

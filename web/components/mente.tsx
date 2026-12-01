@@ -171,7 +171,7 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
         </div>
         <section id={`mente-painel-${aba}`} role="tabpanel" aria-labelledby={`mente-aba-${aba}`} className="mente-painel">
           {aba === "visao" ? <MenteVisaoGeral estado={estado} ultimaSessao={ultimaSessao} canal={canal}
-            onAbrirSessao={abrirSessao} onReconectado={recarregar} onAbrirDecisoes={() => setAba("decisoes")}/>
+            onAbrirSessao={abrirSessao} onAbrirDecisoes={() => setAba("decisoes")}/>
             : aba === "decisoes" ? <MenteDecisoes key={canal} canal={canal} onMudou={recarregar}/>
             : aba === "calendario" ? <MenteCalendario key={canal} canal={canal}/>
             : aba === "experimentos" ? <MenteExperimentos key={canal} canal={canal}/>

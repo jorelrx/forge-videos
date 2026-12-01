@@ -26,7 +26,9 @@ it("oferece vínculo para zero canais e seletor para vários", async () => {
   let canais: ReturnType<typeof canal>[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/sessao" ? conta : {canais})));
   const primeira = render(<SessaoStudio />);
-  await screen.findByRole("button", {name:"Vincular canal"});
+  const vincular = await screen.findByRole("link", {name:"Vincular canal"});
+  // Mesma aba, sem sondagem: o Google volta para o callback do Studio.
+  expect(vincular.getAttribute("href")).toMatch(/^\/api\/youtube\/google\?retorno=/);
   primeira.unmount();
   canais = [canal("A"),canal("B")];
   render(<SessaoStudio />);
@@ -99,4 +101,21 @@ it("atualiza os canais ao recuperar foco sem desmontar a página", async () => {
   await screen.findByRole("option", {name:titulo});
   expect(screen.getByRole("textbox", {name:"Edição"})).toBe(campo);
   expect((campo as HTMLInputElement).value).toBe("Trabalho em andamento");
+});
+
+it("mostra o resultado do vínculo uma vez e o tira da URL", async () => {
+  history.replaceState(null, "", "/canais/A?aba=x&vinculo=escopo");
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/sessao" ? conta : {canais:[canal("A")]})));
+  render(<SessaoStudio canalId="A">Conteúdo</SessaoStudio>);
+  expect((await screen.findByRole("alert")).textContent).toMatch(/permissões/);
+  expect(location.pathname + location.search).toBe("/canais/A?aba=x");
+  history.replaceState(null, "", "/");
+});
+
+it("canal sem todas as permissões leva ao aviso de reconexão do cabeçalho", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => Response.json(url === "/api/sessao" ? conta
+    : {canais:[{...canal("A"), conectado:false}]})));
+  render(<SessaoStudio canalId="A">Conteúdo</SessaoStudio>);
+  const link = await screen.findByRole("link", {name:"Reconectar"});
+  expect(new URLSearchParams(link.getAttribute("href")!.split("?")[1]).get("canal")).toBe("A");
 });

@@ -1,7 +1,6 @@
 import json
-import threading
 import time
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs
 
 import httpx
 import pytest
@@ -47,7 +46,7 @@ def test_sem_login_falha_com_acao_e_nao_cria_arquivo(tmp_path):
     from forge.services.youtube import YouTubeAuthError
     auth = credenciais(tmp_path)
     assert auth.disponivel() is False
-    with pytest.raises(YouTubeAuthError, match="forge auth youtube login"):
+    with pytest.raises(YouTubeAuthError, match="reconecte o canal"):
         auth.access_token()
     assert not (tmp_path / "token.json").exists()
 
@@ -91,74 +90,81 @@ def test_refresh_revogado_pede_novo_login_sem_vazar_segredo(tmp_path):
 
     auth = credenciais(tmp_path, revogado)
     salvar_token(tmp_path / "token.json", expira=0)
-    with pytest.raises(YouTubeAuthError, match="forge auth youtube login") as erro:
+    with pytest.raises(YouTubeAuthError, match="reconecte o canal") as erro:
         auth.access_token()
     assert "refresh-secreto" not in str(erro.value)
 
 
-def test_login_pkce_offline_em_loopback(tmp_path):
-    abertos, threads = [], []
+def _token_studio(path, expira=0):
+    path.write_text(json.dumps({"cliente": "studio", "tokens": {
+        "access_token": "velho", "refresh_token": "refresh-studio", "expires_at": expira}}),
+        encoding="utf-8")
 
-    def navegador(url):
-        params = parse_qs(urlsplit(url).query)
-        abertos.append(params)
-        redirect = params["redirect_uri"][0]
-        assert redirect.startswith("http://127.0.0.1:")
-        assert params["code_challenge_method"] == ["S256"]
-        assert params["access_type"] == ["offline"]
-        assert params["prompt"] == ["consent"]
-        assert set(params["scope"][0].split()) == {
-            "https://www.googleapis.com/auth/youtube.upload",
-            "https://www.googleapis.com/auth/youtube.force-ssl",
-        }
 
-        def volta():
-            resposta = httpx.get(redirect + "?code=codigo&state=" + params["state"][0], timeout=5)
-            assert resposta.status_code == 200
+def test_token_studio_renova_com_cliente_web(tmp_path):
+    from forge.services.youtube_auth import ClienteOAuth, GoogleCredentials
 
-        thread = threading.Thread(target=volta)
-        threads.append(thread)
-        thread.start()
-        return True
-
-    def troca(request):
+    def renovar(request):
         form = parse_qs(request.content.decode())
-        assert form["grant_type"] == ["authorization_code"]
-        assert form["code"] == ["codigo"]
-        assert form["redirect_uri"] == abertos[0]["redirect_uri"]
-        assert len(form["code_verifier"][0]) >= 43
-        return httpx.Response(200, json={
-            "access_token": "acesso", "refresh_token": "refresh", "expires_in": 3599,
-        })
+        assert form["client_id"] == ["web.apps.googleusercontent.com"]
+        assert form["client_secret"] == ["segredo-web"]
+        return httpx.Response(200, json={"access_token": "novo", "expires_in": 3599})
 
-    auth = credenciais(tmp_path, troca)
-    auth.login(timeout=5, open_browser=navegador)
-    for thread in threads:
-        thread.join(timeout=5)
-    assert auth.access_token() == "acesso"
-    assert json.loads((tmp_path / "token.json").read_text())["tokens"]["refresh_token"] == "refresh"
+    _token_studio(tmp_path / "token.json")
+    # Sem client_secret.json no disco: o vínculo do Studio não depende do cliente desktop.
+    auth = GoogleCredentials(tmp_path / "token.json", tmp_path / "nada.json",
+                             client=httpx.Client(transport=httpx.MockTransport(renovar)),
+                             cliente_web=ClienteOAuth("web.apps.googleusercontent.com", "segredo-web"))
+    assert auth.access_token() == "novo"
+    assert json.loads((tmp_path / "token.json").read_text())["cliente"] == "studio"
 
 
-def test_login_sem_refresh_token_e_recusado(tmp_path):
+def test_token_antigo_renova_com_cliente_desktop(tmp_path):
+    from forge.services.youtube_auth import ClienteOAuth, GoogleCredentials
+
+    def renovar(request):
+        assert parse_qs(request.content.decode())["client_id"] == ["id.apps.googleusercontent.com"]
+        return httpx.Response(200, json={"access_token": "novo", "expires_in": 3599})
+
+    salvar_token(tmp_path / "token.json", expira=0)
+    auth = GoogleCredentials(tmp_path / "token.json", cliente(tmp_path / "client_secret.json"),
+                             client=httpx.Client(transport=httpx.MockTransport(renovar)),
+                             cliente_web=ClienteOAuth("web.apps.googleusercontent.com", "segredo-web"))
+    assert auth.access_token() == "novo"
+
+
+def test_token_studio_sem_cliente_web_pede_reconexao(tmp_path):
     from forge.services.youtube import YouTubeAuthError
+    from forge.services.youtube_auth import GoogleCredentials
+    _token_studio(tmp_path / "token.json")
+    auth = GoogleCredentials(tmp_path / "token.json", tmp_path / "nada.json",
+                             client=httpx.Client(transport=httpx.MockTransport(sem_rede)))
+    with pytest.raises(YouTubeAuthError, match="Cliente web do Studio"):
+        auth.access_token()
 
-    def navegador(url):
-        params = parse_qs(urlsplit(url).query)
-        threading.Thread(target=lambda: httpx.get(
-            params["redirect_uri"][0] + "?code=c&state=" + params["state"][0], timeout=5,
-        )).start()
-        return True
 
-    auth = credenciais(tmp_path, lambda r: httpx.Response(200, json={"access_token": "a"}))
+def test_gravar_token_marca_cliente_studio(tmp_path):
+    from forge.services.youtube import YouTubeAuthError
+    from forge.services.youtube_auth import ESCOPOS_CANAL, gravar_token
+    gravar_token(tmp_path / "t.json", {"access_token": "a", "refresh_token": "r", "expires_in": 3599,
+                                       "id_token": "nao-guardar"}, ESCOPOS_CANAL)
+    store = json.loads((tmp_path / "t.json").read_text())
+    assert store["cliente"] == "studio"
+    assert set(store["tokens"]["scope"].split()) == set(ESCOPOS_CANAL)
+    assert store["tokens"]["expires_at"] > time.time() + 3000
+    assert "id_token" not in store["tokens"]
     with pytest.raises(YouTubeAuthError):
-        auth.login(timeout=5, open_browser=navegador)
-    assert not (tmp_path / "token.json").exists()
+        gravar_token(tmp_path / "u.json", {"access_token": "a"}, ESCOPOS_CANAL)
+    assert not (tmp_path / "u.json").exists()
 
 
-def test_callback_exige_state():
-    from forge.services.youtube import YouTubeAuthError
-    from forge.services.youtube_auth import validar_callback
-    assert validar_callback("/?code=bom&state=certo", "certo") == "bom"
-    for caminho in ("/?code=x&state=errado", "/?code=x", "/?state=certo&error=access_denied"):
-        with pytest.raises(YouTubeAuthError):
-            validar_callback(caminho, "certo")
+def test_cliente_web_exige_id_e_segredo():
+    from pydantic import SecretStr
+    from forge.infrastructure.config import Settings
+    settings = Settings(_env_file=None)
+    from forge.services.youtube_auth import cliente_web
+    assert cliente_web(settings.model_copy(update={"studio_google_client_id": "x",
+                                                   "studio_google_client_secret": SecretStr("")})) is None
+    web = cliente_web(settings.model_copy(update={"studio_google_client_id": " x ",
+                                                  "studio_google_client_secret": SecretStr("s")}))
+    assert (web.client_id, web.client_secret) == ("x", "s")

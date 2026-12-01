@@ -6,7 +6,7 @@ from forge.repositories.observacoes_canal import consultar_cache, leitura
 from forge.services import insights_canal
 from forge.services.youtube import YouTubeAuthError, YouTubeClient
 from forge.services.youtube_analytics import YouTubeAnalytics
-from forge.services.youtube_auth import GoogleCredentials
+from forge.services.youtube_auth import credenciais_google
 
 PREFIXO = "https://www.googleapis.com/auth/"
 LEITURA = PREFIXO + "youtube.readonly"
@@ -26,7 +26,7 @@ class ContextoCanal:
         credencial = row["credencial"]
         self.conectado = bool(credencial and Path(credencial).is_file())
         if self.conectado:
-            cred = GoogleCredentials(Path(credencial), settings.youtube_client_secrets)
+            cred = credenciais_google(Path(credencial), settings)
             try:
                 self.escopos.intersection_update(cred.escopos())
             except YouTubeAuthError:

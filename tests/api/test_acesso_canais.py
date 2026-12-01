@@ -1,4 +1,8 @@
+from dataclasses import replace
+
 from fastapi.testclient import TestClient
+
+from forge.api.app import create_app
 
 from .conftest import autenticar
 from .test_youtube_conta import CLIENTE, concluir, montar
@@ -102,3 +106,20 @@ def test_canais_e_preferencia_sao_pessoais(services, settings, tmp_path):
     assert a.get("/api/canais").json()["ultimo_canal_id"] == "A"
     assert a.post("/api/youtube/channels/A/disconnect").json()["ultimo_canal_id"] is None
     assert a.put("/api/sessao/canal",json={"canal_id":"A"}).status_code == 404
+
+
+def test_vinculo_sem_analytics_aparece_desconectado(services, settings, tmp_path):
+    import json
+    from forge.repositories.acesso_canais import AcessoCanais
+    from forge.services.youtube_auth import ESCOPOS, ESCOPOS_CANAL
+    token = tmp_path / "token.json"
+    token.write_text(json.dumps({"tokens": {"access_token": "a", "refresh_token": "r"}}), encoding="utf-8")
+    api = autenticar(TestClient(create_app(replace(services, settings=settings))), services, canais=())
+    with services.commands.db.transaction() as conn:
+        conn.execute("""INSERT INTO acesso_canais(conta_id,canal_id,titulo,credencial,escopos)
+                        VALUES('pessoa','UC1','Um',?,?), ('pessoa','UC2','Dois',?,?)""",
+                     (str(token), " ".join(ESCOPOS), str(token), " ".join(ESCOPOS_CANAL)))
+    # Vínculo antigo sem Analytics: o aviso do cabeçalho pede a reconexão, que traz tudo.
+    assert {c["id"]: c["conectado"] for c in api.get("/api/canais").json()["canais"]} == {
+        "UC1": False, "UC2": True}
+    assert [c.id for c in AcessoCanais(services.commands.db, "pessoa", settings).listar()] == ["UC2"]

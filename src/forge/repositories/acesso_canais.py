@@ -7,7 +7,7 @@ import time
 import weakref
 
 from forge.services.youtube import YouTubeAuthError
-from forge.services.youtube_auth import GoogleCredentials
+from forge.services.youtube_auth import ESCOPOS_CANAL, credenciais_google
 from forge.services.youtube_canais import Canal
 
 
@@ -23,7 +23,8 @@ class AcessoCanais:
                 JOIN contas c ON c.id=a.conta_id WHERE conta_id=? ORDER BY titulo,canal_id""",
                 (self.conta_id,)).fetchall()
         canais = [{"id": r["canal_id"], "titulo": r["titulo"], "thumbnail": r["thumbnail"],
-                   "conectado": self._utilizavel(r["credencial"]),
+                   "conectado": (self._utilizavel(r["credencial"])
+                                 and set(ESCOPOS_CANAL) <= set(r["escopos"].split())),
                    "padrao": r["ultimo_canal_id"] == r["canal_id"]} for r in rows]
         return {"canais": canais, "ultimo_canal_id": next((c["id"] for c in canais if c["padrao"]), None)}
 
@@ -32,7 +33,7 @@ class AcessoCanais:
         # o login como `revogado` e o deixa lá. Sem rede, como `disponivel`.
         if not credencial or not Path(credencial).is_file():
             return False
-        return GoogleCredentials(Path(credencial), self.settings.youtube_client_secrets).disponivel()
+        return credenciais_google(Path(credencial), self.settings).disponivel()
 
     def escopos(self, canal_id) -> set[str]:
         """Permissões já concedidas a este vínculo; vazio se ele não existe."""
@@ -66,7 +67,7 @@ class AcessoCanais:
             except BaseException:
                 pasta.cleanup()
                 raise
-        credenciais = GoogleCredentials(path, self.settings.youtube_client_secrets)
+        credenciais = credenciais_google(path, self.settings)
         credenciais.liberar = weakref.finalize(credenciais, pasta.cleanup)
         return credenciais
 

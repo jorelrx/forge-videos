@@ -1,29 +1,24 @@
-"""Login OAuth da conta Google para publicar no YouTube.
+"""Credencial Google de um canal do YouTube.
 
-Fluxo de aplicativo instalado: PKCE com callback em loopback (porta livre
-escolhida pelo sistema, como o Google pede para clientes desktop). O cliente
-OAuth é do usuário — o JSON que ele baixa do Google Cloud —, nunca embutido
-aqui. Mesmo molde de `codex_auth.py`: gravação atômica sob `FileLock`, e
-nenhum token ou código em log.
+O vínculo nasce no Studio, pelo cliente web (`FORGE_STUDIO_GOOGLE_CLIENT_ID`),
+no mesmo callback do login; o arquivo do token grava `"cliente": "studio"` e a
+renovação usa esse cliente. Vínculos anteriores, feitos pelo cliente desktop
+(`client_secret.json`) em loopback, não têm o campo e seguem renovando por ele
+até a próxima reconexão. Gravação atômica sob `FileLock`; nenhum token ou
+código em log.
 """
 
 from __future__ import annotations
 
 import base64
 import hashlib
-import hmac
 import json
 import os
-import secrets
 import tempfile
-import threading
 import time
-import webbrowser
 from contextlib import nullcontext
 from dataclasses import dataclass
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlencode, urlsplit
 
 import httpx
 from filelock import FileLock
@@ -37,7 +32,15 @@ ESCOPOS = (
     # Legenda (captions.insert) não aceita só o escopo de upload.
     "https://www.googleapis.com/auth/youtube.force-ssl",
 )
-_LOGIN = "Sessão Google ausente ou expirada; execute forge auth youtube login"
+# O vínculo pede sempre tudo: escopos diferentes por botão faziam a reconexão
+# perder permissão e ser recusada.
+ESCOPOS_CANAL = (
+    *ESCOPOS,
+    "https://www.googleapis.com/auth/youtube.readonly",
+    "https://www.googleapis.com/auth/yt-analytics.readonly",
+)
+CLIENTE_STUDIO = "studio"
+_LOGIN = "Conexão do YouTube ausente ou expirada; reconecte o canal pelo aviso no topo do Studio"
 
 
 @dataclass(frozen=True)
@@ -71,24 +74,53 @@ def ler_cliente(path: Path) -> ClienteOAuth:
     return ClienteOAuth(client_id.strip(), segredo.strip() if isinstance(segredo, str) else "")
 
 
-def validar_callback(caminho: str, state: str) -> str:
-    query = parse_qs(urlsplit(caminho).query)
-    if (
-        query.get("error")
-        or len(query.get("state", [])) != 1
-        or not hmac.compare_digest(query["state"][0].encode(), state.encode())
-        or len(query.get("code", [])) != 1
-    ):
-        raise YouTubeAuthError("Retorno OAuth inválido ou login recusado; repita o login")
-    return query["code"][0]
+def cliente_web(settings) -> ClienteOAuth | None:
+    """Cliente web do Studio, ou None se faltar o id ou o segredo."""
+    client_id = (settings.studio_google_client_id or "").strip()
+    segredo = settings.studio_google_client_secret.get_secret_value().strip()
+    return ClienteOAuth(client_id, segredo) if client_id and segredo else None
+
+
+def desafio_pkce(verificador: str) -> str:
+    return base64.urlsafe_b64encode(hashlib.sha256(verificador.encode()).digest()).decode().rstrip("=")
+
+
+def _gravar_atomico(path: Path, store: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, nome = tempfile.mkstemp(prefix=".oauth-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as saida:
+            json.dump(store, saida, ensure_ascii=False)
+            saida.flush()
+            os.fsync(saida.fileno())
+        os.chmod(nome, 0o600)
+        os.replace(nome, path)
+    finally:
+        Path(nome).unlink(missing_ok=True)
+
+
+def gravar_token(path: Path, tokens: dict, escopos_pedidos) -> None:
+    """Grava o token recém-trocado pelo cliente web do Studio."""
+    if not all(isinstance(tokens.get(k), str) and tokens[k].strip()
+               for k in ("access_token", "refresh_token")):
+        raise YouTubeAuthError("O Google não devolveu um token renovável")
+    tokens = {k: tokens[k] for k in ("access_token", "refresh_token", "scope", "expires_in")
+              if k in tokens}
+    # RFC 6749: scope omitido na resposta significa os mesmos escopos pedidos.
+    tokens.setdefault("scope", " ".join(escopos_pedidos))
+    if isinstance(tokens.get("expires_in"), (int, float)):
+        tokens["expires_at"] = time.time() + tokens.pop("expires_in")
+    _gravar_atomico(Path(path), {"cliente": CLIENTE_STUDIO, "tokens": tokens, "ultimo_login":
+                                 time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
 
 
 class GoogleCredentials:
     def __init__(self, token_path: Path, client_secrets_path: Path, *,
-                 client: httpx.Client | None = None):
+                 client: httpx.Client | None = None, cliente_web: ClienteOAuth | None = None):
         self.path = Path(token_path)
         self.client_secrets_path = Path(client_secrets_path)
         self.client = client
+        self.cliente_web = cliente_web
 
     def _http(self):
         return nullcontext(self.client) if self.client is not None else httpx.Client(timeout=20)
@@ -107,17 +139,14 @@ class GoogleCredentials:
             raise YouTubeAuthError(_LOGIN) from erro
 
     def _gravar(self, store: dict) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, nome = tempfile.mkstemp(prefix=".oauth-", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as saida:
-                json.dump(store, saida, ensure_ascii=False)
-                saida.flush()
-                os.fsync(saida.fileno())
-            os.chmod(nome, 0o600)
-            os.replace(nome, self.path)
-        finally:
-            Path(nome).unlink(missing_ok=True)
+        _gravar_atomico(self.path, store)
+
+    def _cliente(self, store: dict) -> ClienteOAuth:
+        if store.get("cliente") == CLIENTE_STUDIO:
+            if self.cliente_web is None:
+                raise YouTubeAuthError("Cliente web do Studio não configurado; " + _LOGIN)
+            return self.cliente_web
+        return ler_cliente(self.client_secrets_path)
 
     def escopos(self) -> set[str]:
         return set(self._ler()["tokens"].get("scope", "").split())
@@ -130,100 +159,6 @@ class GoogleCredentials:
         except YouTubeAuthError:
             return False
 
-    def login(self, *, timeout: float = 180, open_browser=webbrowser.open, show_url=None,
-              escopos=ESCOPOS, retorno_studio=None) -> None:
-        cliente = ler_cliente(self.client_secrets_path)
-        verifier = secrets.token_urlsafe(64)
-        challenge = base64.urlsafe_b64encode(
-            hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
-        state = secrets.token_urlsafe(32)
-        resultado: dict = {}
-        pronto = threading.Event()
-
-        class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *args):
-                pass  # a URL de retorno traz o código: nunca registrar
-
-            def do_GET(self):
-                if "favicon" in self.path:
-                    self.send_error(404)
-                    return
-                try:
-                    resultado["code"] = validar_callback(self.path, state)
-                    status, corpo = 200, "Login recebido. Pode fechar esta janela.".encode()
-                    if retorno_studio:
-                        status, corpo = 303, b""
-                except YouTubeAuthError:
-                    resultado["erro"] = True
-                    status, corpo = 400, b"Retorno OAuth invalido."
-                self.send_response(status)
-                if status == 303:
-                    self.send_header("Location", retorno_studio)
-                self.send_header("Referrer-Policy", "no-referrer")
-                self.send_header("Content-Type", "text/plain; charset=utf-8")
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(len(corpo)))
-                self.end_headers()
-                self.wfile.write(corpo)
-                pronto.set()
-
-        servidor = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        redirect = f"http://127.0.0.1:{servidor.server_address[1]}/"
-        url = AUTH_URL + "?" + urlencode({
-            "response_type": "code",
-            "client_id": cliente.client_id,
-            "redirect_uri": redirect,
-            "scope": " ".join(escopos),
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-            # Sem os dois, o Google não devolve refresh token e o login dura 1 h.
-            "access_type": "offline",
-            "prompt": "consent",
-            "state": state,
-        })
-        try:
-            servidor.timeout = 0.2
-            if show_url:
-                show_url(url)
-            if not open_browser(url) and show_url is None:
-                raise YouTubeAuthError("Navegador indisponível para o login OAuth")
-            prazo = time.monotonic() + timeout
-            while not pronto.is_set() and time.monotonic() < prazo:
-                servidor.handle_request()
-            if not pronto.is_set() or resultado.get("erro"):
-                raise YouTubeAuthError("Login OAuth recusado ou prazo esgotado; repita o login")
-        finally:
-            servidor.server_close()
-        try:
-            with self._http() as http:
-                resposta = http.post(TOKEN_URL, data={
-                    "grant_type": "authorization_code",
-                    "code": resultado["code"],
-                    "redirect_uri": redirect,
-                    "client_id": cliente.client_id,
-                    "client_secret": cliente.client_secret,
-                    "code_verifier": verifier,
-                })
-            resposta.raise_for_status()
-            tokens = resposta.json()
-            if not all(isinstance(tokens.get(k), str) and tokens[k].strip()
-                       for k in ("access_token", "refresh_token")):
-                raise ValueError("tokens ausentes")
-        except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            raise YouTubeAuthError(
-                "Falha ao trocar a autorização do Google; repita forge auth youtube login"
-            ) from None
-        tokens = {k: tokens[k] for k in ("access_token", "refresh_token", "scope", "expires_in")
-                  if k in tokens}
-        # RFC 6749: scope omitido na resposta significa os mesmos escopos pedidos.
-        tokens.setdefault("scope", " ".join(escopos))
-        if isinstance(tokens.get("expires_in"), (int, float)):
-            tokens["expires_at"] = time.time() + tokens.pop("expires_in")
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(self.path) + ".lock", timeout=30):
-            self._gravar({"tokens": tokens, "ultimo_login": time.strftime(
-                "%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
-
     def access_token(self) -> str:
         self._ler()  # sem login, não cria pasta nem lock
         with FileLock(str(self.path) + ".lock", timeout=30):
@@ -232,7 +167,7 @@ class GoogleCredentials:
             expira = tokens.get("expires_at", 0)
             if isinstance(expira, (int, float)) and expira > time.time() + 120:
                 return tokens["access_token"].strip()
-            cliente = ler_cliente(self.client_secrets_path)
+            cliente = self._cliente(store)
             try:
                 with self._http() as http:
                     resposta = http.post(TOKEN_URL, data={
@@ -269,4 +204,11 @@ class GoogleCredentials:
             return tokens["access_token"]
 
 
-__all__ = ["ESCOPOS", "ClienteOAuth", "GoogleCredentials", "ler_cliente", "validar_callback"]
+def credenciais_google(path: Path, settings, **kwargs) -> GoogleCredentials:
+    """A única forma de abrir uma credencial de canal fora deste módulo."""
+    return GoogleCredentials(Path(path), settings.youtube_client_secrets,
+                             cliente_web=cliente_web(settings), **kwargs)
+
+
+__all__ = ["CLIENTE_STUDIO", "ESCOPOS", "ESCOPOS_CANAL", "ClienteOAuth", "GoogleCredentials",
+           "cliente_web", "credenciais_google", "desafio_pkce", "gravar_token", "ler_cliente"]

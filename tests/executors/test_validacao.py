@@ -233,6 +233,28 @@ def test_short_1920x1080_reprova_e_cita_o_esperado(tmp_path, monkeypatch):
     assert "1080x1920" in achado.message
 
 
+@pytest.mark.parametrize(("cauda", "reprova"), [(3.0, False), (None, True)])
+def test_coerencia_de_duracao_desconta_a_cauda(tmp_path, monkeypatch, cauda, reprova):
+    """Vídeo 3 s mais longo que a voz: a cauda registrada explica a diferença."""
+    from forge.domain.execucao import StageExecutionResult
+
+    meta = {} if cauda is None else {"cauda_segundos": cauda}
+    snapshot = _snapshot(
+        tmp_path, artifacts=[_artifact("video/final.mp4", "video/final.mp4", meta=meta)],
+    )
+    (snapshot.run_dir / "video" / "final.mp4").write_bytes(b"fake")
+    _wav_de_silencio(snapshot.run_dir / "video" / "narration.wav")
+    monkeypatch.setattr(
+        "forge.executors.validacao.probe_media",
+        lambda path: _sonda(1920, 1080, 60.0 if str(path).endswith(".wav") else 63.0),
+    )
+    executor = ValidationExecutor(runner=_runner_sem_silencio)
+    resultado = StageExecutionResult(current_items=0, total_items=0, artifacts=[])
+    gate = executor.validate(snapshot, executor.prepare(snapshot), resultado)
+    codigos = [f.code for f in gate.findings]
+    assert ("video_duration_coherence_failed" in codigos) is reprova
+
+
 def test_longo_nao_tem_limite_de_duracao(tmp_path, monkeypatch):
     gate = _validar(tmp_path, monkeypatch, "longo", 1920, 1080, 4000.0)
     assert gate.approved, [f.code for f in gate.findings]

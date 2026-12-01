@@ -66,6 +66,7 @@ logger = get_logger(__name__)
 
 COMPOSE_FAILED = "compose_failed"
 COMPOSE_INPUTS_INCOMPLETE = "compose_inputs_incomplete"
+LEGENDA_QUEIMADA_ARQUIVO = "legenda-queimada.ass"
 
 # Piso de duração por beat: narração muito curta viraria um flash ilegível.
 MIN_SEGUNDOS_POR_BEAT = 0.8
@@ -175,6 +176,16 @@ class ComposeExecutor(StageImplementation):
             )
         )
 
+    def _cauda(self, context: RunSnapshot) -> float:
+        """Segundos de imagem depois da última palavra; 0 no formato sem cauda."""
+        if not context.perfil.cauda_final:
+            return 0.0
+        return float(
+            context.config_snapshot.get(
+                "cauda_final_segundos", self.settings.cauda_final_segundos
+            )
+        )
+
     def _trilha(self, context: RunSnapshot) -> Trilha | None:
         """Faixa da run: a mesma a cada tentativa, pela semente do id."""
         try:
@@ -197,6 +208,8 @@ class ComposeExecutor(StageImplementation):
         """
         partes = [
             f"crossfade={self._crossfade(context)}",
+            f"cauda={self._cauda(context)}",
+            f"legenda_queimada={context.perfil.legenda_queimada}",
             f"volume={self.settings.trilha_volume_db}",
             f"fonte={self.settings.fonte_video}",
         ]
@@ -242,8 +255,13 @@ class ComposeExecutor(StageImplementation):
         clips_dir.mkdir(parents=True, exist_ok=True)
 
         crossfade = self._crossfade(context)
+        cauda = self._cauda(context)
         ultimo = len(plan.items) - 1
         nominais = self._duracoes_nominais(context, plan)
+        # A cauda entra no último clipe: a imagem final fica na tela depois
+        # da voz e o fade para o preto acontece no fim dela, não na última
+        # palavra. Legenda, cartões e capítulos não mudam (vêm da narração).
+        nominais[-1] = round(nominais[-1] + cauda, 3)
         clipes: list[Path] = []
         duracoes: list[float] = []
         blocos: list[str] = []
@@ -310,7 +328,7 @@ class ComposeExecutor(StageImplementation):
             )
 
         try:
-            acabamento = self._compose(context, clipes, duracoes, blocos, crossfade)
+            acabamento = self._compose(context, clipes, duracoes, blocos, crossfade, cauda)
         except Exception as error:  # noqa: BLE001
             return StageExecutionResult(
                 current_items=len(clipes),
@@ -370,6 +388,7 @@ class ComposeExecutor(StageImplementation):
         duracoes: list[float],
         blocos: list[str],
         crossfade: float,
+        cauda: float = 0.0,
     ) -> dict[str, Any]:
         video_dir = context.run_dir / "video"
         mudo = video_dir / "silent.mp4"
@@ -388,13 +407,18 @@ class ComposeExecutor(StageImplementation):
         )
 
         narrados, tempos = self._linha_do_tempo(context, blocos)
-        duracao = tempos[-1].fim if tempos else sum(duracoes)
+        # Com cauda, a mixagem vai além da voz: a narração é completada com
+        # silêncio e a trilha desce no fim do vídeo, não na última palavra.
+        # Sem tempos, `duracoes` já traz a cauda no último clipe.
+        duracao = tempos[-1].fim + cauda if tempos else sum(duracoes)
 
         legendas = self._legendas(context, narrados, tempos)
         if legendas["artifact"] is not None:
             artifacts.append(legendas["artifact"])
-        cartoes_ass, cartoes = self._cartoes(context, narrados, tempos)
-        legenda_short_ass, legenda_short_erro = self._legenda_short(context, narrados, tempos)
+        cartoes_ass, cartoes, citacoes_tela = self._cartoes(context, narrados, tempos)
+        legenda_ass, legenda_erro = self._legenda_queimada(
+            context, narrados, tempos, ocultar=citacoes_tela
+        )
         trilha = self._trilha(context)
 
         if trilha is not None:
@@ -421,7 +445,7 @@ class ComposeExecutor(StageImplementation):
         crossfade_videos(
             clipes, duracoes, mudo,
             crossfade=crossfade,
-            legendas_ass=[a for a in (cartoes_ass, legenda_short_ass) if a is not None],
+            legendas_ass=[a for a in (cartoes_ass, legenda_ass) if a is not None],
             largura=context.perfil.video_largura, altura=context.perfil.video_altura,
             runner=self.runner,
         )
@@ -440,7 +464,8 @@ class ComposeExecutor(StageImplementation):
                 "cartoes": cartoes,
                 "legendas": legendas["deixas"],
                 "legendas_problemas": legendas["problemas"],
-                "legenda_short_erro": legenda_short_erro,
+                "legenda_queimada_erro": legenda_erro,
+                "cauda_segundos": cauda,
                 "capitulos_reais": capitulos_reais,
                 "blocos_sem_narracao": sem_narracao,
             },
@@ -487,37 +512,46 @@ class ComposeExecutor(StageImplementation):
             "problemas": problemas,
         }
 
-    def _legenda_short(
-        self, context: RunSnapshot, narrados: list[BlocoNarracao], tempos: list[TrechoTempo]
+    def _legenda_queimada(
+        self,
+        context: RunSnapshot,
+        narrados: list[BlocoNarracao],
+        tempos: list[TrechoTempo],
+        *,
+        ocultar: list[tuple[float, float]] | None = None,
     ) -> tuple[Path | None, str | None]:
         """`.ass` da legenda queimada; (None, None) quando o perfil não queima.
 
-        Aqui o erro não é engolido: no Short é a
-        única legenda do vídeo, então a falha volta como texto e o gate reprova.
+        Aqui o erro não é engolido: no Short é a única legenda do vídeo e no
+        longo é a que o espectador vê sem ligar nada, então a falha volta como
+        texto e o gate reprova.
         """
         perfil = context.perfil
         if not perfil.legenda_queimada:
             return None, None
         try:
-            deixas = gerar_deixas_short(narrados, tempos)
+            deixas = gerar_deixas_short(narrados, tempos, ocultar=ocultar)
             if not deixas:
                 raise ValueError("nenhuma deixa a partir dos blocos narrados")
-            destino = context.run_dir / "video" / "legenda-short.ass"
+            destino = context.run_dir / "video" / LEGENDA_QUEIMADA_ARQUIVO
             destino.write_text(
                 gerar_ass_short(
                     deixas, fonte=self.settings.fonte_video,
                     largura=perfil.video_largura, altura=perfil.video_altura,
+                    tamanho_fonte=perfil.legenda_tamanho,
+                    margem_v_fracao=perfil.legenda_margem_v,
                 ),
                 encoding="utf-8",
             )
             return destino, None
         except Exception as error:  # noqa: BLE001 - vira achado do gate
-            logger.warning("Legenda do Short não gerada", error=str(error))
+            logger.warning("Legenda queimada não gerada", error=str(error))
             return None, str(error)
 
     def _cartoes(
         self, context: RunSnapshot, narrados: list[BlocoNarracao], tempos: list[TrechoTempo]
-    ) -> tuple[Path | None, int]:
+    ) -> tuple[Path | None, int, list[tuple[float, float]]]:
+        """`.ass` dos cartões, quantos são e os intervalos de citação em tela cheia."""
         try:
             perfil = context.perfil
             cartoes = planejar_cartoes(
@@ -525,7 +559,8 @@ class ComposeExecutor(StageImplementation):
                 so_rodape=not perfil.cartoes_tela_cheia,
             )
             if not cartoes:
-                return None, 0
+                return None, 0, []
+            citacoes = [(c.inicio, c.fim) for c in cartoes if c.tipo == "citacao"]
             destino = context.run_dir / "video" / "cartoes.ass"
             destino.write_text(
                 gerar_ass(
@@ -534,10 +569,10 @@ class ComposeExecutor(StageImplementation):
                 ),
                 encoding="utf-8",
             )
-            return destino, len(cartoes)
+            return destino, len(cartoes), citacoes
         except Exception as error:  # noqa: BLE001 - cartão é acabamento
             logger.warning("Cartões de fonte não gerados", error=str(error))
-            return None, 0
+            return None, 0, []
 
     def _embalagem(
         self, context: RunSnapshot, tempos: list[TrechoTempo], trilha: Trilha | None
@@ -759,12 +794,12 @@ class ComposeExecutor(StageImplementation):
                     )
                 )
 
-        if acabamento.get("legenda_short_erro"):
+        if acabamento.get("legenda_queimada_erro"):
             findings.append(
                 GateFinding(
-                    code="legenda_short_falhou",
-                    message="Legenda queimada do Short não gerada",
-                    details={"erro": acabamento["legenda_short_erro"]},
+                    code="legenda_queimada_falhou",
+                    message="Legenda queimada não gerada",
+                    details={"erro": acabamento["legenda_queimada_erro"]},
                 )
             )
 

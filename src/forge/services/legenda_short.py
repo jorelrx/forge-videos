@@ -1,8 +1,8 @@
-"""Legenda queimada do Short: poucas palavras por vez, embaixo ao centro.
+"""Legenda queimada: poucas palavras por vez, embaixo ao centro.
 
-No formato vertical a legenda é a única do vídeo e fica gravada na imagem, então
-precisa ser grande e curta: grupos de até três palavras, branco com contorno
-grosso. Os tempos seguem a mesma regra de `legendas`: só existe a duração do
+Nasceu no Short, onde é a única legenda do vídeo; o longo usa o mesmo estilo
+(tamanho e margem vêm do perfil). Fica gravada na imagem, então precisa ser
+grande e curta: grupos de até três palavras, branco com contorno grosso. Os tempos seguem a mesma regra de `legendas`: só existe a duração do
 bloco, então ela é repartida por caracteres e o erro fica confinado ao bloco.
 """
 
@@ -70,12 +70,17 @@ def agrupar_palavras(
 
 def gerar_ass_short(
     deixas: list[Deixa], *, fonte: Path | str, largura: int, altura: int,
+    tamanho_fonte: float = TAMANHO_FONTE, margem_v_fracao: float = MARGEM_V,
 ) -> str:
-    """Arquivo ASS completo com o estilo `Short`; sem deixas, sem eventos."""
+    """Arquivo ASS completo com o estilo `Short`; sem deixas, sem eventos.
+
+    O vídeo longo usa o mesmo estilo; tamanho e margem (frações da altura)
+    vêm do perfil, porque a faixa livre embaixo muda com a orientação.
+    """
     # Vírgula no nome da fonte quebraria a linha `Style`, separada por vírgula.
     nome = str(fonte).replace(",", " ").strip() or "Georgia"
-    tamanho = round(altura * TAMANHO_FONTE)
-    margem_v = round(altura * MARGEM_V)
+    tamanho = round(altura * tamanho_fonte)
+    margem_v = round(altura * margem_v_fracao)
     margem_h = round(largura / 24)
     linhas = [
         "[Script Info]",
@@ -106,15 +111,26 @@ def gerar_ass_short(
 
 def gerar_deixas_short(
     blocos: list[BlocoNarracao], tempos: list[TrechoTempo],
+    *, ocultar: list[tuple[float, float]] | None = None,
 ) -> list[Deixa]:
-    """Grupos de palavras de todos os blocos narrados, na ordem da narração."""
+    """Grupos de palavras de todos os blocos narrados, na ordem da narração.
+
+    `ocultar` são intervalos em que a tela já mostra o texto falado (o cartão
+    de citação em tela cheia): a deixa que os toca sai, para a frase não
+    aparecer duas vezes, uma no centro e outra embaixo.
+    """
     por_id = {t.bloco_id: t for t in tempos}
+    faixas = ocultar or []
     deixas: list[Deixa] = []
     for bloco in blocos:
         trecho = por_id.get(bloco.id)
         if trecho is None:
             continue
-        deixas.extend(agrupar_palavras(_falado(bloco.texto), trecho.inicio, trecho.fim))
+        deixas.extend(
+            deixa
+            for deixa in agrupar_palavras(_falado(bloco.texto), trecho.inicio, trecho.fim)
+            if not any(deixa.inicio < fim and deixa.fim > inicio for inicio, fim in faixas)
+        )
     return deixas
 
 

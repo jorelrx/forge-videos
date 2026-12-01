@@ -64,7 +64,7 @@ def _prober(duration: float = 12.0):
     return probe
 
 
-def _settings(tmp_path: Path) -> Settings:
+def _settings(tmp_path: Path, *, cauda: float = 0.0) -> Settings:
     return Settings(
         _env_file=None,
         studio_runs_dir=tmp_path / "runs",
@@ -73,6 +73,9 @@ def _settings(tmp_path: Path) -> Settings:
         # Pasta do teste, não a do operador: uma faixa real em library/trilhas
         # mudaria os comandos esperados.
         trilhas_dir=tmp_path / "trilhas",
+        # Zero por padrão: as contas de duração dos testes antigos são as da
+        # narração pura; os testes da cauda a ligam.
+        cauda_final_segundos=cauda,
     )
 
 
@@ -145,7 +148,9 @@ def _snapshot(tmp_path: Path, *, blocos: int = 2, beats_por_bloco: int = 1) -> R
     )
 
 
-def _executor(tmp_path: Path, runner, *, durations: dict[str, float] | None = None):
+def _executor(
+    tmp_path: Path, runner, *, durations: dict[str, float] | None = None, cauda: float = 0.0,
+):
     duracoes = durations or {}
 
     def prober(path) -> MediaProbe:
@@ -160,7 +165,7 @@ def _executor(tmp_path: Path, runner, *, durations: dict[str, float] | None = No
             has_audio_stream=True,
         )
 
-    return ComposeExecutor(settings=_settings(tmp_path), runner=runner, prober=prober)
+    return ComposeExecutor(settings=_settings(tmp_path, cauda=cauda), runner=runner, prober=prober)
 
 
 class TestPlan:
@@ -420,9 +425,9 @@ class TestValidate:
 
 # --- acabamento: crossfade, trilha, cartões, legenda, capítulos reais ---
 
-def _rodar(tmp_path, snapshot, *, durations=None, runner=None):
+def _rodar(tmp_path, snapshot, *, durations=None, runner=None, cauda=0.0):
     runner = runner or RecordingRunner()
-    executor = _executor(tmp_path, runner, durations=durations)
+    executor = _executor(tmp_path, runner, durations=durations, cauda=cauda)
     plan = executor.prepare(snapshot)
     result = executor.execute(snapshot, plan, lambda **event: None)
     return executor, plan, result, runner
@@ -455,6 +460,46 @@ def test_preto_so_na_abertura_e_no_fim(tmp_path):
     assert "fade=t=in" in primeiro and "fade=t=out" not in primeiro
     assert "fade=t=" not in meio
     assert "fade=t=out" in ultimo and "fade=t=in" not in ultimo
+
+
+def _t(call: list[str]) -> str:
+    return call[len(call) - 1 - call[::-1].index("-t") + 1]
+
+
+def test_cauda_segura_a_imagem_final_depois_da_voz(tmp_path):
+    snapshot = _snapshot(tmp_path, blocos=2)
+    executor, plan, result, runner = _rodar(
+        tmp_path, snapshot, durations={"b001.wav": 12.0, "b002.wav": 12.0}, cauda=3.0,
+    )
+    por_saida = {Path(call[-1]).name: call for call in runner.calls}
+
+    # Primeiro clipe: nominal + crossfade; último: nominal + cauda.
+    assert _t(por_saida["0000-i001.mp4"]) == "12.600"
+    assert _t(por_saida["0001-i002.mp4"]) == "15.000"
+    # Vídeo mudo e mixagem vão até o fim da cauda; a narração continua pura.
+    assert _t(por_saida["silent.mp4"]) == "27.000"
+    assert _t(por_saida["mix.wav"]) == "27.000"
+    assert "-t" not in por_saida["narration.wav"]
+    # O fade para o preto fica no fim da cauda, não na última palavra.
+    assert "fade=t=out:st=14.50" in runner.filters()[-1]
+    final = result.artifacts[0]
+    assert final.metadata["cauda_segundos"] == 3.0
+    assert executor.validate(snapshot, plan, result).approved
+
+
+def test_cauda_muda_o_hash_da_montagem(tmp_path):
+    snapshot = _snapshot(tmp_path, blocos=2)
+    sem = _executor(tmp_path, RecordingRunner()).prepare(snapshot)
+    com = _executor(tmp_path, RecordingRunner(), cauda=3.0).prepare(snapshot)
+    assert sem.input_hash != com.input_hash
+
+
+def test_short_ignora_a_cauda(tmp_path):
+    snapshot = _snapshot_short(tmp_path, blocos=1)
+    _, _, result, runner = _rodar_short(tmp_path, snapshot, cauda=3.0)
+    por_saida = {Path(call[-1]).name: call for call in runner.calls}
+    assert _t(por_saida["silent.mp4"]) == "12.000"
+    assert result.artifacts[0].metadata["cauda_segundos"] == 0.0
 
 
 def test_video_mudo_sai_do_crossfade_e_o_audio_da_mixagem(tmp_path):
@@ -506,14 +551,16 @@ def test_cartoes_de_fonte_sao_queimados_no_passe_de_crossfade(tmp_path):
     assert "cartoes_ausentes" not in codigos
 
 
-def test_sem_citacoes_nao_ha_cartao_nem_filtro(tmp_path):
+def test_sem_citacoes_nao_ha_cartao_nem_filtro_de_cartao(tmp_path):
     snapshot = _snapshot(tmp_path, blocos=2)
 
     _, _, _, runner = _rodar(tmp_path, snapshot)
 
     assert not (snapshot.run_dir / "video" / "cartoes.ass").exists()
     grafo = (snapshot.run_dir / "video" / "silent.filtergraph.txt").read_text(encoding="utf-8")
-    assert "ass=" not in grafo
+    assert "cartoes.ass" not in grafo
+    # A legenda queimada do longo entra mesmo sem cartão.
+    assert "ass=filename=legenda-queimada.ass" in grafo
 
 
 def test_trilha_da_pasta_entra_na_mixagem(tmp_path):
@@ -690,14 +737,14 @@ def test_hash_da_etapa_e_estavel_depois_de_montar(tmp_path):
 
 # --- montagem vertical (Short) ---
 
-def _executor_short(tmp_path: Path, runner):
+def _executor_short(tmp_path: Path, runner, *, cauda: float = 0.0):
     def prober(path) -> MediaProbe:
         return MediaProbe(
             codec="h264", audio_codec="aac", width=1080, height=1920, duration=12.0,
             has_video_stream=True, has_audio_stream=True,
         )
 
-    return ComposeExecutor(settings=_settings(tmp_path), runner=runner, prober=prober)
+    return ComposeExecutor(settings=_settings(tmp_path, cauda=cauda), runner=runner, prober=prober)
 
 
 def _snapshot_short(tmp_path: Path, *, blocos: int = 1) -> RunSnapshot:
@@ -716,9 +763,9 @@ def _snapshot_short(tmp_path: Path, *, blocos: int = 1) -> RunSnapshot:
     return snapshot
 
 
-def _rodar_short(tmp_path, snapshot, runner=None):
+def _rodar_short(tmp_path, snapshot, runner=None, cauda=0.0):
     runner = runner or RecordingRunner()
-    executor = _executor_short(tmp_path, runner)
+    executor = _executor_short(tmp_path, runner, cauda=cauda)
     plan = executor.prepare(snapshot)
     result = executor.execute(snapshot, plan, lambda **event: None)
     return executor, plan, result, runner
@@ -776,17 +823,51 @@ def test_montagem_short_citacao_literal_vira_rodape(tmp_path):
 def test_montagem_short_queima_legenda(tmp_path):
     snapshot = _snapshot_short(tmp_path, blocos=1)
     _, _, _, runner = _rodar_short(tmp_path, snapshot)
-    ass = (snapshot.run_dir / "video" / "legenda-short.ass").read_text(encoding="utf-8")
+    ass = (snapshot.run_dir / "video" / "legenda-queimada.ass").read_text(encoding="utf-8")
     assert "Style: Short," in ass and ",Short,," in ass
+    # Margem alta do vertical: 0,28 de 1920.
+    assert ",2,45,45,538,1" in ass
     grafo = (snapshot.run_dir / "video" / "silent.filtergraph.txt").read_text(encoding="utf-8")
-    assert "legenda-short.ass" in grafo
-    assert grafo.index("cartoes.ass") < grafo.index("legenda-short.ass")
+    assert "legenda-queimada.ass" in grafo
+    assert grafo.index("cartoes.ass") < grafo.index("legenda-queimada.ass")
 
 
-def test_montagem_longa_nao_queima_legenda(tmp_path):
+def test_montagem_longa_queima_legenda_acima_do_rodape(tmp_path):
     snapshot = _snapshot(tmp_path, blocos=2)
+    _com_citacoes(snapshot)
     _rodar(tmp_path, snapshot)
-    assert not (snapshot.run_dir / "video" / "legenda-short.ass").exists()
+    ass = (snapshot.run_dir / "video" / "legenda-queimada.ass").read_text(encoding="utf-8")
+    assert "PlayResX: 1920" in ass and "PlayResY: 1080" in ass
+    # Fonte 0,065 de 1080 e margem 0,15 de 1080: acima do rodapé de fonte.
+    assert "Style: Short,Georgia,70," in ass
+    assert ",2,80,80,162,1" in ass
+    assert ",Short,," in ass
+    grafo = (snapshot.run_dir / "video" / "silent.filtergraph.txt").read_text(encoding="utf-8")
+    assert grafo.index("cartoes.ass") < grafo.index("legenda-queimada.ass")
+
+
+def test_legenda_longa_some_durante_citacao_em_tela_cheia(tmp_path):
+    from forge.domain.models import CitacaoLiteral
+    from forge.services.persistencia import carregar_modelo
+
+    snapshot = _snapshot(tmp_path, blocos=2)
+    _com_citacoes(snapshot)
+    caminho = snapshot.run_dir / "video" / "midia.json"
+    plano = carregar_modelo(caminho, PlanoMidia)
+    plano.blocos[0].citacoes_literais = [
+        CitacaoLiteral(path=plano.blocos[0].referencias[0], trecho="Frase curta.")
+    ]
+    gravar_modelo(caminho, plano)
+    _rodar(tmp_path, snapshot, durations={"b001.wav": 10.0, "b002.wav": 10.0})
+
+    cartoes = (snapshot.run_dir / "video" / "cartoes.ass").read_text(encoding="utf-8")
+    assert ",Citacao," in cartoes
+    ass = (snapshot.run_dir / "video" / "legenda-queimada.ass").read_text(encoding="utf-8")
+    inicios = [
+        linha.split(",")[1] for linha in ass.splitlines() if linha.startswith("Dialogue:")
+    ]
+    # O bloco 1 (0 a 10 s) está todo sob a citação; só o bloco 2 aparece.
+    assert inicios and all(inicio >= "0:00:10.00" for inicio in inicios)
 
 
 def test_legenda_short_que_falha_reprova_a_montagem(tmp_path, monkeypatch):
@@ -800,7 +881,7 @@ def test_legenda_short_que_falha_reprova_a_montagem(tmp_path, monkeypatch):
     executor, plan, result, _ = _rodar_short(tmp_path, snapshot)
     gate = executor.validate(snapshot, plan, result)
     assert not gate.approved
-    assert "legenda_short_falhou" in [f.code for f in gate.findings]
+    assert "legenda_queimada_falhou" in [f.code for f in gate.findings]
 
 
 # --- retrato relativo ao aspecto da saída ---

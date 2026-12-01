@@ -195,6 +195,12 @@ capítulos leem dela, para nunca discordarem do áudio.
   acumulada — a linha do tempo fica igual à da narração. Preto só na abertura e
   no fim. O grafo vai em arquivo (`-/filter_complex`) por causa do limite de
   linha de comando do Windows.
+- **Cauda** (`FORGE_CAUDA_FINAL_SEGUNDOS`, padrão 3, só no perfil com
+  `cauda_final`, hoje o longo; o Short volta em loop): o último clipe ganha esse
+  tempo depois da última palavra, a mixagem vai até o fim dele (voz completada
+  com silêncio, trilha descendo) e o fade para o preto fica no fim da cauda.
+  O `final.mp4` grava `cauda_segundos` no metadado, e a validação a desconta ao
+  comparar a duração do vídeo com a de `narration.wav`.
 - **Trilha** ([services/trilha.py](src/forge/services/trilha.py)): faixa de
   `FORGE_TRILHAS_DIR` (subpasta do eixo tem preferência), escolhida pelo hash do
   id da run. `mix_audio` normaliza a voz a −14 LUFS e abaixa a trilha sob ela
@@ -208,7 +214,15 @@ capítulos leem dela, para nunca discordarem do áudio.
   até 220 caracteres ocupa a tela.
 - **Legenda** ([services/legendas.py](src/forge/services/legendas.py)):
   `video/legendas.srt`, por frase, tempo repartido por caracteres dentro do
-  bloco. Não é queimada. É a única peça do acabamento que reprova a montagem.
+  bloco, enviada ao YouTube. É a única peça do acabamento que reprova a montagem,
+  junto com a legenda queimada.
+- **Legenda queimada** ([services/legenda_short.py](src/forge/services/legenda_short.py)):
+  `video/legenda-queimada.ass`, grupos de até três palavras em branco com
+  contorno, no longo e no Short (`perfil.legenda_queimada`); tamanho e margem
+  vêm do perfil (`legenda_tamanho`, `legenda_margem_v`: no longo, acima do
+  rodapé de fonte; no Short, acima da interface do YouTube). Some durante o
+  cartão de citação em tela cheia, para a frase não aparecer duas vezes. Falha
+  reprova a montagem com `legenda_queimada_falhou`.
 - **Thumbnail** ([services/thumbnail.py](src/forge/services/thumbnail.py)): a
   etapa de imagens gera a base pelo provider e desenha o texto por código
   (Pillow) em `video/thumbnail.jpg`, 1280×720, abaixo de 2 MB. Não é item do

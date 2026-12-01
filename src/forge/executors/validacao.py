@@ -27,6 +27,23 @@ logger = get_logger(__name__)
 CODIGO_DURACAO_LONGA = "video_duration_long"
 
 
+def _cauda_da_montagem(artifacts: list[Any]) -> float:
+    """Segundos que a montagem acrescentou depois da narração; 0 sem registro.
+
+    Vem do metadado do `final.mp4` corrente: um vídeo montado antes da cauda
+    existir não tem o campo e segue comparado com a narração pura.
+    """
+    for artefato in artifacts:
+        if getattr(artefato, "kind", "") != "video/final.mp4":
+            continue
+        valor = (getattr(artefato, "metadata", None) or {}).get("cauda_segundos")
+        try:
+            return max(0.0, float(valor or 0.0))
+        except (TypeError, ValueError):
+            return 0.0
+    return 0.0
+
+
 class ValidationExecutor(StageImplementation):
     """Gate final cruzado: checa mídia, gates anteriores, WAV, imagens, ffprobe,
     duração, silêncio não planejado e frames amostrados."""
@@ -331,7 +348,10 @@ class ValidationExecutor(StageImplementation):
                 narration_probe = probe_media(str(narration_path))
                 narration_duration = narration_probe.duration
             if narration_duration is not None and probe.duration is not None:
-                duration_diff = abs(probe.duration - narration_duration)
+                # A montagem segura a imagem final depois da voz (`cauda`); o
+                # vídeo é mais longo que a narração por esse tanto, de propósito.
+                cauda = _cauda_da_montagem(artifacts)
+                duration_diff = abs(probe.duration - cauda - narration_duration)
                 max_diff = max(0.5, 0.01 * max(probe.duration, narration_duration))
                 if duration_diff > max_diff:
                     findings.append(

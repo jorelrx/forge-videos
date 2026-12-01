@@ -48,7 +48,12 @@ class PerfilFormato(BaseModel):
     comentario_fixado: bool
     cartoes_tela_cheia: bool
     legenda_queimada: bool
+    # Frações da altura do vídeo: tamanho da fonte e distância da base.
+    legenda_tamanho: float
+    legenda_margem_v: float
     enviar_srt: bool
+    # Segura a imagem final por `cauda_final_segundos` depois da narração.
+    cauda_final: bool
     proibe_referencia_longo: bool
     duracao_maxima_segundos: float | None
     duracao_aviso_segundos: float | None
@@ -95,7 +100,11 @@ PERFIL_LONGO = PerfilFormato(
     prompt_plan="plan", prompt_write="write_secao", prompt_review="review",
     prompt_beats="beats", prompt_embalagem="embalagem",
     thumbnail=True, capitulos=True, comentario_fixado=True,
-    cartoes_tela_cheia=True, legenda_queimada=False, enviar_srt=True,
+    # Legenda acima do rodapé de fonte (canto inferior esquerdo, ~0,055 da
+    # altura): as duas nunca se encostam.
+    cartoes_tela_cheia=True, legenda_queimada=True, enviar_srt=True,
+    legenda_tamanho=0.065, legenda_margem_v=0.15,
+    cauda_final=True,
     proibe_referencia_longo=False,
     duracao_maxima_segundos=None, duracao_aviso_segundos=None,
     sobrescreve_settings=False,
@@ -111,7 +120,10 @@ PERFIL_SHORT = PerfilFormato(
     prompt_plan="plan_short", prompt_write="write_short_secao", prompt_review="review_short",
     prompt_beats="beats_short", prompt_embalagem="embalagem_short",
     thumbnail=False, capitulos=False, comentario_fixado=False,
+    # Margem alta: a interface do YouTube cobre a faixa de baixo do Short.
     cartoes_tela_cheia=False, legenda_queimada=True, enviar_srt=False,
+    legenda_tamanho=0.045, legenda_margem_v=0.28,
+    cauda_final=False,
     proibe_referencia_longo=True,
     duracao_maxima_segundos=180, duracao_aviso_segundos=75,
     sobrescreve_settings=True,

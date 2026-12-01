@@ -440,7 +440,7 @@ def test_run_short_ponta_a_ponta(tmp_path, monkeypatch, acervo_fake):
     assert final.is_file()
     sonda = _sonda_falsa(final)
     assert (sonda.width, sonda.height) == (1080, 1920)
-    assert (pasta / "video" / "legenda-short.ass").is_file()
+    assert (pasta / "video" / "legenda-queimada.ass").is_file()
     assert not (pasta / "video" / "thumbnail.jpg").exists()
     validacao = json.loads((pasta / "video" / "validation.json").read_text(encoding="utf-8"))
     assert validacao["approved"] is True
@@ -731,11 +731,20 @@ class BrokerProibido:
         raise AssertionError(f"broker tomado durante o paralelo: {recurso}")
 
 
+CAUDA_LONGA = 3.0
+
+
 def _sonda_falsa_longa(caminho) -> MediaProbe:
-    """A sonda do Short, com o vídeo final na horizontal do longo."""
+    """A sonda do Short, com o vídeo final na horizontal do longo.
+
+    O `final.mp4` do longo mede a narração mais a cauda, como o real: a
+    validação precisa descontá-la para aprovar.
+    """
     sonda = _sonda_falsa(caminho)
     if sonda.has_video_stream and sonda.has_audio_stream:
-        return dataclasses.replace(sonda, width=1920, height=1080)
+        sonda = dataclasses.replace(sonda, width=1920, height=1080)
+        if Path(caminho).name == "final.mp4" and sonda.duration is not None:
+            sonda = dataclasses.replace(sonda, duration=sonda.duration + CAUDA_LONGA)
     return sonda
 
 
@@ -756,6 +765,7 @@ def test_run_longa_roda_audio_e_imagens_codex_em_paralelo(tmp_path, monkeypatch,
         audio_generate_dir=tmp_path / "audio-generate",
         image_provider="codex",
         etapas_paralelas=True,
+        cauda_final_segundos=CAUDA_LONGA,
     )
     monkeypatch.setattr("forge.executors.validacao.probe_media", _sonda_falsa_longa)
     real_run = subprocess.run

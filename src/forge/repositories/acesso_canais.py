@@ -1,4 +1,9 @@
-"""Vínculos confirmados pela API do YouTube. O índice legado é exclusivo do operador."""
+"""Vínculos confirmados pela API do YouTube: a única credencial de canal do sistema.
+
+Painel, Mente, CLI e sonda de saúde leem daqui. O índice legado
+(`<youtube_canais_dir>/canais.json`) não é mais lido.
+"""
+from dataclasses import dataclass
 from pathlib import Path
 import os
 import shutil
@@ -9,6 +14,59 @@ import weakref
 from forge.services.youtube import YouTubeAuthError
 from forge.services.youtube_auth import ESCOPOS_CANAL, credenciais_google
 from forge.services.youtube_canais import Canal
+
+
+def _utilizavel(credencial, settings) -> bool:
+    # Arquivo no disco não basta: um refresh recusado pelo Google (invalid_grant) marca
+    # o login como `revogado` e o deixa lá. Sem rede, como `disponivel`.
+    if not credencial or not Path(credencial).is_file():
+        return False
+    return credenciais_google(Path(credencial), settings).disponivel()
+
+
+def conectado(credencial, escopos: str, settings) -> bool:
+    """Credencial utilizável e com todas as permissões do vínculo (`ESCOPOS_CANAL`)."""
+    return set(ESCOPOS_CANAL) <= set((escopos or "").split()) and _utilizavel(credencial, settings)
+
+
+@dataclass(frozen=True)
+class Vinculo:
+    canal_id: str
+    titulo: str
+    credencial: Path | None
+    conectado: bool
+
+
+def vinculos_da_instalacao(db, settings) -> list[Vinculo]:
+    """Um vínculo por canal, de qualquer conta: o que a CLI e a saúde enxergam.
+
+    Com o mesmo canal ligado a mais de uma conta, vale o vínculo utilizável mais
+    recente (arquivo modificado por último, que é também o último renovado).
+    """
+    with db.connection() as conn:
+        rows = conn.execute("SELECT canal_id,titulo,credencial,escopos FROM acesso_canais").fetchall()
+    por_canal: dict[str, Vinculo] = {}
+    recencia: dict[str, float] = {}
+    for r in rows:
+        ok = conectado(r["credencial"], r["escopos"], settings)
+        quando = Path(r["credencial"]).stat().st_mtime if ok else -1.0
+        if r["canal_id"] not in por_canal or quando > recencia[r["canal_id"]]:
+            por_canal[r["canal_id"]] = Vinculo(r["canal_id"], r["titulo"],
+                                               Path(r["credencial"]) if r["credencial"] else None, ok)
+            recencia[r["canal_id"]] = quando
+    return [por_canal[c] for c in sorted(por_canal)]
+
+
+def vinculos_instalados(settings) -> list[Vinculo]:
+    """`vinculos_da_instalacao` sobre o banco do Studio; sem banco, nenhum."""
+    from forge.repositories.connection import Database
+    from forge.repositories.schema import init_db
+
+    if not Path(settings.studio_db_path).is_file():
+        return []
+    db = Database(settings.studio_db_path)
+    init_db(db)
+    return vinculos_da_instalacao(db, settings)
 
 
 class AcessoCanais:
@@ -23,17 +81,9 @@ class AcessoCanais:
                 JOIN contas c ON c.id=a.conta_id WHERE conta_id=? ORDER BY titulo,canal_id""",
                 (self.conta_id,)).fetchall()
         canais = [{"id": r["canal_id"], "titulo": r["titulo"], "thumbnail": r["thumbnail"],
-                   "conectado": (self._utilizavel(r["credencial"])
-                                 and set(ESCOPOS_CANAL) <= set(r["escopos"].split())),
+                   "conectado": conectado(r["credencial"], r["escopos"], self.settings),
                    "padrao": r["ultimo_canal_id"] == r["canal_id"]} for r in rows]
         return {"canais": canais, "ultimo_canal_id": next((c["id"] for c in canais if c["padrao"]), None)}
-
-    def _utilizavel(self, credencial) -> bool:
-        # Arquivo no disco não basta: um refresh recusado pelo Google (invalid_grant) marca
-        # o login como `revogado` e o deixa lá. Sem rede, como `disponivel`.
-        if not credencial or not Path(credencial).is_file():
-            return False
-        return credenciais_google(Path(credencial), self.settings).disponivel()
 
     def escopos(self, canal_id) -> set[str]:
         """Permissões já concedidas a este vínculo; vazio se ele não existe."""

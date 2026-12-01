@@ -161,13 +161,14 @@ class Settings(BaseSettings):
     codex_model: str = "gpt-6-astra"
     codex_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"
     codex_runs_dir: Path = Path("output/codex")
-    # Publicação no YouTube: cliente OAuth desktop do próprio usuário (JSON do
-    # Google Cloud) e o token do `forge auth youtube login`. O vídeo sobe
-    # sempre privado ou agendado; liberar é do dono do canal.
+    # Publicação no YouTube. O canal é vinculado pelo Studio com o cliente web
+    # (`studio_google_client_id`); o cliente desktop abaixo só renova vínculos
+    # feitos antes do login único, até a próxima reconexão. O vídeo sobe sempre
+    # privado ou agendado; liberar é do dono do canal.
     youtube_client_secrets: Path = Field(
         default_factory=lambda: Path.home() / ".forge" / "youtube" / "client_secret.json")
-    # Um token por canal (o Google fixa o canal na tela de login) e
-    # `canais.json` com nome, foto e o canal padrão.
+    # Tokens dos vínculos em `vinculos/` (um por conta e canal, ligados a
+    # `acesso_canais`). `canais.json` e `<canal>.json` aqui são legados e não são lidos.
     youtube_canais_dir: Path = Field(
         default_factory=lambda: Path.home() / ".forge" / "youtube" / "canais")
     youtube_categoria: str = "27"  # Educação

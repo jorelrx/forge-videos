@@ -287,17 +287,24 @@ def _default_probes(settings=None) -> HealthProbes:
         return probe
 
     def youtube_probe() -> Leitura:
-        from forge.services.youtube_canais import CanaisYouTube
+        # A mesma credencial do painel (`acesso_canais`), sem rede: renovar a cada
+        # consulta do painel gastaria a cota do Google à toa.
+        import sqlite3
 
-        canais = CanaisYouTube(settings)
-        if not canais.cliente_configurado():
-            return Leitura(ServiceState.UNAVAILABLE, "Cliente OAuth do Google não configurado")
-        vinculados = len(canais.listar())
-        if vinculados == 0:
-            return Leitura(ServiceState.DEGRADED, "Nenhum canal vinculado")
+        from forge.repositories.acesso_canais import vinculos_instalados
+        from forge.services.youtube_auth import cliente_web
+
+        if cliente_web(settings) is None:
+            return Leitura(ServiceState.UNAVAILABLE, "Cliente web do Studio não configurado")
+        try:
+            conectados = sum(v.conectado for v in vinculos_instalados(settings))
+        except (sqlite3.Error, OSError):
+            return Leitura(ServiceState.DEGRADED, "Banco do Studio ilegível")
+        if conectados == 0:
+            return Leitura(ServiceState.DEGRADED, "Nenhum canal conectado")
         return Leitura(
             ServiceState.AVAILABLE,
-            "1 canal vinculado" if vinculados == 1 else f"{vinculados} canais vinculados",
+            "1 canal conectado" if conectados == 1 else f"{conectados} canais conectados",
         )
 
     def worker_probe() -> Leitura:

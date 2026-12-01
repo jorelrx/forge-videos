@@ -242,18 +242,44 @@ def test_chaves_de_api_nao_vazam_e_seguem_o_provider(monkeypatch):
     assert "sk-" not in anthropic.message + openai.message
 
 
-def test_youtube_le_cliente_e_canais_vinculados(tmp_path):
+def test_youtube_le_cliente_web_e_vinculos_do_studio(tmp_path):
+    import json
+
+    from pydantic import SecretStr
+
     from forge.infrastructure.config import Settings
+    from forge.repositories.connection import Database
+    from forge.repositories.schema import init_db
     from forge.services import saude
+    from forge.services.youtube_auth import ESCOPOS_CANAL
 
     settings = Settings(
         _env_file=None,
         youtube_client_secrets=tmp_path / "client.json",
         youtube_canais_dir=tmp_path / "canais",
+        studio_db_path=tmp_path / "studio.db",
     )
     leitura = saude._default_probes(settings).youtube()
     assert leitura.state == ServiceState.UNAVAILABLE
-    assert "cliente" in leitura.message.lower()
+    assert "cliente web" in leitura.message.lower()
+
+    settings = settings.model_copy(update={"studio_google_client_id": "web",
+                                           "studio_google_client_secret": SecretStr("s")})
+    assert saude._default_probes(settings).youtube().state == ServiceState.DEGRADED  # sem banco
+    # O token legado não conta: só o vínculo do Studio.
+    (tmp_path / "canais").mkdir()
+    (tmp_path / "canais" / "canais.json").write_text('{"padrao":"A","canais":{"A":{}}}')
+    db = Database(settings.studio_db_path)
+    init_db(db)
+    token = tmp_path / "token.json"
+    token.write_text(json.dumps({"cliente": "studio", "tokens": {
+        "access_token": "a", "refresh_token": "r"}}), encoding="utf-8")
+    with db.transaction() as conn:
+        conn.execute("INSERT INTO contas(id,nome) VALUES('p','P')")
+        conn.execute("INSERT INTO acesso_canais(conta_id,canal_id,titulo,credencial,escopos) "
+                     "VALUES('p','UC1','Um',?,?)", (str(token), " ".join(ESCOPOS_CANAL)))
+    leitura = saude._default_probes(settings).youtube()
+    assert (leitura.state, leitura.message) == (ServiceState.AVAILABLE, "1 canal conectado")
 
 
 

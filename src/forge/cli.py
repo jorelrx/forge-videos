@@ -107,37 +107,35 @@ def main(argv: list[str] | None = None) -> int:
     return _cmd_roteiro(args)
 
 
-def _cmd_auth_youtube(args) -> int:
-    import secrets
+_SEM_CANAL = "Nenhum canal do YouTube conectado; conecte pelo Studio (Entrar com Google)"
 
+
+def _cmd_auth_youtube(args) -> int:
+    """O canal é conectado pelo Studio; aqui só se confere o vínculo que ele gravou."""
+    from forge.repositories.acesso_canais import vinculos_instalados
     from forge.services.youtube import YouTubeError
-    from forge.services.youtube_auth import GoogleCredentials
-    from forge.services.youtube_canais import CanaisYouTube
-    settings = get_settings()
-    canais = CanaisYouTube(settings)
-    try:
-        if args.action == "login":
-            print("Autorize sua conta Google no navegador e escolha o canal do YouTube.")
-            canais.dir.mkdir(parents=True, exist_ok=True)
-            temporario = canais.dir / f".login-{secrets.token_hex(8)}.json"
-            try:
-                GoogleCredentials(temporario, settings.youtube_client_secrets).login(
-                    show_url=lambda url: print("Login OAuth: " + url))
-                canal = canais.registrar(temporario)
-            finally:
-                temporario.unlink(missing_ok=True)
-            print(f"Canal conectado e definido como padrão: {canal.titulo} ({canal.id})")
-            return 0
-        conectados = canais.listar()
-        if not conectados:
-            raise YouTubeError("Nenhum canal do YouTube conectado; execute forge auth youtube login")
-        for canal in conectados:
-            canais.credenciais(canal.id).access_token()  # renova ou acusa login vencido
-            print(f"{canal.titulo} ({canal.id})" + (" [padrão]" if canal.padrao else ""))
-        return 0
-    except YouTubeError as erro:
-        print(str(erro), file=sys.stderr)
+    from forge.services.youtube_auth import credenciais_google
+    if args.action == "login":
+        print("O canal do YouTube é conectado pelo Studio: entre com Google e autorize o canal "
+              "(para reconectar, use o aviso no topo da página).", file=sys.stderr)
         return 1
+    settings = get_settings()
+    vinculos = vinculos_instalados(settings)
+    if not vinculos:
+        print(_SEM_CANAL, file=sys.stderr)
+        return 1
+    validos = 0
+    for vinculo in vinculos:
+        if vinculo.conectado:
+            try:
+                credenciais_google(vinculo.credencial, settings).access_token()  # prova o refresh
+                validos += 1
+                print(f"{vinculo.titulo} ({vinculo.canal_id})")
+                continue
+            except YouTubeError:
+                pass
+        print(f"{vinculo.titulo} ({vinculo.canal_id}) [reconectar no Studio]")
+    return 0 if validos else 1
 
 
 def _titulo_pedido(run_dir: Path, valor: str | None) -> str | None:
@@ -170,16 +168,22 @@ def _cmd_publicar(args) -> int:
             quando = datetime.fromisoformat(args.agendar) if args.agendar else None
         except ValueError as erro:
             raise YouTubeError(f"Data de agendamento inválida: {args.agendar}") from erro
-        from forge.services.youtube_canais import CanaisYouTube
-        canais = CanaisYouTube(settings)
-        if not canais.listar():
-            raise YouTubeError("Nenhum canal do YouTube conectado; execute forge auth youtube login")
+        from forge.repositories.acesso_canais import vinculos_instalados
+        from forge.services.youtube_auth import credenciais_google
+        vinculos = {v.canal_id: v for v in vinculos_instalados(settings) if v.conectado}
+        if not vinculos:
+            raise YouTubeError(_SEM_CANAL)
         # O que já subiu pertence ao canal gravado; o pedido só vale do zero.
-        canal = publicacao.canal_da_retomada(run_dir) or args.canal or canais.padrao()
-        try:
-            cliente = YouTubeClient(canais.credenciais(canal).access_token)
-        except KeyError:
-            raise YouTubeError(f"Canal {canal} não está conectado; rode forge auth youtube status") from None
+        canal = publicacao.canal_da_retomada(run_dir) or args.canal
+        if canal is None:
+            if len(vinculos) > 1:
+                raise YouTubeError("Mais de um canal conectado; escolha com --canal: "
+                                   + ", ".join(sorted(vinculos)))
+            canal = next(iter(vinculos))
+        if canal not in vinculos:
+            raise YouTubeError(f"Canal {canal} não está conectado; reconecte pelo Studio "
+                               "e confira com forge auth youtube status")
+        cliente = YouTubeClient(credenciais_google(vinculos[canal].credencial, settings).access_token)
 
         def progresso(estado):
             if estado.etapa == "enviando" and estado.total_bytes:
@@ -190,7 +194,7 @@ def _cmd_publicar(args) -> int:
 
         estado = publicacao.publicar(run_dir, cliente=cliente, settings=settings,
                                      titulo=titulo, publicar_em=quando, ao_progredir=progresso,
-                                     canal_id=canal, canal_titulo=canais.titulo(canal),
+                                     canal_id=canal, canal_titulo=vinculos[canal].titulo,
                                      runs_root=settings.studio_runs_dir)
     except YouTubeError as erro:
         print(str(erro), file=sys.stderr)

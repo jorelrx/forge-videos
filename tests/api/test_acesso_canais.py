@@ -40,6 +40,52 @@ def test_reconexao_exige_o_mesmo_canal_e_preserva_credencial(services, settings,
     assert not snapshot.path.exists()
 
 
+def _revogar(fachada, canal_id):
+    """O que `GoogleCredentials.access_token` grava quando o Google responde invalid_grant."""
+    import json
+    from pathlib import Path
+    with fachada.db.connection() as conn:
+        path = Path(conn.execute("SELECT credencial FROM acesso_canais WHERE canal_id=?",
+                                 (canal_id,)).fetchone()[0])
+    store = json.loads(path.read_text(encoding="utf-8"))
+    store["revogado"] = True
+    path.write_text(json.dumps(store), encoding="utf-8")
+
+
+def test_credencial_revogada_aparece_desconectada(services, settings, tmp_path):
+    api, liberar, canais = montar(services, settings, tmp_path)
+    canais.salvar_cliente(CLIENTE)
+    tentativa = api.post("/api/youtube/login").json()["tentativa_id"]
+    assert concluir(api, tentativa, liberar)["status"] == "concluido"
+    from forge.repositories.acesso_canais import AcessoCanais
+    fachada = AcessoCanais(services.commands.db, "pessoa", canais.settings)
+    _revogar(fachada, "UC1")
+    # Com o arquivo ainda no disco, o painel dizia "conectado" e escondia o aviso de reconexão.
+    assert api.get("/api/canais").json()["canais"][0]["conectado"] is False
+    assert fachada.listar() == []
+
+
+def test_reconectar_sem_analytics_pede_as_permissoes_ja_concedidas(services, settings, tmp_path):
+    api, liberar, canais = montar(services, settings, tmp_path)
+    canais.salvar_cliente(CLIENTE)
+    primeira = api.post("/api/youtube/login").json()["tentativa_id"]
+    assert concluir(api, primeira, liberar)["status"] == "concluido"
+    com_analytics = api.post("/api/youtube/login", json={"canal_id": "UC1", "analytics": True})
+    assert concluir(api, com_analytics.json()["tentativa_id"], liberar)["status"] == "concluido"
+    from forge.repositories.acesso_canais import AcessoCanais
+    fachada = AcessoCanais(services.commands.db, "pessoa", canais.settings)
+    _revogar(fachada, "UC1")
+    # O botão "Reconectar YouTube" do aviso geral, da Publicação e dos indicadores não
+    # pede Analytics; a reconexão tem de pedir de novo tudo o que o vínculo já tinha.
+    reconexao = api.post("/api/youtube/login", json={"canal_id": "UC1"})
+    assert concluir(api, reconexao.json()["tentativa_id"], liberar)["status"] == "concluido"
+    canal = api.get("/api/canais").json()["canais"][0]
+    assert canal["conectado"] is True
+    with fachada.db.connection() as conn:
+        escopos = conn.execute("SELECT escopos FROM acesso_canais WHERE canal_id='UC1'").fetchone()[0]
+    assert "https://www.googleapis.com/auth/yt-analytics.readonly" in escopos.split()
+
+
 def test_canais_e_preferencia_sao_pessoais(services, settings, tmp_path):
     api, _, canais = montar(services, settings, tmp_path)
     # O índice legado da instalação nunca concede vínculo.

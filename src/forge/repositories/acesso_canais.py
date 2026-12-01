@@ -23,9 +23,23 @@ class AcessoCanais:
                 JOIN contas c ON c.id=a.conta_id WHERE conta_id=? ORDER BY titulo,canal_id""",
                 (self.conta_id,)).fetchall()
         canais = [{"id": r["canal_id"], "titulo": r["titulo"], "thumbnail": r["thumbnail"],
-                   "conectado": bool(r["credencial"] and Path(r["credencial"]).is_file()),
+                   "conectado": self._utilizavel(r["credencial"]),
                    "padrao": r["ultimo_canal_id"] == r["canal_id"]} for r in rows]
         return {"canais": canais, "ultimo_canal_id": next((c["id"] for c in canais if c["padrao"]), None)}
+
+    def _utilizavel(self, credencial) -> bool:
+        # Arquivo no disco não basta: um refresh recusado pelo Google (invalid_grant) marca
+        # o login como `revogado` e o deixa lá. Sem rede, como `disponivel`.
+        if not credencial or not Path(credencial).is_file():
+            return False
+        return GoogleCredentials(Path(credencial), self.settings.youtube_client_secrets).disponivel()
+
+    def escopos(self, canal_id) -> set[str]:
+        """Permissões já concedidas a este vínculo; vazio se ele não existe."""
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT escopos FROM acesso_canais WHERE conta_id=? AND canal_id=?",
+                               (self.conta_id, canal_id)).fetchone()
+        return set(row["escopos"].split()) if row else set()
 
     def listar(self):
         return [Canal(c["id"], c["titulo"], c["thumbnail"], c["padrao"])

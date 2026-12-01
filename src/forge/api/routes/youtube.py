@@ -76,6 +76,10 @@ async def start_login(request: Request, payload: LoginRequest | None = None):
     retorno = (acesso.settings.studio_public_origin + "/api/youtube/login/" + tentativa_id
                + "/confirmar?prova=" + prova)
     escopos = (*ESCOPOS, LEITURA, *((ANALYTICS,) if payload.analytics else ()))
+    if payload.canal_id:
+        # Reconexão pede de novo tudo o que o vínculo já tinha: `vincular` recusa perder
+        # permissão, e o botão "Reconectar YouTube" fora da Mente não pede Analytics.
+        escopos = (*escopos, *sorted(acesso.escopos(payload.canal_id) - set(escopos)))
 
     def registrar(tmp):
         if not tentativa.navegador.wait(max(0, prazo - time.time())):

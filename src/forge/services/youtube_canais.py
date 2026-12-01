@@ -257,6 +257,10 @@ class LoginGoogle:
             except Exception as erro:  # noqa: BLE001 — a thread não tem quem a ouça
                 if not isinstance(erro, YouTubeError):
                     log.error("youtube_login_erro_inesperado", tipo=type(erro).__name__)
+                else:
+                    # Mensagens nossas (permissão, canal diferente, prazo), sem token.
+                    log.warning("youtube_login_falhou", tipo=type(erro).__name__,
+                                motivo=str(erro)[:200])
                 with self._trava:
                     self._estado.status = "falhou"
                     self._estado.url = None

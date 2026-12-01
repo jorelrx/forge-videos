@@ -141,8 +141,8 @@ Configuração, uma vez:
 4. No Studio, **Entrar com Google**: se a conta ainda não tem canal, o Google
    pede em seguida, na mesma aba, a autorização do canal (envio, legenda,
    leitura e indicadores — mantenha todas marcadas). Reconectar é pelo aviso no
-   topo da página. A linha de comando usa o mesmo vínculo: `uv run forge auth
-   youtube status` confere e `uv run forge publicar ... --canal UC...` publica
+   topo da página. A linha de comando usa o mesmo vínculo:
+   `uv run forge auth youtube status` confere e `uv run forge publicar ... --canal UC...` publica
    (`--canal` só é exigido com mais de um canal conectado).
 5. Verifique o canal por telefone (youtube.com/verify) para a thumbnail
    personalizada ser aceita.

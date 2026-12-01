@@ -19,7 +19,7 @@ COMANDOS = (
     "uv run forge-import-runs",
     "FORGE_RUN_INTEGRATION=1",
     "FORGE_RUN_STUDIO_E2E=1",
-    "uv run forge auth youtube login",
+    "uv run forge auth youtube status",
     "uv run forge publicar",
 )
 

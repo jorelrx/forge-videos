@@ -16,7 +16,7 @@ uv run forge roteiro                     # theme picked by the selector (top sug
 uv run forge roteiro --tema "..."        # fixed theme
 uv run forge roteiro --provider lm-studio
 uv run forge roteiro --retomar output/runs/<ts>-<slug>   # resume a prior run from disk
-uv run forge auth youtube login          # one-time Google login for publishing
+uv run forge auth youtube status         # check the channel link made in the Studio (Entrar com Google)
 uv run forge publicar output/runs/<id> --titulo 1 [--agendar 2026-11-21T18:00-03:00]
 
 uv run pytest                            # full suite (model mocked, no network)
@@ -236,14 +236,38 @@ O Studio registra cada chamada ao modelo de uma etapa e mostra o andamento do gr
 
 `forge publicar <run>` ou o botão da aba Publicação sobem uma run aprovada
 pela YouTube Data API ([services/youtube.py](src/forge/services/youtube.py),
-httpx puro) com o login OAuth
-([services/youtube_auth.py](src/forge/services/youtube_auth.py), PKCE em
-loopback com o cliente OAuth desktop do próprio usuário). O Google fixa o canal
-na tela de login, então há um token por canal
-([services/youtube_canais.py](src/forge/services/youtube_canais.py),
-`FORGE_YOUTUBE_CANAIS_DIR`); o painel envia o JSON do cliente e dispara o login
-pela API (`/api/youtube`, callback em loopback numa thread da API — painel e
-API na mesma máquina). A retomada usa o canal gravado no estado. Sempre privado
+httpx puro). A retomada usa o canal gravado no estado.
+
+**Login único** (spec [2026-12-01-login-unico-design.md](docs/superpowers/specs/2026-12-01-login-unico-design.md)):
+uma só credencial de canal, `acesso_canais`
+([repositories/acesso_canais.py](src/forge/repositories/acesso_canais.py)), lida
+por painel, Mente, estudos, experimentos, CLI (`forge publicar`,
+`forge auth youtube status`) e a sonda "YouTube" do Sistema
+(`vinculos_da_instalacao`: entre contas, o vínculo utilizável mais recente do
+canal). "Entrar com Google" pede só identidade (`openid profile`); se a conta não
+tem canal `conectado`, o callback encadeia na mesma aba o passo do canal
+([services/vinculo_google.py](src/forge/services/vinculo_google.py),
+[api/routes/youtube.py](src/forge/api/routes/youtube.py)): cliente web do
+Studio, PKCE, `access_type=offline` + `prompt=consent`, sempre `ESCOPOS_CANAL`
+(upload, force-ssl, readonly, yt-analytics.readonly), pelo **mesmo**
+`redirect_uri` já registrado (`/api/sessao/google/callback`). Identidade e canal
+são dois consentimentos de propósito: com conta de marca, pedir YouTube junto
+devolve outro `sub` e criaria uma conta órfã. A tentativa (`tentativas_oidc`,
+v16) tem `tipo` (`sessao`/`canal`), o PKCE e o digest da sessão que pediu; o
+callback recusa (400) cookie de outra sessão. Falha (`recusado`, `escopo`,
+`canal_diferente`, `falhou`) volta ao `retorno` com `?vinculo=<codigo>`, loga
+`youtube_vinculo_falhou` e nunca toca o vínculo anterior; o painel lê o código
+uma vez e o tira da URL. `conectado` no painel = credencial utilizável **e**
+`ESCOPOS_CANAL` gravados; vínculo antigo sem Analytics aparece para reconectar.
+Reconectar ou vincular outro canal é só um link (`/api/youtube/google?retorno=&canal=`)
+no aviso do cabeçalho e em "Gerenciar canais"; Publicação, Indicadores e Mente
+apenas apontam para o aviso. O token grava `"cliente": "studio"` e renova pelo
+cliente web; vínculo anterior ao login único (sem o campo) renova pelo
+`client_secret.json` desktop até a próxima reconexão. Credencial só se abre por
+`credenciais_google(path, settings)`. Não há mais loopback, `LoginGoogle` nem o
+índice legado `canais.json` (fica no disco, não é lido); `forge auth youtube
+login` só aponta o Studio. Refresh token que expira em 7 dias é o app OAuth em
+modo "Teste" no Google Cloud, não o código. Sempre privado
 ou agendado. `video/publicacao.json` é o estado: a retomada reusa a sessão de
 upload retomável e nunca sobe um segundo vídeo; thumbnail e legenda recusadas
 viram aviso. No painel o envio roda numa thread da API (`Publicador`), fora do

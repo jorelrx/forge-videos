@@ -134,14 +134,16 @@ Configuração, uma vez:
    projeto e ative a **YouTube Data API v3** (APIs e serviços › Biblioteca).
 2. Configure a tela de consentimento OAuth (público **Externo**) e adicione a
    conta Google dona do canal como usuária de teste.
-3. Crie um cliente OAuth do tipo **App para computador** e baixe o JSON.
-4. Como operador local, salve o JSON no caminho de `FORGE_YOUTUBE_CLIENT_SECRETS`
-   (padrão `%USERPROFILE%\.forge\youtube\client_secret.json`). No Studio, entre e
-   use **Vincular canal**. O Google confirma qual canal será associado à conta
-   do Studio. Para operar diretamente pelo CLI, use `uv run forge auth youtube
-   login`, `uv run forge auth youtube status` e `uv run forge publicar ...
-   --canal UC...`. Credenciais do CLI e os vínculos pessoais do Studio têm
-   ciclos de vida próprios.
+3. Use o cliente OAuth **Aplicativo da Web** do Studio
+   (`FORGE_STUDIO_GOOGLE_CLIENT_ID`/`_SECRET`), com o URI de redirecionamento
+   `<FORGE_STUDIO_PUBLIC_ORIGIN>/api/sessao/google/callback`. O mesmo cliente
+   faz o login e o vínculo do canal.
+4. No Studio, **Entrar com Google**: se a conta ainda não tem canal, o Google
+   pede em seguida, na mesma aba, a autorização do canal (envio, legenda,
+   leitura e indicadores — mantenha todas marcadas). Reconectar é pelo aviso no
+   topo da página. A linha de comando usa o mesmo vínculo: `uv run forge auth
+   youtube status` confere e `uv run forge publicar ... --canal UC...` publica
+   (`--canal` só é exigido com mais de um canal conectado).
 5. Verifique o canal por telefone (youtube.com/verify) para a thumbnail
    personalizada ser aceita.
 
@@ -153,7 +155,7 @@ Limites do Google que valem para qualquer cliente da API:
   o dono do canal consegue torná-lo público, e o agendamento não dispara.
   Até lá, o envio serve para conferir o pacote; publicar exige a auditoria.
 - **Login de 7 dias.** Com o app em modo *Teste*, o Google invalida o login
-  depois de 7 dias; rode `uv run forge auth youtube login` de novo, ou mude o
+  depois de 7 dias; reconecte pelo aviso no topo do Studio, ou mude o
   status do app para *Em produção* (o login passa a mostrar o aviso de app não
   verificado — *Avançado › continuar*).
 - **Cota.** 10.000 unidades por dia; cada vídeo gasta até ~2.000 (upload,

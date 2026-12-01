@@ -93,8 +93,10 @@ async def concluir_vinculo(request: Request, tentativa) -> RedirectResponse:
     pessoa = request.app.state.sessoes.pessoa(chave) if chave else None
     if (pessoa is None or not tentativa["sessao"]
             or not secrets.compare_digest(digest(chave), tentativa["sessao"])):
+        # Nada é trocado nem gravado; quem trocou de sessão no meio (login em outra aba)
+        # volta ao Studio com o aviso, em vez de uma página de erro crua.
         log.warning("youtube_vinculo_falhou", motivo="sessao_diferente")
-        raise HTTPException(400, "O vínculo foi pedido por outra sessão do Studio.")
+        return _com_vinculo(origem, retorno, "sessao")
     params = request.query_params
     if params.get("error") == "access_denied":
         log.info("youtube_vinculo_falhou", motivo="recusado")

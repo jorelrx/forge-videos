@@ -16,6 +16,10 @@ const MENSAGENS: Record<string, AvisoVinculo> = {
     texto: "O canal escolhido no Google é outro. Reconecte escolhendo o mesmo canal.",
     ok: false,
   },
+  sessao: {
+    texto: "A sessão do Studio mudou durante a autorização do YouTube. Nada foi alterado; reconecte de novo.",
+    ok: false,
+  },
   falhou: { texto: "Não foi possível conectar o canal do YouTube. Tente de novo.", ok: false },
 };
 

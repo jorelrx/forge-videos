@@ -254,7 +254,7 @@ Studio, PKCE, `access_type=offline` + `prompt=consent`, sempre `ESCOPOS_CANAL`
 são dois consentimentos de propósito: com conta de marca, pedir YouTube junto
 devolve outro `sub` e criaria uma conta órfã. A tentativa (`tentativas_oidc`,
 v16) tem `tipo` (`sessao`/`canal`), o PKCE e o digest da sessão que pediu; o
-callback recusa (400) cookie de outra sessão. Falha (`recusado`, `escopo`,
+callback recusa cookie de outra sessão (`sessao`, sem gravar nada). Falha (`recusado`, `escopo`,
 `canal_diferente`, `falhou`) volta ao `retorno` com `?vinculo=<codigo>`, loga
 `youtube_vinculo_falhou` e nunca toca o vínculo anterior; o painel lê o código
 uma vez e o tira da URL. `conectado` no painel = credencial utilizável **e**
@@ -264,7 +264,10 @@ no aviso do cabeçalho e em "Gerenciar canais"; Publicação, Indicadores e Ment
 apenas apontam para o aviso. O token grava `"cliente": "studio"` e renova pelo
 cliente web; vínculo anterior ao login único (sem o campo) renova pelo
 `client_secret.json` desktop até a próxima reconexão. Credencial só se abre por
-`credenciais_google(path, settings)`. Não há mais loopback, `LoginGoogle` nem o
+`credenciais_google(path, settings)`. Refresh recusado (`invalid_grant`) na cópia
+de upload (`AcessoCanais.credenciais`) marca também o vínculo vivo
+(`ao_revogar`), para o aviso do cabeçalho aparecer já na falha da publicação. A
+sonda de saúde lê o banco sem migrar (`vinculos_instalados(migrar=False)`). Não há mais loopback, `LoginGoogle` nem o
 índice legado `canais.json` (fica no disco, não é lido); `forge auth youtube
 login` só aponta o Studio. Refresh token que expira em 7 dias é o app OAuth em
 modo "Teste" no Google Cloud, não o código. Sempre privado

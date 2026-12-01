@@ -17,7 +17,7 @@ def test_isola_contas_e_sair_no_meio_invalida_o_vinculo(services, settings, tmp_
     passo = entrar(a)
     assert a.post("/api/sessao/sair").status_code == 204
     # A tentativa era da sessão que saiu: o callback não acha pessoa e não grava nada.
-    assert autorizar(a, passo).status_code == 400
+    assert autorizar(a, passo).headers["location"].endswith("vinculo=sessao")
     b = cliente(app, settings)
     autorizar(b, entrar(b))
     with services.commands.db.connection() as conn:
@@ -37,6 +37,30 @@ def test_desconexao_preserva_snapshot_do_upload(services, settings, tmp_path):
     assert snapshot.disponivel()
     snapshot.liberar()
     assert not snapshot.path.exists()
+
+
+def test_refresh_recusado_na_copia_do_upload_marca_o_vinculo_vivo(services, settings, tmp_path):
+    import httpx
+    from forge.services.youtube import YouTubeAuthError
+    from forge.services.youtube_auth import ClienteOAuth
+    app, _, settings = montar(services, settings, tmp_path)
+    api = cliente(app, settings)
+    autorizar(api, entrar(api))
+    copia = AcessoCanais(services.commands.db, "pessoa", settings).credenciais("UC1")
+    store = json.loads(copia.path.read_text())
+    store["tokens"]["expires_at"] = 0
+    copia.path.write_text(json.dumps(store))
+    copia.cliente_web = ClienteOAuth("web", "s")
+    copia.client = httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(400, json={"error": "invalid_grant"})))
+    try:
+        copia.access_token()
+        raise AssertionError("refresh devia falhar")
+    except YouTubeAuthError:
+        pass
+    # O aviso do cabeçalho aparece já na falha da publicação, não só na próxima leitura.
+    assert api.get("/api/canais").json()["canais"][0]["conectado"] is False
+    copia.liberar()
 
 
 def _revogar(services, canal_id):

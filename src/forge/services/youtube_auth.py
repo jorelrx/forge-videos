@@ -121,6 +121,22 @@ class GoogleCredentials:
         self.client_secrets_path = Path(client_secrets_path)
         self.client = client
         self.cliente_web = cliente_web
+        # Cópia de upload (`AcessoCanais.credenciais`): o Google recusar o refresh nela
+        # precisa marcar também o vínculo vivo, senão o painel segue dizendo "conectado".
+        self.ao_revogar = None
+
+    def marcar_revogado(self) -> None:
+        """Grava `revogado` sem rede; arquivo ausente ou ilegível fica como está."""
+        if not self.path.is_file():
+            return
+        with FileLock(str(self.path) + ".lock", timeout=30):
+            try:
+                store = json.loads(self.path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return
+            if isinstance(store, dict) and not store.get("revogado"):
+                store["revogado"] = True
+                self._gravar(store)
 
     def _http(self):
         return nullcontext(self.client) if self.client is not None else httpx.Client(timeout=20)
@@ -189,6 +205,8 @@ class GoogleCredentials:
                 if motivo == "invalid_grant":
                     store["revogado"] = True
                     self._gravar(store)
+                    if self.ao_revogar is not None:
+                        self.ao_revogar()
                     raise YouTubeAuthError(_LOGIN) from None
                 raise YouTubeError("Renovação indisponível no Google", status=erro.response.status_code) from None
             except (httpx.RequestError, ValueError, KeyError, TypeError):

@@ -297,7 +297,7 @@ def _default_probes(settings=None) -> HealthProbes:
         if cliente_web(settings) is None:
             return Leitura(ServiceState.UNAVAILABLE, "Cliente web do Studio não configurado")
         try:
-            conectados = sum(v.conectado for v in vinculos_instalados(settings))
+            conectados = sum(v.conectado for v in vinculos_instalados(settings, migrar=False))
         except (sqlite3.Error, OSError):
             return Leitura(ServiceState.DEGRADED, "Banco do Studio ilegível")
         if conectados == 0:

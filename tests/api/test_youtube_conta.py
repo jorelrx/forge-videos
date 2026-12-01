@@ -142,8 +142,10 @@ def test_tentativa_de_outra_sessao_recusada(services, settings, tmp_path):
     intruso = autenticar(cliente(app, settings), services, conta="outra", canais=())
     intruso.cookies.set("forge_tentativa", dono.cookies.get("forge_tentativa"), path=CALLBACK)
     resposta = intruso.get(CALLBACK, params={"state": _state(inicio), "code": "ok"})
-    assert resposta.status_code == 400
+    assert resposta.headers["location"].endswith("vinculo=sessao")
     assert intruso.get("/api/canais").json()["canais"] == []
+    # Tentativa de consumo único: o dono não a reaproveita depois.
+    assert dono.get(CALLBACK, params={"state": _state(inicio), "code": "ok"}).status_code == 400
 
 
 def test_recusa_no_google_volta_com_vinculo_recusado(services, settings, tmp_path):

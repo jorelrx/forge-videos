@@ -57,15 +57,20 @@ def vinculos_da_instalacao(db, settings) -> list[Vinculo]:
     return [por_canal[c] for c in sorted(por_canal)]
 
 
-def vinculos_instalados(settings) -> list[Vinculo]:
-    """`vinculos_da_instalacao` sobre o banco do Studio; sem banco, nenhum."""
+def vinculos_instalados(settings, *, migrar: bool = True) -> list[Vinculo]:
+    """`vinculos_da_instalacao` sobre o banco do Studio; sem banco, nenhum.
+
+    `migrar=False` só lê (sonda de saúde): migrar abre transação de escrita e
+    esperaria a trava do worker a cada consulta do painel.
+    """
     from forge.repositories.connection import Database
     from forge.repositories.schema import init_db
 
     if not Path(settings.studio_db_path).is_file():
         return []
     db = Database(settings.studio_db_path)
-    init_db(db)
+    if migrar:
+        init_db(db)
     return vinculos_da_instalacao(db, settings)
 
 
@@ -119,6 +124,8 @@ class AcessoCanais:
                 raise
         credenciais = credenciais_google(path, self.settings)
         credenciais.liberar = weakref.finalize(credenciais, pasta.cleanup)
+        viva = Path(row[0])
+        credenciais.ao_revogar = lambda: credenciais_google(viva, self.settings).marcar_revogado()
         return credenciais
 
     def _descartar(self, conn, anterior):

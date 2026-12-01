@@ -79,6 +79,31 @@ def test_expiracao_e_retorno_externo(services):
     assert sessoes.consumir(state, navegador) is None
 
 
+def test_tentativa_de_canal_guarda_sessao_e_verificador(services):
+    from forge.services.sessao_studio import SessaoStudio
+    sessoes = SessaoStudio(services.commands.db)
+    state, navegador, verificador = sessoes.tentar_canal("/canais/UC1", "digest-da-sessao", "UC1")
+    assert len(verificador) >= 43
+    assert sessoes.consumir(state, "outro-navegador") is None
+    tentativa = sessoes.consumir(state, navegador)
+    assert dict(tentativa) == {"tipo": "canal", "nonce": "", "retorno": "/canais/UC1", "canal": "UC1",
+                               "verificador": verificador, "sessao": "digest-da-sessao"}
+    assert sessoes.consumir(state, navegador) is None
+    state, navegador, _ = sessoes.tentar("/")
+    assert sessoes.consumir(state, navegador)["tipo"] == "sessao"
+
+
+def test_criar_sessao_limpa_vencidas(services):
+    from forge.services.sessao_studio import SessaoStudio
+    sessoes = SessaoStudio(services.commands.db)
+    sessoes.criar("p", "Pessoa")
+    with services.commands.db.transaction() as conn:
+        conn.execute("UPDATE sessoes SET expira=1")
+    sessoes.criar("p", "Pessoa")
+    with services.commands.db.connection() as conn:
+        assert conn.execute("SELECT count(*) FROM sessoes").fetchone()[0] == 1
+
+
 def test_oidc_valida_token_assinado_sem_rede(settings):
     import asyncio
     import time

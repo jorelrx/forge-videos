@@ -42,23 +42,41 @@ class SessaoStudio:
     def __init__(self, db):
         self.db = db
 
-    def tentar(self, retorno):
-        state, navegador, nonce = (secrets.token_urlsafe(32) for _ in range(3))
+    def _inserir(self, retorno, *, nonce="", tipo="sessao", canal=None, verificador=None, sessao=None):
+        state, navegador = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         with self.db.transaction(immediate=True) as conn:
             conn.execute("DELETE FROM tentativas_oidc WHERE expira<=?", (time.time(),))
-            conn.execute("INSERT INTO tentativas_oidc VALUES(?,?,?,?,?)",
-                         (digest(state), digest(navegador), nonce, retorno, time.time() + TENTATIVA))
+            conn.execute("""INSERT INTO tentativas_oidc
+                (state,navegador,nonce,retorno,expira,tipo,canal,verificador,sessao)
+                VALUES(?,?,?,?,?,?,?,?,?)""",
+                (digest(state), digest(navegador), nonce, retorno, time.time() + TENTATIVA,
+                 tipo, canal, verificador, sessao))
+        return state, navegador
+
+    def tentar(self, retorno):
+        nonce = secrets.token_urlsafe(32)
+        state, navegador = self._inserir(retorno, nonce=nonce)
         return state, navegador, nonce
+
+    def tentar_canal(self, retorno, sessao_digest, canal=None):
+        """Tentativa do passo do canal: presa à sessão que a pediu, com o PKCE."""
+        verificador = secrets.token_urlsafe(64)
+        state, navegador = self._inserir(retorno, tipo="canal", canal=canal,
+                                         verificador=verificador, sessao=sessao_digest)
+        return state, navegador, verificador
 
     def consumir(self, state, navegador):
         with self.db.transaction(immediate=True) as conn:
             return conn.execute("""DELETE FROM tentativas_oidc
-                WHERE state=? AND navegador=? AND expira>? RETURNING nonce,retorno""",
+                WHERE state=? AND navegador=? AND expira>?
+                RETURNING tipo,nonce,retorno,canal,verificador,sessao""",
                 (digest(state), digest(navegador), time.time())).fetchone()
 
     def criar(self, conta_id, nome, avatar=None, *, anterior=""):
         chave = secrets.token_urlsafe(32)
         with self.db.transaction(immediate=True) as conn:
+            # Sessões vencidas há mais de um dia só ocupam a tabela.
+            conn.execute("DELETE FROM sessoes WHERE expira<?", (time.time() - 86400,))
             conn.execute("""INSERT INTO contas(id,nome,avatar) VALUES(?,?,?)
                 ON CONFLICT(id) DO UPDATE SET nome=excluded.nome, avatar=excluded.avatar""",
                 (conta_id, nome, avatar))

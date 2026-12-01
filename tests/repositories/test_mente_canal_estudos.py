@@ -62,7 +62,7 @@ def test_migracao_v12_cria_tabelas_e_coluna_detalhe(tmp_path):
             "VALUES ('UC1', 'p', 'ativar', '2026-01-01T00:00:00+00:00')"
         )
         conn.execute("UPDATE schema_version SET version = 11")
-    assert migrate(db) == LATEST_SCHEMA_VERSION == 15
+    assert migrate(db) == LATEST_SCHEMA_VERSION == 16
     with db.connection() as conn:
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     assert set(novas) <= tabelas
@@ -215,7 +215,7 @@ def test_v14_para_v15_preserva_transcricoes(tmp_path):
             "VALUES ('UC1', 'v1', 'pt', 'oi', 'x')"
         )
         c.execute("UPDATE schema_version SET version = 14")
-    assert migrate(db) == 15
+    assert migrate(db) == 16
     t = EstudosRepository(db).transcricao("UC1", "v1")
     assert t["texto"] == "oi" and t["segmentos"] is None
 

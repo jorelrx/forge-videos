@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 15
+LATEST_SCHEMA_VERSION = 16
 
 SCHEMA_SQL = (
     """
@@ -515,6 +515,20 @@ def _upgrade_v14_to_v15(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE mente_canal_transcricoes ADD COLUMN segmentos_json TEXT")
 
 
+def _upgrade_v15_to_v16(conn: sqlite3.Connection) -> None:
+    """Login único: o callback do login também recebe o vínculo do canal.
+
+    `tipo` diz o que fazer com o código; `sessao` é o digest da sessão que pediu o
+    vínculo (o callback recusa outra); `verificador` é o PKCE; `canal` é o canal
+    esperado numa reconexão.
+    """
+    existentes = {row[1] for row in conn.execute("PRAGMA table_info(tentativas_oidc)")}
+    for coluna in ("tipo TEXT NOT NULL DEFAULT 'sessao'", "canal TEXT", "verificador TEXT",
+                   "sessao TEXT"):
+        if coluna.split()[0] not in existentes:
+            conn.execute(f"ALTER TABLE tentativas_oidc ADD COLUMN {coluna}")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -530,6 +544,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     12: _upgrade_v12_to_v13,
     13: _upgrade_v13_to_v14,
     14: _upgrade_v14_to_v15,
+    15: _upgrade_v15_to_v16,
 }
 
 

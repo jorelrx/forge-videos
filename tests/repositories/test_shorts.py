@@ -62,11 +62,11 @@ def test_migracao_9_para_10_cria_tabelas(tmp_path):
                   "mentes_canal", "shorts_propostas", "shorts_lotes"):
             conn.execute(f"DROP TABLE {t}")
         conn.execute("UPDATE schema_version SET version = 9")
-    assert migrate(db) == LATEST_SCHEMA_VERSION == 15
+    assert migrate(db) == LATEST_SCHEMA_VERSION == 16
     with db.connection() as conn:
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert {"shorts_lotes", "shorts_propostas"} <= tabelas
-        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 15
+        assert conn.execute("SELECT version FROM schema_version").fetchone()[0] == 16
     assert 9 in MIGRATIONS
 
 

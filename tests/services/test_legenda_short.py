@@ -39,3 +39,10 @@ def test_gerar_deixas_short_cobre_cada_bloco_e_pula_sem_tempo():
     assert all(a.fim == b.inicio for a, b in zip(d, d[1:]))
     assert all(x.fim > x.inicio for x in d)
     assert not any("tempo" in x.texto for x in d)
+
+
+def test_gerar_deixas_short_respeita_maximo():
+    blocos = [BlocoNarracao(id="b1", secao="Gancho", texto="um dois três quatro cinco seis")]
+    tempos = [TrechoTempo(bloco_id="b1", secao="Gancho", inicio=0.0, fim=6.0)]
+    assert [len(d.texto.split()) for d in gerar_deixas_short(blocos, tempos, maximo=1)] == [1] * 6
+    assert len(gerar_deixas_short(blocos, tempos, maximo=6)) == 1

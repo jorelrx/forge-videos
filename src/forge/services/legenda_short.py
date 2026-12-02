@@ -111,7 +111,7 @@ def gerar_ass_short(
 
 def gerar_deixas_short(
     blocos: list[BlocoNarracao], tempos: list[TrechoTempo],
-    *, ocultar: list[tuple[float, float]] | None = None,
+    *, ocultar: list[tuple[float, float]] | None = None, maximo: int = PALAVRAS_MAXIMO,
 ) -> list[Deixa]:
     """Grupos de palavras de todos os blocos narrados, na ordem da narração.
 
@@ -128,7 +128,9 @@ def gerar_deixas_short(
             continue
         deixas.extend(
             deixa
-            for deixa in agrupar_palavras(_falado(bloco.texto), trecho.inicio, trecho.fim)
+            for deixa in agrupar_palavras(
+                _falado(bloco.texto), trecho.inicio, trecho.fim, maximo=maximo,
+            )
             if not any(deixa.inicio < fim and deixa.fim > inicio for inicio, fim in faixas)
         )
     return deixas

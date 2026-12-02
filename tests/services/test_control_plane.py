@@ -869,6 +869,21 @@ def test_editar_beat_duas_vezes_troca_a_semente_editada(control_plane, db):
     }
 
 
+def test_refazer_beat_com_prompt_editado_mantem_o_prompt(control_plane, db):
+    run = _run_concluida(
+        control_plane, db, **{CHAVE_BEATS: {"b02": {"semente": 77, "prompt": "editado"}}},
+    )
+
+    _editar(
+        control_plane, run.id, EdicaoRun(beats=[BeatEditado(id="b02")]),
+        sortear=iter([77, 5]).__next__, semente_padrao=42,
+    )
+
+    assert control_plane.get_run(run.id).run.config_snapshot[CHAVE_BEATS]["b02"] == {
+        "semente": 5, "prompt": "editado",
+    }
+
+
 def test_editar_prompt_troca_semente_tambem(control_plane, db):
     run = _run_concluida(
         control_plane, db,

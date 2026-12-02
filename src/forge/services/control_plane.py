@@ -530,12 +530,18 @@ class ControlPlaneService:
                 if semente_run is None:
                     semente_run = semente_padrao
                 for beat in edicao.beats:
-                    atual = (editados.get(beat.id) or {}).get("semente")
+                    anterior = editados.get(beat.id) or {}
+                    atual = anterior.get("semente")
                     if atual is None:
                         atual = semente_run
+                    # "Refazer" sem prompt quer o prompt de agora: um prompt já
+                    # editado fica; voltar ao do plano é editar o texto.
+                    prompt = beat.prompt
+                    if prompt is None:
+                        prompt = anterior.get("prompt")
                     editados[beat.id] = {
                         "semente": sortear_semente(atual, sortear),
-                        "prompt": beat.prompt,
+                        "prompt": prompt,
                     }
                 snapshot[CHAVE_BEATS] = editados
             mudou["beats"] = [beat.id for beat in edicao.beats]

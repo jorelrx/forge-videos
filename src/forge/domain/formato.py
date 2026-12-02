@@ -54,6 +54,8 @@ class PerfilFormato(BaseModel):
     enviar_srt: bool
     # Segura a imagem final por `cauda_final_segundos` depois da narração.
     cauda_final: bool
+    # Cauda quando a run não diz; None = a das Settings (o longo), 0.0 = sem cauda (o Short).
+    cauda_padrao_segundos: float | None
     proibe_referencia_longo: bool
     duracao_maxima_segundos: float | None
     duracao_aviso_segundos: float | None
@@ -104,7 +106,7 @@ PERFIL_LONGO = PerfilFormato(
     # altura): as duas nunca se encostam.
     cartoes_tela_cheia=True, legenda_queimada=True, enviar_srt=True,
     legenda_tamanho=0.065, legenda_margem_v=0.15,
-    cauda_final=True,
+    cauda_final=True, cauda_padrao_segundos=None,
     proibe_referencia_longo=False,
     duracao_maxima_segundos=None, duracao_aviso_segundos=None,
     sobrescreve_settings=False,
@@ -123,7 +125,7 @@ PERFIL_SHORT = PerfilFormato(
     # Margem alta: a interface do YouTube cobre a faixa de baixo do Short.
     cartoes_tela_cheia=False, legenda_queimada=True, enviar_srt=False,
     legenda_tamanho=0.045, legenda_margem_v=0.28,
-    cauda_final=False,
+    cauda_final=True, cauda_padrao_segundos=0.0,
     proibe_referencia_longo=True,
     duracao_maxima_segundos=180, duracao_aviso_segundos=75,
     sobrescreve_settings=True,

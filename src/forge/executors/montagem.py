@@ -30,6 +30,7 @@ from forge.domain.execucao import (
     WorkItemPlan,
 )
 from forge.agents.embalagem import aplicar_musica, aplicar_tempos_reais, gravar_embalagem
+from forge.domain.edicao import CHAVE_CAUDA, palavras_legenda
 from forge.domain.embalagem import Embalagem
 from forge.domain.editorial import AberturaAprovada
 from forge.domain.midia import BlocoNarracao, PlanoMidia
@@ -55,7 +56,7 @@ from forge.services.artefatos import ler_eixo
 from forge.services.cartoes import gerar_ass, planejar_cartoes
 from forge.services.citacoes import ARQUIVO as CITACOES_ARQUIVO
 from forge.services.citacoes import carregar_citacoes
-from forge.services.legenda_short import gerar_ass_short, gerar_deixas_short
+from forge.services.legenda_short import PALAVRAS_MAXIMO, gerar_ass_short, gerar_deixas_short
 from forge.services.legendas import conferir_deixas, formatar_srt, gerar_deixas
 from forge.services.linha_tempo import TrechoTempo, linha_do_tempo
 from forge.services.persistencia import carregar_modelo, gravar_modelo
@@ -180,11 +181,10 @@ class ComposeExecutor(StageImplementation):
         """Segundos de imagem depois da última palavra; 0 no formato sem cauda."""
         if not context.perfil.cauda_final:
             return 0.0
-        return float(
-            context.config_snapshot.get(
-                "cauda_final_segundos", self.settings.cauda_final_segundos
-            )
-        )
+        padrao = context.perfil.cauda_padrao_segundos
+        if padrao is None:
+            padrao = self.settings.cauda_final_segundos
+        return float(context.config_snapshot.get(CHAVE_CAUDA, padrao))
 
     def _trilha(self, context: RunSnapshot) -> Trilha | None:
         """Faixa da run: a mesma a cada tentativa, pela semente do id."""
@@ -210,6 +210,7 @@ class ComposeExecutor(StageImplementation):
             f"crossfade={self._crossfade(context)}",
             f"cauda={self._cauda(context)}",
             f"legenda_queimada={context.perfil.legenda_queimada}",
+            f"palavras={palavras_legenda(context.config_snapshot, PALAVRAS_MAXIMO)}",
             f"volume={self.settings.trilha_volume_db}",
             f"fonte={self.settings.fonte_video}",
         ]
@@ -530,7 +531,10 @@ class ComposeExecutor(StageImplementation):
         if not perfil.legenda_queimada:
             return None, None
         try:
-            deixas = gerar_deixas_short(narrados, tempos, ocultar=ocultar)
+            deixas = gerar_deixas_short(
+                narrados, tempos, ocultar=ocultar,
+                maximo=palavras_legenda(context.config_snapshot, PALAVRAS_MAXIMO),
+            )
             if not deixas:
                 raise ValueError("nenhuma deixa a partir dos blocos narrados")
             destino = context.run_dir / "video" / LEGENDA_QUEIMADA_ARQUIVO

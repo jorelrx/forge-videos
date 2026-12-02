@@ -56,7 +56,9 @@ def test_perfil_short():
     assert sum(s.alvo_palavras[1] for s in ARQUITETURA_SHORT) <= PERFIL_SHORT.palavras_maximo
     assert PERFIL_SHORT.proibe_referencia_longo is True
     assert PERFIL_SHORT.legenda_queimada is True
-    assert PERFIL_SHORT.cauda_final is False
+    assert PERFIL_SHORT.cauda_final is True
+    assert PERFIL_SHORT.cauda_padrao_segundos == 0.0
+    assert PERFIL_LONGO.cauda_padrao_segundos is None
     assert not any([
         PERFIL_SHORT.thumbnail, PERFIL_SHORT.capitulos, PERFIL_SHORT.comentario_fixado,
         PERFIL_SHORT.cartoes_tela_cheia, PERFIL_SHORT.enviar_srt,

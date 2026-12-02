@@ -494,12 +494,61 @@ def test_cauda_muda_o_hash_da_montagem(tmp_path):
     assert sem.input_hash != com.input_hash
 
 
-def test_short_ignora_a_cauda(tmp_path):
+def test_short_sem_edicao_tem_cauda_zero(tmp_path):
     snapshot = _snapshot_short(tmp_path, blocos=1)
+    executor = _executor_short(tmp_path, RecordingRunner(), cauda=3.0)
+    assert executor._cauda(snapshot) == 0.0
     _, _, result, runner = _rodar_short(tmp_path, snapshot, cauda=3.0)
     por_saida = {Path(call[-1]).name: call for call in runner.calls}
     assert _t(por_saida["silent.mp4"]) == "12.000"
     assert result.artifacts[0].metadata["cauda_segundos"] == 0.0
+
+
+def test_short_com_cauda_na_run(tmp_path):
+    snapshot = _snapshot_short(tmp_path, blocos=1)
+    snapshot = snapshot.model_copy(update={"config_snapshot": {
+        "formato": "short", "cauda_final_segundos": 2,
+    }})
+    executor, _, result, runner = _rodar_short(tmp_path, snapshot, cauda=3.0)
+    assert executor._cauda(snapshot) == 2.0
+    por_saida = {Path(call[-1]).name: call for call in runner.calls}
+    assert _t(por_saida["silent.mp4"]) == "14.000"
+    assert result.artifacts[0].metadata["cauda_segundos"] == 2.0
+
+
+def test_longo_sem_edicao_usa_settings(tmp_path):
+    snapshot = _snapshot(tmp_path, blocos=1)
+    assert _executor(tmp_path, RecordingRunner(), cauda=3.0)._cauda(snapshot) == 3.0
+
+
+def test_palavras_legenda_muda_hash_da_montagem(tmp_path):
+    snapshot = _snapshot(tmp_path, blocos=2)
+    outro = snapshot.model_copy(update={"config_snapshot": {"palavras_legenda": 1}})
+    executor = _executor(tmp_path, RecordingRunner())
+    assert executor.prepare(snapshot).input_hash != executor.prepare(outro).input_hash
+
+
+def test_legenda_queimada_usa_palavras_da_run(tmp_path):
+    import re
+
+    snapshot = _snapshot_short(tmp_path, blocos=1)
+    gravar_modelo(
+        snapshot.run_dir / "video" / "midia.json",
+        PlanoMidia(
+            blocos=[BlocoNarracao(id="b001", secao="Gancho", texto="um dois tres quatro cinco seis.")],
+            beats=[Beat(id="i001", bloco_id="b001", prompt="cena")],
+        ),
+    )
+    snapshot = snapshot.model_copy(update={"config_snapshot": {
+        "formato": "short", "palavras_legenda": 1,
+    }})
+    _rodar_short(tmp_path, snapshot)
+    ass = (snapshot.run_dir / "video" / "legenda-queimada.ass").read_text(encoding="utf-8")
+    textos = [
+        linha.split(",,", 1)[1] for linha in ass.splitlines() if linha.startswith("Dialogue:")
+    ]
+    assert len(textos) == 6
+    assert all(len(re.sub(r"\{[^}]*\}", "", t).split()) == 1 for t in textos)
 
 
 def test_video_mudo_sai_do_crossfade_e_o_audio_da_mixagem(tmp_path):

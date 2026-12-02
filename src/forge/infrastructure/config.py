@@ -92,7 +92,8 @@ class Settings(BaseSettings):
     crossfade_segundos: float = Field(default=0.6, ge=0)
     # Respiro depois da última palavra: a imagem final segue na tela (com a
     # trilha descendo) em vez de o vídeo acabar junto com a voz. Só vale no
-    # formato cujo perfil tem `cauda_final`; o Short volta ao início em loop.
+    # formato cujo perfil tem `cauda_final`; o Short tem cauda padrão 0 (volta ao
+    # início em loop) e só a ganha se a edição da run pedir.
     cauda_final_segundos: float = Field(default=3.0, ge=0, le=20)
     # Nome de família para o libass (cartões) e arquivo para o Pillow
     # (thumbnail): as duas bibliotecas localizam fonte de jeitos diferentes.

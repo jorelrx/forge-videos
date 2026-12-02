@@ -64,6 +64,7 @@ class CommandType(StrEnum):
     PAUSE = "pause"
     RESUME = "resume"
     RETRY_STAGE = "retry_stage"
+    EDITAR = "editar"
 
 
 class CommandStatus(StrEnum):

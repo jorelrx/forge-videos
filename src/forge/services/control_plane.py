@@ -1,10 +1,20 @@
 from __future__ import annotations
 
+import secrets
+import sqlite3
 from collections.abc import Callable
 from datetime import UTC, datetime
+from typing import Any
 
 from pydantic import BaseModel
 
+from forge.domain.edicao import (
+    CHAVE_BEATS,
+    CHAVE_CAUDA,
+    CHAVE_PALAVRAS,
+    EdicaoRun,
+    sortear_semente,
+)
 from forge.domain.pauta import ConflitoPauta, DecisaoConflitoPauta
 from forge.domain.editorial import DecisaoAbertura, EscolhaEditorial, PropostasEditoriais
 from forge.domain.operacao import (
@@ -26,8 +36,10 @@ from forge.repositories.comandos import ComandosRepository
 from forge.repositories.connection import Database
 from forge.repositories.eventos import EventosRepository
 from forge.repositories.operacao import OperacaoRepository
+from forge.infrastructure.logging import get_logger
 from forge.services.maquina_estados import TransicaoInvalida, mudar_etapa, mudar_run
 
+logger = get_logger(__name__)
 
 _ETAPAS_PARADAS = frozenset(
     {StageStatus.PAUSED, StageStatus.FAILED, StageStatus.INTERRUPTED}
@@ -57,8 +69,110 @@ def _reabrir_etapa_parada(operacao: OperacaoRepository, stage: StageRun) -> None
     operacao.liberar_itens_em_execucao(stage.id)
 
 
+def _reiniciar_a_partir_de(
+    conn: sqlite3.Connection,
+    operacao: OperacaoRepository,
+    run: Run,
+    stage: StageName,
+    snapshot: dict[str, Any],
+    *,
+    command_id: str,
+) -> None:
+    """Refaz a run a partir de `stage` e a devolve à fila, na transação aberta.
+
+    `snapshot` é a cópia mutável do `config_snapshot` da run, já com o que o
+    chamador quer gravar; aqui saem as chaves que o fecho de `stage` refaz.
+    Quem chama já registrou o comando: uma recusa daqui desfaz a transação
+    inteira, comando incluído.
+    """
+    run_id = run.id
+    if run.status not in {
+        RunStatus.PAUSED,
+        RunStatus.FAILED,
+        RunStatus.COMPLETED,
+    }:
+        raise TransicaoInvalida(f"run: {run.status.value} -> queued")
+    queued_status = mudar_run(run.status, RunStatus.QUEUED, motivo="retry_stage")
+    dependent_stages = dependentes_de(stage)
+    if snapshot.get("aguardando_editorial") == "propostas_editoriais" and StageName.PESQUISA not in dependent_stages:
+        raise TransicaoInvalida("Escolha uma proposta ou refaça a pesquisa")
+    if snapshot.get("aguardando_editorial") == "conflito_pauta" and StageName.PESQUISA not in dependent_stages:
+        raise TransicaoInvalida("Decida o conflito da pauta ou refaça a pesquisa")
+    if snapshot.get("aguardando_editorial") == "previa_abertura" and StageName.PLANO_MIDIA not in dependent_stages:
+        raise TransicaoInvalida("Aprove ou refaça a prévia antes das etapas de mídia")
+    if StageName.PLANO_MIDIA in dependent_stages:
+        for key in ("aguardando_editorial", "ajustes_abertura", "reusar_plano_abertura",
+                    "previa_aprovada", "previa_aprovada_sha256"):
+            snapshot.pop(key, None)
+        # Plano novo, beats novos: a edição de imagem apontava para os ids do
+        # plano anterior. Legenda e cauda não dependem do plano e ficam.
+        snapshot.pop(CHAVE_BEATS, None)
+    if StageName.PESQUISA in dependent_stages:
+        snapshot.pop("proposta_editorial", None)
+        # Refazer a pesquisa volta a conferir a pauta aprovada com as fontes.
+        for key in ("pauta_decidida", "decisao_pauta"):
+            snapshot.pop(key, None)
+        if snapshot.get("aguardando_editorial") == "conflito_pauta":
+            snapshot.pop("aguardando_editorial", None)
+    operacao.invalidate_from_stage(run_id, stage)
+    operacao.invalidate_artifacts(run_id, dependent_stages)
+    # Etapa parada fora do fecho (irmã em paralelo, ex.: Imagens falhou
+    # e o usuário refaz o Áudio) não é invalidada, mas ficaria parada
+    # com a run em fila: volta a pending como na retomada.
+    irmas = [
+        item
+        for item in operacao.current_stages(run_id)
+        if item.stage not in dependent_stages and item.status in _ETAPAS_PARADAS
+    ]
+    for irma in irmas:
+        _reabrir_etapa_parada(operacao, irma)
+    reiniciadas = set(dependent_stages) | {item.stage for item in irmas}
+    operacao.save_run(
+        run.model_copy(
+            update={
+                "status": queued_status,
+                "config_snapshot": snapshot,
+                "lease_owner": None,
+                "lease_expires_at": None,
+                "pause_requested_at": None,
+                "finished_at": None,
+                "failure_code": None,
+                "failure_message": None,
+            }
+        )
+    )
+    etapas = [item.value for item in ETAPAS if item in reiniciadas]
+    eventos = EventosRepository(conn)
+    eventos.append(
+        kind="stages.invalidated",
+        level="info",
+        message="Etapas invalidadas para nova tentativa",
+        payload={"stages": etapas},
+        run_id=run_id,
+    )
+    eventos.append(
+        kind="run.queued",
+        level="info",
+        message="Run reenfileirada para nova tentativa",
+        payload={},
+        run_id=run_id,
+    )
+    logger.info(
+        "run_reiniciada",
+        run_id=run_id, etapa=stage.value, etapas=etapas, comando_id=command_id,
+    )
+
+
 class HistoricoSomenteLeitura(Exception):
     pass
+
+
+class EdicaoInvalida(ValueError):
+    """Pedido de edição recusado antes de qualquer escrita (`codigo` diz o porquê)."""
+
+    def __init__(self, codigo: str, mensagem: str | None = None) -> None:
+        super().__init__(mensagem or codigo)
+        self.codigo = codigo
 
 
 class RunDetail(BaseModel):
@@ -350,75 +464,91 @@ class ControlPlaneService:
                 return command
 
             run = operacao.get_run(run_id)
-            if run.status not in {
-                RunStatus.PAUSED,
-                RunStatus.FAILED,
-                RunStatus.COMPLETED,
-            }:
-                raise TransicaoInvalida(f"run: {run.status.value} -> queued")
-            queued_status = mudar_run(
-                run.status, RunStatus.QUEUED, motivo="retry_stage"
+            _reiniciar_a_partir_de(
+                conn, operacao, run, stage, dict(run.config_snapshot),
+                command_id=command.id,
             )
-            dependent_stages = dependentes_de(stage)
-            snapshot = dict(run.config_snapshot)
-            if snapshot.get("aguardando_editorial") == "propostas_editoriais" and StageName.PESQUISA not in dependent_stages:
-                raise TransicaoInvalida("Escolha uma proposta ou refaça a pesquisa")
-            if snapshot.get("aguardando_editorial") == "conflito_pauta" and StageName.PESQUISA not in dependent_stages:
-                raise TransicaoInvalida("Decida o conflito da pauta ou refaça a pesquisa")
-            if snapshot.get("aguardando_editorial") == "previa_abertura" and StageName.PLANO_MIDIA not in dependent_stages:
-                raise TransicaoInvalida("Aprove ou refaça a prévia antes das etapas de mídia")
-            if StageName.PLANO_MIDIA in dependent_stages:
-                for key in ("aguardando_editorial", "ajustes_abertura", "reusar_plano_abertura",
-                            "previa_aprovada", "previa_aprovada_sha256"):
-                    snapshot.pop(key, None)
-            if StageName.PESQUISA in dependent_stages:
-                snapshot.pop("proposta_editorial", None)
-                # Refazer a pesquisa volta a conferir a pauta aprovada com as fontes.
-                for key in ("pauta_decidida", "decisao_pauta"):
-                    snapshot.pop(key, None)
-                if snapshot.get("aguardando_editorial") == "conflito_pauta":
-                    snapshot.pop("aguardando_editorial", None)
-            operacao.invalidate_from_stage(run_id, stage)
-            operacao.invalidate_artifacts(run_id, dependent_stages)
-            # Etapa parada fora do fecho (irmã em paralelo, ex.: Imagens falhou
-            # e o usuário refaz o Áudio) não é invalidada, mas ficaria parada
-            # com a run em fila: volta a pending como na retomada.
-            irmas = [
-                item
-                for item in operacao.current_stages(run_id)
-                if item.stage not in dependent_stages and item.status in _ETAPAS_PARADAS
-            ]
-            for irma in irmas:
-                _reabrir_etapa_parada(operacao, irma)
-            reiniciadas = set(dependent_stages) | {item.stage for item in irmas}
-            operacao.save_run(
-                run.model_copy(
-                    update={
-                        "status": queued_status,
-                        "config_snapshot": snapshot,
-                        "lease_owner": None,
-                        "lease_expires_at": None,
-                        "pause_requested_at": None,
-                        "finished_at": None,
-                        "failure_code": None,
-                        "failure_message": None,
-                    }
+            return command
+
+    def editar_run(
+        self,
+        run_id: str,
+        edicao: EdicaoRun,
+        *,
+        beats_validos: frozenset[str],
+        semente_padrao: int,
+        idempotency_key: str,
+        sortear: Callable[[], int] = lambda: secrets.randbelow(2**31),
+    ) -> Command:
+        """Grava a edição no snapshot e refaz só as etapas que ela afeta.
+
+        Beat refeito começa em Imagens; legenda e cauda só em Montagem. Tudo
+        numa transação: o comando, as chaves, a invalidação e os eventos.
+        """
+        etapa = StageName.IMAGENS if edicao.beats else StageName.MONTAGEM
+        with self.db.transaction(immediate=True) as conn:
+            operacao = OperacaoRepository(conn)
+            self._require_mutable_run(operacao, run_id)
+            command, created = ComandosRepository(conn).create_idempotent(
+                run_id=run_id,
+                type=CommandType.EDITAR,
+                stage=etapa,
+                idempotency_key=idempotency_key,
+                status=CommandStatus.APPLIED,
+            )
+            if not created:
+                return command
+
+            if edicao.vazia:
+                raise EdicaoInvalida("edicao_vazia", "A edição não muda nada")
+            desconhecidos = [b.id for b in edicao.beats if b.id not in beats_validos]
+            if desconhecidos:
+                raise EdicaoInvalida(
+                    "beat_desconhecido",
+                    f"Beats fora do plano de mídia: {', '.join(desconhecidos)}",
                 )
-            )
-            eventos = EventosRepository(conn)
-            eventos.append(
-                kind="stages.invalidated",
+            run = operacao.get_run(run_id)
+            snapshot = dict(run.config_snapshot)
+            if snapshot.get("aguardando_editorial") is not None:
+                raise TransicaoInvalida("Resolva a etapa editorial antes de editar a run")
+            if run.status not in {RunStatus.PAUSED, RunStatus.FAILED, RunStatus.COMPLETED}:
+                raise TransicaoInvalida(f"run: {run.status.value} -> queued")
+
+            mudou: dict[str, Any] = {}
+            if edicao.palavras_legenda is not None:
+                snapshot[CHAVE_PALAVRAS] = edicao.palavras_legenda
+                mudou[CHAVE_PALAVRAS] = edicao.palavras_legenda
+            if edicao.cauda_final_segundos is not None:
+                snapshot[CHAVE_CAUDA] = edicao.cauda_final_segundos
+                mudou[CHAVE_CAUDA] = edicao.cauda_final_segundos
+            if edicao.beats:
+                editados = {
+                    beat_id: dict(valor)
+                    for beat_id, valor in (snapshot.get(CHAVE_BEATS) or {}).items()
+                }
+                semente_run = snapshot.get("image_seed")
+                if semente_run is None:
+                    semente_run = semente_padrao
+                for beat in edicao.beats:
+                    atual = (editados.get(beat.id) or {}).get("semente")
+                    if atual is None:
+                        atual = semente_run
+                    editados[beat.id] = {
+                        "semente": sortear_semente(atual, sortear),
+                        "prompt": beat.prompt,
+                    }
+                snapshot[CHAVE_BEATS] = editados
+            mudou["beats"] = [beat.id for beat in edicao.beats]
+
+            EventosRepository(conn).append(
+                kind="run.editada",
                 level="info",
-                message="Etapas invalidadas para nova tentativa",
-                payload={"stages": [item.value for item in ETAPAS if item in reiniciadas]},
+                message="Edição da run gravada",
+                payload=mudou,
                 run_id=run_id,
             )
-            eventos.append(
-                kind="run.queued",
-                level="info",
-                message="Run reenfileirada para nova tentativa",
-                payload={},
-                run_id=run_id,
+            _reiniciar_a_partir_de(
+                conn, operacao, run, etapa, snapshot, command_id=command.id,
             )
             return command
 
@@ -533,4 +663,10 @@ class ControlPlaneService:
         return run
 
 
-__all__ = ["ControlPlaneService", "HistoricoSomenteLeitura", "RunDetail", "TransicaoInvalida"]
+__all__ = [
+    "ControlPlaneService",
+    "EdicaoInvalida",
+    "HistoricoSomenteLeitura",
+    "RunDetail",
+    "TransicaoInvalida",
+]

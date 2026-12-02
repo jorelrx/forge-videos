@@ -20,7 +20,8 @@ from forge.repositories.connection import Database
 from forge.repositories.eventos import EventosRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.schema import init_db
-from forge.services.control_plane import ControlPlaneService
+from forge.domain.edicao import CHAVE_BEATS, CHAVE_CAUDA, CHAVE_PALAVRAS, BeatEditado, EdicaoRun
+from forge.services.control_plane import ControlPlaneService, EdicaoInvalida
 from forge.services.maquina_estados import TransicaoInvalida
 
 FIXED_NOW = datetime(2026, 9, 12, 15, 30, tzinfo=UTC)
@@ -753,3 +754,253 @@ def test_retry_devolve_a_pending_o_item_running_da_irma_parada(control_plane, db
         "x001": ItemStatus.SUCCEEDED,
         "x002": ItemStatus.PENDING,
     }
+
+
+# --- Edição da run -----------------------------------------------------------
+
+BEATS_VALIDOS = frozenset({"b01", "b02", "b03"})
+
+
+def _run_concluida(control_plane, db, **snapshot_extra):
+    _, run = enqueue(control_plane)
+    _preparar_paralelas(
+        db, run.id, RunStatus.COMPLETED,
+        audio=StageStatus.SUCCEEDED, imagens=StageStatus.SUCCEEDED,
+        montagem=StageStatus.SUCCEEDED, validacao=StageStatus.SUCCEEDED,
+    )
+    if snapshot_extra:
+        atual = control_plane.get_run(run.id).run
+        save_run_status(
+            db, run.id, RunStatus.COMPLETED,
+            config_snapshot={**atual.config_snapshot, **snapshot_extra},
+        )
+    return run
+
+
+def _editar(control_plane, run_id, edicao, *, sortear=None, key="ed-1", semente_padrao=42):
+    kwargs = {} if sortear is None else {"sortear": sortear}
+    return control_plane.editar_run(
+        run_id, edicao,
+        beats_validos=BEATS_VALIDOS, semente_padrao=semente_padrao,
+        idempotency_key=key, **kwargs,
+    )
+
+
+def _status(db, run_id):
+    return {nome: stage_for(db, run_id, nome).status for nome in ETAPAS}
+
+
+def test_editar_so_legenda_invalida_montagem_e_validacao(control_plane, db):
+    run = _run_concluida(control_plane, db)
+
+    command = _editar(control_plane, run.id, EdicaoRun(palavras_legenda=2))
+
+    detalhe = control_plane.get_run(run.id)
+    assert command.stage is StageName.MONTAGEM
+    assert detalhe.run.status is RunStatus.QUEUED
+    assert detalhe.run.config_snapshot[CHAVE_PALAVRAS] == 2
+    assert CHAVE_BEATS not in detalhe.run.config_snapshot
+    status = _status(db, run.id)
+    assert status[StageName.MONTAGEM] is StageStatus.PENDING
+    assert status[StageName.VALIDACAO] is StageStatus.PENDING
+    assert status[StageName.IMAGENS] is StageStatus.SUCCEEDED
+    assert status[StageName.AUDIO] is StageStatus.SUCCEEDED
+    eventos = control_plane.events_after(0, run_id=run.id)
+    editada = [e for e in eventos if e.kind == "run.editada"]
+    assert len(editada) == 1
+    assert editada[0].payload == {"palavras_legenda": 2, "beats": []}
+    assert [e.kind for e in eventos[-2:]] == ["stages.invalidated", "run.queued"]
+    assert eventos[-2].payload == {"stages": ["montagem", "validacao"]}
+
+
+def test_editar_cauda_grava_no_snapshot(control_plane, db):
+    run = _run_concluida(control_plane, db)
+
+    _editar(control_plane, run.id, EdicaoRun(cauda_final_segundos=0))
+
+    assert control_plane.get_run(run.id).run.config_snapshot[CHAVE_CAUDA] == 0
+    editada = [e for e in control_plane.events_after(0, run_id=run.id) if e.kind == "run.editada"]
+    assert editada[0].payload == {"cauda_final_segundos": 0, "beats": []}
+
+
+def test_editar_beat_invalida_a_partir_de_imagens_e_sorteia_semente(control_plane, db):
+    run = _run_concluida(control_plane, db)
+
+    command = _editar(
+        control_plane, run.id, EdicaoRun(beats=[BeatEditado(id="b02")]),
+        sortear=iter([42, 77]).__next__, semente_padrao=42,
+    )
+
+    detalhe = control_plane.get_run(run.id)
+    assert command.stage is StageName.IMAGENS
+    assert detalhe.run.config_snapshot[CHAVE_BEATS] == {"b02": {"semente": 77, "prompt": None}}
+    status = _status(db, run.id)
+    assert status[StageName.IMAGENS] is StageStatus.PENDING
+    assert status[StageName.MONTAGEM] is StageStatus.PENDING
+    assert status[StageName.AUDIO] is StageStatus.SUCCEEDED
+    editada = [e for e in control_plane.events_after(0, run_id=run.id) if e.kind == "run.editada"]
+    assert editada[0].payload == {"beats": ["b02"]}
+    assert "77" not in editada[0].message
+
+
+def test_editar_beat_usa_image_seed_do_snapshot_como_semente_atual(control_plane, db):
+    run = _run_concluida(control_plane, db, image_seed=7)
+
+    _editar(
+        control_plane, run.id, EdicaoRun(beats=[BeatEditado(id="b01")]),
+        sortear=iter([7, 42]).__next__, semente_padrao=99,
+    )
+
+    assert control_plane.get_run(run.id).run.config_snapshot[CHAVE_BEATS]["b01"]["semente"] == 42
+
+
+def test_editar_beat_duas_vezes_troca_a_semente_editada(control_plane, db):
+    run = _run_concluida(
+        control_plane, db, **{CHAVE_BEATS: {"b02": {"semente": 77, "prompt": None}}},
+    )
+
+    _editar(
+        control_plane, run.id, EdicaoRun(beats=[BeatEditado(id="b02")]),
+        sortear=iter([77, 5]).__next__, semente_padrao=42,
+    )
+
+    assert control_plane.get_run(run.id).run.config_snapshot[CHAVE_BEATS]["b02"] == {
+        "semente": 5, "prompt": None,
+    }
+
+
+def test_editar_prompt_troca_semente_tambem(control_plane, db):
+    run = _run_concluida(
+        control_plane, db,
+        **{CHAVE_BEATS: {"b01": {"semente": 11, "prompt": None}}},
+    )
+
+    _editar(
+        control_plane, run.id,
+        EdicaoRun(beats=[BeatEditado(id="b03", prompt="  nebulosa fria  ")]),
+        sortear=iter([42, 9]).__next__, semente_padrao=42,
+    )
+
+    beats = control_plane.get_run(run.id).run.config_snapshot[CHAVE_BEATS]
+    assert beats["b03"] == {"semente": 9, "prompt": "nebulosa fria"}
+    # Beat editado antes e fora deste pedido continua como estava.
+    assert beats["b01"] == {"semente": 11, "prompt": None}
+
+
+@pytest.mark.parametrize(
+    ("edicao", "codigo"),
+    [
+        (EdicaoRun(), "edicao_vazia"),
+        (EdicaoRun(palavras_legenda=3, beats=[BeatEditado(id="b99")]), "beat_desconhecido"),
+    ],
+)
+def test_editar_recusa_beat_desconhecido_e_edicao_vazia(control_plane, db, edicao, codigo):
+    run = _run_concluida(control_plane, db)
+    antes = control_plane.get_run(run.id)
+    eventos_antes = control_plane.events_after(0, run_id=run.id)
+
+    with pytest.raises(EdicaoInvalida) as erro:
+        _editar(control_plane, run.id, edicao, sortear=lambda: pytest.fail("sorteou"))
+
+    assert erro.value.codigo == codigo
+    depois = control_plane.get_run(run.id)
+    assert depois.run == antes.run
+    assert depois.stages == antes.stages
+    assert count_rows(db, "commands", run.id) == 0
+    assert control_plane.events_after(0, run_id=run.id) == eventos_antes
+
+
+@pytest.mark.parametrize("status", [RunStatus.RUNNING, RunStatus.QUEUED, RunStatus.INTERRUPTED])
+def test_editar_recusa_run_rodando(control_plane, db, status):
+    run = _run_concluida(control_plane, db)
+    save_run_status(db, run.id, status)
+    antes = control_plane.get_run(run.id).run
+
+    with pytest.raises(TransicaoInvalida):
+        _editar(control_plane, run.id, EdicaoRun(palavras_legenda=2))
+
+    assert control_plane.get_run(run.id).run == antes
+    assert count_rows(db, "commands", run.id) == 0
+
+
+@pytest.mark.parametrize(
+    "aguardando", ["propostas_editoriais", "conflito_pauta", "previa_abertura"],
+)
+@pytest.mark.parametrize(
+    "edicao",
+    [EdicaoRun(palavras_legenda=2), EdicaoRun(beats=[BeatEditado(id="b01")])],
+)
+def test_editar_recusa_aguardando_editorial(control_plane, db, aguardando, edicao):
+    run = _run_concluida(control_plane, db, aguardando_editorial=aguardando)
+    save_run_status(db, run.id, RunStatus.PAUSED)
+    antes = control_plane.get_run(run.id).run
+
+    with pytest.raises(TransicaoInvalida):
+        _editar(control_plane, run.id, edicao, sortear=iter([1, 2]).__next__)
+
+    assert control_plane.get_run(run.id).run == antes
+    assert count_rows(db, "commands", run.id) == 0
+
+
+def test_editar_idempotente_nao_sorteia_de_novo(control_plane, db):
+    run = _run_concluida(control_plane, db)
+    chamadas = []
+
+    def sortear():
+        chamadas.append(1)
+        return 1000 + len(chamadas)
+
+    edicao = EdicaoRun(beats=[BeatEditado(id="b02")])
+    primeiro = _editar(control_plane, run.id, edicao, sortear=sortear, key="mesma")
+    snapshot = control_plane.get_run(run.id).run.config_snapshot
+    eventos = control_plane.events_after(0, run_id=run.id)
+    segundo = _editar(control_plane, run.id, edicao, sortear=sortear, key="mesma")
+
+    assert segundo.id == primeiro.id
+    assert len(chamadas) == 1
+    assert control_plane.get_run(run.id).run.config_snapshot == snapshot
+    assert control_plane.events_after(0, run_id=run.id) == eventos
+
+
+def test_editar_sorteio_padrao_gera_semente_de_31_bits(control_plane, db):
+    run = _run_concluida(control_plane, db)
+
+    _editar(control_plane, run.id, EdicaoRun(beats=[BeatEditado(id="b01")]))
+
+    semente = control_plane.get_run(run.id).run.config_snapshot[CHAVE_BEATS]["b01"]["semente"]
+    assert isinstance(semente, int) and 0 <= semente < 2**31 and semente != 42
+
+
+@pytest.mark.parametrize("etapa", [StageName.PLANO_MIDIA, StageName.ROTEIRO, StageName.PESQUISA])
+def test_retry_de_plano_midia_limpa_beats_editados_e_mantem_legenda_e_cauda(
+    control_plane, db, etapa
+):
+    run = _run_concluida(
+        control_plane, db,
+        **{
+            CHAVE_BEATS: {"b01": {"semente": 5, "prompt": "x"}},
+            CHAVE_PALAVRAS: 2,
+            CHAVE_CAUDA: 4.5,
+        },
+    )
+
+    control_plane.request_retry_stage(run.id, etapa, idempotency_key="r")
+
+    snapshot = control_plane.get_run(run.id).run.config_snapshot
+    assert CHAVE_BEATS not in snapshot
+    assert snapshot[CHAVE_PALAVRAS] == 2
+    assert snapshot[CHAVE_CAUDA] == 4.5
+
+
+def test_retry_de_montagem_mantem_as_tres_edicoes(control_plane, db):
+    beats = {"b01": {"semente": 5, "prompt": "x"}}
+    run = _run_concluida(
+        control_plane, db, **{CHAVE_BEATS: beats, CHAVE_PALAVRAS: 2, CHAVE_CAUDA: 4.5},
+    )
+
+    control_plane.request_retry_stage(run.id, StageName.MONTAGEM, idempotency_key="r")
+
+    snapshot = control_plane.get_run(run.id).run.config_snapshot
+    assert snapshot[CHAVE_BEATS] == beats
+    assert snapshot[CHAVE_PALAVRAS] == 2
+    assert snapshot[CHAVE_CAUDA] == 4.5

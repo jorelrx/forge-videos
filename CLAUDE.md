@@ -218,8 +218,8 @@ capítulos leem dela, para nunca discordarem do áudio.
   bloco, enviada ao YouTube. É a única peça do acabamento que reprova a montagem,
   junto com a legenda queimada.
 - **Legenda queimada** ([services/legenda_short.py](src/forge/services/legenda_short.py)):
-  `video/legenda-queimada.ass`, grupos de até três palavras em branco com
-  contorno, no longo e no Short (`perfil.legenda_queimada`); tamanho e margem
+  `video/legenda-queimada.ass`, grupos de palavras (padrão 3, `palavras_legenda`
+  da run) em branco com contorno, no longo e no Short (`perfil.legenda_queimada`); tamanho e margem
   vêm do perfil (`legenda_tamanho`, `legenda_margem_v`: no longo, acima do
   rodapé de fonte; no Short, acima da interface do YouTube). Some durante o
   cartão de citação em tela cheia, para a frase não aparecer duas vezes. Falha
@@ -243,7 +243,9 @@ capítulos leem dela, para nunca discordarem do áudio.
   diferente da atual) só quando o comando é criado, então o replay não sorteia;
   prompt nulo mantém o atual, editado ou não. Aceita run `paused`/`failed`/
   `completed` sem `aguardando_editorial`; editar imagem exige `plano_midia`
-  concluído (409 `sem_plano_midia`); corpo sem mudança é 422 `edicao_vazia`, beat
+  concluído (409 `transition_invalid`, "Conclua o plano de mídia antes de refazer
+  imagens"); `video/midia.json` ausente ou ilegível recusa qualquer edição com
+  409 `sem_plano_midia` (na rota); corpo sem mudança é 422 `edicao_vazia`, beat
   inexistente 422 `beat_desconhecido`. Parte de Imagens se há beat, senão de
   Montagem, pela invalidação que o retry também usa (`_reiniciar_a_partir_de`);
   retry de Plano de mídia (ou antes) no fecho apaga só `beats_editados`. Evento

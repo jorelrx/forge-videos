@@ -3,7 +3,8 @@
 /* eslint-disable jsx-a11y/media-has-caption -- O áudio mostra a transcrição do trecho ao lado; a API ainda não fornece VTT, e o vídeo final expõe o roteiro na aba própria. */
 
 import React from "react";
-import { studioFetch,  artifactContentUrl } from "../lib/api";
+import { ApiError, studioFetch, artifactContentUrl } from "../lib/api";
+import { publicacaoDaRun } from "../lib/publicacao-run";
 import { ehShort } from "./formato-video";
 import { ShortsRun } from "./shorts-run";
 import { ChamadasRun } from "./chamadas-run";
@@ -272,7 +273,121 @@ function AudioOutputs({ run, artifacts }: { run: RunView; artifacts: Artifact[] 
   );
 }
 
-function ImageOutputs({ run, artifacts }: { run: RunView; artifacts: Artifact[] }) {
+/** Estados em que o servidor aceita edição; fora deles os controles ficam desabilitados. */
+const EDITAVEL = new Set(["paused", "failed", "completed"]);
+const PAUSE_PARA_EDITAR = "Pause a run para editar";
+const AVISO_PUBLICADA = "O vídeo no YouTube não muda; este novo arquivo fica só no Studio.";
+
+/** Uma imagem escolhida para refazer: `prompt` nulo mantém o prompt atual com semente nova. */
+type BeatPendente = { id: string; prompt: string | null };
+
+type Edicao = {
+  /** Ausente: painel sem edição (sem `onEditar`), nenhum controle aparece. */
+  enviar?: (edicao: EdicaoRun) => Promise<void>;
+  editavel: boolean;
+  publicada: boolean;
+};
+
+function mensagemDeErro(cause: unknown): string {
+  if (cause instanceof ApiError) return `${cause.failure.message} (${cause.failure.code})`;
+  if (cause instanceof Error && cause.message) return cause.message;
+  return "Falha ao enviar a edição.";
+}
+
+/** Envio de uma edição com estado de envio e erro locais ao bloco que o disparou. */
+function useEnvioEdicao(enviar: Edicao["enviar"]) {
+  const [enviando, setEnviando] = React.useState(false);
+  const [erro, setErro] = React.useState<string | null>(null);
+  const executar = React.useCallback(async (edicao: EdicaoRun): Promise<boolean> => {
+    if (!enviar) return false;
+    setEnviando(true);
+    setErro(null);
+    try {
+      await enviar(edicao);
+      return true;
+    } catch (cause) {
+      setErro(mensagemDeErro(cause));
+      return false;
+    } finally {
+      setEnviando(false);
+    }
+  }, [enviar]);
+  return { enviando, erro, executar };
+}
+
+function EdicaoBloqueada({ edicao }: { edicao: Edicao }) {
+  return edicao.editavel ? null : <p className="edicao-hint">{PAUSE_PARA_EDITAR}</p>;
+}
+
+function ImagemEdicao({ beat, promptAtual, edicao, planoPronto, pendente, onEscolher }: {
+  beat: string;
+  promptAtual: string;
+  edicao: Edicao;
+  planoPronto: boolean;
+  pendente?: BeatPendente;
+  onEscolher: (escolha: BeatPendente) => void;
+}) {
+  const [editando, setEditando] = React.useState(false);
+  const [texto, setTexto] = React.useState(promptAtual);
+  const habilitado = edicao.editavel && planoPronto;
+  const campoId = `prompt-${beat}`;
+  return (
+    <div className="edicao-imagem">
+      <div className="edicao-acoes">
+        <button type="button" className="btn btn-sm" disabled={!habilitado} onClick={() => { onEscolher({ id: beat, prompt: null }); setEditando(false); }}>Refazer</button>
+        <button type="button" className="btn btn-sm" disabled={!habilitado} aria-expanded={editando} onClick={() => { setTexto(pendente?.prompt ?? promptAtual); setEditando(true); }}>Editar prompt</button>
+        {pendente && <span className="edicao-marca">{pendente.prompt === null ? "Na lista: refazer" : "Na lista: prompt novo"}</span>}
+      </div>
+      {!edicao.editavel
+        ? <EdicaoBloqueada edicao={edicao} />
+        : !planoPronto && <p className="edicao-hint">Refazer imagens exige o plano de mídia concluído.</p>}
+      {editando && habilitado && (
+        <div className="edicao-prompt">
+          <label htmlFor={campoId}>Prompt da imagem {beat}</label>
+          <textarea id={campoId} rows={4} value={texto} onChange={(event) => setTexto(event.target.value)} />
+          <div className="edicao-acoes">
+            <button type="button" className="btn btn-sm btn-primary" disabled={!texto.trim()} onClick={() => { onEscolher({ id: beat, prompt: texto.trim() }); setEditando(false); }}>Adicionar à lista</button>
+            <button type="button" className="btn btn-sm" onClick={() => setEditando(false)}>Cancelar</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BarraPendentes({ pendentes, edicao, onAplicado, onDescartar }: {
+  pendentes: BeatPendente[];
+  edicao: Edicao;
+  onAplicado: () => void;
+  onDescartar: () => void;
+}) {
+  const { enviando, erro, executar } = useEnvioEdicao(edicao.enviar);
+  if (pendentes.length === 0) return null;
+  const n = pendentes.length;
+  const aplicar = async () => {
+    if (await executar({ beats: pendentes.map(({ id, prompt }) => ({ id, prompt })) })) onAplicado();
+  };
+  return (
+    <div className="edicao-barra" role="region" aria-label="Imagens para refazer">
+      <div className="edicao-barra-linha">
+        <span>{n === 1 ? "1 imagem para refazer" : `${n} imagens para refazer`}</span>
+        <button type="button" className="btn btn-sm btn-primary" disabled={!edicao.editavel || enviando} onClick={() => void aplicar()}>Aplicar</button>
+        <button type="button" className="btn btn-sm" disabled={enviando} onClick={onDescartar}>Descartar</button>
+      </div>
+      <EdicaoBloqueada edicao={edicao} />
+      {edicao.publicada && <p className="edicao-aviso">{AVISO_PUBLICADA}</p>}
+      {erro && <p className="edicao-erro" role="alert">{erro}</p>}
+    </div>
+  );
+}
+
+function ImageOutputs({ run, artifacts, edicao, pendentes, onEscolher }: {
+  run: RunView;
+  artifacts: Artifact[];
+  edicao: Edicao;
+  pendentes: BeatPendente[];
+  onEscolher: (escolha: BeatPendente) => void;
+}) {
   const items = stageItems(run, "imagens");
   const byWorkItem = new Map(artifacts.filter((item) => item.work_item_id).map((item) => [item.work_item_id!, item]));
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
@@ -296,28 +411,141 @@ function ImageOutputs({ run, artifacts }: { run: RunView; artifacts: Artifact[] 
           ? <img key={selectedArtifact.id} src={artifactContentUrl(selectedArtifact.id)} alt={selected && typeof selected.input.prompt === "string" ? selected.input.prompt : "Imagem gerada"} onError={() => setFailed(selectedArtifact.id)} />
           : <OutputEmpty title={failed ? "Imagem indisponível" : "Imagem aguardando"} detail={failed ? "A prévia não pôde ser aberta." : stageHint(run, "imagens")} />}
         {selectedArtifact && selected && <p>{typeof selected.input.prompt === "string" ? selected.input.prompt : selectedArtifact.relative_path}</p>}
+        {selected && edicao.enviar && (
+          <ImagemEdicao
+            key={selected.id}
+            beat={selected.item_key}
+            promptAtual={promptEfetivo(selected, selectedArtifact)}
+            edicao={edicao}
+            planoPronto={stageStatus(run, "plano_midia") === "succeeded"}
+            pendente={pendentes.find((beat) => beat.id === selected.item_key)}
+            onEscolher={onEscolher}
+          />
+        )}
       </div>
     </div>
   );
 }
 
-function VideoOutputs({ run, artifact }: { run: RunView; artifact?: Artifact }) {
+function promptEfetivo(item: WorkItem, artifact?: Artifact): string {
+  if (typeof artifact?.metadata.prompt === "string") return artifact.metadata.prompt;
+  return typeof item.input.prompt === "string" ? item.input.prompt : "";
+}
+
+const PALAVRAS_PADRAO = 3;
+
+/** Número digitado (aceita vírgula); vazio ou ilegível vira `null`. */
+function numeroDigitado(valor: string): number | null {
+  const limpo = valor.trim().replace(",", ".");
+  if (!limpo) return null;
+  const numero = Number(limpo);
+  return Number.isFinite(numero) ? numero : null;
+}
+
+function palavrasValida(valor: number): boolean {
+  return Number.isInteger(valor) && valor >= 1 && valor <= 8;
+}
+
+function caudaValida(valor: number): boolean {
+  return valor >= 0 && valor <= 20 && Number.isInteger(valor * 2);
+}
+
+/**
+ * Legenda e cauda da montagem. A base vem do snapshot a cada render, então
+ * depois da recarga que segue a edição o valor aplicado vira a nova base;
+ * o rascunho guarda só o que o criador digitou.
+ */
+function Acabamento({ run, edicao }: { run: RunView; edicao: Edicao }) {
+  const snapshot = run.run.config_snapshot ?? {};
+  const basePalavras = typeof snapshot.palavras_legenda === "number" ? snapshot.palavras_legenda : PALAVRAS_PADRAO;
+  const baseCauda = typeof snapshot.cauda_final_segundos === "number"
+    ? snapshot.cauda_final_segundos
+    : ehShort(run.run) ? 0 : null;
+  const [palavras, setPalavras] = React.useState<string | null>(null);
+  const [cauda, setCauda] = React.useState<string | null>(null);
+  const { enviando, erro, executar } = useEnvioEdicao(edicao.enviar);
+
+  const palavrasTexto = palavras ?? String(basePalavras);
+  const caudaTexto = cauda ?? (baseCauda === null ? "" : String(baseCauda));
+  const palavrasNum = numeroDigitado(palavrasTexto);
+  const caudaNum = numeroDigitado(caudaTexto);
+  const palavrasOk = palavrasNum !== null && palavrasValida(palavrasNum);
+  // Vazio no longo sem valor gravado é "padrão": não muda nada.
+  const caudaOk = caudaNum === null ? caudaTexto.trim() === "" : caudaValida(caudaNum);
+
+  const mudancas: EdicaoRun = {};
+  if (palavrasOk && palavrasNum !== basePalavras) mudancas.palavras_legenda = palavrasNum!;
+  if (caudaOk && caudaNum !== null && caudaNum !== baseCauda) mudancas.cauda_final_segundos = caudaNum;
+  const mudou = Object.keys(mudancas).length > 0;
+  const desabilitado = !edicao.editavel || enviando;
+
+  const aplicar = async () => {
+    if (await executar(mudancas)) {
+      setPalavras(null);
+      setCauda(null);
+    }
+  };
+
+  return (
+    <section className="edicao-acabamento" aria-labelledby="acabamento-titulo">
+      <h3 id="acabamento-titulo">Acabamento</h3>
+      <div className="edicao-campos">
+        <div className="field">
+          <label htmlFor="acabamento-palavras">Palavras por vez na legenda</label>
+          <input id="acabamento-palavras" type="number" min={1} max={8} step={1} inputMode="numeric" disabled={desabilitado} aria-invalid={!palavrasOk} value={palavrasTexto} onChange={(event) => setPalavras(event.target.value)} />
+        </div>
+        <div className="field">
+          <label htmlFor="acabamento-cauda">Segundos depois da última palavra</label>
+          <input id="acabamento-cauda" type="number" min={0} max={20} step={0.5} inputMode="decimal" placeholder="padrão" disabled={desabilitado} aria-invalid={!caudaOk} value={caudaTexto} onChange={(event) => setCauda(event.target.value)} />
+        </div>
+      </div>
+      <div className="edicao-acoes">
+        <button type="button" className="btn btn-sm btn-primary" disabled={desabilitado || !mudou || !palavrasOk || !caudaOk} onClick={() => void aplicar()}>Aplicar e remontar</button>
+        {(!palavrasOk || !caudaOk) && <span className="edicao-hint">Palavras de 1 a 8; segundos de 0 a 20, de meio em meio.</span>}
+      </div>
+      <EdicaoBloqueada edicao={edicao} />
+      {edicao.publicada && <p className="edicao-aviso">{AVISO_PUBLICADA}</p>}
+      {erro && <p className="edicao-erro" role="alert">{erro}</p>}
+    </section>
+  );
+}
+
+function VideoOutputs({ run, artifact, edicao }: { run: RunView; artifact?: Artifact; edicao: Edicao }) {
   const [failed, setFailed] = React.useState(false);
-  if (!artifact) return <OutputEmpty title="Vídeo aguardando" detail={stageHint(run, "montagem")} />;
-  return failed
-    ? <OutputEmpty title="Vídeo indisponível" detail="O arquivo final não pôde ser aberto." />
-    : <div className="video-output" data-formato={ehShort(run.run) ? "short" : undefined}><video key={artifact.id} aria-label="Vídeo final; roteiro e trechos de áudio disponíveis nas outras abas" controls preload="metadata" src={artifactContentUrl(artifact.id)} onError={() => setFailed(true)} /><p>{artifact.relative_path.split("/").pop()} · {Math.round(artifact.size_bytes / 1024 / 1024 * 10) / 10} MB. Roteiro e trechos de fala disponíveis nas outras abas.</p></div>;
+  const player = !artifact
+    ? <OutputEmpty title="Vídeo aguardando" detail={stageHint(run, "montagem")} />
+    : failed
+      ? <OutputEmpty title="Vídeo indisponível" detail="O arquivo final não pôde ser aberto." />
+      : <div className="video-output" data-formato={ehShort(run.run) ? "short" : undefined}><video key={artifact.id} aria-label="Vídeo final; roteiro e trechos de áudio disponíveis nas outras abas" controls preload="metadata" src={artifactContentUrl(artifact.id)} onError={() => setFailed(true)} /><p>{artifact.relative_path.split("/").pop()} · {Math.round(artifact.size_bytes / 1024 / 1024 * 10) / 10} MB. Roteiro e trechos de fala disponíveis nas outras abas.</p></div>;
+  if (!edicao.enviar) return player;
+  return <>{player}<Acabamento run={run} edicao={edicao} /></>;
 }
 
 export function RunOutputs({
   run,
   onOpenRun,
+  onEditar,
 }: {
   run: RunView;
   onOpenRun?: (runId: string) => void;
   onEditar?: (edicao: EdicaoRun) => Promise<void>;
 }) {
   const [tab, setTab] = React.useState<OutputTab>("roteiro");
+  // Na raiz, e não na aba Imagens, para a lista sobreviver à troca de aba.
+  const [pendentes, setPendentes] = React.useState<BeatPendente[]>([]);
+  const edicao: Edicao = {
+    enviar: onEditar,
+    editavel: EDITAVEL.has(run.run.status),
+    // O resumo só existe depois do envio com `video_id`: privado, agendado ou público, o vídeo já está no YouTube.
+    publicada: publicacaoDaRun(run.publicacao, null) !== null,
+  };
+  const escolher = React.useCallback((escolha: BeatPendente) => {
+    setPendentes((atual) => {
+      const indice = atual.findIndex((beat) => beat.id === escolha.id);
+      if (indice < 0) return [...atual, escolha];
+      return atual.map((beat, i) => (i === indice ? escolha : beat));
+    });
+  }, []);
   const artifacts = React.useMemo(
     () => (run.artifacts ?? []).filter((artifact) => artifact.run_id === run.run.id && artifact.is_current),
     [run.artifacts, run.run.id],
@@ -348,10 +576,11 @@ export function RunOutputs({
       <div id="output-tabpanel" role="tabpanel" aria-labelledby={`output-tab-${tab}`} className="output-panel">
         {tab === "roteiro" && <ScriptView run={run} artifact={scriptArtifact} />}
         {tab === "audios" && <AudioOutputs run={run} artifacts={grouped.audios} />}
-        {tab === "imagens" && <ImageOutputs run={run} artifacts={grouped.imagens} />}
-        {tab === "video" && <VideoOutputs run={run} artifact={finalVideo} />}
+        {tab === "imagens" && <ImageOutputs run={run} artifacts={grouped.imagens} edicao={edicao} pendentes={pendentes} onEscolher={escolher} />}
+        {tab === "video" && <VideoOutputs run={run} artifact={finalVideo} edicao={edicao} />}
         {tab === "chamadas" && <ChamadasRun runId={run.run.id} />}
       </div>
+      {edicao.enviar && <BarraPendentes pendentes={pendentes} edicao={edicao} onAplicado={() => setPendentes([])} onDescartar={() => setPendentes([])} />}
     </section>
     {run.run.status === "completed" && !ehShort(run.run) && <ShortsRun runId={run.run.id} onOpenRun={onOpenRun} />}
     </>

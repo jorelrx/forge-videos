@@ -1,6 +1,6 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { StudioApi } from "../lib/api";
+import { ApiError, type StudioApi } from "../lib/api";
 import { useDashboard } from "./use-dashboard";
 
 class FakeEventSource {
@@ -111,6 +111,25 @@ describe("useDashboard", () => {
     await act(async () => { await result.current.editar!({ palavras_legenda: 3 }); });
 
     expect(api.editarRun).toHaveBeenCalledWith("run-1", { palavras_legenda: 3 }, expect.any(String));
+  });
+
+  it("editar recusado rejeita para o bloco mostrar o erro, com chave nova a cada pedido", async () => {
+    const api = makeApi();
+    const recusa = new ApiError({ status: 409, code: "plano_midia_pendente", message: "Plano de mídia não concluído" });
+    (api.editarRun as ReturnType<typeof vi.fn>).mockRejectedValue(recusa);
+    const { result } = renderHook(() =>
+      useDashboard(api, { EventSource: FakeEventSource as unknown as typeof EventSource }),
+    );
+    await waitFor(() => expect(result.current.focusRun?.run.id).toBe("run-1"));
+
+    await act(async () => {
+      await expect(result.current.editar!({ beats: [{ id: "b01", prompt: null }] })).rejects.toBe(recusa);
+      await expect(result.current.editar!({ beats: [{ id: "b01", prompt: null }] })).rejects.toBe(recusa);
+    });
+
+    const chaves = (api.editarRun as ReturnType<typeof vi.fn>).mock.calls.map((call) => call[2]);
+    expect(chaves[0]).not.toBe(chaves[1]);
+    expect(result.current.error).toBeNull();
   });
 
   it("consolida burst SSE em um refresh", async () => {

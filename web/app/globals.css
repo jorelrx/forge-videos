@@ -1274,6 +1274,59 @@ button.nav-item {
   font-size: var(--text-sm);
 }
 
+/* Edição da run: refazer imagens e acabamento */
+.edicao-imagem, .edicao-prompt { display: grid; gap: var(--s-2); align-self: stretch; }
+.edicao-acoes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.edicao-marca { color: var(--accent); font-size: var(--text-xs); }
+.edicao-hint, .edicao-aviso, .edicao-erro { margin: 0; font-size: var(--text-xs); line-height: 1.5; }
+.edicao-hint { color: var(--muted); }
+.edicao-aviso { color: var(--warn); }
+.edicao-erro { color: var(--fail); }
+.edicao-prompt label, .edicao-campos label { color: var(--text-2); font-size: var(--text-sm); font-weight: 500; }
+.edicao-prompt textarea,
+.edicao-campos input {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--text-sm);
+}
+.edicao-prompt textarea { resize: vertical; min-height: 72px; line-height: 1.5; }
+.edicao-prompt textarea:focus, .edicao-campos input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 25%, transparent);
+}
+.edicao-campos input[aria-invalid="true"] { border-color: var(--fail); }
+.edicao-campos input:disabled { opacity: 0.5; cursor: not-allowed; }
+.edicao-acabamento {
+  display: grid;
+  gap: var(--s-3);
+  margin-top: var(--s-4);
+  padding: var(--s-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-0);
+}
+.edicao-acabamento h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
+.edicao-campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--s-3); }
+.edicao-barra {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: var(--s-1);
+  margin-top: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  border: 1px solid color-mix(in oklch, var(--accent) 50%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+}
+.edicao-barra-linha { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.edicao-barra-linha > span { margin-right: auto; color: var(--text); font-size: var(--text-sm); font-weight: 500; }
+
 /* =====================================================================
    Publicação
    ===================================================================== */

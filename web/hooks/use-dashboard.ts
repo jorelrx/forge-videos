@@ -164,10 +164,17 @@ export function useDashboard(
     return () => window.clearTimeout(timer);
   }, [events, load]);
 
+  /**
+   * `rethrow` devolve a falha a quem chamou em vez do aviso global: a edição
+   * mostra a recusa no próprio bloco. Cada chamada gera a própria chave de
+   * idempotência.
+   */
   const runCommand = useCallback(
-    async (command: (runId: string, key: string) => Promise<unknown>) => {
+    async (command: (runId: string, key: string) => Promise<unknown>, rethrow = false) => {
       if (!focusRun) {
-        captureFailure(new Error("Nenhuma run selecionada"));
+        const falha = new Error("Nenhuma run selecionada");
+        if (rethrow) throw falha;
+        captureFailure(falha);
         return;
       }
       setLoading(true);
@@ -175,6 +182,7 @@ export function useDashboard(
         await command(focusRun.run.id, crypto.randomUUID());
         await refresh();
       } catch (reason) {
+        if (rethrow) throw reason;
         captureFailure(reason);
       } finally {
         setLoading(false);
@@ -213,7 +221,7 @@ export function useDashboard(
     resume: () => runCommand((runId: string, key: string) => api.resumeRun(runId, key)),
     retry: (stage: StageName) => runCommand((runId, key) => api.retryStage(runId, stage, key)),
     editar: (edicao: import("../lib/contracts").EdicaoRun) =>
-      runCommand((runId, key) => api.editarRun(runId, edicao, key)),
+      runCommand((runId, key) => api.editarRun(runId, edicao, key), true),
     escolherProposta: api.escolherProposta && (async (input) => {
       if (!focusRun) return;
       await api.escolherProposta?.(focusRun.run.id, input);

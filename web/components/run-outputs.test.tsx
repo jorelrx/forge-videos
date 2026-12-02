@@ -169,6 +169,25 @@ function imageRun(status: string, extra: Record<string, unknown> = {}) {
   });
 }
 
+/** Acrescenta a etapa de áudio com um trecho por duração (segundos). */
+function comAudios(run: RunView, duracoes: number[], { semDuracao = false } = {}): RunView {
+  const items = duracoes.map((_, i) => ({
+    id: `work-a${i}`, stage_run_id: "audio-stage", item_key: `a${i}`, status: "succeeded",
+    input: { texto: "Fala." }, input_hash: "d".repeat(64),
+    attempts: 1, duration_ms: 1000, failure_code: null, failure_message: null,
+  }));
+  const audios = duracoes.map((duracao, i) => artifact({
+    id: `audio-a${i}`, work_item_id: `work-a${i}`, kind: "audio.wav",
+    relative_path: `video/audio/a${i}.wav`, mime_type: "audio/wav",
+    metadata: semDuracao && i === 0 ? {} : { duration: duracao },
+  }));
+  return {
+    ...run,
+    artifacts: [...(run.artifacts ?? []), ...audios],
+    stages: { ...run.stages, audio: { stage_run: { status: "succeeded" }, items, metrics: {} } },
+  } as unknown as RunView;
+}
+
 describe("RunOutputs edição", () => {
   // Run longa concluída monta o painel de Shorts, que lê lotes da API.
   beforeEach(() => {
@@ -326,6 +345,127 @@ describe("RunOutputs edição", () => {
     render(<RunOutputs run={imageRun("completed")} onEditar={vi.fn()} />);
     fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
     expect(screen.queryByText(aviso)).toBeNull();
+  });
+
+  it("cauda com vírgula envia o decimal", async () => {
+    const onEditar = vi.fn().mockResolvedValue(undefined);
+    render(<RunOutputs run={imageRun("completed", { run: { id: "run-1", status: "completed", config_snapshot: { cauda_final_segundos: 3 } } })} onEditar={onEditar} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    const cauda = screen.getByLabelText("Segundos depois da última palavra") as HTMLInputElement;
+    expect(cauda.type).toBe("text");
+    expect(cauda.inputMode).toBe("decimal");
+    expect((screen.getByLabelText("Palavras por vez na legenda") as HTMLInputElement).type).toBe("text");
+
+    fireEvent.change(cauda, { target: { value: "2,5" } });
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar e remontar" }));
+    await waitFor(() => expect(onEditar).toHaveBeenCalledWith({ cauda_final_segundos: 2.5 }));
+  });
+
+  it("texto ilegível na cauda marca o campo e bloqueia aplicar", () => {
+    const onEditar = vi.fn().mockResolvedValue(undefined);
+    render(<RunOutputs run={imageRun("completed")} onEditar={onEditar} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    const palavras = screen.getByLabelText("Palavras por vez na legenda") as HTMLInputElement;
+    const cauda = screen.getByLabelText("Segundos depois da última palavra") as HTMLInputElement;
+    expect(cauda.getAttribute("aria-describedby")).toBeNull();
+
+    fireEvent.change(cauda, { target: { value: "abc" } });
+    expect(cauda.getAttribute("aria-invalid")).toBe("true");
+    const dica = screen.getByText("Palavras de 1 a 8; segundos de 0 a 20, de meio em meio.");
+    expect(dica.id).not.toBe("");
+    expect(cauda.getAttribute("aria-describedby")).toBe(dica.id);
+    expect(palavras.getAttribute("aria-describedby")).toBe(dica.id);
+    const aplicar = screen.getByRole("button", { name: "Aplicar e remontar" }) as HTMLButtonElement;
+    expect(aplicar.disabled).toBe(true);
+
+    // Palavras válida não passa sozinha com a cauda ilegível.
+    fireEvent.change(palavras, { target: { value: "2" } });
+    expect(aplicar.disabled).toBe(true);
+    fireEvent.click(aplicar);
+    expect(onEditar).not.toHaveBeenCalled();
+
+    for (const valor of ["1e1", "+2", "0x5"]) {
+      fireEvent.change(cauda, { target: { value: valor } });
+      expect(cauda.getAttribute("aria-invalid")).toBe("true");
+    }
+  });
+
+  it("apagar um valor gravado é inválido; apagar um padrão não muda nada", () => {
+    const onEditar = vi.fn().mockResolvedValue(undefined);
+    const view = render(<RunOutputs run={imageRun("completed", { run: { id: "run-1", status: "completed", config_snapshot: { cauda_final_segundos: 3, palavras_legenda: 4 } } })} onEditar={onEditar} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    const cauda = screen.getByLabelText("Segundos depois da última palavra") as HTMLInputElement;
+    const palavras = screen.getByLabelText("Palavras por vez na legenda") as HTMLInputElement;
+    fireEvent.change(cauda, { target: { value: "" } });
+    expect(cauda.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.change(cauda, { target: { value: "3" } });
+    fireEvent.change(palavras, { target: { value: " " } });
+    expect(palavras.getAttribute("aria-invalid")).toBe("true");
+    view.unmount();
+
+    render(<RunOutputs run={imageRun("completed")} onEditar={onEditar} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    const palavrasPadrao = screen.getByLabelText("Palavras por vez na legenda") as HTMLInputElement;
+    fireEvent.change(palavrasPadrao, { target: { value: "" } });
+    expect(palavrasPadrao.getAttribute("aria-invalid")).toBe("false");
+    expect((screen.getByRole("button", { name: "Aplicar e remontar" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("mostra a duração da narração e quanto de cauda cabe no Short", () => {
+    const longo = render(<RunOutputs run={comAudios(imageRun("completed"), [65.4, 60])} onEditar={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    expect(screen.getByText("Narração: 2:05")).not.toBeNull();
+    expect(screen.queryByText(/de cauda no Short/)).toBeNull();
+    longo.unmount();
+
+    const short = imageRun("completed", { run: { id: "run-1", status: "completed", config_snapshot: { formato: "short" } } });
+    const curto = render(<RunOutputs run={comAudios(short, [100, 70.3])} onEditar={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    expect(screen.getByText("Narração: 2:50")).not.toBeNull();
+    expect(screen.getByText("Cabem até 9,5 s de cauda no Short.")).not.toBeNull();
+    curto.unmount();
+
+    render(<RunOutputs run={comAudios(short, [100, 70.3], { semDuracao: true })} onEditar={vi.fn()} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Vídeo/ }));
+    expect(screen.queryByText(/Narração:/)).toBeNull();
+    expect(screen.queryByText(/de cauda no Short/)).toBeNull();
+  });
+
+  it("descartar depois de uma recusa não traz o erro de volta numa lista nova", async () => {
+    const onEditar = vi.fn().mockRejectedValue(new ApiError({ status: 409, code: "x", message: "Recusado" }));
+    render(<RunOutputs run={imageRun("completed")} onEditar={onEditar} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Imagens/ }));
+    fireEvent.click(screen.getByRole("button", { name: /b01/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Refazer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar" }));
+    expect(await screen.findByRole("alert")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Descartar" }));
+    fireEvent.click(screen.getByRole("button", { name: /b02/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Refazer" }));
+    expect(screen.getByText("1 imagem para refazer")).not.toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("durante o envio da lista não aceita escolhas novas", async () => {
+    let concluir: () => void = () => {};
+    const onEditar = vi.fn().mockImplementation(() => new Promise<void>((resolve) => { concluir = resolve; }));
+    render(<RunOutputs run={imageRun("completed")} onEditar={onEditar} />);
+    fireEvent.click(screen.getByRole("tab", { name: /Imagens/ }));
+    fireEvent.click(screen.getByRole("button", { name: /b01/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Refazer" }));
+    fireEvent.click(screen.getByRole("button", { name: /b02/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Editar prompt" }));
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar" }));
+
+    await waitFor(() => expect(onEditar).toHaveBeenCalledTimes(1));
+    expect((screen.getByRole("button", { name: "Refazer" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Editar prompt" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Adicionar à lista" }) as HTMLButtonElement).disabled).toBe(true);
+
+    concluir();
+    await waitFor(() => expect(screen.queryByText(/para refazer/)).toBeNull());
+    expect((screen.getByRole("button", { name: "Refazer" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("sem onEditar não mostra controles de edição", () => {

@@ -312,18 +312,23 @@ function useEnvioEdicao(enviar: Edicao["enviar"]) {
       setEnviando(false);
     }
   }, [enviar]);
-  return { enviando, erro, executar };
+  const limparErro = React.useCallback(() => setErro(null), []);
+  return { enviando, erro, executar, limparErro };
 }
+
+type EnvioEdicao = ReturnType<typeof useEnvioEdicao>;
 
 function EdicaoBloqueada({ edicao }: { edicao: Edicao }) {
   return edicao.editavel ? null : <p className="edicao-hint">{PAUSE_PARA_EDITAR}</p>;
 }
 
-function ImagemEdicao({ beat, promptAtual, edicao, planoPronto, pendente, onEscolher }: {
+function ImagemEdicao({ beat, promptAtual, edicao, planoPronto, enviando, pendente, onEscolher }: {
   beat: string;
   promptAtual: string;
   edicao: Edicao;
   planoPronto: boolean;
+  /** A lista está sendo aplicada: uma escolha agora seria apagada quando o envio voltasse. */
+  enviando: boolean;
   pendente?: BeatPendente;
   onEscolher: (escolha: BeatPendente) => void;
 }) {
@@ -334,8 +339,8 @@ function ImagemEdicao({ beat, promptAtual, edicao, planoPronto, pendente, onEsco
   return (
     <div className="edicao-imagem">
       <div className="edicao-acoes">
-        <button type="button" className="btn btn-sm" disabled={!habilitado} onClick={() => { onEscolher({ id: beat, prompt: null }); setEditando(false); }}>Refazer</button>
-        <button type="button" className="btn btn-sm" disabled={!habilitado} aria-expanded={editando} onClick={() => { setTexto(pendente?.prompt ?? promptAtual); setEditando(true); }}>Editar prompt</button>
+        <button type="button" className="btn btn-sm" disabled={!habilitado || enviando} onClick={() => { onEscolher({ id: beat, prompt: null }); setEditando(false); }}>Refazer</button>
+        <button type="button" className="btn btn-sm" disabled={!habilitado || enviando} aria-expanded={editando} onClick={() => { setTexto(pendente?.prompt ?? promptAtual); setEditando(true); }}>Editar prompt</button>
         {pendente && <span className="edicao-marca">{pendente.prompt === null ? "Na lista: refazer" : "Na lista: prompt novo"}</span>}
       </div>
       {!edicao.editavel
@@ -346,7 +351,7 @@ function ImagemEdicao({ beat, promptAtual, edicao, planoPronto, pendente, onEsco
           <label htmlFor={campoId}>Prompt da imagem {beat}</label>
           <textarea id={campoId} rows={4} value={texto} onChange={(event) => setTexto(event.target.value)} />
           <div className="edicao-acoes">
-            <button type="button" className="btn btn-sm btn-primary" disabled={!texto.trim()} onClick={() => { onEscolher({ id: beat, prompt: texto.trim() }); setEditando(false); }}>Adicionar à lista</button>
+            <button type="button" className="btn btn-sm btn-primary" disabled={!texto.trim() || enviando} onClick={() => { onEscolher({ id: beat, prompt: texto.trim() }); setEditando(false); }}>Adicionar à lista</button>
             <button type="button" className="btn btn-sm" onClick={() => setEditando(false)}>Cancelar</button>
           </div>
         </div>
@@ -355,24 +360,31 @@ function ImagemEdicao({ beat, promptAtual, edicao, planoPronto, pendente, onEsco
   );
 }
 
-function BarraPendentes({ pendentes, edicao, onAplicado, onDescartar }: {
+/** O envio vem de `RunOutputs`: a aba Imagens precisa saber que ele está em curso. */
+function BarraPendentes({ pendentes, edicao, envio, onAplicado, onDescartar }: {
   pendentes: BeatPendente[];
   edicao: Edicao;
+  envio: EnvioEdicao;
   onAplicado: () => void;
   onDescartar: () => void;
 }) {
-  const { enviando, erro, executar } = useEnvioEdicao(edicao.enviar);
+  const { enviando, erro, executar, limparErro } = envio;
   if (pendentes.length === 0) return null;
   const n = pendentes.length;
   const aplicar = async () => {
     if (await executar({ beats: pendentes.map(({ id, prompt }) => ({ id, prompt })) })) onAplicado();
+  };
+  const descartar = () => {
+    // O erro é da lista descartada; sem limpar, voltaria na próxima lista.
+    limparErro();
+    onDescartar();
   };
   return (
     <div className="edicao-barra" role="region" aria-label="Imagens para refazer">
       <div className="edicao-barra-linha">
         <span>{n === 1 ? "1 imagem para refazer" : `${n} imagens para refazer`}</span>
         <button type="button" className="btn btn-sm btn-primary" disabled={!edicao.editavel || enviando} onClick={() => void aplicar()}>Aplicar</button>
-        <button type="button" className="btn btn-sm" disabled={enviando} onClick={onDescartar}>Descartar</button>
+        <button type="button" className="btn btn-sm" disabled={enviando} onClick={descartar}>Descartar</button>
       </div>
       <EdicaoBloqueada edicao={edicao} />
       {edicao.publicada && <p className="edicao-aviso">{AVISO_PUBLICADA}</p>}
@@ -381,10 +393,11 @@ function BarraPendentes({ pendentes, edicao, onAplicado, onDescartar }: {
   );
 }
 
-function ImageOutputs({ run, artifacts, edicao, pendentes, onEscolher }: {
+function ImageOutputs({ run, artifacts, edicao, enviando, pendentes, onEscolher }: {
   run: RunView;
   artifacts: Artifact[];
   edicao: Edicao;
+  enviando: boolean;
   pendentes: BeatPendente[];
   onEscolher: (escolha: BeatPendente) => void;
 }) {
@@ -418,6 +431,7 @@ function ImageOutputs({ run, artifacts, edicao, pendentes, onEscolher }: {
             promptAtual={promptEfetivo(selected, selectedArtifact)}
             edicao={edicao}
             planoPronto={stageStatus(run, "plano_midia") === "succeeded"}
+            enviando={enviando}
             pendente={pendentes.find((beat) => beat.id === selected.item_key)}
             onEscolher={onEscolher}
           />
@@ -434,12 +448,49 @@ function promptEfetivo(item: WorkItem, artifact?: Artifact): string {
 
 const PALAVRAS_PADRAO = 3;
 
+/** Teto da validação final do Short: o `final.mp4` inteiro, cauda incluída. */
+const SHORT_MAXIMO_SEGUNDOS = 180;
+const CAUDA_MAXIMA = 20;
+
+/** Decimal simples, com ponto ou vírgula; `1e1`, `+2` e `0x5` não passam. */
+const DECIMAL_DIGITADO = /^\d+(?:[.,]\d+)?$/;
+
 /** Número digitado (aceita vírgula); vazio ou ilegível vira `null`. */
 function numeroDigitado(valor: string): number | null {
-  const limpo = valor.trim().replace(",", ".");
-  if (!limpo) return null;
-  const numero = Number(limpo);
-  return Number.isFinite(numero) ? numero : null;
+  const limpo = valor.trim();
+  if (!DECIMAL_DIGITADO.test(limpo)) return null;
+  return Number(limpo.replace(",", "."));
+}
+
+/**
+ * Soma das durações dos WAVs da narração, em segundos. A montagem os concatena
+ * sem pausa entre um e outro (`linha_do_tempo`). Basta um trecho sem áudio ou
+ * sem duração gravada para devolver `null`: uma soma parcial mentiria.
+ */
+function duracaoNarracao(items: WorkItem[], audios: Artifact[]): number | null {
+  const wavs = audios.filter((audio) => audio.kind === "audio.wav");
+  const duracao = (audio?: Artifact) => (typeof audio?.metadata.duration === "number" ? audio.metadata.duration : null);
+  let trechos: (number | null)[];
+  if (items.length > 0) {
+    const porItem = new Map(wavs.filter((audio) => audio.work_item_id).map((audio) => [audio.work_item_id!, audio]));
+    trechos = items.map((item) => duracao(porItem.get(item.id)));
+  } else {
+    trechos = wavs.map((audio) => duracao(audio));
+  }
+  if (trechos.length === 0 || trechos.some((valor) => valor === null)) return null;
+  return trechos.reduce<number>((total, valor) => total + valor!, 0);
+}
+
+/** "2:05": segundos inteiros, arredondados para baixo. */
+function minutosSegundos(segundos: number): string {
+  const total = Math.floor(segundos);
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+}
+
+/** Cauda que ainda cabe no Short, de meio em meio segundo e para baixo, para nunca passar do teto. */
+function caudaQueCabe(narracao: number): number {
+  const sobra = Math.floor((SHORT_MAXIMO_SEGUNDOS - narracao) * 2) / 2;
+  return Math.min(CAUDA_MAXIMA, Math.max(0, sobra));
 }
 
 function palavrasValida(valor: number): boolean {
@@ -447,20 +498,36 @@ function palavrasValida(valor: number): boolean {
 }
 
 function caudaValida(valor: number): boolean {
-  return valor >= 0 && valor <= 20 && Number.isInteger(valor * 2);
+  return valor >= 0 && valor <= CAUDA_MAXIMA && Number.isInteger(valor * 2);
 }
+
+/**
+ * Campo vazio só é "sem mudança" quando o snapshot não tem valor gravado (o
+ * campo mostra o padrão); apagar um valor gravado é inválido, nunca descartado
+ * em silêncio. Texto preenchido precisa ser número dentro da faixa.
+ */
+function campoValido(texto: string, gravado: boolean, valido: (valor: number) => boolean): boolean {
+  if (texto.trim() === "") return !gravado;
+  const numero = numeroDigitado(texto);
+  return numero !== null && valido(numero);
+}
+
+const FAIXA_ID = "acabamento-faixa";
 
 /**
  * Legenda e cauda da montagem. A base vem do snapshot a cada render, então
  * depois da recarga que segue a edição o valor aplicado vira a nova base;
  * o rascunho guarda só o que o criador digitou.
  */
-function Acabamento({ run, edicao }: { run: RunView; edicao: Edicao }) {
+function Acabamento({ run, edicao, narracaoSegundos }: { run: RunView; edicao: Edicao; narracaoSegundos: number | null }) {
   const snapshot = run.run.config_snapshot ?? {};
-  const basePalavras = typeof snapshot.palavras_legenda === "number" ? snapshot.palavras_legenda : PALAVRAS_PADRAO;
-  const baseCauda = typeof snapshot.cauda_final_segundos === "number"
-    ? snapshot.cauda_final_segundos
-    : ehShort(run.run) ? 0 : null;
+  const short = ehShort(run.run);
+  const palavrasGravada = typeof snapshot.palavras_legenda === "number";
+  const caudaGravada = typeof snapshot.cauda_final_segundos === "number";
+  const basePalavras = palavrasGravada ? snapshot.palavras_legenda as number : PALAVRAS_PADRAO;
+  const baseCauda = caudaGravada
+    ? snapshot.cauda_final_segundos as number
+    : short ? 0 : null;
   const [palavras, setPalavras] = React.useState<string | null>(null);
   const [cauda, setCauda] = React.useState<string | null>(null);
   const { enviando, erro, executar } = useEnvioEdicao(edicao.enviar);
@@ -469,12 +536,12 @@ function Acabamento({ run, edicao }: { run: RunView; edicao: Edicao }) {
   const caudaTexto = cauda ?? (baseCauda === null ? "" : String(baseCauda));
   const palavrasNum = numeroDigitado(palavrasTexto);
   const caudaNum = numeroDigitado(caudaTexto);
-  const palavrasOk = palavrasNum !== null && palavrasValida(palavrasNum);
-  // Vazio no longo sem valor gravado é "padrão": não muda nada.
-  const caudaOk = caudaNum === null ? caudaTexto.trim() === "" : caudaValida(caudaNum);
+  const palavrasOk = campoValido(palavrasTexto, palavrasGravada, palavrasValida);
+  const caudaOk = campoValido(caudaTexto, caudaGravada, caudaValida);
+  const faixa = !palavrasOk || !caudaOk ? FAIXA_ID : undefined;
 
   const mudancas: EdicaoRun = {};
-  if (palavrasOk && palavrasNum !== basePalavras) mudancas.palavras_legenda = palavrasNum!;
+  if (palavrasOk && palavrasNum !== null && palavrasNum !== basePalavras) mudancas.palavras_legenda = palavrasNum;
   if (caudaOk && caudaNum !== null && caudaNum !== baseCauda) mudancas.cauda_final_segundos = caudaNum;
   const mudou = Object.keys(mudancas).length > 0;
   const desabilitado = !edicao.editavel || enviando;
@@ -492,16 +559,21 @@ function Acabamento({ run, edicao }: { run: RunView; edicao: Edicao }) {
       <div className="edicao-campos">
         <div className="field">
           <label htmlFor="acabamento-palavras">Palavras por vez na legenda</label>
-          <input id="acabamento-palavras" type="number" min={1} max={8} step={1} inputMode="numeric" disabled={desabilitado} aria-invalid={!palavrasOk} value={palavrasTexto} onChange={(event) => setPalavras(event.target.value)} />
+          {/* Texto, não `number`: no navegador em pt-BR "2,5" num campo numérico chega vazio e a mudança sumiria. */}
+          <input id="acabamento-palavras" type="text" inputMode="numeric" autoComplete="off" disabled={desabilitado} aria-invalid={!palavrasOk} aria-describedby={faixa} value={palavrasTexto} onChange={(event) => setPalavras(event.target.value)} />
         </div>
         <div className="field">
           <label htmlFor="acabamento-cauda">Segundos depois da última palavra</label>
-          <input id="acabamento-cauda" type="number" min={0} max={20} step={0.5} inputMode="decimal" placeholder="padrão" disabled={desabilitado} aria-invalid={!caudaOk} value={caudaTexto} onChange={(event) => setCauda(event.target.value)} />
+          <input id="acabamento-cauda" type="text" inputMode="decimal" autoComplete="off" placeholder="padrão" disabled={desabilitado} aria-invalid={!caudaOk} aria-describedby={faixa} value={caudaTexto} onChange={(event) => setCauda(event.target.value)} />
         </div>
       </div>
+      {narracaoSegundos !== null && <p className="edicao-hint">{`Narração: ${minutosSegundos(narracaoSegundos)}`}</p>}
+      {narracaoSegundos !== null && short && (
+        <p className="edicao-hint">{`Cabem até ${String(caudaQueCabe(narracaoSegundos)).replace(".", ",")} s de cauda no Short.`}</p>
+      )}
       <div className="edicao-acoes">
         <button type="button" className="btn btn-sm btn-primary" disabled={desabilitado || !mudou || !palavrasOk || !caudaOk} onClick={() => void aplicar()}>Aplicar e remontar</button>
-        {(!palavrasOk || !caudaOk) && <span className="edicao-hint">Palavras de 1 a 8; segundos de 0 a 20, de meio em meio.</span>}
+        {faixa && <span id={FAIXA_ID} className="edicao-hint">Palavras de 1 a 8; segundos de 0 a 20, de meio em meio.</span>}
       </div>
       <EdicaoBloqueada edicao={edicao} />
       {edicao.publicada && <p className="edicao-aviso">{AVISO_PUBLICADA}</p>}
@@ -510,7 +582,12 @@ function Acabamento({ run, edicao }: { run: RunView; edicao: Edicao }) {
   );
 }
 
-function VideoOutputs({ run, artifact, edicao }: { run: RunView; artifact?: Artifact; edicao: Edicao }) {
+function VideoOutputs({ run, artifact, edicao, narracaoSegundos }: {
+  run: RunView;
+  artifact?: Artifact;
+  edicao: Edicao;
+  narracaoSegundos: number | null;
+}) {
   const [failed, setFailed] = React.useState(false);
   const player = !artifact
     ? <OutputEmpty title="Vídeo aguardando" detail={stageHint(run, "montagem")} />
@@ -518,7 +595,7 @@ function VideoOutputs({ run, artifact, edicao }: { run: RunView; artifact?: Arti
       ? <OutputEmpty title="Vídeo indisponível" detail="O arquivo final não pôde ser aberto." />
       : <div className="video-output" data-formato={ehShort(run.run) ? "short" : undefined}><video key={artifact.id} aria-label="Vídeo final; roteiro e trechos de áudio disponíveis nas outras abas" controls preload="metadata" src={artifactContentUrl(artifact.id)} onError={() => setFailed(true)} /><p>{artifact.relative_path.split("/").pop()} · {Math.round(artifact.size_bytes / 1024 / 1024 * 10) / 10} MB. Roteiro e trechos de fala disponíveis nas outras abas.</p></div>;
   if (!edicao.enviar) return player;
-  return <>{player}<Acabamento run={run} edicao={edicao} /></>;
+  return <>{player}<Acabamento run={run} edicao={edicao} narracaoSegundos={narracaoSegundos} /></>;
 }
 
 export function RunOutputs({
@@ -533,6 +610,7 @@ export function RunOutputs({
   const [tab, setTab] = React.useState<OutputTab>("roteiro");
   // Na raiz, e não na aba Imagens, para a lista sobreviver à troca de aba.
   const [pendentes, setPendentes] = React.useState<BeatPendente[]>([]);
+  const envioImagens = useEnvioEdicao(onEditar);
   const edicao: Edicao = {
     enviar: onEditar,
     editavel: EDITAVEL.has(run.run.status),
@@ -562,6 +640,7 @@ export function RunOutputs({
     ?? grouped.roteiro.find((item) => item.relative_path === "roteiro.md")
     ?? grouped.roteiro[0];
   const finalVideo = grouped.video.find((item) => item.relative_path === "video/final.mp4") ?? grouped.video[0];
+  const narracaoSegundos = duracaoNarracao(stageItems(run, "audio"), grouped.audios);
 
   return (
     <>
@@ -576,11 +655,11 @@ export function RunOutputs({
       <div id="output-tabpanel" role="tabpanel" aria-labelledby={`output-tab-${tab}`} className="output-panel">
         {tab === "roteiro" && <ScriptView run={run} artifact={scriptArtifact} />}
         {tab === "audios" && <AudioOutputs run={run} artifacts={grouped.audios} />}
-        {tab === "imagens" && <ImageOutputs run={run} artifacts={grouped.imagens} edicao={edicao} pendentes={pendentes} onEscolher={escolher} />}
-        {tab === "video" && <VideoOutputs run={run} artifact={finalVideo} edicao={edicao} />}
+        {tab === "imagens" && <ImageOutputs run={run} artifacts={grouped.imagens} edicao={edicao} enviando={envioImagens.enviando} pendentes={pendentes} onEscolher={escolher} />}
+        {tab === "video" && <VideoOutputs run={run} artifact={finalVideo} edicao={edicao} narracaoSegundos={narracaoSegundos} />}
         {tab === "chamadas" && <ChamadasRun runId={run.run.id} />}
       </div>
-      {edicao.enviar && <BarraPendentes pendentes={pendentes} edicao={edicao} onAplicado={() => setPendentes([])} onDescartar={() => setPendentes([])} />}
+      {edicao.enviar && <BarraPendentes pendentes={pendentes} edicao={edicao} envio={envioImagens} onAplicado={() => setPendentes([])} onDescartar={() => setPendentes([])} />}
     </section>
     {run.run.status === "completed" && !ehShort(run.run) && <ShortsRun runId={run.run.id} onOpenRun={onOpenRun} />}
     </>

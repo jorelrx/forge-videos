@@ -23,7 +23,12 @@ from forge.domain.fluxo_geracao import FluxoGeracao, NovoFluxoGeracao
 from forge.domain.operacao import Run, StageName
 from forge.domain.editorial import DecisaoAbertura, EscolhaEditorial
 from forge.domain.pauta import DecisaoConflitoPauta
-from forge.services.control_plane import ControlPlaneService, TransicaoInvalida, HistoricoSomenteLeitura
+from forge.domain.edicao import EdicaoRun
+from forge.domain.midia import PlanoMidia
+from forge.services.persistencia import carregar_modelo
+from forge.services.control_plane import (
+    ControlPlaneService, EdicaoInvalida, TransicaoInvalida, HistoricoSomenteLeitura,
+)
 from forge.services.studio_query import StudioQueryService
 from forge.services.publicacao import ler_estado
 from forge.repositories.connection import Database
@@ -287,4 +292,57 @@ async def retry_stage(
         read_only_error(str(exc))
     except TransicaoInvalida as exc:
         transition_error(str(exc))
+    return CommandResponse(**command.model_dump())
+
+
+# ---------------------------------------------------------------------------
+# POST /api/runs/{run_id}/edicao
+# ---------------------------------------------------------------------------
+
+
+def _erro_com_codigo(status: int, codigo: str, mensagem: str) -> HTTPException:
+    return HTTPException(
+        status_code=status,
+        detail={"error": {"code": codigo, "message": mensagem}},
+    )
+
+
+@runs_router.post("/runs/{run_id}/edicao")
+async def editar_run(
+    run_id: str,
+    payload: EdicaoRun,
+    request: Request,
+    idempotency_key: str = Header(default=None, alias="Idempotency-Key"),
+) -> CommandResponse:
+    if not idempotency_key:
+        validation_error("Idempotency-Key header is required")
+    control = _control(request)
+    settings = _settings(request)
+    try:
+        # Run desconhecida é 404 antes de olhar o disco; e só um id que existe
+        # no banco chega a virar caminho.
+        control.get_run(run_id)
+        try:
+            plano = carregar_modelo(
+                Path(settings.studio_runs_dir) / run_id / "video" / "midia.json", PlanoMidia
+            )
+        except (OSError, ValueError, TypeError):
+            raise _erro_com_codigo(
+                409, "sem_plano_midia", "A run não tem plano de mídia legível para editar"
+            )
+        command = control.editar_run(
+            run_id,
+            payload,
+            beats_validos=frozenset(beat.id for beat in plano.beats),
+            semente_padrao=settings.image_seed,
+            idempotency_key=idempotency_key,
+        )
+    except KeyError:
+        not_found("run", run_id)
+    except HistoricoSomenteLeitura as exc:
+        read_only_error(str(exc))
+    except TransicaoInvalida as exc:
+        transition_error(str(exc))
+    except EdicaoInvalida as exc:
+        raise _erro_com_codigo(422, exc.codigo, str(exc))
     return CommandResponse(**command.model_dump())

@@ -216,3 +216,82 @@ def test_fluxos_sem_canal_omitem_o_estado(client: TestClient, monkeypatch) -> No
     monkeypatch.setattr("forge.api.routes.runs.canal_da_consulta", lambda request: None)
     fluxos = client.get("/api/fluxos-geracao").json()
     assert fluxos and all("estado" not in f for f in fluxos)
+
+
+# --- Edição da run -----------------------------------------------------------
+
+
+def _concluir_run(services, run_id: str, *, com_plano: bool = True, beats=("b01", "b02")) -> None:
+    from forge.domain.midia import Beat, PlanoMidia
+    from forge.domain.operacao import StageStatus
+    from forge.repositories.operacao import OperacaoRepository
+    from forge.services.persistencia import gravar_modelo
+
+    with services.commands.db.transaction(immediate=True) as conn:
+        repo = OperacaoRepository(conn)
+        run = repo.get_run(run_id)
+        repo.save_run(run.model_copy(update={"status": RunStatus.COMPLETED}))
+        for etapa in repo.current_stages(run_id):
+            repo.save_stage(etapa.model_copy(update={"status": StageStatus.SUCCEEDED}))
+    if com_plano:
+        plano = PlanoMidia(beats=[Beat(id=b, bloco_id="x", prompt="p") for b in beats])
+        gravar_modelo(services.settings.studio_runs_dir / run_id / "video" / "midia.json", plano)
+
+
+def _editar(client, rid, corpo, chave="ed-1"):
+    return client.post(f"/api/runs/{rid}/edicao", json=corpo, headers={"Idempotency-Key": chave})
+
+
+def test_edicao_sem_midia_json_responde_409_sem_plano_midia(client, services) -> None:
+    _, rid = _create_video(client)
+    _concluir_run(services, rid, com_plano=False)
+    resp = _editar(client, rid, {"palavras_legenda": 2})
+    assert resp.status_code == 409
+    assert resp.json()["detail"]["error"]["code"] == "sem_plano_midia"
+
+
+def test_edicao_run_desconhecida_responde_404(client) -> None:
+    resp = _editar(client, "00000000-0000-0000-0000-000000000000", {"palavras_legenda": 2})
+    assert resp.status_code == 404
+
+
+def test_edicao_com_beat_desconhecido_responde_422(client, services) -> None:
+    _, rid = _create_video(client)
+    _concluir_run(services, rid)
+    resp = _editar(client, rid, {"beats": [{"id": "zzz"}]})
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"]["code"] == "beat_desconhecido"
+
+
+def test_edicao_vazia_responde_422(client, services) -> None:
+    _, rid = _create_video(client)
+    _concluir_run(services, rid)
+    resp = _editar(client, rid, {})
+    assert resp.status_code == 422
+    assert resp.json()["detail"]["error"]["code"] == "edicao_vazia"
+
+
+def test_edicao_legenda_responde_comando_e_enfileira(client, services) -> None:
+    _, rid = _create_video(client)
+    _concluir_run(services, rid)
+    resp = _editar(client, rid, {"palavras_legenda": 2})
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["run_id"] == rid
+    run = client.get(f"/api/runs/{rid}").json()["run"]
+    assert run["status"] == "queued"
+    assert run["config_snapshot"]["palavras_legenda"] == 2
+
+
+def test_edicao_sem_idempotency_key_responde_422(client) -> None:
+    _, rid = _create_video(client)
+    resp = client.post(f"/api/runs/{rid}/edicao", json={"palavras_legenda": 2})
+    assert resp.status_code == 422
+
+
+def test_edicao_repetida_mesma_chave_devolve_mesmo_comando(client, services) -> None:
+    _, rid = _create_video(client)
+    _concluir_run(services, rid)
+    primeira = _editar(client, rid, {"palavras_legenda": 2}, chave="igual")
+    segunda = _editar(client, rid, {"palavras_legenda": 2}, chave="igual")
+    assert segunda.status_code == 200
+    assert segunda.json()["id"] == primeira.json()["id"]

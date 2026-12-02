@@ -544,3 +544,69 @@ def test_short_com_comfy_real_envia_latente_576x1024(tmp_path):
 
     assert latentes == [(576, 1024), (576, 1024)]
     assert executor.validate(snapshot, plan, result).approved
+
+
+# ---------------------------------------------------------------------------
+# Edição por beat: prompt e semente efetivos
+# ---------------------------------------------------------------------------
+
+
+class _ComfyChaveReal(FakeComfy):
+    """cache_key que depende de prompt e semente, como o cliente de verdade."""
+
+    def cache_key(self, prompt, seed, preset, loras, sampler=None) -> str:
+        return f"{prompt}|{seed}"
+
+
+def _tres_beats() -> list[Beat]:
+    return [
+        Beat(id="b01", bloco_id="x1", prompt="um"),
+        Beat(id="b02", bloco_id="x2", prompt="dois"),
+        Beat(id="b03", bloco_id="x3", prompt="tres"),
+    ]
+
+
+def _com_snapshot(snapshot: RunSnapshot, **config) -> RunSnapshot:
+    return snapshot.model_copy(update={"config_snapshot": config})
+
+
+def test_prepare_usa_semente_do_snapshot(tmp_path):
+    import hashlib
+
+    snapshot = _com_snapshot(_snapshot(tmp_path, beats=_tres_beats()), image_seed=99)
+    plan = _executor(tmp_path, _ComfyChaveReal()).prepare(snapshot)
+
+    item = next(i for i in plan.items if i.item_key == "b01")
+    esperado = hashlib.sha256(("b01" + "um|99").encode("utf-8")).hexdigest()
+    assert item.input_hash == esperado
+    assert item.input["seed"] == 99
+    assert item.input["prompt"] == "um"
+
+
+def test_beat_editado_muda_so_o_proprio_hash(tmp_path):
+    base = _snapshot(tmp_path, beats=_tres_beats())
+    executor = _executor(tmp_path, _ComfyChaveReal())
+    sem = {i.item_key: i.input_hash for i in executor.prepare(base).items}
+    editado = _com_snapshot(base, beats_editados={"b02": {"semente": 7, "prompt": None}})
+    com = {i.item_key: i.input_hash for i in executor.prepare(editado).items}
+
+    assert com["b02"] != sem["b02"]
+    assert com["b01"] == sem["b01"]
+    assert com["b03"] == sem["b03"]
+
+
+def test_execute_gera_beat_editado_com_prompt_e_semente_novos(tmp_path):
+    client = _ComfyChaveReal()
+    snapshot = _com_snapshot(
+        _snapshot(tmp_path, beats=_tres_beats()),
+        beats_editados={"b02": {"semente": 7, "prompt": "outro prompt"}},
+    )
+    executor = _executor(tmp_path, client)
+    result = executor.execute(snapshot, executor.prepare(snapshot), lambda **event: None)
+
+    chamadas = {Path(dest).stem: (prompt, seed) for prompt, seed, dest in client.calls}
+    assert chamadas["b02"] == ("outro prompt", 7)
+    assert chamadas["b01"] == ("um", 42)
+    meta = next(a for a in result.artifacts if a.item_key == "b02").metadata
+    assert meta["prompt"] == "outro prompt"
+    assert meta["seed"] == 7

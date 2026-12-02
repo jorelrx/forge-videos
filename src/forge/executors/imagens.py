@@ -25,6 +25,7 @@ from forge.domain.execucao import (
     StagePlan,
     WorkItemPlan,
 )
+from forge.domain.edicao import beat_efetivo
 from forge.domain.embalagem import Embalagem
 from forge.domain.formato import PerfilFormato
 from forge.domain.midia import PlanoMidia
@@ -92,16 +93,19 @@ class ImageExecutor(StageImplementation):
         media = carregar_modelo(context.run_dir / "video" / "midia.json", PlanoMidia)
         cliente = self._cliente(context.perfil)
         preset = preset_visual(context.perfil)
-        items = [
-            WorkItemPlan(
-                item_key=beat.id,
-                input={"beat": beat.model_dump(mode="json")},
-                input_hash=hashlib.sha256(
-                    (beat.id + cliente.cache_key(beat.prompt, self.settings.image_seed, preset, [])).encode("utf-8")
-                ).hexdigest(),
+        semente_run = self._semente_run(context)
+        items: list[WorkItemPlan] = []
+        for beat in media.beats:
+            prompt, semente = beat_efetivo(beat, context.config_snapshot, semente_run)
+            items.append(
+                WorkItemPlan(
+                    item_key=beat.id,
+                    input={"beat": beat.model_dump(mode="json"), "prompt": prompt, "seed": semente},
+                    input_hash=hashlib.sha256(
+                        (beat.id + cliente.cache_key(prompt, semente, preset, [])).encode("utf-8")
+                    ).hexdigest(),
+                )
             )
-            for beat in media.beats
-        ]
         # A thumbnail não é item do plano — o gate dos beats é 100% e ela é
         # acabamento —, mas entra no hash da etapa: embalagem refeita com outro
         # texto precisa invalidar o resultado reaproveitado.
@@ -114,6 +118,11 @@ class ImageExecutor(StageImplementation):
             input_hash=hashlib.sha256(json.dumps(partes).encode("utf-8")).hexdigest(),
             items=items,
         )
+
+    def _semente_run(self, context: RunSnapshot) -> int:
+        """Semente da run: a do snapshot, ou a das settings quando ausente."""
+        valor = context.config_snapshot.get("image_seed")
+        return int(self.settings.image_seed if valor is None else valor)
 
     def _thumbnail_proposta(self, context: RunSnapshot) -> tuple[str, str] | None:
         """(prompt, texto) da embalagem; None em run sem embalagem legível."""
@@ -143,10 +152,7 @@ class ImageExecutor(StageImplementation):
     ) -> StageExecutionResult:
         output_dir = context.run_dir / "video" / "images"
         output_dir.mkdir(parents=True, exist_ok=True)
-        seed = int(
-            context.config_snapshot.get("image_seed", self.settings.image_seed)
-            or self.settings.image_seed
-        )
+        seed = self._semente_run(context)
 
         cliente = self._cliente(context.perfil)
         artifacts: list[ArtifactOutput] = []
@@ -191,7 +197,8 @@ class ImageExecutor(StageImplementation):
                 ))
                 continue
 
-            prompt = str((item.input.get("beat") or {}).get("prompt") or "")
+            prompt = str(item.input["prompt"])
+            semente = int(item.input["seed"])
             emit(
                 kind="item.started",
                 level="info",
@@ -209,7 +216,7 @@ class ImageExecutor(StageImplementation):
                     copiar_arquivo(aprovado[0], destino)
                     generated = destino
                 else:
-                    generated = self._generate(context, prompt, seed, destino)
+                    generated = self._generate(context, prompt, semente, destino)
             except Exception as error:  # noqa: BLE001 - o item falho não derruba o lote
                 elapsed = round((monotonic() - started) * 1000)
                 detail = str(error) or type(error).__name__
@@ -255,10 +262,10 @@ class ImageExecutor(StageImplementation):
                 mime_type="image/png",
                 metadata={
                     "prompt": prompt,
-                    "seed": seed,
+                    "seed": semente,
                     "preset": COSMOS_INTERIOR.name,
                     "cache_key": cliente.cache_key(
-                        prompt, seed, preset_visual(context.perfil), []
+                        prompt, semente, preset_visual(context.perfil), []
                     ),
                     "image_provider": self.settings.image_provider,
                     **(

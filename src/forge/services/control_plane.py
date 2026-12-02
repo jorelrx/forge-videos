@@ -485,6 +485,15 @@ class ControlPlaneService:
         Beat refeito começa em Imagens; legenda e cauda só em Montagem. Tudo
         numa transação: o comando, as chaves, a invalidação e os eventos.
         """
+        # Conferências puras antes da trava de escrita.
+        if edicao.vazia:
+            raise EdicaoInvalida("edicao_vazia", "A edição não muda nada")
+        desconhecidos = [b.id for b in edicao.beats if b.id not in beats_validos]
+        if desconhecidos:
+            raise EdicaoInvalida(
+                "beat_desconhecido",
+                f"Beats fora do plano de mídia: {', '.join(desconhecidos)}",
+            )
         etapa = StageName.IMAGENS if edicao.beats else StageName.MONTAGEM
         with self.db.transaction(immediate=True) as conn:
             operacao = OperacaoRepository(conn)
@@ -499,20 +508,24 @@ class ControlPlaneService:
             if not created:
                 return command
 
-            if edicao.vazia:
-                raise EdicaoInvalida("edicao_vazia", "A edição não muda nada")
-            desconhecidos = [b.id for b in edicao.beats if b.id not in beats_validos]
-            if desconhecidos:
-                raise EdicaoInvalida(
-                    "beat_desconhecido",
-                    f"Beats fora do plano de mídia: {', '.join(desconhecidos)}",
-                )
             run = operacao.get_run(run_id)
             snapshot = dict(run.config_snapshot)
             if snapshot.get("aguardando_editorial") is not None:
                 raise TransicaoInvalida("Resolva a etapa editorial antes de editar a run")
             if run.status not in {RunStatus.PAUSED, RunStatus.FAILED, RunStatus.COMPLETED}:
                 raise TransicaoInvalida(f"run: {run.status.value} -> queued")
+            if edicao.beats:
+                # Os ids do beat valem para o plano concluído. Com o plano por
+                # refazer, a edição sobreviveria ao plano novo e cairia em
+                # outro beat.
+                plano = next(
+                    item for item in operacao.current_stages(run_id)
+                    if item.stage is StageName.PLANO_MIDIA
+                )
+                if plano.status is not StageStatus.SUCCEEDED:
+                    raise TransicaoInvalida(
+                        "Conclua o plano de mídia antes de refazer imagens"
+                    )
 
             mudou: dict[str, Any] = {}
             if edicao.palavras_legenda is not None:

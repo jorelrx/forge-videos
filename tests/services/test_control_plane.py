@@ -957,6 +957,43 @@ def test_editar_recusa_aguardando_editorial(control_plane, db, aguardando, edica
     assert count_rows(db, "commands", run.id) == 0
 
 
+def _run_com_plano_falho(control_plane, db):
+    _, run = enqueue(control_plane)
+    _preparar_paralelas(db, run.id, RunStatus.FAILED, plano_midia=StageStatus.FAILED)
+    return run
+
+
+def _run_com_plano_pendente_apos_retry(control_plane, db):
+    run = _run_concluida(control_plane, db)
+    control_plane.request_retry_stage(run.id, StageName.ROTEIRO, idempotency_key="retry")
+    save_run_status(db, run.id, RunStatus.FAILED)
+    return run
+
+
+@pytest.mark.parametrize("preparar", [_run_com_plano_falho, _run_com_plano_pendente_apos_retry])
+def test_editar_beat_exige_plano_de_midia_concluido(control_plane, db, preparar):
+    run = preparar(control_plane, db)
+    assert stage_for(db, run.id, StageName.PLANO_MIDIA).status is not StageStatus.SUCCEEDED
+    antes = control_plane.get_run(run.id)
+    comandos_antes = count_rows(db, "commands", run.id)
+
+    with pytest.raises(TransicaoInvalida, match="plano de mídia"):
+        _editar(
+            control_plane, run.id, EdicaoRun(beats=[BeatEditado(id="b01")]),
+            sortear=lambda: pytest.fail("sorteou"),
+        )
+
+    depois = control_plane.get_run(run.id)
+    assert depois.run == antes.run
+    assert depois.stages == antes.stages
+    assert count_rows(db, "commands", run.id) == comandos_antes
+
+    # Só legenda não depende do plano: a mesma run aceita.
+    command = _editar(control_plane, run.id, EdicaoRun(palavras_legenda=2), key="ed-2")
+    assert command.stage is StageName.MONTAGEM
+    assert control_plane.get_run(run.id).run.config_snapshot[CHAVE_PALAVRAS] == 2
+
+
 def test_editar_idempotente_nao_sorteia_de_novo(control_plane, db):
     run = _run_concluida(control_plane, db)
     chamadas = []

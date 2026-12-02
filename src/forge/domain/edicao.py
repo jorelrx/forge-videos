@@ -24,7 +24,10 @@ CHAVE_CAUDA = "cauda_final_segundos"
 
 
 class BeatEditado(BaseModel):
-    """Pedido de refazer um beat; `prompt` nulo mantém o do plano."""
+    """Pedido de refazer um beat; `prompt` nulo mantém o prompt atual.
+
+    Atual é o já editado em `beats_editados`, se houver; senão o do plano.
+    """
 
     model_config = ConfigDict(extra="forbid")
 

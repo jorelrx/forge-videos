@@ -168,7 +168,10 @@ def renderizar_abertura(
             encontrado = _cache_item(cache, chave, f"{beat.id}.png")
             if encontrado is None:
                 tentativa = local.model_copy(update={"config_snapshot": {"image_seed": seed}})
-                parcial = plano_imagens.model_copy(update={"items": [item]})
+                # A semente da revisão vai no próprio item: `execute` lê dele. O
+                # `input_hash` fica o da run, que é o que a etapa Imagens confere.
+                item_revisao = item.model_copy(update={"input": {**item.input, "seed": seed}})
+                parcial = plano_imagens.model_copy(update={"items": [item_revisao]})
                 resultado = imagens.execute(tentativa, parcial, progresso)
                 gate = imagens.validate(tentativa, parcial, resultado)
                 if resultado.failure or not gate.approved:

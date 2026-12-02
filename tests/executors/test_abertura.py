@@ -19,6 +19,7 @@ from forge.infrastructure.config import Settings
 @pytest.mark.skipif(not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="FFmpeg indisponível")
 def test_previa_renderiza_prefixo_e_regenera_apenas_arquivo_editado(tmp_path, monkeypatch):
     chamadas = {"audio": [], "imagem": []}
+    geradas: list[tuple[str, int, str]] = []
 
     def gerar_audio(self, context, plan, emit):
         outputs = []
@@ -38,6 +39,7 @@ def test_previa_renderiza_prefixo_e_regenera_apenas_arquivo_editado(tmp_path, mo
     def gerar_imagem(self, context, plan, emit):
         item = plan.items[0]
         chamadas["imagem"].append(item.item_key)
+        geradas.append((item.item_key, item.input["seed"], item.input_hash))
         relative = f"video/images/{item.item_key}.png"
         arquivo = context.run_dir / relative
         arquivo.parent.mkdir(parents=True, exist_ok=True)
@@ -79,5 +81,11 @@ def test_previa_renderiza_prefixo_e_regenera_apenas_arquivo_editado(tmp_path, mo
     ajustes = {"imagem": {"i002": {"revisao": 1, "orientacao": "Uma nuvem"}}}
     revisao = context.model_copy(update={"attempt": 2, "config_snapshot": {"ajustes_abertura": ajustes}})
     plano_revisado = abertura.aplicar_direcao_visual(plano, ajustes)
-    abertura.renderizar_abertura(revisao, plano_revisado, embalagem, settings, lambda **_: None)
+    saidas = abertura.renderizar_abertura(revisao, plano_revisado, embalagem, settings, lambda **_: None)
     assert chamadas == {"audio": ["b001", "b002"], "imagem": ["i001", "i002", "i002"]}
+    # A revisão gera com a semente da revisão; o hash da saída segue o da run.
+    chave, semente, hash_item = geradas[-1]
+    assert (chave, semente) == ("i002", settings.image_seed + 1)
+    assert geradas[1][1] == settings.image_seed
+    imagem = next(o for o in saidas if o.kind == "abertura.imagem" and o.metadata["item"] == "i002")
+    assert imagem.metadata["input_hash"] == hash_item

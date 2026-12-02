@@ -21,7 +21,7 @@ from forge.repositories.eventos import EventosRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.schema import init_db
 from forge.domain.edicao import CHAVE_BEATS, CHAVE_CAUDA, CHAVE_PALAVRAS, BeatEditado, EdicaoRun
-from forge.services.control_plane import ControlPlaneService, EdicaoInvalida
+from forge.services.control_plane import ControlPlaneService, EdicaoInvalida, HistoricoSomenteLeitura
 from forge.services.maquina_estados import TransicaoInvalida
 
 FIXED_NOW = datetime(2026, 9, 12, 15, 30, tzinfo=UTC)
@@ -932,6 +932,33 @@ def test_editar_recusa_run_rodando(control_plane, db, status):
     antes = control_plane.get_run(run.id).run
 
     with pytest.raises(TransicaoInvalida):
+        _editar(control_plane, run.id, EdicaoRun(palavras_legenda=2))
+
+    assert control_plane.get_run(run.id).run == antes
+    assert count_rows(db, "commands", run.id) == 0
+
+
+@pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.PAUSED])
+def test_editar_aceita_run_falha_ou_pausada(control_plane, db, status):
+    run = _run_concluida(control_plane, db)
+    save_run_status(db, run.id, status)
+
+    command = _editar(control_plane, run.id, EdicaoRun(palavras_legenda=2))
+
+    detalhe = control_plane.get_run(run.id)
+    assert command.stage is StageName.MONTAGEM
+    assert detalhe.run.status is RunStatus.QUEUED
+    assert detalhe.run.config_snapshot[CHAVE_PALAVRAS] == 2
+    assert count_rows(db, "commands", run.id) == 1
+
+
+def test_editar_recusa_run_somente_leitura(control_plane, db):
+    run = _run_concluida(control_plane, db)
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE runs SET is_read_only = 1 WHERE id = ?", (run.id,))
+    antes = control_plane.get_run(run.id).run
+
+    with pytest.raises(HistoricoSomenteLeitura):
         _editar(control_plane, run.id, EdicaoRun(palavras_legenda=2))
 
     assert control_plane.get_run(run.id).run == antes

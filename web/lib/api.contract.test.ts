@@ -21,6 +21,7 @@ const REAL_ROUTES: readonly string[] = [
   "GET /api/runs/{run_id}/artifacts",
   "GET /api/runs/{run_id}/events",
   "GET /api/services",
+  "POST /api/runs/{run_id}/edicao",
   "POST /api/runs/{run_id}/pause",
   "POST /api/runs/{run_id}/resume",
   "POST /api/runs/{run_id}/stages/{stage}/retry",
@@ -171,6 +172,7 @@ function template(method: string, url: string): string {
   return `${method} ${path
     .replace(/\/api\/runs\/[^/]+\/stages\/[^/]+\/retry/, "/api/runs/{run_id}/stages/{stage}/retry")
     .replace(/\/api\/runs\/[^/]+\/events/, "/api/runs/{run_id}/events")
+    .replace(/\/api\/runs\/[^/]+\/edicao/, "/api/runs/{run_id}/edicao")
     .replace(/\/api\/runs\/[^/]+/, "/api/runs/{run_id}")
     .replace(/\/api\/artifacts\/[^/]+\/content/, "/api/artifacts/{artifact_id}/content")}`;
 }
@@ -210,12 +212,32 @@ describe("studio HTTP contract", () => {
     await api.pauseRun(RUN.id, "k1");
     await api.resumeRun(RUN.id, "k2");
     await api.retryStage(RUN.id, "roteiro", "k3");
+    await api.editarRun(RUN.id, { palavras_legenda: 2 }, "k4");
 
     for (const call of calls) {
       expect(REAL_ROUTES).toContain(call);
     }
     expect(calls).toContain("POST /api/videos");
     expect(calls).toContain("POST /api/runs/{run_id}/stages/{stage}/retry");
+    expect(calls).toContain("POST /api/runs/{run_id}/edicao");
+  });
+
+  it("editarRun envia corpo JSON e Idempotency-Key", async () => {
+    const fetchMock = vi.fn(async () => jsonResponse(COMMAND_BODY, 200));
+    vi.stubGlobal("fetch", fetchMock);
+    const api = createStudioApi(BASE);
+    const edicao = { palavras_legenda: 2, beats: [{ id: "b1", prompt: null }] };
+
+    await api.editarRun(RUN.id, edicao, "key-ed");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `${BASE}/api/runs/${RUN.id}/edicao`,
+      expect.objectContaining({
+        method: "POST",
+        headers: { "Idempotency-Key": "key-ed", "Content-Type": "application/json" },
+        body: JSON.stringify(edicao),
+      }),
+    );
   });
 
   it("envia Idempotency-Key nos comandos e Content-Type no create", async () => {

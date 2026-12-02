@@ -7,7 +7,7 @@ import { studioFetch,  artifactContentUrl } from "../lib/api";
 import { ehShort } from "./formato-video";
 import { ShortsRun } from "./shorts-run";
 import { ChamadasRun } from "./chamadas-run";
-import type { Artifact, RunView, StageName, WorkItem } from "../lib/contracts";
+import type { Artifact, EdicaoRun, RunView, StageName, WorkItem } from "../lib/contracts";
 
 type ArtifactTab = "roteiro" | "audios" | "imagens" | "video";
 type OutputTab = ArtifactTab | "chamadas";
@@ -309,7 +309,14 @@ function VideoOutputs({ run, artifact }: { run: RunView; artifact?: Artifact }) 
     : <div className="video-output" data-formato={ehShort(run.run) ? "short" : undefined}><video key={artifact.id} aria-label="Vídeo final; roteiro e trechos de áudio disponíveis nas outras abas" controls preload="metadata" src={artifactContentUrl(artifact.id)} onError={() => setFailed(true)} /><p>{artifact.relative_path.split("/").pop()} · {Math.round(artifact.size_bytes / 1024 / 1024 * 10) / 10} MB. Roteiro e trechos de fala disponíveis nas outras abas.</p></div>;
 }
 
-export function RunOutputs({ run, onOpenRun }: { run: RunView; onOpenRun?: (runId: string) => void }) {
+export function RunOutputs({
+  run,
+  onOpenRun,
+}: {
+  run: RunView;
+  onOpenRun?: (runId: string) => void;
+  onEditar?: (edicao: EdicaoRun) => Promise<void>;
+}) {
   const [tab, setTab] = React.useState<OutputTab>("roteiro");
   const artifacts = React.useMemo(
     () => (run.artifacts ?? []).filter((artifact) => artifact.run_id === run.run.id && artifact.is_current),

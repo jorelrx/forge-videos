@@ -13,6 +13,7 @@ import type {
   EscolhaEditorial,
   DecisaoAbertura,
   Desempenho,
+  EdicaoRun,
   Medicao,
   StageName,
   PublicacaoRequest,
@@ -67,6 +68,7 @@ export interface StudioApi {
   pauseRun(id: string, key: string): Promise<CommandResponse>;
   resumeRun(id: string, key: string): Promise<CommandResponse>;
   retryStage(id: string, stage: StageName, key: string): Promise<CommandResponse>;
+  editarRun(id: string, edicao: EdicaoRun, key: string): Promise<CommandResponse>;
   escolherProposta?(id: string, input: EscolhaEditorial): Promise<unknown>;
   decidirAbertura?(id: string, input: DecisaoAbertura): Promise<unknown>;
   decidirConflitoPauta?(id: string, input: import("./contracts").DecisaoConflitoPauta): Promise<unknown>;
@@ -168,7 +170,15 @@ function commandRequest(
   baseUrl: string,
   path: string,
   idempotencyKey: string,
+  body?: unknown,
 ): Promise<CommandResponse> {
+  if (body !== undefined) {
+    return request(baseUrl, path, {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
   return request(baseUrl, path, {
     method: "POST",
     headers: { "Idempotency-Key": idempotencyKey },
@@ -230,6 +240,8 @@ export function createStudioApi(baseUrl = DEFAULT_API_BASE): StudioApi {
         `/api/runs/${encodeURIComponent(id)}/stages/${encodeURIComponent(stage)}/retry`,
         key,
       ),
+    editarRun: (id, edicao, key) =>
+      commandRequest(baseUrl, `/api/runs/${encodeURIComponent(id)}/edicao`, key, edicao),
   };
 }
 

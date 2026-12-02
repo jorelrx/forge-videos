@@ -499,7 +499,7 @@ export function DashboardView({ state, loadArtifacts, fluxosApi, channelBase }: 
               </section>
 
               {!decisaoPendente && paineisDecisao}
-              <RunOutputs key={focusRun.run.id} run={focusRun} onOpenRun={openRun} />
+              <RunOutputs key={focusRun.run.id} run={focusRun} onOpenRun={openRun} onEditar={state.editar} />
             </>
           ) : (
             <section className="panel empty-hero" aria-label="Execução em foco">

@@ -26,6 +26,7 @@ export interface DashboardState {
   pause(): Promise<void>;
   resume(): Promise<void>;
   retry(stage: StageName): Promise<void>;
+  editar?(edicao: import("../lib/contracts").EdicaoRun): Promise<void>;
   escolherProposta?(input: import("../lib/contracts").EscolhaEditorial): Promise<void>;
   decidirConflitoPauta?(input: import("../lib/contracts").DecisaoConflitoPauta): Promise<void>;
   decidirAbertura?(input: import("../lib/contracts").DecisaoAbertura): Promise<void>;
@@ -211,6 +212,8 @@ export function useDashboard(
     pause: () => runCommand((runId: string, key: string) => api.pauseRun(runId, key)),
     resume: () => runCommand((runId: string, key: string) => api.resumeRun(runId, key)),
     retry: (stage: StageName) => runCommand((runId, key) => api.retryStage(runId, stage, key)),
+    editar: (edicao: import("../lib/contracts").EdicaoRun) =>
+      runCommand((runId, key) => api.editarRun(runId, edicao, key)),
     escolherProposta: api.escolherProposta && (async (input) => {
       if (!focusRun) return;
       await api.escolherProposta?.(focusRun.run.id, input);

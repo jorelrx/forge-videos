@@ -37,7 +37,13 @@ export type ItemStatus =
   | "failed"
   | "invalidated";
 
-export type CommandType = "pause" | "resume" | "retry_stage";
+export type CommandType = "pause" | "resume" | "retry_stage" | "editar";
+
+export type EdicaoRun = {
+  palavras_legenda?: number;
+  cauda_final_segundos?: number;
+  beats?: { id: string; prompt?: string | null }[];
+};
 
 export type CommandStatus =
   | "pending"

@@ -44,6 +44,7 @@ function makeApi(): StudioApi {
     pauseRun: vi.fn(),
     resumeRun: vi.fn(),
     retryStage: vi.fn(),
+    editarRun: vi.fn().mockResolvedValue({}),
   } as unknown as StudioApi;
 }
 
@@ -98,6 +99,18 @@ describe("useDashboard", () => {
 
     await waitFor(() => expect((api.getRun as ReturnType<typeof vi.fn>).mock.calls.slice(-1)[0]?.[0]).toBe("run-2"));
     expect(result.current.focusRun?.run.id).toBe("run-2");
+  });
+
+  it("editar chama api.editarRun com a run em foco", async () => {
+    const api = makeApi();
+    const { result } = renderHook(() =>
+      useDashboard(api, { EventSource: FakeEventSource as unknown as typeof EventSource }),
+    );
+    await waitFor(() => expect(result.current.focusRun?.run.id).toBe("run-1"));
+
+    await act(async () => { await result.current.editar!({ palavras_legenda: 3 }); });
+
+    expect(api.editarRun).toHaveBeenCalledWith("run-1", { palavras_legenda: 3 }, expect.any(String));
   });
 
   it("consolida burst SSE em um refresh", async () => {

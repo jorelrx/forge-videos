@@ -112,6 +112,7 @@ describe("dashboard — comportamento completo (REAL)", () => {
       pauseRun: vi.fn(),
       resumeRun: vi.fn(),
       retryStage: vi.fn(),
+    editarRun: vi.fn(),
     };
 
     render(<Dashboard api={api} />);

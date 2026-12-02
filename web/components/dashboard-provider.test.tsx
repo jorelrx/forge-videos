@@ -28,6 +28,7 @@ function makeApi(): StudioApi {
     pauseRun: vi.fn(),
     resumeRun: vi.fn(),
     retryStage: vi.fn(),
+    editarRun: vi.fn(),
   } as unknown as StudioApi;
 }
 

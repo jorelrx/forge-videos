@@ -232,6 +232,67 @@ def test_orcamento_tokens_estoura_antes_da_proxima_chamada(repo, sid):
     assert repo.sessao("UC1", sid)["passos"] == []
 
 
+def _com_fecho(gravados):
+    fs = _ferramentas()
+    for nome in ("emitir_relatorio", "gravar_nota"):
+        fs[nome] = Ferramenta(
+            nome=nome,
+            descricao=nome,
+            entrada=Vazio,
+            executar=lambda e, nome=nome: gravados.append(nome) or {"ok": True},
+        )
+    return fs
+
+
+def test_orcamento_estourado_pela_resposta_ainda_roda_o_fecho(repo, sid):
+    # Caso de 2026-12-03: a resposta que pede o relatório é a mesma que passa do
+    # teto de tokens. O uso dela já foi pago; descartar o relatório deixava o
+    # ciclo sem prestação de contas. Leitura pedida junto continua barrada.
+    gravados: list[str] = []
+    modelo = ModeloRoteirizado(
+        respostas=[
+            AIMessage(
+                content="",
+                tool_calls=[
+                    _chamada("resumo_canal", cid="t1"),
+                    _chamada("emitir_relatorio", cid="t2"),
+                    _chamada("gravar_nota", cid="t3"),
+                ],
+                usage_metadata={"input_tokens": 900, "output_tokens": 200, "total_tokens": 1100},
+            ),
+        ]
+    )
+    r = executar_loop(
+        modelo, _com_fecho(gravados), _entrada(), repo=repo, sessao_id=sid,
+        orcamento=_orcamento(max_tokens=1000), pausada=lambda: False,
+    )
+    assert r.estado == "orcamento_esgotado" and r.erro_codigo == "tokens"
+    assert gravados == ["emitir_relatorio", "gravar_nota"]
+    assert [p["ferramenta"] for p in repo.sessao("UC1", sid)["passos"]] == [
+        "emitir_relatorio", "gravar_nota",
+    ]
+    assert len(modelo.recebidas) == 1
+
+
+def test_pausa_barra_tambem_o_fecho(repo, sid):
+    gravados: list[str] = []
+    modelo = ModeloRoteirizado(
+        respostas=[AIMessage(content="", tool_calls=[_chamada("emitir_relatorio")])]
+    )
+    chamadas = {"n": 0}
+
+    def pausada():
+        chamadas["n"] += 1
+        return chamadas["n"] > 1
+
+    r = executar_loop(
+        modelo, _com_fecho(gravados), _entrada(), repo=repo, sessao_id=sid,
+        orcamento=_orcamento(), pausada=pausada,
+    )
+    assert r.estado == "pausada"
+    assert gravados == []
+
+
 def test_recusa_do_modelo(repo, sid):
     modelo = ModeloRoteirizado(
         respostas=[AIMessage(content="", response_metadata={"stop_reason": "refusal"})]

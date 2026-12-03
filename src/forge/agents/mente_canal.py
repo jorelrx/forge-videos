@@ -23,6 +23,7 @@ from forge.domain.mente_canal import EstadoSessao
 from forge.infrastructure.logging import get_logger
 from forge.repositories.mente_canal import MenteRepository
 from forge.services.mente_canal_execucao import (
+    FERRAMENTAS_DE_FECHO,
     Ferramenta,
     Orcamento,
     executar_ferramenta,
@@ -146,10 +147,17 @@ def executar_loop(
     def no_ferramentas(estado: _Estado) -> dict:
         ultima = estado["mensagens"][-1]
         devolvidas: list[ToolMessage] = []
+        esgotado: ResultadoLoop | None = None
         for chamada in ultima.tool_calls:
             fim = interromper()
             if fim is not None:
-                return {"mensagens": devolvidas, "fim": fim}
+                # Pausa e sessão fechada por fora barram tudo. Orçamento esgotado
+                # ainda deixa rodar o fecho desta resposta, já paga (FERRAMENTAS_DE_FECHO).
+                if fim.estado != "orcamento_esgotado":
+                    return {"mensagens": devolvidas, "fim": fim}
+                esgotado = fim
+                if chamada["name"] not in FERRAMENTAS_DE_FECHO:
+                    continue
             texto = executar_ferramenta(
                 repo, sessao_id, ferramentas, chamada["name"], chamada.get("args") or {}
             )
@@ -157,6 +165,8 @@ def executar_loop(
             devolvidas.append(
                 ToolMessage(content=texto, tool_call_id=chamada["id"], name=chamada["name"])
             )
+        if esgotado is not None:
+            return {"mensagens": devolvidas, "fim": esgotado}
         # Argumentos que o provider não conseguiu ler (JSON quebrado): erro de volta
         # ao modelo, como argumento inválido, e conta no orçamento de ferramentas.
         for chamada in getattr(ultima, "invalid_tool_calls", None) or []:

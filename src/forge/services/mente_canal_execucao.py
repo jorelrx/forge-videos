@@ -16,6 +16,12 @@ log = get_logger(__name__)
 
 LIMITE_SAIDA = 8000
 
+# Ferramentas que só escrevem na memória da própria Mente: não chamam modelo,
+# não gastam cota nem tocam nada fora dela. Quando a resposta que as pede é a
+# mesma que estoura o orçamento, elas ainda rodam: o uso dessa resposta já foi
+# pago, e descartar o relatório deixava o ciclo sem prestação de contas.
+FERRAMENTAS_DE_FECHO = frozenset({"emitir_relatorio", "gravar_nota"})
+
 
 class LimitesOrcamento(BaseModel):
     max_ferramentas: int

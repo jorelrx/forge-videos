@@ -46,6 +46,10 @@ Decisões tomadas por quem escreveu o plano, onde a spec deixou em aberto ou ond
 12. **Sugestão de canal feita pela Mente (`estado='sugerido'`) não vira marco**; só as quatro ações do criador sobre referências, como na spec.
 13. **O preenchimento do passado não reconstrói `desempenho.registrado`, propostas de Short, nem a criação de fluxos do criador** (não há data confiável). `fluxo.criado` retroativo só para fluxos da Mente.
 14. **Categoria aceita lista na rota** (`categoria=fluxo&categoria=estudo`), porque o filtro "Estudos e fluxos" da tela junta duas.
+15. **`video.concluido` não leva duração neste projeto.** `runs.started_at` guarda o primeiro início e não é zerado quando a execução volta à fila; uma execução editada dias depois mostraria dias. O tempo de máquina correto sai dos eventos, no Projeto 3. Custo: a linha "concluído" fica sem "46 min" até lá.
+16. **Agendamento cancelado no passado:** o `publicacao.json` perde `publicar_em` quando o agendamento é cancelado. O preenchimento trata essa publicação como `publicacao.agendada` e busca a data original no evento `agendamento_cancelado` da mesma execução; sem o evento, o título sai sem data ("agendado no YouTube"). Custo se errada: um título menos preciso.
+17. **O agrupamento de vizinhos encadeia:** marcos a 0, 4 e 8 minutos ficam na mesma linha (cada um a até 5 minutos do anterior), mesmo com 8 minutos entre o primeiro e o último. Motivo: é o que a tela-modelo mostra ("entre 16:51 e 16:54") e evita partir uma rajada no meio. Custo: uma rajada longa vira uma linha só, com o intervalo à vista.
+18. **Destino do clique decide pela categoria antes da execução:** decisão leva à aba Decisões, fluxo a Experimentos, estudo a Estudos, sessão da Mente ao Log; os demais marcos com execução levam à página da execução. Custo: trocar a ordem em `destinoDoMarco`.
 
 ## Review Focus
 
@@ -231,6 +235,14 @@ def test_erro_de_insercao_nao_derruba_nem_envenena_a_transacao(db):
 
 def test_sem_canal_nao_grava(db):
     assert registrar(db, _marco(canal=None)) is False
+
+def test_dados_da_execucao(db):
+    # execução criada por ControlPlaneService.enfileirar com canal "UC1", tema "Tema" e snapshot {"formato": "short"}:
+    #   canal_id "UC1", tema "Tema", snapshot == {"formato": "short"}, somente_leitura False, created_at com fuso
+    # execução com canal_id nulo: canal_id None (e não levanta)
+    # execução importada (is_read_only=1): somente_leitura True
+    # created_at gravado sem microssegundos ("2026-12-04T03:00:00+00:00") e finished_at nulo: lidos sem erro
+    # run_id desconhecido: None
 ```
 
 ```python
@@ -289,12 +301,12 @@ ROTULO_SESSAO = {"ciclo_diario": "Ciclo diário", "ciclo_semanal": "Ciclo semana
 | Construtor (parâmetros além de `origem`) | tipo | identificador | título | `texto` · `notas` · crus | estado | ator |
 |---|---|---|---|---|---|---|
 | `marco_video_criado(run_id, canal_id, tema, snapshot, quando, conta_id=None)` | `video.criado` | `run_id` | `"{Formato} entrou na fila"` | tema · `fluxo {nome}` · `formato`, `via` (`pauta` se `pauta_aprovada` no snapshot, `short_derivado` se `proposta_short`, senão `direto`) | — | `ator_da_execucao` |
-| `marco_video_concluido(run_id, canal_id, tema, snapshot, iniciado_em, concluido_em)` | `video.concluido` | `run_id:instante(concluido_em)` | `"{Formato} concluído"` | tema · `fluxo {nome}`, duração (`concluido_em - iniciado_em`, omitida se `iniciado_em` nulo) · `formato` | `ok` | `ator_da_execucao` |
+| `marco_video_concluido(run_id, canal_id, tema, snapshot, concluido_em)` | `video.concluido` | `run_id:instante(concluido_em)` | `"{Formato} concluído"` | tema · `fluxo {nome}` (sem duração: decisão 15) · `formato` | `ok` | `ator_da_execucao` |
 | `marco_video_falhou(run_id, canal_id, tema, snapshot, etapa, codigo, mensagem, falhou_em)` | `video.falhou` | `run_id:instante(falhou_em)` | `"{Formato} falhou em {rótulo da etapa}"` (sem etapa: `"{Formato} falhou"`) | tema · `fluxo {nome}`, mensagem (até 120) · `etapa`, `codigo` | `falha` | `ator_da_execucao` |
 | `marco_video_cancelado(run_id, canal_id, tema, snapshot, quando, conta_id=None)` | `video.cancelado` | `run_id` | `"{Formato} cancelado por conflito de pauta"` | tema | `atencao` | `criador` |
 | `marco_video_editado(comando_id, run_id, canal_id, tema, snapshot, mudou, quando, conta_id=None)` | `video.editado` | `comando_id` | `"{Formato} editado"` | tema · uma nota por chave de `mudou` (`legenda`, `cauda final`, `N imagens`) · `mudou` | — | `criador` |
 | `marco_etapa_refeita(comando_id, run_id, canal_id, tema, snapshot, etapa, quando, conta_id=None)` | `etapa.refeita` | `comando_id` | `"Etapa {rótulo} refeita"` | tema · `etapa` | — | `criador` |
-| `marco_publicacao_concluida(run_id, canal_id, video_id, titulo_video, snapshot, publicar_em, quando, fuso, ator=None, conta_id=None)` | `publicacao.agendada` se `publicar_em`, senão `publicacao.enviada` | `run_id:video_id` | `"{Formato} agendado para {dd/mm} às {hh:mm}"` (no `fuso`) ou `"{Formato} enviado ao YouTube, privado"` | título do vídeo · `video_id`, `publicar_em` | `ok` | o recebido |
+| `marco_publicacao_concluida(run_id, canal_id, video_id, titulo_video, snapshot, publicar_em, quando, fuso, ator=None, conta_id=None, foi_agendada=False)` | `publicacao.agendada` se `publicar_em` ou `foi_agendada`, senão `publicacao.enviada` | `run_id:video_id` | `"{Formato} agendado para {dd/mm} às {hh:mm}"` (no `fuso`); agendada sem `publicar_em`: `"{Formato} agendado no YouTube"`; enviada: `"{Formato} enviado ao YouTube, privado"` | título do vídeo · `video_id`, `publicar_em` | `ok` | o recebido |
 | `marco_publicacao_falhou(run_id, canal_id, titulo_video, snapshot, codigo, erro, quando, ator=None, conta_id=None)` | `publicacao.falhou` | `run_id:instante(quando)` | `"Envio ao YouTube falhou"` | título · erro (até 120) · `codigo` | `falha` | o recebido |
 | `marco_agendamento_cancelado(evento_id, run_id, canal_id, video_id, titulo_video, publicar_em, quando, conta_id)` | `publicacao.agendamento_cancelado` | `evento_id` | `"Agendamento cancelado"` | título (ou `None`) · `video_id`, `publicar_em` | `atencao` | `criador` |
 | `marco_desempenho_registrado(run_id, canal_id, video_id, titulo_video, janela, visualizacoes, quando, conta_id)` | `desempenho.registrado` | `run_id:janela:instante(quando)` | `"Desempenho de {janela} dias registrado"` | título · `{n} views` em pt-BR · `janela`, `visualizacoes` | — | `criador` |
@@ -323,11 +335,11 @@ def test_video_criado_pela_mente_num_short():
     assert (m.chave, m.titulo, m.ator, m.sessao_id, m.fluxo_id) == ("video.criado:r1", "Short entrou na fila", "mente", "s1", "comentarios")
     assert m.detalhe["texto"] == "Tema X" and m.detalhe["notas"] == ["fluxo Comentários"] and m.detalhe["via"] == "short_derivado"
 
-def test_video_concluido_leva_o_instante_na_chave_e_a_duracao():
-    m = marco_video_concluido("r1", "UC1", "Tema", {}, Q - timedelta(minutes=46), Q)
+def test_video_concluido_leva_o_instante_na_chave():
+    m = marco_video_concluido("r1", "UC1", "Tema", {}, Q)
     assert m.chave == "video.concluido:r1:2026-12-04T14:00:00.000000+00:00"
     assert m.titulo == "Vídeo longo concluído" and m.estado == "ok" and m.ator == "criador"
-    assert m.detalhe["notas"] == ["fluxo Padrão", "46 min"]
+    assert m.detalhe["notas"] == ["fluxo Padrão"]
 
 def test_video_falhou_no_roteiro():
     m = marco_video_falhou("r1", "UC1", "Tema", SNAP_MENTE, "roteiro", "quality_gate_failed", "reprovado no gate", Q)
@@ -339,6 +351,7 @@ def test_publicacao_agendada_usa_o_fuso_do_criador():
     assert m.tipo == "publicacao.agendada" and m.titulo == "Short agendado para 03/12 às 20:00" and m.chave == "publicacao.agendada:r1:vid"
 
 def test_publicacao_enviada_sem_data():        # tipo publicacao.enviada, "Vídeo longo enviado ao YouTube, privado"
+def test_publicacao_agendada_sem_a_data_original():   # foi_agendada=True, publicar_em=None: tipo publicacao.agendada, "Vídeo longo agendado no YouTube"
 def test_sessao_conversa_nao_vira_marco():     # devolve None; idem estado "pausada"
 def test_sessao_orcamento_esgotado():          # "Ciclo diário parou: orçamento esgotado", estado atencao, notas ["21 ferramentas usadas", "US$ 0,94", "3 min 37 s"]
 def test_lote_de_shorts_singular_plural_e_falha():
@@ -372,7 +385,7 @@ Pontos de escrita, todos na `conn` da transação da ação:
 |---|---|---|
 | `ControlPlaneService.enfileirar` | depois do evento `run.queued`, antes do `return` | `marco_video_criado` com `run.created_at` |
 | `Worker._fechar_run`, ramo de falha | depois do `save_run` com `FAILED` | `marco_video_falhou` (etapa, código e mensagem da etapa que falhou; `now` é o `finished_at` gravado) |
-| `Worker._fechar_run`, ramo da validação | depois do evento `run.completed` | `marco_video_concluido` (`run.started_at`, `now`) |
+| `Worker._fechar_run`, ramo da validação | depois do evento `run.completed` | `marco_video_concluido` (`now` é o `finished_at` gravado) |
 | `ControlPlaneService.decidir_conflito_pauta`, ação `cancelar` | depois do evento `run.cancelled` | `marco_video_cancelado` |
 | `ControlPlaneService.editar_run` | depois de `_reiniciar_a_partir_de`, só quando o comando foi criado agora | `marco_video_editado` (`mudou` do próprio método) |
 | `ControlPlaneService.request_retry_stage` | idem | `marco_etapa_refeita` |
@@ -563,7 +576,7 @@ Fontes e o que cada uma gera (mesmos construtores e mesmas chaves da escrita ao 
 | `mente_canal_decisoes` | `decisao.criada` (`criada_em`) e, se resolvida, `decisao.aprovada`/`.recusada`/`.dispensada` (`decidido_em`, `decidido_por`) |
 | `mente_canal_fluxo_versoes`, `origem='mente'` | `fluxo.criado` (`criada_em`, `sessao_id`) |
 | `mente_canal_licoes` | `licao.registrada` |
-| `<runs_dir>/<run_id>/video/publicacao.json` com `etapa` `concluida` ou `falhou` | um marco só, do último estado: `publicacao.agendada` se há `publicar_em` **ou** `agendamento_cancelado_em`, senão `publicacao.enviada`; `publicacao.falhou` para `falhou`. `quando` = `atualizado_em`; `ator` nulo, salvo execução presente em `mente_canal_publicacoes` (`ator="mente"`) |
+| `<runs_dir>/<run_id>/video/publicacao.json` com `etapa` `concluida` ou `falhou` | um marco só, do último estado: `publicacao.agendada` se há `publicar_em` **ou** `agendamento_cancelado_em` (neste caso `foi_agendada=True`, e `publicar_em` vem do `detalhe` do evento `agendamento_cancelado` da mesma execução, quando existe), senão `publicacao.enviada`; `publicacao.falhou` para `falhou`. `quando` = `atualizado_em`; `ator` nulo, salvo execução presente em `mente_canal_publicacoes` (`ator="mente"`) |
 
 Regras:
 
@@ -591,7 +604,7 @@ def test_retroativo_nao_duplica_o_que_foi_gravado_ao_vivo(db, tmp_path): ...
     # enfileira pelo ControlPlaneService (marco ao vivo), conclui pelo caminho real ou grava o estado e o marco ao vivo
     # equivalente; preencher não acrescenta linha para essas chaves, e a linha ao vivo mantém origem="ao_vivo"
 
-def test_publicacao_com_agendamento_cancelado_entra_como_agendada(db, tmp_path): ...
+def test_publicacao_com_agendamento_cancelado_entra_como_agendada(db, tmp_path): ...   # com o evento: título com a data original; sem o evento: "agendado no YouTube"
 def test_datas_em_formatos_misturados_viram_instante(db, tmp_path): ...   # created_at sem microssegundos, atualizado_em com Z
 def test_linha_ilegivel_e_pulada(db, tmp_path): ...
 def test_uma_vez_grava_a_marca_e_nao_repete(db, tmp_path):
@@ -730,7 +743,7 @@ Regras das funções puras:
 - `agruparVizinhos`: recebe a lista já ordenada (mais recente primeiro). Marcos vizinhos do mesmo `tipo` e do mesmo `ator`, cada um a no máximo 5 minutos do anterior, viram uma linha. Linha de um marco: `titulo`, `texto` e `notas` do marco. Linha de grupo: `titulo` do plural da tabela abaixo (tipo sem plural: `"{n} × {titulo}"`), `texto` = os textos distintos não vazios unidos por `" · "`, `notas` = `[]` (o intervalo "entre HH:MM e HH:MM" é montado pela tela a partir de `marcos`, porque depende do fuso).
 - Plurais: `video.criado` → `"{n} vídeos entraram na fila"`; `video.concluido` → `"{n} vídeos concluídos"`; `video.falhou` → `"{n} vídeos falharam"`; `referencia.adicionada` → `"{n} canais de referência adicionados"`; `decisao.aprovada` → `"{n} decisões aprovadas"`; `decisao.dispensada` → `"{n} avisos dispensados"`; `licao.registrada` → `"{n} lições registradas"`; `shorts.proposta_aprovada` → `"{n} propostas de Short aprovadas"`; `shorts.proposta_descartada` → `"{n} propostas de Short descartadas"`.
 - `resumoDoDia`: partes na ordem vídeos criados (`video.criado`), concluídos (`videos.concluidos`), falhas (`videos.falhas`), envios ao YouTube (`publicacao.enviada` + `publicacao.agendada`), decisões (`decisao.aprovada` + `.recusada` + `.dispensada`); parte com zero some; singular e plural corretos; nada a mostrar devolve `""`.
-- `destinoDoMarco`: `run_id` → `/runs/{run_id}` (confira no painel qual é a rota real da página de uma execução e use-a); senão categoria `mente` com `sessao_id` → `/canais/{canal}/mente?aba=log&sessao={id}`; `decisao` → `/canais/{canal}/mente?aba=decisoes`; `fluxo` → `/canais/{canal}/mente?aba=experimentos`; `estudo` → `/canais/{canal}/mente?aba=estudos`; senão `null`. Confira como a página da Mente lê a aba (parâmetro ou estado); se ela não lê a URL, o destino é só `/canais/{canal}/mente`, e isso vai no relatório.
+- `destinoDoMarco`, nesta ordem (decisão 18): categoria `decisao` → `/canais/{canal}/mente?aba=decisoes`; `fluxo` → `/canais/{canal}/mente?aba=experimentos`; `estudo` → `/canais/{canal}/mente?aba=estudos`; categoria `mente` com `sessao_id` → `/canais/{canal}/mente?aba=log&sessao={id}`; senão `run_id` → a página da execução (confira no painel qual é a rota real e use-a); senão `null`. Confira como a página da Mente lê a aba (parâmetro ou estado); se ela não lê a URL, o destino é só `/canais/{canal}/mente`, e isso vai no relatório.
 - Datas sempre com `Intl.DateTimeFormat("pt-BR", { timeZone: fuso, ... })`.
 
 `FiltrosPainel`: `OpcaoFiltro` ganha `cor?: string`. Num filtro `segmentado`, opção com `cor` mostra uma bolinha de 8 px dessa cor antes do rótulo (`<span className="filtro-ponto" style={{ background: cor }} aria-hidden="true" />`). Texto do rótulo continua em token de texto.
@@ -834,3 +847,14 @@ it("marco sem ator não mostra autor", ...)
 - [ ] **Step 2:** `uv run pytest -q` — só as 2 falhas antigas nomeadas em Global Constraints.
 - [ ] **Step 3:** De `web/`: `npx vitest run`, `npm run lint`, `npx tsc --noEmit` — sem falha, erro ou aviso novo.
 - [ ] **Step 4: Commit** `docs: linha do tempo do canal`
+
+---
+
+### Aceite visual (quem conduz o plano, não um subagente)
+
+A spec pede cada tela aberta no painel de verdade, com os dados do canal, conferida contra a tela-modelo. Depois da Tarefa 12:
+
+- Trabalhar sobre uma **cópia** do banco de produção, nunca o real: subir a API desta worktree migra o banco para a v17 e roda as varreduras de órfãos, e a produção ainda roda o código da v16.
+- `FORGE_MENTE_CANAL_AGENDADOR=false` e nenhum worker: uma Mente ativa na cópia rodaria um ciclo pago.
+- Conferir a página Linha do tempo (filtros, gráfico, agrupamento, links, "Carregar mais") e, de passagem, os dois pontos do Projeto 1 que ficaram sem conferência: foco itinerante e anel de foco num navegador de verdade, e a evolução diária em Vídeos e insights.
+- O que não der para abrir (sessão do Google, por exemplo) é dito ao criador como não conferido.

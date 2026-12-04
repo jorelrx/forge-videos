@@ -4,14 +4,29 @@ from __future__ import annotations
 import json
 import sqlite3
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from forge.domain.atividade import Marco, instante, ler_instante
 from forge.infrastructure.logging import get_logger
 from forge.repositories.connection import Database
 
 log = get_logger(__name__)
+
+
+def meia_noite_local(dia: date, fuso: ZoneInfo) -> datetime:
+    """Início do dia local; construído com a zona, não somando offset fixo (horário de verão)."""
+    return datetime.combine(dia, time.min, tzinfo=fuso)
+
+
+def faixa_de_dias_locais(
+    de: date | None, ate: date | None, fuso: ZoneInfo
+) -> tuple[datetime | None, datetime | None]:
+    """Dias locais inclusivos como faixa `[início, fim)` para `AtividadesRepository.listar`."""
+    inicio = meia_noite_local(de, fuso) if de is not None else None
+    fim = meia_noite_local(ate + timedelta(days=1), fuso) if ate is not None else None
+    return inicio, fim
 
 _INSERIR = (
     "INSERT OR IGNORE INTO atividades (chave, canal_id, tipo, categoria, ator, conta_id, run_id, "

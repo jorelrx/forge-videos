@@ -19,7 +19,7 @@ from forge.services.mente_canal_ferramentas import (
 
 LEITURA = {
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes",
-    "publicacoes_agendadas", "listar_fluxos", "estado_board", "ler_notas",
+    "publicacoes_agendadas", "listar_fluxos", "estado_board", "ler_notas", "linha_do_tempo",
 }
 
 
@@ -576,7 +576,7 @@ PEDIDO_VIDEO_FERRAMENTAS = {
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
     "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
-    "pesquisar_demanda", "buscar_videos",
+    "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
 }
 
 
@@ -689,3 +689,111 @@ def test_pausa_no_meio_recusa_pesquisar_demanda(repo, sid):
         executar_ferramenta(repo, sid, fs, nome, args)
         passo = _ultimo_passo(repo, sid)
         assert passo["estado"] == "recusado" and passo["saida"]["recusado"] == "mente_pausada"
+
+
+# --- linha do tempo -------------------------------------------------------------
+
+def _marco(tipo, identificador, quando, canal="UC1", **campos):
+    from forge.domain.atividade import Marco
+
+    return Marco(tipo=tipo, identificador=identificador, canal_id=canal,
+                 titulo=f"titulo {identificador}", ocorrido_em=quando, **campos)
+
+
+def _semear_marcos(repo):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+
+    from forge.services.atividades import registrar
+
+    with repo.db.connection() as conn:  # a fixture `sid` já gravou o marco de ativação, de hoje
+        conn.execute("DELETE FROM atividades")
+    sp = ZoneInfo("America/Sao_Paulo")
+    marcos = [
+        _marco("video.concluido", "a", datetime(2026, 12, 1, 10, 0, tzinfo=sp), ator="mente", run_id="r1",
+               detalhe={"texto": "Texto do YouTube"}),
+        _marco("fluxo.aprovado", "b", datetime(2026, 12, 2, 23, 30, tzinfo=sp), ator="criador",
+               fluxo_id="f1", versao="abc"),
+        _marco("licao.registrada", "c", datetime(2026, 12, 3, 0, 30, tzinfo=sp), ator="mente", sessao_id="s1"),
+        _marco("video.concluido", "z", datetime(2026, 12, 2, 12, 0, tzinfo=timezone.utc), canal="UC2"),
+    ]
+    for m in marcos:
+        assert registrar(repo.db, m)
+
+
+def _fs_tempo(repo, sid, **kw):
+    return montar_ferramentas(L, repo, "UC1", sid, tipo=kw.pop("tipo", "ciclo_manual"),
+                              pausada=kw.pop("pausada", False), **kw)
+
+
+def test_linha_do_tempo_em_todo_tipo_inclusive_pausada_e_pedido_video(repo, sid):
+    from forge.services.mente_canal_ferramentas import ESCRITA
+
+    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
+        for pausada in (False, True):
+            assert "linha_do_tempo" in _fs_tempo(repo, sid, tipo=tipo, pausada=pausada)
+    assert "linha_do_tempo" not in ESCRITA
+
+
+def test_linha_do_tempo_descricao(repo, sid):
+    d = _fs_tempo(repo, sid)["linha_do_tempo"].descricao
+    assert AVISO_DADOS in d and "Não gasta cota." in d
+
+
+def test_linha_do_tempo_so_marcos_do_canal_formato_e_ordem(repo, sid):
+    _semear_marcos(repo)
+    fs = _fs_tempo(repo, sid)
+    saida = json.loads(executar_ferramenta(repo, sid, fs, "linha_do_tempo", {}))
+    assert saida["fuso"] == "America/Sao_Paulo"
+    assert [m["tipo"] for m in saida["marcos"]] == ["licao.registrada", "fluxo.aprovado", "video.concluido"]
+    ultimo = saida["marcos"][-1]
+    assert set(ultimo) == {"tipo", "ocorrido_em", "ator", "titulo", "texto", "run_id", "sessao_id",
+                           "fluxo_id", "versao"}
+    assert ultimo["texto"] == "Texto do YouTube" and ultimo["run_id"] == "r1" and ultimo["ator"] == "mente"
+    assert saida["marcos"][1]["versao"] == "abc" and saida["marcos"][1]["texto"] is None
+
+
+def test_linha_do_tempo_filtra_por_categoria(repo, sid):
+    _semear_marcos(repo)
+    saida = json.loads(executar_ferramenta(repo, sid, _fs_tempo(repo, sid), "linha_do_tempo",
+                                           {"categoria": "fluxo"}))
+    assert [m["tipo"] for m in saida["marcos"]] == ["fluxo.aprovado"]
+
+
+def test_linha_do_tempo_periodo_em_dias_locais_inclusivos(repo, sid):
+    _semear_marcos(repo)
+    fs = _fs_tempo(repo, sid)
+    # 02/12 23:30 local e 03/12 00:30 local ficam em dias locais diferentes (UTC seria o mesmo dia).
+    dia2 = json.loads(executar_ferramenta(repo, sid, fs, "linha_do_tempo",
+                                          {"desde": "2026-12-02", "ate": "2026-12-02"}))
+    assert [m["tipo"] for m in dia2["marcos"]] == ["fluxo.aprovado"]
+    ate2 = json.loads(executar_ferramenta(repo, sid, fs, "linha_do_tempo", {"ate": "2026-12-02"}))
+    assert [m["tipo"] for m in ate2["marcos"]] == ["fluxo.aprovado", "video.concluido"]
+    desde3 = json.loads(executar_ferramenta(repo, sid, fs, "linha_do_tempo", {"desde": "2026-12-03"}))
+    assert [m["tipo"] for m in desde3["marcos"]] == ["licao.registrada"]
+
+
+def test_linha_do_tempo_respeita_o_limite(repo, sid):
+    _semear_marcos(repo)
+    saida = json.loads(executar_ferramenta(repo, sid, _fs_tempo(repo, sid), "linha_do_tempo", {"limite": 1}))
+    assert [m["tipo"] for m in saida["marcos"]] == ["licao.registrada"]
+
+
+@pytest.mark.parametrize("entrada", [
+    {"limite": 0}, {"limite": 51}, {"desde": "2026-12-05", "ate": "2026-12-01"}, {"categoria": "outra"},
+])
+def test_linha_do_tempo_entrada_invalida_vira_passo_erro(repo, sid, entrada):
+    _semear_marcos(repo)
+    executar_ferramenta(repo, sid, _fs_tempo(repo, sid), "linha_do_tempo", entrada)
+    passo = _ultimo_passo(repo, sid)
+    assert passo["estado"] == "erro"
+    assert passo["saida"]["erro"] == "argumentos_invalidos"
+
+
+def test_linha_do_tempo_usa_o_fuso_recebido(repo, sid):
+    from zoneinfo import ZoneInfo
+
+    _semear_marcos(repo)
+    fs = _fs_tempo(repo, sid, fuso=ZoneInfo("UTC"))
+    saida = json.loads(executar_ferramenta(repo, sid, fs, "linha_do_tempo", {}))
+    assert saida["fuso"] == "UTC"

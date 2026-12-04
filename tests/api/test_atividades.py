@@ -168,7 +168,7 @@ def test_resumo_periodo_longo_ou_invertido_da_422(client):
 def test_faixa_do_dia_local_respeita_horario_de_verao():
     from zoneinfo import ZoneInfo
 
-    from forge.api.routes.atividades import _faixa
+    from forge.services.atividades import faixa_de_dias_locais as _faixa
 
     ny = ZoneInfo("America/New_York")
     inicio, fim = _faixa(date(2026, 3, 8), date(2026, 3, 8), ny)  # dia de 23 horas

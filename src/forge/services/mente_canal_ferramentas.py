@@ -16,9 +16,11 @@ from datetime import date
 from functools import cache
 from pathlib import Path
 from typing import Annotated, Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
 
+from forge.domain.atividade import Categoria
 from forge.domain.mente_canal import Relatorio, TipoSessao, relatorio_limitado
 from forge.domain.mente_canal_estudos import Analise, Licao
 from forge.domain.mente_canal_demanda import ROTULO_DEMANDA, ROTULO_HEATMAP
@@ -31,11 +33,13 @@ from forge.domain.mente_canal_plano import (
     VerificarTema,
 )
 from forge.infrastructure.logging import get_logger
+from forge.repositories.atividades import AtividadesRepository
 from forge.repositories.board_criativo import BoardRepository, aprovacoes_do_canal
 from forge.repositories.catalogo_canal import obter, pagina
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.operacao import OperacaoRepository
+from forge.services.atividades import faixa_de_dias_locais
 from forge.services.catalogo_canal import ANALYTICS, LEITURA, ContextoCanal
 from forge.services.insights_canal import incluir_manuais, periodo
 from forge.services.mente_canal_estudos import EstudosMente
@@ -125,6 +129,19 @@ class EntradaEstudos(_Entrada):
     formato: Literal["longo", "short"] | None = None
     outlier_min: float | None = Field(default=None, ge=0)
     limite: int = Field(default=20, ge=1, le=LIMITE_MAXIMO)
+
+
+class EntradaLinhaDoTempo(_Entrada):
+    desde: date | None = None
+    ate: date | None = None
+    categoria: Categoria | None = None
+    limite: int = Field(default=20, ge=1, le=LIMITE_MAXIMO)
+
+    @model_validator(mode="after")
+    def _ordem(self):
+        if self.desde and self.ate and self.desde > self.ate:
+            raise ValueError("desde posterior a ate")
+        return self
 
 
 class EntradaDecisoes(_Entrada):
@@ -466,7 +483,7 @@ PEDIDO_VIDEO = frozenset({
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
     "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
-    "pesquisar_demanda", "buscar_videos",
+    "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
 })
 
 # Ferramentas que escrevem, gastam cota ou geram trabalho. A montagem já as omite com a Mente
@@ -503,6 +520,7 @@ def montar_ferramentas(
     estudos: EstudosMente | None = None,
     experimentos: ExperimentosMente | None = None,
     plano: PlanoMente | None = None,
+    fuso: ZoneInfo = ZoneInfo("America/Sao_Paulo"),
 ) -> dict[str, Ferramenta]:
     def fluxos_com_versao() -> dict:
         if experimentos is None:
@@ -536,6 +554,23 @@ def montar_ferramentas(
         limitado = relatorio_limitado(e)
         repo.gravar_relatorio(canal, sessao_id, limitado)
         return {"gravado": True, "confiancas": [a.confianca for a in limitado.achados]}
+
+    def linha_do_tempo(e: EntradaLinhaDoTempo) -> dict:
+        inicio, fim = faixa_de_dias_locais(e.desde, e.ate, fuso)
+        itens = AtividadesRepository(repo.db).listar(
+            canal, limite=e.limite, categorias=(e.categoria,) if e.categoria else (), de=inicio, ate=fim,
+        )
+        return {
+            "marcos": [
+                {
+                    "tipo": i["tipo"], "ocorrido_em": i["ocorrido_em"], "ator": i["ator"],
+                    "titulo": i["titulo"], "texto": i["detalhe"].get("texto"), "run_id": i["run_id"],
+                    "sessao_id": i["sessao_id"], "fluxo_id": i["fluxo_id"], "versao": i["versao"],
+                }
+                for i in itens
+            ],
+            "fuso": str(fuso),
+        }
 
     lista = [
         Ferramenta(
@@ -596,6 +631,17 @@ def montar_ferramentas(
             "mais antiga (limite 1 a 50).",
             EntradaLimite,
             lambda e: {"notas": repo.notas(canal, e.limite)},
+        ),
+        Ferramenta(
+            "linha_do_tempo",
+            "Diário do que o Studio fez neste canal, do mais recente para o mais antigo: vídeos "
+            "gerados, publicações, ciclos da Mente, decisões, fluxos e estudos. Filtros: desde e "
+            "ate (dias locais, inclusivos, no fuso devolvido), categoria (producao, publicacao, "
+            "mente, decisao, fluxo ou estudo) e limite (1 a 50, padrão 20). Cada marco traz tipo, "
+            "ocorrido_em, ator, titulo, texto e os ids de run, sessão e fluxo. Não gasta cota."
+            + AVISO_DADOS,
+            EntradaLinhaDoTempo,
+            linha_do_tempo,
         ),
     ]
     if not pausada:

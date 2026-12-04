@@ -407,6 +407,7 @@ def _executar(
     ferramentas = montar_ferramentas(
         leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada,
         estudos=estudos, experimentos=experimentos, plano=plano,
+        fuso=fuso,
     )
 
     def pausada() -> bool:

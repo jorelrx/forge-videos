@@ -5,7 +5,7 @@ fuso `mente_canal_fuso`, ambos inclusivos.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -14,6 +14,7 @@ from forge.api.errors import validation_error
 from forge.api.routes.sessao import exigir_canal
 from forge.domain.atividade import Ator, Categoria, ler_instante
 from forge.repositories.atividades import AtividadesRepository
+from forge.services.atividades import faixa_de_dias_locais
 
 atividades_router = APIRouter(prefix="/canais/{canal_id}/atividades")
 
@@ -26,17 +27,6 @@ def _fuso(request: Request) -> ZoneInfo:
 
 def _repo(request: Request) -> AtividadesRepository:
     return AtividadesRepository(request.app.state.services.commands.db)
-
-
-def _meia_noite(dia: date, fuso: ZoneInfo) -> datetime:
-    """Início do dia local; construído com a zona, não somando offset fixo (horário de verão)."""
-    return datetime.combine(dia, time.min, tzinfo=fuso)
-
-
-def _faixa(de: date | None, ate: date | None, fuso: ZoneInfo) -> tuple[datetime | None, datetime | None]:
-    inicio = _meia_noite(de, fuso) if de is not None else None
-    fim = _meia_noite(ate + timedelta(days=1), fuso) if ate is not None else None
-    return inicio, fim
 
 
 def _periodo_invalido(mensagem: str) -> HTTPException:
@@ -61,7 +51,7 @@ def listar_atividades(
     exigir_canal(request, canal_id)
     if antes is not None and depois is not None:
         validation_error("Use antes ou depois, não os dois")
-    inicio, fim = _faixa(de, ate, _fuso(request))
+    inicio, fim = faixa_de_dias_locais(de, ate, _fuso(request))
     itens = _repo(request).listar(
         canal_id, antes=antes, depois=depois, limite=limite,
         categorias=categoria or (), ator=ator, de=inicio, ate=fim,
@@ -78,7 +68,7 @@ def resumo_atividades(request: Request, canal_id: str, de: date, ate: date) -> d
     if (ate - de).days + 1 > MAX_DIAS_RESUMO:
         raise _periodo_invalido(f"O período passa de {MAX_DIAS_RESUMO} dias")
     fuso = _fuso(request)
-    inicio, fim = _faixa(de, ate, fuso)
+    inicio, fim = faixa_de_dias_locais(de, ate, fuso)
     repo = _repo(request)
 
     dias: dict[date, dict] = {}

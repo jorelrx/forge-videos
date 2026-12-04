@@ -2,17 +2,17 @@
 
 import { empilharPontos, escalaLinear, marcasDeEixo, mediana, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
+import { useLargura } from "./largura";
 import { GradeDeValor, RotuloDeLinha } from "./eixos";
 
 export interface PontoFaixa { id: string; valor: number; titulo: string; detalhe?: string; falhou?: string }
 export interface LinhaFaixa { id: string; nome: string; nota?: string; pontos: PontoFaixa[] }
 
-const LARGURA = 520;
-const COLUNA = 180;
-const DIREITA = 30;
+const COLUNA_MAXIMA = 180;
+const DIREITA = 16;
 const ALTURA_LINHA = 60;
 const TOPO = 26;
-const PASSO_PILHA = 13;
+const PASSO_PILHA = 10;
 
 const limpo = (v: number) => (Number.isFinite(v) ? Math.max(0, v) : 0);
 
@@ -23,26 +23,35 @@ export function GraficoFaixa({ linhas, rotulo, unidade, max, formatar = numeroCo
   medianaMinima?: number;
 }) {
   const { refRaiz, alvo, dica } = useDica();
+  const largura = useLargura(refRaiz);
+  const coluna = Math.min(COLUNA_MAXIMA, Math.round(largura * 0.36));
+  // `max` é piso, nunca teto: dado ou referência maiores esticam o domínio.
   const maior = Math.max(
-    0,
+    max ?? 0,
     referencia ? limpo(referencia.valor) : 0,
     ...linhas.flatMap((l) => l.pontos.map((p) => limpo(p.valor))),
   );
-  const marcas = marcasDeEixo(max ?? maior);
+  const marcas = marcasDeEixo(maior);
   const teto = marcas[marcas.length - 1];
-  const x0 = COLUNA;
-  const x1 = LARGURA - DIREITA;
+  const x0 = coluna;
+  const x1 = largura - DIREITA;
   const escala = escalaLinear([0, teto], [x0, x1]);
   const y1 = TOPO - 8;
   const y2 = TOPO + ALTURA_LINHA * linhas.length - 8;
   const altura = y2 + 28;
+  const xRef = referencia ? escala(limpo(referencia.valor)) : 0;
+  const textoReferencia = referencia ? `${referencia.rotulo} · ${formatar(referencia.valor)}` : "";
+  // ~6 px por caractere a 11 px; vira para a esquerda da linha se estouraria a borda direita.
+  const viraEsquerda = xRef + 4 + textoReferencia.length * 6 > largura;
+  const rotuloX = viraEsquerda ? xRef - 4 : xRef + 4;
 
   return (
     <div className="grafico grafico-faixa" ref={refRaiz}>
-      <svg viewBox={`0 0 ${LARGURA} ${altura}`} role="img" aria-label={rotulo}>
+      <svg viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="img" aria-label={rotulo}>
         <GradeDeValor marcas={marcas} escala={escala} y1={y1} y2={y2} formatar={formatar} />
         {referencia ? (
           <g>
+            <text className="grafico-referencia-rotulo" x={rotuloX} y={y1 - 4} textAnchor={viraEsquerda ? "end" : "start"}>{textoReferencia}</text>
             <line className="grafico-referencia" data-referencia="" x1={escala(limpo(referencia.valor))} x2={escala(limpo(referencia.valor))} y1={y1} y2={y2}>
               <title>{`${referencia.rotulo}: ${formatar(referencia.valor)}`}</title>
             </line>
@@ -55,8 +64,8 @@ export function GraficoFaixa({ linhas, rotulo, unidade, max, formatar = numeroCo
           const grupos = empilharPontos(linha.pontos.map((p) => ({ ...p, valor: limpo(p.valor) })));
           return (
             <g key={linha.id} data-linha={linha.id}>
-              {i > 0 ? <line className="grafico-grade-linha" x1={0} x2={x1 + 20} y1={y1 + ALTURA_LINHA * i} y2={y1 + ALTURA_LINHA * i} /> : null}
-              <RotuloDeLinha nome={linha.nome} nota={linha.nota} y={cy} largura={COLUNA - 12} />
+              {i > 0 ? <line className="grafico-grade-linha" x1={0} x2={largura} y1={y1 + ALTURA_LINHA * i} y2={y1 + ALTURA_LINHA * i} /> : null}
+              <RotuloDeLinha nome={linha.nome} nota={linha.nota} y={cy} largura={coluna} />
               {med !== null ? (
                 <line className="grafico-mediana" data-mediana="" x1={escala(med)} x2={escala(med)} y1={cy - 20} y2={cy + 20} />
               ) : null}

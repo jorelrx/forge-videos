@@ -63,6 +63,6 @@ it("exporta a galeria em HTML quando GALERIA_SAIDA está definida", () => {
   if (!saida) return;
   const css = readFileSync(resolve(__dirname, "../../app/globals.css"), "utf-8");
   const corpo = renderToStaticMarkup(<Galeria />);
-  writeFileSync(saida, `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Galeria de gráficos</title><style>${css}</style></head><body><main style="max-width:1100px;margin:0 auto;padding:24px;display:grid;gap:16px">${corpo}</main></body></html>`, "utf-8");
+  writeFileSync(saida, `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Galeria de gráficos</title><style>${css}</style></head><body><main style="max-width:720px;margin:0 auto;padding:24px;display:grid;gap:16px">${corpo}</main></body></html>`, "utf-8");
   expect(existsSync(saida)).toBe(true);
 });

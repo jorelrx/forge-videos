@@ -87,6 +87,25 @@ describe("GraficoLinha", () => {
     expect(container.querySelector("[data-mira]")).toBeNull();
     expect(viva.textContent).toBe("");
   });
+  it("sem posição (depois de Escape), ArrowRight e Home vão ao primeiro ponto; ArrowLeft e End ao último", () => {
+    const { container } = render(<GraficoLinha series={[curva]} rotulo="r" dominioX={[0, 1]} formatarX={seg} formatarY={pct}/>);
+    const plano = container.querySelector("[data-plano]")!;
+    const valor = () => screen.getByRole("tooltip").querySelector("strong")?.textContent;
+    fireEvent.focus(plano);
+    fireEvent.keyDown(plano, { key: "ArrowRight" });
+    fireEvent.keyDown(plano, { key: "Escape" });
+    fireEvent.keyDown(plano, { key: "ArrowRight" });
+    expect(valor()).toBe("100%");
+    fireEvent.keyDown(plano, { key: "Escape" });
+    fireEvent.keyDown(plano, { key: "Home" });
+    expect(valor()).toBe("100%");
+    fireEvent.keyDown(plano, { key: "Escape" });
+    fireEvent.keyDown(plano, { key: "ArrowLeft" });
+    expect(valor()).toBe("42%");
+    fireEvent.keyDown(plano, { key: "Escape" });
+    fireEvent.keyDown(plano, { key: "End" });
+    expect(valor()).toBe("42%");
+  });
   it("o plano é a única parada de Tab, com role img; a grade fica fora da árvore", () => {
     const { container } = render(<GraficoLinha series={[curva]} rotulo="r" dominioX={[0, 1]} formatarX={seg} formatarY={pct}/>);
     const plano = container.querySelector("[data-plano]")!;

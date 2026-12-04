@@ -1,6 +1,6 @@
 "use client";
 
-export interface OpcaoFiltro { valor: string; rotulo: string }
+export interface OpcaoFiltro { valor: string; rotulo: string; cor?: string }
 export interface Filtro { id: string; rotulo: string; tipo: "segmentado" | "selecao"; opcoes: OpcaoFiltro[]; valor: string }
 
 export function FiltrosPainel({ filtros, aoMudar }: { filtros: Filtro[]; aoMudar: (id: string, valor: string) => void }) {
@@ -12,6 +12,7 @@ export function FiltrosPainel({ filtros, aoMudar }: { filtros: Filtro[]; aoMudar
           <div className="segmented">
             {f.opcoes.map((o) => (
               <button key={o.valor} type="button" aria-pressed={o.valor === f.valor} onClick={() => aoMudar(f.id, o.valor)}>
+                {o.cor ? <span className="filtro-ponto" style={{ background: o.cor }} aria-hidden="true" /> : null}
                 {o.rotulo}
               </button>
             ))}

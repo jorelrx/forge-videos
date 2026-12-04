@@ -77,6 +77,17 @@ describe("FiltrosPainel", () => {
     await userEvent.click(within(grupo).getByRole("button", { name: "Short" }));
     expect(aoMudar).toHaveBeenCalledWith("formato", "short");
   });
+  it("opção com cor desenha a bolinha antes do rótulo; sem cor, não", () => {
+    const comCor = [{ id: "cat", rotulo: "Categoria", tipo: "segmentado" as const, valor: "a",
+      opcoes: [{ valor: "a", rotulo: "Produção", cor: "var(--cat-producao)" }, { valor: "b", rotulo: "Todas" }] }];
+    const { container } = render(<FiltrosPainel filtros={comCor} aoMudar={() => {}}/>);
+    const pontos = container.querySelectorAll(".filtro-ponto");
+    expect(pontos).toHaveLength(1);
+    expect((pontos[0] as HTMLElement).style.background).toContain("--cat-producao");
+    expect(pontos[0].getAttribute("aria-hidden")).toBe("true");
+    expect(screen.getByRole("button", { name: "Produção" }).firstElementChild).toBe(pontos[0]);
+    expect(screen.getByRole("button", { name: "Todas" }).querySelector(".filtro-ponto")).toBeNull();
+  });
   it("seleção com rótulo avisa a troca", async () => {
     const aoMudar = vi.fn();
     render(<FiltrosPainel filtros={filtros} aoMudar={aoMudar}/>);

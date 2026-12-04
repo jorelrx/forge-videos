@@ -47,7 +47,7 @@ describe("GraficoColunas", () => {
     expect(rotulos[0]).toBe("r0"); expect(rotulos.at(-1)).toBe("r92");
   });
   it("destaque escreve o texto", () => {
-    const { container } = render(<GraficoColunas series={series} colunas={colunas} rotulo="r" unidade="vídeos" destaque={{ chave: "2026-12-02", texto: "pico" }}/>);
+    const { container } = render(<GraficoColunas series={series} colunas={colunas} rotulo="r" unidade="vídeos" destaque={{ id: "2026-12-02", texto: "pico" }}/>);
     expect(container.querySelector("[data-destaque]")?.textContent).toBe("pico");
   });
   it("uma só marca com tabindex 0; cada coluna é img com rótulo e valor no aria-label; grade fora da árvore", () => {
@@ -76,5 +76,17 @@ describe("GraficoColunas", () => {
     expect(Number(container.querySelector("[data-coluna='x'] [data-trecho='b']")!.getAttribute("data-comprimento"))).toBeGreaterThanOrEqual(1);
     const topo = (c: string) => Number(container.querySelector(`[data-coluna='${c}'] [data-trecho='c']`)!.getAttribute("data-fim"));
     expect(topo("x")).toBeCloseTo(topo("y"), 6);
+  });
+  it("foco itinerante: seta move o foco para a coluna vizinha e a dica mostra o valor dela; End vai à última", () => {
+    const { container } = render(<GraficoColunas series={series} colunas={colunas} rotulo="r" unidade="vídeos"/>);
+    const acertos = () => [...container.querySelectorAll<HTMLElement>("[data-acerto]")];
+    acertos()[0].focus();
+    expect(document.activeElement).toBe(acertos()[0]);
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(acertos()[1]);
+    expect(screen.getByRole("tooltip").querySelector("strong")?.textContent).toBe("3 vídeos");
+    fireEvent.keyDown(document.activeElement!, { key: "End" });
+    expect(document.activeElement).toBe(acertos()[2]);
+    expect(screen.getByRole("tooltip").querySelector("strong")?.textContent).toBe("Sem dado");
   });
 });

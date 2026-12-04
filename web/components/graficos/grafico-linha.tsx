@@ -101,9 +101,9 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
   };
 
   const aoTeclar = (e: KeyboardEvent<SVGRectElement>) => {
-    const atual = posicao ?? 0;
-    if (e.key === "ArrowRight") selecionar(atual + 1);
-    else if (e.key === "ArrowLeft") selecionar(atual - 1);
+    // Sem posição (depois de Escape ou de perder o foco), a primeira seta cai numa ponta, não no segundo ponto.
+    if (e.key === "ArrowRight") selecionar(posicao === null ? 0 : posicao + 1);
+    else if (e.key === "ArrowLeft") selecionar(posicao === null ? xs.length - 1 : posicao - 1);
     else if (e.key === "Home") selecionar(0);
     else if (e.key === "End") selecionar(xs.length - 1);
     else if (e.key === "Escape") { sair(); return; }

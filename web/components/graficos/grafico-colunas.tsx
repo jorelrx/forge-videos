@@ -17,7 +17,7 @@ const MAX_ROTULOS_TODOS = 14;
 export function GraficoColunas({ series, colunas, rotulo, unidade, formatar = numeroCompacto, destaque }: {
   series: SerieGrafico[]; colunas: Coluna[]; rotulo: string; unidade: string;
   formatar?: (v: number) => string;
-  destaque?: { chave: string; texto: string };
+  destaque?: { id: string; texto: string };
 }) {
   const { refRaiz, alvo, dica } = useDica();
   const largura = useLargura(refRaiz);
@@ -79,7 +79,7 @@ export function GraficoColunas({ series, colunas, rotulo, unidade, formatar = nu
                   />
                 );
               })}
-              {destaque?.chave === coluna.id ? (
+              {destaque?.id === coluna.id ? (
                 <text
                   className="grafico-destaque"
                   data-destaque=""

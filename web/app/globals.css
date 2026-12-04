@@ -63,6 +63,12 @@
   --e-audio: #db5fa1;
   --e-imagens: #2f8adc;
   --e-montagem: #00b593;
+  --cat-producao: var(--e-imagens);
+  --cat-publicacao: var(--e-audio);
+  --cat-mente: var(--e-roteiro);
+  --cat-decisao: var(--mark);
+  --cat-fluxo: var(--e-pesquisa);
+  --cat-estudo: var(--e-pesquisa);
 
   /* Tipografia: uma família, escala ~1.15 */
   --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -2980,6 +2986,7 @@ button.nav-item {
 }
 .filtro-painel { display: inline-flex; align-items: center; gap: var(--s-2); }
 .filtro-rotulo { color: var(--muted); font-size: var(--text-xs); }
+.filtro-ponto { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: var(--s-2); vertical-align: baseline; }
 .filtro-painel select {
   padding: 5px var(--s-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
   background: var(--surface-0); color: var(--text-2); font-size: var(--text-sm);

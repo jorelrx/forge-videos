@@ -1,5 +1,5 @@
 export { useDica } from "./dica";
-export type { ConteudoDica } from "./dica";
+export type { ConteudoDica, PropsDeAlvo } from "./dica";
 export { useLargura } from "./largura";
 export { PainelGrafico } from "./painel-grafico";
 export type { ItemLegenda } from "./painel-grafico";

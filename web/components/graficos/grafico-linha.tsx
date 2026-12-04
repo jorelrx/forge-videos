@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import type { KeyboardEvent, PointerEvent } from "react";
 import { cortarTexto, escalaLinear, marcasDeEixo } from "../../lib/graficos";
 import { useDica } from "./dica";
+import type { ConteudoDica } from "./dica";
 import { useLargura } from "./largura";
 import { larguraDeTexto, limpo, reservaDeTexto } from "./eixos";
 import type { SerieGrafico } from "./grafico-barras-empilhadas";
@@ -61,32 +62,40 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
   const py = (y: number | null) => escalaY(limpo(y));
 
   const ticksX = marcasX ?? Array.from({ length: MARCAS_X_PADRAO }, (_, i) => d0 + ((d1 - d0) * i) / (MARCAS_X_PADRAO - 1));
-  const validos = (series[0]?.pontos ?? []).filter(valido);
+  const [lo, hi] = [Math.min(d0, d1), Math.max(d0, d1)];
+  // A mira percorre a união dos X em que alguma série tem valor, em ordem crescente.
+  const xs = [...new Set(series.flatMap((s) => s.pontos.filter(valido).map((p) => p.x)))].sort((a, b) => a - b);
+
+  // O que cada série vale em `x`, na ordem das séries; série sem valor ali fica de fora.
+  const valoresEm = (x: number) => series.flatMap((s) => {
+    const p = s.pontos.find((q) => valido(q) && q.x === x);
+    return p && p.y !== null ? [{ serie: s, y: p.y }] : [];
+  });
+  // Uma série: o valor é o Y e a linha é o X. Duas ou mais: o valor é o X e há uma linha por série.
+  const conteudoEm = (x: number): ConteudoDica => {
+    const vals = valoresEm(x);
+    if (series.length >= 2) return { valor: formatarX(x), linhas: vals.map((v) => `${v.serie.rotulo}: ${formatarY(v.y)}`) };
+    return { valor: vals[0] ? formatarY(vals[0].y) : formatarX(x), linhas: [formatarX(x)] };
+  };
 
   const selecionar = (pos: number) => {
-    const i = Math.min(validos.length - 1, Math.max(0, pos));
-    const ponto = validos[i];
-    if (!ponto) return;
+    const i = Math.min(xs.length - 1, Math.max(0, pos));
+    const x = xs[i];
+    if (x === undefined) return;
     setPosicao(i);
     const escala = refSvg.current && refSvg.current.getBoundingClientRect().width > 0
       ? refSvg.current.getBoundingClientRect().width / largura : 1;
-    const outras = series.slice(1).flatMap((s) => {
-      const p = s.pontos.find((q) => valido(q) && q.x === ponto.x);
-      return p && p.y !== null ? [`${s.rotulo}: ${formatarY(p.y)}`] : [];
-    });
-    mostrar(
-      { valor: formatarY(ponto.y), linhas: [formatarX(ponto.x), ...outras] },
-      { x: px(ponto.x) * escala, y: py(ponto.y) * escala },
-    );
+    const topo = Math.min(...valoresEm(x).map((v) => py(v.y)));
+    mostrar(conteudoEm(x), { x: px(x) * escala, y: topo * escala });
   };
 
   const aoMover = (e: PointerEvent<SVGRectElement>) => {
-    if (validos.length === 0) return;
+    if (xs.length === 0) return;
     const caixa = (refSvg.current ?? e.currentTarget).getBoundingClientRect();
     const xSvg = caixa.width > 0 ? ((e.clientX - caixa.left) * largura) / caixa.width : e.clientX;
     let melhor = 0;
-    for (let i = 1; i < validos.length; i++) {
-      if (Math.abs(px(validos[i].x) - xSvg) < Math.abs(px(validos[melhor].x) - xSvg)) melhor = i;
+    for (let i = 1; i < xs.length; i++) {
+      if (Math.abs(px(xs[i]) - xSvg) < Math.abs(px(xs[melhor]) - xSvg)) melhor = i;
     }
     selecionar(melhor);
   };
@@ -96,20 +105,25 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
     if (e.key === "ArrowRight") selecionar(atual + 1);
     else if (e.key === "ArrowLeft") selecionar(atual - 1);
     else if (e.key === "Home") selecionar(0);
-    else if (e.key === "End") selecionar(validos.length - 1);
+    else if (e.key === "End") selecionar(xs.length - 1);
+    else if (e.key === "Escape") { sair(); return; }
     else return;
     e.preventDefault();
   };
 
   const sair = () => { setPosicao(null); esconder(); };
-  const escolhido = posicao !== null ? validos[posicao] : undefined;
+  const escolhido = posicao !== null && xs.length > 0 ? xs[Math.min(posicao, xs.length - 1)] : undefined;
+  const conteudoEscolhido = escolhido !== undefined ? conteudoEm(escolhido) : null;
+  const textoVivo = conteudoEscolhido ? [conteudoEscolhido.valor, ...(conteudoEscolhido.linhas ?? [])].join(". ") : "";
 
   return (
     <div className="grafico grafico-linha" ref={refRaiz}>
-      <svg ref={refSvg} viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="img" aria-label={rotulo}>
+      <svg ref={refSvg} viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="group" aria-label={rotulo}>
         {faixas.map((f, i) => {
-          const a = px(f.de);
-          const b = px(f.ate);
+          // Recortada ao domínio; inteira fora dele não se desenha.
+          if (f.ate < lo || f.de > hi) return null;
+          const a = px(Math.max(f.de, lo));
+          const b = px(Math.min(f.ate, hi));
           const w = Math.max(0, b - a);
           return (
             <g key={`${f.rotulo}-${i}`}>
@@ -121,7 +135,7 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
             </g>
           );
         })}
-        <g className="grafico-grade">
+        <g className="grafico-grade" aria-hidden="true">
           {marcasY.map((m, i) => {
             const y = escalaY(m);
             return (
@@ -157,6 +171,7 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
           );
         })}
         {marcadores.map((m, i) => {
+          if (m.x < lo || m.x > hi) return null;
           const x = px(m.x);
           const larg = Math.max(larguraDeTexto(m.rotulo, 6.5), larguraDeTexto(m.detalhe ?? "", 6));
           const esquerda = x + 8 + larg > x1;
@@ -172,13 +187,10 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
         })}
         {escolhido ? (
           <g className="grafico-mira-grupo">
-            <line data-mira="" className="grafico-mira" x1={px(escolhido.x)} x2={px(escolhido.x)} y1={y1} y2={y2} />
-            {series.map((s) => {
-              const p = s.pontos.find((q) => valido(q) && q.x === escolhido.x);
-              return p && p.y !== null ? (
-                <circle key={s.id} className="grafico-mira-ponto" fill={s.cor} cx={px(p.x)} cy={py(p.y)} r={5} />
-              ) : null;
-            })}
+            <line data-mira="" className="grafico-mira" x1={px(escolhido)} x2={px(escolhido)} y1={y1} y2={y2} />
+            {valoresEm(escolhido).map(({ serie, y }) => (
+              <circle key={serie.id} className="grafico-mira-ponto" fill={serie.cor} cx={px(escolhido)} cy={py(y)} r={5} />
+            ))}
           </g>
         ) : null}
         <rect
@@ -189,6 +201,7 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
           width={Math.max(0, x1 - x0)}
           height={ALTURA_AREA}
           tabIndex={0}
+          role="img"
           aria-label={`${rotulo}. Use as setas para percorrer os pontos.`}
           onPointerMove={aoMover}
           onPointerLeave={sair}
@@ -197,6 +210,7 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
           onKeyDown={aoTeclar}
         />
       </svg>
+      <div className="sr-only" aria-live="polite">{textoVivo}</div>
       {dica}
     </div>
   );

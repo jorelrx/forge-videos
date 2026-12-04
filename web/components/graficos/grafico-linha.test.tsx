@@ -14,7 +14,7 @@ describe("GraficoLinha", () => {
     const { container } = render(<GraficoLinha series={[curva, canal]} rotulo="Retenção" dominioX={[0, 1]} formatarX={seg} formatarY={pct}
       marcadores={[{ x: 30 / 700, rotulo: "39% aos 30 s", detalhe: "fim do Gancho" }]}
       faixas={[{ de: 0, ate: 0.05, rotulo: "Gancho" }, { de: 0.05, ate: 0.14, rotulo: "Estake" }]}/>);
-    expect(screen.getByRole("img", { name: "Retenção" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Retenção" })).toBeTruthy();
     expect(container.querySelector("[data-serie='video']")).toBeTruthy();
     expect(container.querySelector("[data-area='video']")).toBeTruthy();
     expect(container.querySelector("[data-area='canal']")).toBeNull();
@@ -23,20 +23,94 @@ describe("GraficoLinha", () => {
     expect(container.textContent).toContain("39% aos 30 s");
     expect(container.textContent).toContain("Gancho");
   });
-  it("mira pelo teclado mostra todas as séries no mesmo X", () => {
-    const { container } = render(<GraficoLinha series={[curva, canal]} rotulo="r" dominioX={[0, 1]} formatarX={seg} formatarY={pct}/>);
+  it("uma série: valor é o Y e a linha é o X, como antes", () => {
+    const { container } = render(<GraficoLinha series={[curva]} rotulo="r" dominioX={[0, 1]} formatarX={seg} formatarY={pct}/>);
     const plano = container.querySelector("[data-plano]")!;
     fireEvent.focus(plano);
     let dica = screen.getByRole("tooltip");
     expect(dica.querySelector("strong")?.textContent).toBe("100%");
-    expect(dica.textContent).toContain("7 s");
-    expect(dica.textContent).toContain("Mediana do canal: 90%");
+    expect([...dica.querySelectorAll("span")].map((e) => e.textContent)).toEqual(["7 s"]);
     fireEvent.keyDown(plano, { key: "ArrowRight" });
     dica = screen.getByRole("tooltip");
     expect(dica.querySelector("strong")?.textContent).toBe("55%");
     expect(container.querySelector("[data-mira]")).toBeTruthy();
     fireEvent.keyDown(plano, { key: "ArrowLeft" }); fireEvent.keyDown(plano, { key: "ArrowLeft" });
     expect(screen.getByRole("tooltip").querySelector("strong")?.textContent).toBe("100%");
+  });
+  it("duas séries: o valor da dica é o X e há uma linha por série, na ordem das séries", () => {
+    const { container } = render(<GraficoLinha series={[curva, canal]} rotulo="r" dominioX={[0, 1]} formatarX={seg} formatarY={pct}/>);
+    const plano = container.querySelector("[data-plano]")!;
+    fireEvent.focus(plano);
+    let dica = screen.getByRole("tooltip");
+    expect(dica.querySelector("strong")?.textContent).toBe("7 s");
+    expect([...dica.querySelectorAll("span")].map((e) => e.textContent)).toEqual(["Este vídeo: 100%", "Mediana do canal: 90%"]);
+    fireEvent.keyDown(plano, { key: "ArrowRight" });
+    dica = screen.getByRole("tooltip");
+    expect(dica.querySelector("strong")?.textContent).toBe("14 s");
+    expect([...dica.querySelectorAll("span")].map((e) => e.textContent)).toEqual(["Este vídeo: 55%", "Mediana do canal: 60%"]);
+    expect(container.querySelectorAll(".grafico-mira-ponto")).toHaveLength(2);
+  });
+  it("a mira percorre a união dos X; série sem valor no X fica fora da dica", () => {
+    const a = { id: "a", rotulo: "A", cor: "var(--mark)", pontos: [{ x: 0.1, y: 1 }, { x: 0.3, y: 3 }] };
+    const b = { id: "b", rotulo: "B", cor: "var(--mark-neutral)", pontos: [{ x: 0.2, y: 2 }, { x: 0.3, y: 4 }, { x: 0.4, y: null }, { x: 0.5, y: 5 }] };
+    const { container } = render(<GraficoLinha series={[a, b]} rotulo="r" dominioX={[0, 1]} formatarX={(x) => "x" + x} formatarY={(y) => "y" + y}/>);
+    const plano = container.querySelector("[data-plano]")!;
+    fireEvent.focus(plano);
+    const lido = () => {
+      const d = screen.getByRole("tooltip");
+      return [d.querySelector("strong")?.textContent, ...[...d.querySelectorAll("span")].map((e) => e.textContent)];
+    };
+    expect(lido()).toEqual(["x0.1", "A: y1"]);
+    fireEvent.keyDown(plano, { key: "ArrowRight" });
+    expect(lido()).toEqual(["x0.2", "B: y2"]);
+    fireEvent.keyDown(plano, { key: "ArrowRight" });
+    expect(lido()).toEqual(["x0.3", "A: y3", "B: y4"]);
+    fireEvent.keyDown(plano, { key: "ArrowRight" });
+    expect(lido()).toEqual(["x0.5", "B: y5"]);
+    fireEvent.keyDown(plano, { key: "ArrowRight" });
+    expect(lido()).toEqual(["x0.5", "B: y5"]);
+    fireEvent.keyDown(plano, { key: "Home" });
+    expect(lido()[0]).toBe("x0.1");
+    fireEvent.keyDown(plano, { key: "End" });
+    expect(lido()[0]).toBe("x0.5");
+  });
+  it("região viva com o texto da mira, vazia sem mira; Escape esconde dica e mira", () => {
+    const { container } = render(<GraficoLinha series={[curva, canal]} rotulo="r" dominioX={[0, 1]} formatarX={seg} formatarY={pct}/>);
+    const viva = container.querySelector("[aria-live='polite']")!;
+    expect(viva.classList.contains("sr-only")).toBe(true);
+    expect(viva.textContent).toBe("");
+    const plano = container.querySelector("[data-plano]")!;
+    fireEvent.focus(plano);
+    expect(viva.textContent).toBe("7 s. Este vídeo: 100%. Mediana do canal: 90%");
+    fireEvent.keyDown(plano, { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(container.querySelector("[data-mira]")).toBeNull();
+    expect(viva.textContent).toBe("");
+  });
+  it("o plano é a única parada de Tab, com role img; a grade fica fora da árvore", () => {
+    const { container } = render(<GraficoLinha series={[curva]} rotulo="r" dominioX={[0, 1]} formatarX={seg} formatarY={pct}/>);
+    const plano = container.querySelector("[data-plano]")!;
+    expect(plano.getAttribute("role")).toBe("img");
+    expect(plano.getAttribute("tabindex")).toBe("0");
+    expect(container.querySelectorAll("[tabindex='0']")).toHaveLength(1);
+    expect(container.querySelector(".grafico-grade")!.getAttribute("aria-hidden")).toBe("true");
+  });
+  it("marcador fora do domínio de X não é desenhado; faixa é recortada ao domínio", () => {
+    const { container } = render(<GraficoLinha series={[curva]} rotulo="r" dominioX={[0.2, 0.6]} formatarX={seg} formatarY={pct}
+      marcadores={[{ x: 0.1, rotulo: "antes" }, { x: 0.3, rotulo: "dentro" }, { x: 0.9, rotulo: "depois" }]}
+      faixas={[{ de: 0, ate: 0.1, rotulo: "fora" }, { de: 0.1, ate: 0.4, rotulo: "metade" }, { de: 0.5, ate: 0.9, rotulo: "resto" }, { de: 0.7, ate: 0.9, rotulo: "fora2" }]}/>);
+    expect(container.querySelectorAll("[data-marcador]")).toHaveLength(1);
+    expect(container.textContent).toContain("dentro");
+    expect(container.textContent).not.toContain("antes");
+    expect(container.textContent).not.toContain("depois");
+    const faixas = [...container.querySelectorAll("[data-faixa]")];
+    expect(faixas).toHaveLength(2);
+    const plano = container.querySelector("[data-plano]")!;
+    const x0 = Number(plano.getAttribute("x"));
+    const x1 = x0 + Number(plano.getAttribute("width"));
+    expect(Number(faixas[0].getAttribute("x"))).toBeCloseTo(x0, 6);
+    for (const f of faixas) expect(Number(f.getAttribute("x")) + Number(f.getAttribute("width"))).toBeLessThanOrEqual(x1 + 1e-6);
+    expect(container.textContent).not.toContain("fora");
   });
   it("valor ausente quebra a linha em dois trechos", () => {
     const comLacuna = { ...curva, area: false, pontos: [{ x: 0.1, y: 0.5 }, { x: 0.2, y: 0.4 }, { x: 0.3, y: null }, { x: 0.4, y: 0.3 }, { x: 0.5, y: 0.2 }] };

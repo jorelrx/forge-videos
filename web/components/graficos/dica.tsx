@@ -1,17 +1,20 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
-import type { FocusEvent, PointerEvent, ReactNode, RefObject } from "react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { FocusEvent, KeyboardEvent, PointerEvent, ReactNode, RefObject } from "react";
 
 export interface ConteudoDica { valor: string; linhas?: string[] }
 
 export interface PropsDeAlvo {
-  tabIndex: 0;
+  role: "img";
+  "data-marca": "";
+  tabIndex: 0 | -1;
   "aria-label": string;
   onPointerEnter: (e: PointerEvent) => void;
-  onPointerLeave: () => void;
+  onPointerLeave: (e: PointerEvent) => void;
   onFocus: (e: FocusEvent) => void;
   onBlur: () => void;
+  onKeyDown: (e: KeyboardEvent) => void;
 }
 
 interface EstadoDica { conteudo: ConteudoDica; x: number; y: number; abaixo: boolean }
@@ -55,14 +58,49 @@ export function useDica(): {
 
   const esconder = useCallback(() => setEstado(null), []);
 
+  // Foco itinerante: um único Tab por gráfico. A ordem das marcas é a do DOM; a ativa fica num ref e o
+  // atributo é reafirmado depois de todo render (o React só toca em `tabindex` quando a prop muda).
+  const ativa = useRef(0);
+  const marcas = useCallback((): HTMLElement[] =>
+    Array.from(refRaiz.current?.querySelectorAll<HTMLElement>("[data-marca]") ?? []), []);
+  const aplicar = useCallback(() => {
+    const lista = marcas();
+    if (lista.length === 0) return;
+    ativa.current = Math.min(Math.max(0, ativa.current), lista.length - 1);
+    lista.forEach((el, i) => el.setAttribute("tabindex", i === ativa.current ? "0" : "-1"));
+  }, [marcas]);
+  useLayoutEffect(aplicar);
+
   const alvo = useCallback((conteudo: ConteudoDica): PropsDeAlvo => ({
-    tabIndex: 0,
+    role: "img",
+    "data-marca": "",
+    tabIndex: -1,
     "aria-label": [conteudo.valor, ...(conteudo.linhas ?? [])].join(". "),
     onPointerEnter: (e) => mostrar(conteudo, e.currentTarget),
-    onPointerLeave: esconder,
-    onFocus: (e) => mostrar(conteudo, e.currentTarget),
+    // Marca focada mantém a dica quando o mouse sai.
+    onPointerLeave: (e) => { if (e.currentTarget !== document.activeElement) esconder(); },
+    onFocus: (e) => {
+      const i = marcas().indexOf(e.currentTarget as HTMLElement);
+      if (i >= 0) { ativa.current = i; aplicar(); }
+      mostrar(conteudo, e.currentTarget);
+    },
     onBlur: esconder,
-  }), [mostrar, esconder]);
+    onKeyDown: (e) => {
+      if (e.key === "Escape") { esconder(); return; }
+      if (e.altKey || e.ctrlKey || e.metaKey) return;
+      const lista = marcas();
+      const atual = lista.indexOf(e.currentTarget as HTMLElement);
+      if (atual < 0) return;
+      let destino: number;
+      if (e.key === "ArrowRight" || e.key === "ArrowDown") destino = Math.min(lista.length - 1, atual + 1);
+      else if (e.key === "ArrowLeft" || e.key === "ArrowUp") destino = Math.max(0, atual - 1);
+      else if (e.key === "Home") destino = 0;
+      else if (e.key === "End") destino = lista.length - 1;
+      else return;
+      e.preventDefault();
+      if (destino !== atual) lista[destino].focus();
+    },
+  }), [mostrar, esconder, marcas, aplicar]);
 
   const dica = estado ? (
     <div

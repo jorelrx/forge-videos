@@ -1,38 +1,116 @@
 import { describe, expect, it } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useDica } from "./dica";
 import { PainelGrafico } from "./painel-grafico";
 import { Indicador, Indicadores } from "./indicador";
 import { Minigrafico } from "./minigrafico";
 
-function Marca() {
+function Marcas({ n = 3 }: { n?: number }) {
   const { refRaiz, alvo, dica } = useDica();
   return <div className="grafico" ref={refRaiz}>
-    <svg><circle data-testid="marca" r={5} {...alvo({ valor: "3 rodadas", linhas: ["Vídeo A", "Concluído"] })}/></svg>{dica}
+    <svg>{Array.from({ length: n }, (_, i) => (
+      <circle key={i} data-testid={"marca" + i} r={5} {...alvo({ valor: `${i + 1} rodadas`, linhas: ["Vídeo " + "ABCDE"[i], "Concluído"] })}/>
+    ))}</svg>{dica}
   </div>;
 }
+const marca = (i: number) => screen.getByTestId("marca" + i);
+const tabindex0 = (c: HTMLElement) => c.querySelectorAll("[data-marca][tabindex='0']");
+const forte = () => screen.getByRole("tooltip").querySelector("strong")?.textContent;
 
 describe("useDica", () => {
   it("mostra no foco, com valor em destaque, e some ao sair", () => {
-    render(<Marca/>);
+    render(<Marcas/>);
     expect(screen.queryByRole("tooltip")).toBeNull();
-    fireEvent.focus(screen.getByTestId("marca"));
+    fireEvent.focus(marca(0));
     const dica = screen.getByRole("tooltip");
-    expect(dica.querySelector("strong")?.textContent).toBe("3 rodadas");
+    expect(dica.querySelector("strong")?.textContent).toBe("1 rodadas");
     expect(dica.textContent).toContain("Vídeo A");
-    fireEvent.blur(screen.getByTestId("marca"));
+    fireEvent.blur(marca(0));
     expect(screen.queryByRole("tooltip")).toBeNull();
   });
-  it("mostra com o ponteiro e leva o conteúdo ao aria-label", () => {
-    render(<Marca/>);
-    const marca = screen.getByTestId("marca");
-    expect(marca.getAttribute("aria-label")).toBe("3 rodadas. Vídeo A. Concluído");
-    expect(marca.getAttribute("tabindex")).toBe("0");
-    fireEvent.pointerEnter(marca);
+  it("mostra com o ponteiro e leva o conteúdo ao aria-label, com role img", () => {
+    render(<Marcas/>);
+    expect(marca(0).getAttribute("aria-label")).toBe("1 rodadas. Vídeo A. Concluído");
+    expect(marca(0).getAttribute("role")).toBe("img");
+    expect(marca(0).hasAttribute("data-marca")).toBe(true);
+    fireEvent.pointerEnter(marca(0));
     expect(screen.getByRole("tooltip")).toBeTruthy();
-    fireEvent.pointerLeave(marca);
+    fireEvent.pointerLeave(marca(0));
     expect(screen.queryByRole("tooltip")).toBeNull();
+  });
+  it("foco itinerante: só uma marca tem tabindex 0, a primeira", () => {
+    const { container } = render(<Marcas/>);
+    expect(tabindex0(container)).toHaveLength(1);
+    expect(marca(0).getAttribute("tabindex")).toBe("0");
+    expect(marca(1).getAttribute("tabindex")).toBe("-1");
+    expect(marca(2).getAttribute("tabindex")).toBe("-1");
+  });
+  it("ArrowRight e ArrowDown avançam o foco real e a dica segue", () => {
+    const { container } = render(<Marcas/>);
+    act(() => marca(0).focus());
+    fireEvent.keyDown(marca(0), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(marca(1));
+    expect(forte()).toBe("2 rodadas");
+    expect(marca(1).getAttribute("tabindex")).toBe("0");
+    expect(tabindex0(container)).toHaveLength(1);
+    fireEvent.keyDown(marca(1), { key: "ArrowDown" });
+    expect(document.activeElement).toBe(marca(2));
+    expect(forte()).toBe("3 rodadas");
+  });
+  it("ArrowLeft e ArrowUp voltam; Home e End vão às pontas", () => {
+    render(<Marcas/>);
+    act(() => marca(1).focus());
+    fireEvent.keyDown(marca(1), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(marca(0));
+    act(() => marca(2).focus());
+    fireEvent.keyDown(marca(2), { key: "ArrowUp" });
+    expect(document.activeElement).toBe(marca(1));
+    fireEvent.keyDown(marca(1), { key: "End" });
+    expect(document.activeElement).toBe(marca(2));
+    expect(forte()).toBe("3 rodadas");
+    fireEvent.keyDown(marca(2), { key: "Home" });
+    expect(document.activeElement).toBe(marca(0));
+    expect(forte()).toBe("1 rodadas");
+  });
+  it("sem volta ao redor nas pontas e com preventDefault nas teclas tratadas", () => {
+    render(<Marcas/>);
+    act(() => marca(0).focus());
+    fireEvent.keyDown(marca(0), { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(marca(0));
+    act(() => marca(2).focus());
+    fireEvent.keyDown(marca(2), { key: "ArrowRight" });
+    expect(document.activeElement).toBe(marca(2));
+    expect(fireEvent.keyDown(marca(2), { key: "ArrowLeft" })).toBe(false);
+    expect(fireEvent.keyDown(marca(2), { key: "a" })).toBe(true);
+  });
+  it("com menos marcas depois de renderizar de novo, continua exatamente uma com tabindex 0", () => {
+    const { container, rerender } = render(<Marcas n={5}/>);
+    act(() => marca(4).focus());
+    expect(marca(4).getAttribute("tabindex")).toBe("0");
+    rerender(<Marcas n={2}/>);
+    expect(tabindex0(container)).toHaveLength(1);
+    expect(marca(1).getAttribute("tabindex")).toBe("0");
+    rerender(<Marcas n={0}/>);
+    expect(tabindex0(container)).toHaveLength(0);
+  });
+  it("Escape esconde a dica sem tirar o foco", () => {
+    render(<Marcas/>);
+    act(() => marca(1).focus());
+    expect(screen.getByRole("tooltip")).toBeTruthy();
+    fireEvent.keyDown(marca(1), { key: "Escape" });
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    expect(document.activeElement).toBe(marca(1));
+  });
+  it("sair com o mouse esconde a dica, exceto na marca focada", () => {
+    render(<Marcas/>);
+    fireEvent.pointerEnter(marca(0));
+    fireEvent.pointerLeave(marca(0));
+    expect(screen.queryByRole("tooltip")).toBeNull();
+    act(() => marca(1).focus());
+    fireEvent.pointerEnter(marca(1));
+    fireEvent.pointerLeave(marca(1));
+    expect(screen.getByRole("tooltip")).toBeTruthy();
   });
 });
 
@@ -84,5 +162,27 @@ describe("Indicador e Minigrafico", () => {
     rerender(<Minigrafico valores={[0, 0, 0]} rotulo="views"/>);
     expect(screen.getByRole("img", { name: "views" })).toBeTruthy();
     expect(container.querySelector("polyline")?.getAttribute("points")).not.toContain("NaN");
+  });
+  it("valor ausente quebra a linha em trechos; ponto isolado vira um ponto", () => {
+    const { container } = render(<Minigrafico valores={[1, 2, null, 3, 4, null, 5]} rotulo="views"/>);
+    expect(container.querySelectorAll("polyline")).toHaveLength(2);
+    expect(container.querySelectorAll("circle")).toHaveLength(1);
+    expect(container.innerHTML).not.toContain("NaN");
+    // o buraco não vira zero: nenhum vértice cai no índice 2 nem no 5
+    const largura = 96, folga = 2;
+    const xDe = (i: number) => folga + (i * (largura - 2 * folga)) / 6;
+    const xs = [...container.querySelectorAll("polyline")].flatMap((l) => l.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[0])));
+    for (const i of [2, 5]) expect(xs.some((x) => Math.abs(x - xDe(i)) < 0.06)).toBe(false);
+  });
+  it("só valores isolados desenham pontos; tudo ausente não desenha nada", () => {
+    const { container, rerender } = render(<Minigrafico valores={[1, null, 3]} rotulo="views"/>);
+    expect(container.querySelectorAll("polyline")).toHaveLength(0);
+    expect(container.querySelectorAll("circle")).toHaveLength(2);
+    rerender(<Minigrafico valores={[null, null]} rotulo="views"/>);
+    expect(container.querySelector("svg")).toBeNull();
+  });
+  it("minigráfico mantém role img", () => {
+    render(<Minigrafico valores={[1, 2]} rotulo="views"/>);
+    expect(screen.getByRole("img", { name: "views" })).toBeTruthy();
   });
 });

@@ -10,6 +10,7 @@ leitores falsos; `leitores_reais` só liga os serviços existentes.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
@@ -53,6 +54,14 @@ from forge.services.youtube import YouTubeClient
 log = get_logger(__name__)
 
 LIMITE_MAXIMO = 50
+LIMITE_JSON_TEMPO = 7000
+
+
+def _cortar(texto: str | None, limite: int) -> str | None:
+    if texto is None or len(texto) <= limite:
+        return texto
+    return texto[: limite - 1] + "…"
+
 SEM_ACESSO = {"sem_autorizacao", "reconectar"}
 
 AVISO_DADOS = (
@@ -203,7 +212,7 @@ def _ferramentas_de_estudo(
         Ferramenta(
             "listar_referencias",
             "Canais de referência deste canal: os que o criador pôs na lista e os sugeridos "
-            "(por busca, destaque ou estudo), com estado, origem e título. Não gasta cota."
+            "(por busca, destaque ou estudo), com estado, origem e título. Não gasta cota. Resposta longa é cortada por tamanho e `cortados` diz quantos marcos ficaram de fora."
             + AVISO_DADOS,
             EntradaVazia,
             lambda e: estudos.listar_referencias(),
@@ -560,17 +569,23 @@ def montar_ferramentas(
         itens = AtividadesRepository(repo.db).listar(
             canal, limite=e.limite, categorias=(e.categoria,) if e.categoria else (), de=inicio, ate=fim,
         )
-        return {
-            "marcos": [
-                {
-                    "tipo": i["tipo"], "ocorrido_em": i["ocorrido_em"], "ator": i["ator"],
-                    "titulo": i["titulo"], "texto": i["detalhe"].get("texto"), "run_id": i["run_id"],
-                    "sessao_id": i["sessao_id"], "fluxo_id": i["fluxo_id"], "versao": i["versao"],
-                }
-                for i in itens
-            ],
-            "fuso": str(fuso),
-        }
+        marcos = [
+            {
+                "tipo": i["tipo"], "ocorrido_em": i["ocorrido_em"], "ator": i["ator"],
+                "titulo": _cortar(i["titulo"], 120), "texto": _cortar(i["detalhe"].get("texto"), 300),
+                "run_id": i["run_id"], "sessao_id": i["sessao_id"], "fluxo_id": i["fluxo_id"],
+                "versao": i["versao"],
+            }
+            for i in itens
+        ]
+        total = len(marcos)
+        saida = {"marcos": marcos, "fuso": str(fuso), "listados": total, "cortados": 0}
+        # Abaixo de LIMITE_SAIDA com folga: o corte genérico quebraria o JSON no meio de uma string.
+        while marcos and len(json.dumps(saida, ensure_ascii=False)) > LIMITE_JSON_TEMPO:
+            marcos.pop()
+            saida["listados"] = len(marcos)
+            saida["cortados"] = total - len(marcos)
+        return saida
 
     lista = [
         Ferramenta(

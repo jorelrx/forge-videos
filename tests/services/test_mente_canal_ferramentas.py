@@ -797,3 +797,45 @@ def test_linha_do_tempo_usa_o_fuso_recebido(repo, sid):
     fs = _fs_tempo(repo, sid, fuso=ZoneInfo("UTC"))
     saida = json.loads(executar_ferramenta(repo, sid, fs, "linha_do_tempo", {}))
     assert saida["fuso"] == "UTC"
+
+
+def test_linha_do_tempo_caso_normal_nao_corta_nada(repo, sid):
+    _semear_marcos(repo)
+    saida = json.loads(executar_ferramenta(repo, sid, _fs_tempo(repo, sid), "linha_do_tempo", {}))
+    assert saida["cortados"] == 0 and saida["listados"] == len(saida["marcos"]) == 3
+
+
+def test_linha_do_tempo_cabe_no_limite_de_saida(repo, sid):
+    from datetime import datetime, timedelta, timezone
+
+    from forge.services.atividades import registrar
+
+    with repo.db.connection() as conn:
+        conn.execute("DELETE FROM atividades")
+    base = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    for n in range(50):
+        assert registrar(repo.db, _marco("licao.registrada", f"m{n:02}", base + timedelta(minutes=n),
+                                         detalhe={"texto": "x" * 200}))
+    bruto = executar_ferramenta(repo, sid, _fs_tempo(repo, sid), "linha_do_tempo", {"limite": 50})
+    assert len(bruto) < 7000
+    saida = json.loads(bruto)
+    assert saida["cortados"] > 0 and saida["listados"] + saida["cortados"] == 50
+    assert saida["listados"] == len(saida["marcos"])
+    titulos = [m["titulo"] for m in saida["marcos"]]
+    assert titulos == [f"titulo m{49 - k:02}" for k in range(len(titulos))]
+
+
+def test_linha_do_tempo_corta_texto_e_titulo_longos(repo, sid):
+    from datetime import datetime, timezone
+
+    from forge.domain.atividade import Marco
+    from forge.services.atividades import registrar
+
+    with repo.db.connection() as conn:
+        conn.execute("DELETE FROM atividades")
+    registrar(repo.db, Marco(tipo="licao.registrada", identificador="l", canal_id="UC1", titulo="t" * 500,
+                             ocorrido_em=datetime(2026, 12, 1, tzinfo=timezone.utc),
+                             detalhe={"texto": "y" * 500}))
+    m = json.loads(executar_ferramenta(repo, sid, _fs_tempo(repo, sid), "linha_do_tempo", {}))["marcos"][0]
+    assert len(m["texto"]) == 300 and m["texto"].endswith("…")
+    assert len(m["titulo"]) == 120 and m["titulo"].endswith("…")

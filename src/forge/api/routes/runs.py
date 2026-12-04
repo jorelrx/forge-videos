@@ -4,6 +4,7 @@ from pathlib import Path
 
 from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.api.acesso import autorizar_producao, canal_da_consulta
+from forge.api.routes.sessao import conta_atual
 from fastapi import Depends, APIRouter, HTTPException, Request, Header
 from pydantic import ValidationError
 
@@ -122,6 +123,7 @@ def create_video(payload: CreateVideoRequest, request: Request) -> CreateVideoRe
         config_snapshot=snapshot,
         workflow_version=request.app.state.services.workflow_version,
         git_commit=request.app.state.services.git_commit,
+        conta_id=conta_atual(request),
     )
     return CreateVideoResponse(
         video=video,
@@ -156,7 +158,7 @@ def review_opening(run_id: str, payload: DecisaoAbertura, request: Request) -> R
 @runs_router.post("/runs/{run_id}/conflito-pauta")
 def decide_brief_conflict(run_id: str, payload: DecisaoConflitoPauta, request: Request) -> Run:
     try:
-        return _control(request).decidir_conflito_pauta(run_id, payload)
+        return _control(request).decidir_conflito_pauta(run_id, payload, conta_atual(request))
     except KeyError:
         not_found("run", run_id)
     except HistoricoSomenteLeitura as exc:
@@ -284,7 +286,8 @@ async def retry_stage(
         validation_error(f"invalid stage name: {stage!r}")
     try:
         command = _control(request).request_retry_stage(
-            run_id, stage_name, idempotency_key=idempotency_key
+            run_id, stage_name, idempotency_key=idempotency_key,
+            conta_id=conta_atual(request),
         )
     except KeyError:
         not_found("run", run_id)
@@ -336,6 +339,7 @@ async def editar_run(
             beats_validos=frozenset(beat.id for beat in plano.beats),
             semente_padrao=settings.image_seed,
             idempotency_key=idempotency_key,
+            conta_id=conta_atual(request),
         )
     except KeyError:
         not_found("run", run_id)

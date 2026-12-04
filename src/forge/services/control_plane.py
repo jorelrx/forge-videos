@@ -36,7 +36,14 @@ from forge.repositories.comandos import ComandosRepository
 from forge.repositories.connection import Database
 from forge.repositories.eventos import EventosRepository
 from forge.repositories.operacao import OperacaoRepository
+from forge.domain.atividade import (
+    marco_etapa_refeita,
+    marco_video_cancelado,
+    marco_video_criado,
+    marco_video_editado,
+)
 from forge.infrastructure.logging import get_logger
+from forge.services.atividades import dados_da_execucao, registrar
 from forge.services.maquina_estados import TransicaoInvalida, mudar_etapa, mudar_run
 
 logger = get_logger(__name__)
@@ -198,17 +205,20 @@ class ControlPlaneService:
         workflow_version: int,
         git_commit: str,
         canal_id: str | None = None,
+        conta_id: str | None = None,
     ) -> tuple[Video, Run]:
         with self.db.transaction(immediate=True) as conn:
             return self.enfileirar(
                 conn, tema=tema, tese=tese, priority=priority, config_snapshot=config_snapshot,
                 workflow_version=workflow_version, git_commit=git_commit, canal_id=canal_id,
+                conta_id=conta_id,
             )
 
     @staticmethod
     def enfileirar(
         conn, *, tema: str, tese: str | None, priority: int, config_snapshot: dict,
         workflow_version: int, git_commit: str, canal_id: str | None = None,
+        conta_id: str | None = None,
     ) -> tuple[Video, Run]:
         """Cria vídeo e execução na transação do chamador (a aprovação do Board usa a dela)."""
         video, run = OperacaoRepository(conn).create_video_and_run(
@@ -227,6 +237,10 @@ class ControlPlaneService:
             payload={},
             run_id=run.id,
         )
+        if canal_id is not None:
+            registrar(conn, marco_video_criado(
+                run.id, canal_id, tema, config_snapshot, run.created_at, conta_id,
+            ))
         return video, run
 
     def get_run(self, run_id: str) -> RunDetail:
@@ -447,7 +461,8 @@ class ControlPlaneService:
             return command
 
     def request_retry_stage(
-        self, run_id: str, stage: StageName, *, idempotency_key: str
+        self, run_id: str, stage: StageName, *, idempotency_key: str,
+        conta_id: str | None = None,
     ) -> Command:
         with self.db.transaction(immediate=True) as conn:
             operacao = OperacaoRepository(conn)
@@ -468,6 +483,12 @@ class ControlPlaneService:
                 conn, operacao, run, stage, dict(run.config_snapshot),
                 command_id=command.id,
             )
+            dados = dados_da_execucao(conn, run_id)
+            if dados is not None:
+                registrar(conn, marco_etapa_refeita(
+                    command.id, run_id, dados.canal_id, dados.tema, dados.snapshot,
+                    stage.value, self.now(), conta_id,
+                ))
             return command
 
     def editar_run(
@@ -479,6 +500,7 @@ class ControlPlaneService:
         semente_padrao: int,
         idempotency_key: str,
         sortear: Callable[[], int] = lambda: secrets.randbelow(2**31),
+        conta_id: str | None = None,
     ) -> Command:
         """Grava a edição no snapshot e refaz só as etapas que ela afeta.
 
@@ -569,6 +591,12 @@ class ControlPlaneService:
             _reiniciar_a_partir_de(
                 conn, operacao, run, etapa, snapshot, command_id=command.id,
             )
+            dados = dados_da_execucao(conn, run_id)
+            if dados is not None:
+                registrar(conn, marco_video_editado(
+                    command.id, run_id, dados.canal_id, dados.tema, dados.snapshot,
+                    mudou, self.now(), conta_id,
+                ))
             return command
 
     def escolher_proposta(self, run_id: str, escolha: EscolhaEditorial) -> Run:
@@ -609,7 +637,9 @@ class ControlPlaneService:
                 repo.invalidate_artifacts(run_id, dependentes_de(StageName.PLANO_MIDIA))
             return self._continuar_editorial(conn, repo, run, snapshot)
 
-    def decidir_conflito_pauta(self, run_id: str, decisao: DecisaoConflitoPauta) -> Run:
+    def decidir_conflito_pauta(
+        self, run_id: str, decisao: DecisaoConflitoPauta, conta_id: str | None = None,
+    ) -> Run:
         """Registra a decisão na execução; a pauta aprovada no snapshot nunca muda."""
         with self.db.transaction(immediate=True) as conn:
             repo = OperacaoRepository(conn)
@@ -632,6 +662,12 @@ class ControlPlaneService:
                     kind="run.cancelled", level="info", message="Encaminhamento da pauta cancelado",
                     payload={}, run_id=run.id,
                 )
+                dados = dados_da_execucao(conn, run.id)
+                if dados is not None:
+                    registrar(conn, marco_video_cancelado(
+                        run.id, dados.canal_id, dados.tema, dados.snapshot,
+                        cancelada.finished_at, conta_id,
+                    ))
                 return cancelada
             if decisao.acao == "aceitar":
                 ajuste = {"recorte": conflito.recorte_proposto, "promessa": conflito.promessa_proposta}

@@ -25,12 +25,14 @@ from forge.domain.operacao import (
     Video,
     WorkItem,
 )
+from forge.domain.atividade import marco_video_concluido, marco_video_falhou
 from forge.domain.paralelismo import Seletor, etapas_prontas
 from forge.repositories.comandos import ComandosRepository
 from forge.repositories.connection import Database
 from forge.repositories.eventos import EventosRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.infrastructure.logging import get_logger
+from forge.services.atividades import dados_da_execucao, registrar
 from forge.services.control_plane import ControlPlaneService
 from forge.services.maquina_estados import mudar_etapa, mudar_run
 from forge.services.redacao import Redactor
@@ -640,7 +642,7 @@ class StudioWorker:
             # A primeira na ordem ETAPAS, não a primeira a terminar: a falha
             # da run fica determinística. As outras estão no `stage.failed`.
             result = falha[1]
-            return operacao.save_run(
+            falhada = operacao.save_run(
                 run.model_copy(
                     update={
                         "status": mudar_run(run.status, RunStatus.FAILED),
@@ -652,6 +654,14 @@ class StudioWorker:
                     }
                 )
             )
+            dados = dados_da_execucao(conn, run.id)
+            if dados is not None:
+                registrar(conn, marco_video_falhou(
+                    run.id, dados.canal_id, dados.tema, dados.snapshot,
+                    falha[0].stage_run.stage.value, result.failure_code,
+                    result.failure_message, now,
+                ))
+            return falhada
         finished_run = run
         # Checkpoints editoriais e a validação final nunca estão num grupo
         # paralelo; a regra é a de uma etapa só.
@@ -713,6 +723,11 @@ class StudioWorker:
                     run_id=run.id,
                     stage_run_id=stage.id,
                 )
+                dados = dados_da_execucao(conn, run.id)
+                if dados is not None:
+                    registrar(conn, marco_video_concluido(
+                        run.id, dados.canal_id, dados.tema, dados.snapshot, now,
+                    ))
                 return finished_run
         return finished_run
 

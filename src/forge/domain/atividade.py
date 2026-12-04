@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, tzinfo
 from typing import Any, Literal
 
+from forge.domain.edicao import CHAVE_CAUDA, CHAVE_PALAVRAS
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, versao_fluxo
 from forge.domain.formato import formato_da_run
 
@@ -147,9 +148,9 @@ def _detalhe(texto: str | None, notas: Sequence[str | None] = (), **crus: Any) -
 
 
 def _quando(valor: datetime | str | None) -> str | None:
-    """Data para dentro do detalhe: texto ISO como veio, datetime por `instante()`."""
+    """Data para dentro do detalhe: texto ISO como veio, datetime por `instante()` (sem fuso vale UTC)."""
     if isinstance(valor, datetime):
-        return instante(valor)
+        return instante(valor if valor.tzinfo else valor.replace(tzinfo=UTC))
     return valor
 
 
@@ -269,11 +270,33 @@ def marco_video_cancelado(
     )
 
 
+def _plural(n: int, singular: str, plural: str) -> str:
+    """Um usa o singular; zero e o resto, o plural."""
+    return f"{n} {singular if n == 1 else plural}"
+
+
 def _nota_mudanca(chave: str, valor: Any) -> str:
-    if chave == "imagens":
+    if chave == CHAVE_PALAVRAS:
+        return "legenda"
+    if chave == CHAVE_CAUDA:
+        return "cauda final"
+    if chave in ("beats", "imagens"):
         n = len(valor) if isinstance(valor, (list, tuple, set, dict)) else valor
-        return f"{n} imagens"
+        if isinstance(n, int):
+            return _plural(n, "imagem", "imagens")
     return chave.replace("_", " ")
+
+
+def _ler_data(valor: datetime | str | None) -> datetime | None:
+    """Data de dado gravado: ilegível vira None, sem fuso vale UTC."""
+    if isinstance(valor, datetime):
+        return valor if valor.tzinfo else valor.replace(tzinfo=UTC)
+    if isinstance(valor, str) and valor.strip():
+        try:
+            return ler_instante(valor)
+        except ValueError:
+            return None
+    return None
 
 
 def marco_video_editado(
@@ -303,10 +326,11 @@ def marco_publicacao_concluida(
     conta_id: str | None = None, foi_agendada: bool = False, *, origem: Origem = "ao_vivo",
 ) -> Marco:
     formato = nome_do_formato(snapshot)
-    if publicar_em:
-        data = (publicar_em if isinstance(publicar_em, datetime) else ler_instante(publicar_em)).astimezone(fuso)
+    data = _ler_data(publicar_em)
+    if data is not None:
+        data = data.astimezone(fuso)
         tipo, titulo = "publicacao.agendada", f"{formato} agendado para {data:%d/%m} às {data:%H:%M}"
-    elif foi_agendada:
+    elif foi_agendada or publicar_em:
         tipo, titulo = "publicacao.agendada", f"{formato} agendado no YouTube"
     else:
         tipo, titulo = "publicacao.enviada", f"{formato} enviado ao YouTube, privado"
@@ -349,7 +373,7 @@ def marco_desempenho_registrado(
     return Marco(
         "desempenho.registrado", f"{run_id}:{janela}:{instante(quando)}", canal_id,
         f"Desempenho de {janela} dias registrado", quando, ator="criador", conta_id=conta_id, run_id=run_id,
-        detalhe=_detalhe(titulo_video, [f"{views} views"], video_id=video_id, janela=janela,
+        detalhe=_detalhe(titulo_video, [f"{views} {'view' if visualizacoes == 1 else 'views'}"], video_id=video_id, janela=janela,
                          visualizacoes=visualizacoes),
         origem=origem,
     )
@@ -425,14 +449,18 @@ def marco_sessao_mente(
     tipo_marco, sufixo, estado_marco = _SESSAO_POR_ESTADO[estado]
     notas: list[str | None] = []
     if ferramentas is not None:
-        notas.append(f"{ferramentas} ferramentas usadas")
+        notas.append(f"{ferramentas} {'ferramenta usada' if ferramentas == 1 else 'ferramentas usadas'}")
     if custo_usd is not None:
         notas.append(f"US$ {custo_usd:.2f}".replace(".", ","))
-    if terminada_em is not None:
-        notas.append(duracao_curta((terminada_em - iniciada_em).total_seconds()))
+    try:
+        duracao = (terminada_em - iniciada_em).total_seconds()  # type: ignore[operator]
+    except (TypeError, AttributeError):
+        duracao = None  # falta uma das datas ou uma é ingênua: sem nota de duração
+    if duracao is not None and duracao >= 0:
+        notas.append(duracao_curta(duracao))
     rotulo = ROTULO_SESSAO.get(tipo, tipo)
     return Marco(
-        tipo_marco, sessao_id, canal_id, f"{rotulo} {sufixo}", terminada_em or iniciada_em, ator="mente",
+        tipo_marco, sessao_id, canal_id, f"{rotulo} {sufixo}", _ler_data(terminada_em) or _ler_data(iniciada_em) or datetime.now(UTC), ator="mente",
         conta_id=conta_id, sessao_id=sessao_id,
         detalhe=_detalhe(_cortar(erro, LIMITE_NOTA), notas, tipo=tipo, erro_codigo=erro_codigo),
         estado=estado_marco, origem=origem,  # type: ignore[arg-type]
@@ -451,6 +479,7 @@ _TITULO_DECISAO_RESOLVIDA = {
     ("promocao", "recusada"): "Promoção de fluxo recusada",
     ("run_reprovada", "dispensada"): "Aviso de vídeo reprovado dispensado",
 }
+_RESULTADOS_DECISAO = {"aprovada": "aprovada", "recusada": "recusada", "dispensada": "dispensada"}
 
 
 def marco_decisao_criada(
@@ -458,10 +487,8 @@ def marco_decisao_criada(
     run_id: str | None = None, fluxo_id: str | None = None, versao: str | None = None,
     sessao_id: str | None = None, *, origem: Origem = "ao_vivo",
 ) -> Marco:
-    if tipo_decisao not in _TITULO_DECISAO_CRIADA:
-        raise ValueError(f"tipo de decisão desconhecido: {tipo_decisao!r}")
     return Marco(
-        "decisao.criada", decisao_id, canal_id, _TITULO_DECISAO_CRIADA[tipo_decisao], quando,
+        "decisao.criada", decisao_id, canal_id, _TITULO_DECISAO_CRIADA.get(tipo_decisao, "Decisão registrada"), quando,
         ator="mente" if tipo_decisao == "promocao" else "sistema", run_id=run_id, sessao_id=sessao_id,
         fluxo_id=fluxo_id, versao=versao, detalhe=_detalhe(titulo_decisao, tipo_decisao=tipo_decisao),
         estado="atencao", origem=origem,
@@ -473,9 +500,9 @@ def marco_decisao_resolvida(
     motivo: str | None, conta_id: str | None, quando: datetime, run_id: str | None = None,
     fluxo_id: str | None = None, versao: str | None = None, *, origem: Origem = "ao_vivo",
 ) -> Marco:
-    titulo = _TITULO_DECISAO_RESOLVIDA.get((tipo_decisao, resultado))
-    if titulo is None:
-        raise ValueError(f"resolução inválida: {tipo_decisao!r}/{resultado!r}")
+    if resultado not in _RESULTADOS_DECISAO:
+        raise ValueError(f"resultado de decisão desconhecido: {resultado!r}")
+    titulo = _TITULO_DECISAO_RESOLVIDA.get((tipo_decisao, resultado), f"Decisão {_RESULTADOS_DECISAO[resultado]}")
     return Marco(
         f"decisao.{resultado}", decisao_id, canal_id, titulo,
         quando, ator="criador", conta_id=conta_id, run_id=run_id, fluxo_id=fluxo_id, versao=versao,
@@ -529,7 +556,7 @@ def marco_licao(
     licao_id: str, canal_id: str, sessao_id: str | None, regra: str | None, confianca: str | None,
     amostra: int | None, quando: datetime, *, origem: Origem = "ao_vivo",
 ) -> Marco:
-    notas = [f"confiança {confianca}" if confianca else None, f"{amostra} vídeos" if amostra is not None else None]
+    notas = [f"confiança {confianca}" if confianca else None, _plural(amostra, "vídeo", "vídeos") if amostra is not None else None]
     return Marco("licao.registrada", licao_id, canal_id, "Lição registrada", quando, ator="mente",
                  sessao_id=sessao_id, detalhe=_detalhe(regra, notas, confianca=confianca, amostra=amostra),
                  origem=origem)

@@ -212,8 +212,13 @@ def test_decisao_criada_e_resolvida_por_tipo():
         m = marco_decisao_resolvida("d1", "UC1", tipo, res, "Tít", "porque", "c1", Q, run_id="r1")
         assert (m.tipo, m.titulo, m.ator, m.conta_id, m.estado) == (tm, titulo, "criador", "c1", None)
         assert m.detalhe["texto"] == "Tít" and m.detalhe["notas"] == ["porque"] and m.chave == f"{tm}:d1"
+    # par fora da tabela ou tipo desconhecido: título genérico, nunca levanta
+    assert marco_decisao_resolvida("d1", "UC1", "video", "dispensada", "T", None, "c1", Q).titulo == "Decisão dispensada"
+    assert marco_decisao_resolvida("d1", "UC1", "novo", "aprovada", "T", None, "c1", Q).titulo == "Decisão aprovada"
+    assert marco_decisao_resolvida("d1", "UC1", "novo", "recusada", "T", None, "c1", Q).titulo == "Decisão recusada"
+    assert marco_decisao_criada("d1", "UC1", "novo", "T", Q).titulo == "Decisão registrada"
     with pytest.raises(ValueError):
-        marco_decisao_resolvida("d1", "UC1", "video", "dispensada", "T", None, "c1", Q)
+        marco_decisao_resolvida("d1", "UC1", "video", "talvez", "T", None, "c1", Q)
 
 
 def test_fluxo_criado_e_decidido():
@@ -293,3 +298,59 @@ def test_formato_desconhecido_nao_derruba():
 def test_rotulos():
     assert ROTULO_ETAPA["roteiro"] == "roteiro" and ROTULO_ETAPA["plano_midia"] == "plano de mídia"
     assert ROTULO_SESSAO["pedido_video"] == "Pedido de vídeo"
+
+
+def test_video_editado_com_as_chaves_reais_do_editar_run():
+    mudou = {"palavras_legenda": 4, "cauda_final_segundos": 5, "beats": ["b1", "b2", "b3"]}
+    m = marco_video_editado("cmd1", "r1", "UC1", "Tema", {}, mudou, Q)
+    assert m.detalhe["notas"] == ["legenda", "cauda final", "3 imagens"] and m.detalhe["mudou"] == mudou
+    assert marco_video_editado("cmd1", "r1", "UC1", "T", {}, {"beats": ["b1"]}, Q).detalhe["notas"] == ["1 imagem"]
+    assert marco_video_editado("cmd1", "r1", "UC1", "T", {}, {"imagens": ["b1"]}, Q).detalhe["notas"] == ["1 imagem"]
+
+
+def test_plurais_com_contagem_de_um():
+    ini = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+    s = marco_sessao_mente("s1", "UC1", "ciclo_diario", "concluida", None, 1, None, ini, None, None, None)
+    assert s.detalhe["notas"] == ["1 ferramenta usada"]
+    zero = marco_sessao_mente("s1", "UC1", "ciclo_diario", "concluida", None, 0, None, ini, None, None, None)
+    assert zero.detalhe["notas"] == ["0 ferramentas usadas"]
+    assert marco_licao("l1", "UC1", "s1", "R", "baixa", 1, Q).detalhe["notas"] == ["confiança baixa", "1 vídeo"]
+    assert marco_desempenho_registrado("r1", "UC1", "v", "T", 7, 1, Q, "c1").detalhe["notas"] == ["1 view"]
+    assert marco_desempenho_registrado("r1", "UC1", "v", "T", 7, 0, Q, "c1").detalhe["notas"] == ["0 views"]
+
+
+def test_sessao_com_datas_inconsistentes_omite_a_duracao():
+    ini = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+    antes = datetime(2026, 12, 4, 8, 0, tzinfo=UTC)
+    ingenua = datetime(2026, 12, 4, 9, 5)
+    for fim in (antes, None, ingenua):
+        m = marco_sessao_mente("s1", "UC1", "ciclo_diario", "concluida", None, 2, None, ini, fim, None, None)
+        assert m is not None and m.detalhe["notas"] == ["2 ferramentas usadas"]
+
+
+def test_publicacao_com_data_ruim_ou_sem_fuso():
+    sp = ZoneInfo("America/Sao_Paulo")
+    ruim = marco_publicacao_concluida("r1", "UC1", "vid", "T", {}, "ontem à tarde", Q, sp)
+    assert ruim.tipo == "publicacao.agendada" and ruim.titulo == "Vídeo longo agendado no YouTube"
+    assert ruim.detalhe["publicar_em"] == "ontem à tarde"
+    aware = marco_publicacao_concluida("r1", "UC1", "vid", "T", {}, datetime(2026, 12, 3, 23, 0, tzinfo=UTC), Q, sp)
+    assert aware.titulo == "Vídeo longo agendado para 03/12 às 20:00"
+    assert aware.detalhe["publicar_em"] == "2026-12-03T23:00:00.000000+00:00"
+    ingenua = marco_publicacao_concluida("r1", "UC1", "vid", "T", {}, datetime(2026, 12, 3, 23, 0), Q, sp)
+    assert ingenua.titulo == "Vídeo longo agendado para 03/12 às 20:00"
+    texto = marco_publicacao_concluida("r1", "UC1", "vid", "T", {}, "2026-12-03T23:00:00", Q, sp)
+    assert texto.titulo == "Vídeo longo agendado para 03/12 às 20:00"
+
+
+def test_detalhe_serializa_em_json_puro():
+    import json
+
+    ini = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+    marcos = [
+        marco_publicacao_concluida("r1", "UC1", "vid", "T", {}, datetime(2026, 12, 3, 23, 0, tzinfo=UTC), Q, ZoneInfo("UTC")),
+        marco_agendamento_cancelado("e1", "r1", "UC1", "vid", "T", datetime(2026, 12, 10, 12, 0, tzinfo=UTC), Q, "c1"),
+        marco_video_editado("c1", "r1", "UC1", "T", {}, {"palavras_legenda": 4, "beats": ["b1"]}, Q),
+        marco_sessao_mente("s1", "UC1", "ciclo_diario", "concluida", None, 2, 0.5, ini, ini.replace(minute=5), None, None),
+    ]
+    for m in marcos:
+        json.dumps(m.detalhe)

@@ -82,6 +82,15 @@ def test_envio_agendado_grava_publicacao_agendada(estudio, tmp_path):
     assert linha["ator"] == "mente" and linha["conta_id"] == "dono"
 
 
+def test_tabela_ausente_nao_impede_a_publicacao(estudio, tmp_path):
+    banco, settings = estudio
+    run = _run_no_banco(banco, tmp_path)
+    with banco.connection() as conn:
+        conn.execute("DROP TABLE atividades")
+    estado = _publicar(run, FakeCliente(), settings, canal_id=CANAL, ator="criador", conta_id="c1")
+    assert estado.etapa == "concluida" and estado.video_id == "vid123"
+
+
 def test_falha_do_youtube_grava_publicacao_falhou_e_relevanta(estudio, tmp_path):
     banco, settings = estudio
     run = _run_no_banco(banco, tmp_path)

@@ -89,6 +89,19 @@ def test_filtros_categoria_repetida_ator_e_periodo(client, services):
     assert client.get("/api/canais/UC1/atividades?de=ontem").status_code == 422
 
 
+def test_depois_combinado_com_categoria_e_ator_continua_filtrando(client, services):
+    db = services.commands.db
+    _marco(db, "mente.ativada", "base", _t(hora=9), ator="mente")
+    _marco(db, "mente.ativada", "m", _t(hora=10), ator="mente")
+    _marco(db, "mente.ativada", "c", _t(hora=11), ator="criador")
+    _marco(db, "fluxo.criado", "f", _t(hora=12), ator="mente")
+    base = next(i["id"] for i in client.get("/api/canais/UC1/atividades").json()["itens"] if i["chave"].endswith(":base"))
+    assert _ids(client.get(f"/api/canais/UC1/atividades?depois={base}")) == ["f", "c", "m"]
+    assert _ids(client.get(f"/api/canais/UC1/atividades?depois={base}&categoria=mente")) == ["c", "m"]
+    assert _ids(client.get(f"/api/canais/UC1/atividades?depois={base}&ator=mente")) == ["f", "m"]
+    assert _ids(client.get(f"/api/canais/UC1/atividades?depois={base}&categoria=mente&ator=mente")) == ["m"]
+
+
 def test_periodo_usa_o_dia_local(client, services):
     # 02:30Z de 05/12 = 23:30 de 04/12 em São Paulo
     _marco(services.commands.db, "mente.ativada", "x", datetime(2026, 12, 5, 2, 30, tzinfo=UTC))

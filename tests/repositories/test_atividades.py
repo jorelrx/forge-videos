@@ -50,6 +50,21 @@ def test_depois_traz_os_mais_antigos_primeiro_sem_perder_os_do_meio(db):
     assert [i["chave"][-1] for i in segunda] == ["e", "d"]
 
 
+def test_antes_com_mesmo_instante_desempata_por_id_sem_repetir_nem_pular(db):
+    for ident in "abcde":
+        registrar(db, _m("mente.ativada", ident, quando=_quando(hora=9)))
+    registrar(db, _m("mente.ativada", "f", quando=_quando(hora=8)))
+    repo = AtividadesRepository(db)
+    vistos, cursor = [], None
+    while True:
+        pagina = repo.listar("UC1", limite=2, antes=cursor)
+        vistos += [i["chave"][-1] for i in pagina]
+        if len(pagina) < 2:
+            break
+        cursor = pagina[-1]["id"]
+    assert vistos == ["e", "d", "c", "b", "a", "f"]
+
+
 def test_listar_devolve_detalhe_lido(db):
     registrar(db, _m("mente.ativada", "a", detalhe={"x": 1}))
     item = AtividadesRepository(db).listar("UC1")[0]

@@ -1,6 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 from fastapi import Request
@@ -32,9 +33,14 @@ from forge.repositories.comandos import IdempotencyConflict
 from forge.repositories.connection import Database
 from forge.repositories.schema import init_db
 from forge.repositories.migracao_producao_canal import vincular_publicacoes_legadas
+from forge.infrastructure.logging import get_logger
+from forge.services.atividades_retroativas import preencher_uma_vez
 from forge.services.studio import ControlPlaneService
 from forge.services.studio_query import StudioQueryService
 from forge.services.saude import StudioHealthService, _default_probes
+
+log = get_logger(__name__)
+
 
 @dataclass(frozen=True)
 class ApiServices:
@@ -76,6 +82,12 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     liberar_analises_orfas(resolved.commands.db)
     liberar_lotes_orfaos(resolved.commands.db)
     liberar_sessoes_orfas(resolved.commands.db)
+    try:
+        preencher_uma_vez(
+            resolved.commands.db, resolved.settings.studio_runs_dir,
+            ZoneInfo(resolved.settings.mente_canal_fuso))
+    except Exception as erro:  # noqa: BLE001 — o diário nunca impede a API de subir
+        log.warning("atividades_retroativas_falhou", erro=str(erro))
     app.state.oidc = resolved.oidc or GoogleOIDC(resolved.settings)
     app.state.vinculo = resolved.vinculo or VinculoGoogle(resolved.settings)
 

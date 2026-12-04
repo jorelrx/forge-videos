@@ -738,6 +738,10 @@ def test_linha_do_tempo_em_todo_tipo_inclusive_pausada_e_pedido_video(repo, sid)
 def test_linha_do_tempo_descricao(repo, sid):
     d = _fs_tempo(repo, sid)["linha_do_tempo"].descricao
     assert AVISO_DADOS in d and "Não gasta cota." in d
+    assert "cortados" in d
+    # o aviso de corte é só desta ferramenta
+    estudos = _montar_estudos(repo, sid)
+    assert "cortados" not in estudos["listar_referencias"].descricao
 
 
 def test_linha_do_tempo_so_marcos_do_canal_formato_e_ordem(repo, sid):

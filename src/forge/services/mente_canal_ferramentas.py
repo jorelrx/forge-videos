@@ -212,7 +212,7 @@ def _ferramentas_de_estudo(
         Ferramenta(
             "listar_referencias",
             "Canais de referência deste canal: os que o criador pôs na lista e os sugeridos "
-            "(por busca, destaque ou estudo), com estado, origem e título. Não gasta cota. Resposta longa é cortada por tamanho e `cortados` diz quantos marcos ficaram de fora."
+            "(por busca, destaque ou estudo), com estado, origem e título. Não gasta cota."
             + AVISO_DADOS,
             EntradaVazia,
             lambda e: estudos.listar_referencias(),
@@ -653,7 +653,7 @@ def montar_ferramentas(
             "gerados, publicações, ciclos da Mente, decisões, fluxos e estudos. Filtros: desde e "
             "ate (dias locais, inclusivos, no fuso devolvido), categoria (producao, publicacao, "
             "mente, decisao, fluxo ou estudo) e limite (1 a 50, padrão 20). Cada marco traz tipo, "
-            "ocorrido_em, ator, titulo, texto e os ids de run, sessão e fluxo. Não gasta cota."
+            "ocorrido_em, ator, titulo, texto e os ids de run, sessão e fluxo. Não gasta cota. Resposta longa é cortada por tamanho; `cortados` diz quantos marcos ficaram de fora."
             + AVISO_DADOS,
             EntradaLinhaDoTempo,
             linha_do_tempo,

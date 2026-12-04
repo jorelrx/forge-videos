@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { GraficoBarrasEmpilhadas } from "./grafico-barras-empilhadas";
 import { GraficoBarrasOrdenadas } from "./grafico-barras-ordenadas";
+import { larguraDeTexto } from "./eixos";
 
 const series = [
   { id: "pesquisa", rotulo: "Pesquisa", cor: "var(--e-pesquisa)" },
@@ -39,6 +40,17 @@ describe("GraficoBarrasEmpilhadas", () => {
   });
 });
 
+describe("GraficoBarrasEmpilhadas, texto da ponta", () => {
+  it("o total com unidade não sai do SVG", () => {
+    const { container } = render(<GraficoBarrasEmpilhadas series={series} comTotal rotulo="r" unidade="min"
+      linhas={[{ id: "g", nome: "Grande", valores: { pesquisa: 100000, roteiro: 23500, audio: 0 } }]}/>);
+    const t = container.querySelector("[data-total]")!;
+    expect(t.textContent).toBe("123,5 mil min");
+    const fim = Number(t.getAttribute("x")) + larguraDeTexto(t.textContent ?? "");
+    expect(fim).toBeLessThanOrEqual(Number(container.querySelector("svg")!.getAttribute("width")));
+  });
+});
+
 describe("GraficoBarrasOrdenadas", () => {
   const itens = [
     { id: "story", rotulo: "story", valor: 25 }, { id: "fact", rotulo: "fact_check", valor: 53 }, { id: "ret", rotulo: "retention", valor: 23 },
@@ -60,6 +72,18 @@ describe("GraficoBarrasOrdenadas", () => {
     const { container } = render(<GraficoBarrasOrdenadas itens={itens} limite={2} rotulo="r" unidade="notas"/>);
     expect([...container.querySelectorAll("[data-item]")].map((e) => e.getAttribute("data-item"))).toEqual(["fact", "story", "outros"]);
     expect(container.querySelector("[data-item='outros'] [data-valor]")?.textContent).toBe("23");
+  });
+  it("o valor da ponta não sai do SVG (formatador padrão e personalizado)", () => {
+    const { container, rerender } = render(<GraficoBarrasOrdenadas itens={[{ id: "a", rotulo: "A", valor: 123500 }]} rotulo="r" unidade="u"/>);
+    const svg = container.querySelector("svg")!;
+    const fim = () => {
+      const t = container.querySelector("[data-valor]")!;
+      return Number(t.getAttribute("x")) + larguraDeTexto(t.textContent ?? "");
+    };
+    expect(container.querySelector("[data-valor]")?.textContent).toBe("123,5 mil");
+    expect(fim()).toBeLessThanOrEqual(Number(svg.getAttribute("width")));
+    rerender(<GraficoBarrasOrdenadas itens={[{ id: "a", rotulo: "A", valor: 5 }]} formatar={() => "12345678901234567890"} rotulo="r" unidade="u"/>);
+    expect(fim()).toBeLessThanOrEqual(Number(svg.getAttribute("width")));
   });
   it("lista vazia e tudo zero não geram NaN; rótulo comprido tem title", () => {
     const nome = "Origem de tráfego com um nome bem mais comprido que a coluna";

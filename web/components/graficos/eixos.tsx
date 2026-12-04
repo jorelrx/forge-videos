@@ -23,6 +23,17 @@ export function GradeDeValor({ marcas, escala, y1, y2, formatar, sufixo }: {
   );
 }
 
+// Estimativa da largura de um texto de 11,5 px com numerais tabulares.
+export function larguraDeTexto(texto: string, pxPorCaractere = 6.5): number {
+  return Math.ceil(texto.length * pxPorCaractere);
+}
+
+// Espaço à direita da área do gráfico para o maior texto escrito na ponta das barras (8 px de folga + texto + margem).
+export function reservaDeTexto(textos: string[]): number {
+  const maior = Math.max(0, ...textos.map((t) => larguraDeTexto(t)));
+  return Math.max(24, maior + 12);
+}
+
 // Barra horizontal de `x` a `x + comprimento`, centrada em `y`. Só a ponta do dado (direita) é arredondada;
 // o raio nunca passa de 4, da metade da espessura nem do comprimento.
 export function caminhoDeBarra(x: number, y: number, comprimento: number, espessura: number, arredondar: boolean): string {

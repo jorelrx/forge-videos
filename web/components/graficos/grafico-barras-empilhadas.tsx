@@ -3,14 +3,13 @@
 import { escalaLinear, marcasDeEixo, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
 import { useLargura } from "./largura";
-import { GradeDeValor, RotuloDeLinha, caminhoDeBarra } from "./eixos";
+import { GradeDeValor, RotuloDeLinha, caminhoDeBarra, reservaDeTexto } from "./eixos";
 
 export interface SerieGrafico { id: string; rotulo: string; cor: string }
 export interface LinhaEmpilhada { id: string; nome: string; nota?: string; valores: Record<string, number | null> }
 
 const COLUNA_MAXIMA = 180;
 const DIREITA = 16;
-const RESERVA_TOTAL = 72;
 const ALTURA_LINHA = 44;
 const ESPESSURA = 16;
 const TOPO = 12;
@@ -29,7 +28,7 @@ export function GraficoBarrasEmpilhadas({ series, linhas, rotulo, unidade, forma
   const marcas = marcasDeEixo(Math.max(0, ...somas));
   const teto = marcas[marcas.length - 1];
   const x0 = coluna;
-  const x1 = Math.max(x0 + 1, largura - DIREITA - (comTotal ? RESERVA_TOTAL : 0));
+  const x1 = Math.max(x0 + 1, largura - (comTotal ? reservaDeTexto(somas.map((t) => `${formatar(t)} ${unidade}`)) : DIREITA));
   const escala = escalaLinear([0, teto], [x0, x1]);
   const y1 = TOPO;
   const y2 = TOPO + ALTURA_LINHA * linhas.length;

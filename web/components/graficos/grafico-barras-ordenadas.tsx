@@ -3,12 +3,11 @@
 import { escalaLinear, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
 import { useLargura } from "./largura";
-import { RotuloDeLinha, caminhoDeBarra } from "./eixos";
+import { RotuloDeLinha, caminhoDeBarra, reservaDeTexto } from "./eixos";
 
 export interface ItemOrdenado { id: string; rotulo: string; valor: number; detalhe?: string }
 
 const COLUNA_MAXIMA = 180;
-const RESERVA_VALOR = 56;
 const ALTURA_LINHA = 30;
 const ESPESSURA = 14;
 const TOPO = 4;
@@ -29,7 +28,7 @@ export function GraficoBarrasOrdenadas({ itens, rotulo, unidade, formatar = nume
     : ordenados;
   const maior = Math.max(0, ...visiveis.map((i) => i.valor));
   const x0 = coluna;
-  const x1 = Math.max(x0 + 1, largura - RESERVA_VALOR);
+  const x1 = Math.max(x0 + 1, largura - reservaDeTexto(visiveis.map((i) => formatar(i.valor))));
   const escala = escalaLinear([0, maior > 0 ? maior : 1], [x0, x1]);
   const altura = TOPO * 2 + ALTURA_LINHA * visiveis.length;
 

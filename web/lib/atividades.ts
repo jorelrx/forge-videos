@@ -149,6 +149,13 @@ export function agruparPorDia(linhas: LinhaMarco[], fuso: string): { dia: string
   return saida;
 }
 
+/** Marco estritamente mais antigo que `limite` pelo par `(ocorrido_em, id)`, a ordem da lista. */
+export function maisAntigoQue(marco: Marco, limite: Marco): boolean {
+  const a = Date.parse(marco.ocorrido_em);
+  const b = Date.parse(limite.ocorrido_em);
+  return a < b || (a === b && marco.id < limite.id);
+}
+
 export function juntarMarcos(atuais: Marco[], novos: Marco[]): Marco[] {
   const porId = new Map<number, Marco>();
   for (const m of [...atuais, ...novos]) porId.set(m.id, m);
@@ -194,8 +201,8 @@ export function resumoDoDia(resumo: DiaResumo | undefined): string {
   const parte = (n: number, um: string, varios: string) => (n > 0 ? `${n} ${n === 1 ? um : varios}` : null);
   return [
     parte(soma("video.criado"), "vídeo criado", "vídeos criados"),
-    parte(resumo.videos.concluidos, "concluído", "concluídos"),
-    parte(resumo.videos.falhas, "falha", "falhas"),
+    parte(soma("video.concluido"), "concluído", "concluídos"),
+    parte(soma("video.falhou"), "falha", "falhas"),
     parte(soma("publicacao.enviada", "publicacao.agendada"), "envio ao YouTube", "envios ao YouTube"),
     parte(soma("decisao.aprovada", "decisao.recusada", "decisao.dispensada"), "decisão", "decisões"),
   ].filter((p): p is string => p !== null).join(" · ");

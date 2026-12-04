@@ -51,7 +51,7 @@ function resumoCom(dias = 14): ResumoAtividades {
     const dia = new Date(Date.UTC(2026, 11, 4 - i)).toISOString().slice(0, 10);
     lista.push({ dia, tipos: {} as Record<string, number>, videos: { concluidos: 0, falhas: 0 } });
   }
-  lista[lista.length - 1] = { dia: "2026-12-04", tipos: { "video.criado": 2, "publicacao.enviada": 1 }, videos: { concluidos: 2, falhas: 1 } };
+  lista[lista.length - 1] = { dia: "2026-12-04", tipos: { "video.criado": 2, "video.concluido": 2, "video.falhou": 1, "publicacao.enviada": 1 }, videos: { concluidos: 2, falhas: 1 } };
   lista[lista.length - 2] = { dia: "2026-12-03", tipos: { "referencia.adicionada": 3 }, videos: { concluidos: 1, falhas: 0 } };
   return { fuso: "America/Sao_Paulo", dias: lista };
 }
@@ -192,6 +192,58 @@ describe("LinhaDoTempo", () => {
     const primeira = container.querySelector("ol.linha-tempo-lista li");
     expect(primeira?.textContent).toContain("Decisão nova");
     expect(screen.getByText("Ao vivo")).not.toBeNull();
+  });
+
+  it("com mais páginas a caminho, a sondagem descarta o que é mais antigo que a lista carregada", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const f = fontes({ itens: [CONCLUIDO, DISPENSADO], proximo: 9 });
+    const novo = marco(11, { tipo: "decisao.aprovada", categoria: "decisao", titulo: "Decisão nova", ocorrido_em: "2026-12-04T14:50:00+00:00" });
+    const velho = marco(12, { tipo: "decisao.aprovada", categoria: "decisao", titulo: "Retroativo velho", origem: "retroativo", ocorrido_em: "2026-12-01T10:00:00+00:00" });
+    (f.lista as ReturnType<typeof vi.fn>).mockImplementation(async (_c: string, filtro: { depois?: number }) =>
+      filtro.depois === undefined ? { itens: [CONCLUIDO, DISPENSADO], proximo: 9 } : { itens: [novo, velho], proximo: null });
+    render(<LinhaDoTempo canal="c1" fontes={f} agora={AGORA} />);
+    await screen.findByRole("heading", { name: /Hoje/ });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.getByText("Decisão nova")).not.toBeNull();
+    expect(screen.queryByText("Retroativo velho")).toBeNull();
+    expect(screen.getByRole("button", { name: "Carregar mais" })).not.toBeNull();
+  });
+
+  it("com tudo carregado, a sondagem acrescenta também o que é mais antigo", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const f = fontes({ itens: [CONCLUIDO, DISPENSADO], proximo: null });
+    const novo = marco(11, { tipo: "decisao.aprovada", categoria: "decisao", titulo: "Decisão nova", ocorrido_em: "2026-12-04T14:50:00+00:00" });
+    const velho = marco(12, { tipo: "decisao.aprovada", categoria: "decisao", titulo: "Retroativo velho", origem: "retroativo", ocorrido_em: "2026-12-01T10:00:00+00:00" });
+    (f.lista as ReturnType<typeof vi.fn>).mockImplementation(async (_c: string, filtro: { depois?: number }) =>
+      filtro.depois === undefined ? { itens: [CONCLUIDO, DISPENSADO], proximo: null } : { itens: [novo, velho], proximo: null });
+    render(<LinhaDoTempo canal="c1" fontes={f} agora={AGORA} />);
+    await screen.findByRole("heading", { name: /Hoje/ });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(screen.getByText("Decisão nova")).not.toBeNull();
+    expect(screen.getByText("Retroativo velho")).not.toBeNull();
+  });
+
+  it("resposta atrasada da sondagem de um filtro antigo é ignorada", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const atrasado = marco(50, { tipo: "decisao.aprovada", categoria: "decisao", titulo: "Sondagem do filtro antigo", ocorrido_em: "2026-12-04T14:55:00+00:00" });
+    const atual = marco(51, { tipo: "decisao.aprovada", categoria: "decisao", titulo: "Do filtro atual", ator: "mente", ocorrido_em: "2026-12-04T14:00:00+00:00" });
+    let soltar: (p: PaginaMarcos) => void = () => {};
+    const f = fontes();
+    (f.lista as ReturnType<typeof vi.fn>).mockImplementation((_c: string, filtro: { ator?: string; depois?: number }) => {
+      if (filtro.ator) return Promise.resolve({ itens: [atual], proximo: null });
+      if (filtro.depois !== undefined) return new Promise<PaginaMarcos>((resolve) => { soltar = resolve; });
+      return Promise.resolve(PAGINA);
+    });
+    render(<LinhaDoTempo canal="c1" fontes={f} agora={AGORA} />);
+    await screen.findByRole("heading", { name: /Hoje/ });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });  // sondagem do filtro antigo fica pendente
+
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    await user.click(within(screen.getByRole("group", { name: "Autor" })).getByRole("button", { name: "Mente" }));
+    expect(await screen.findByText("Do filtro atual")).not.toBeNull();
+    await act(async () => { soltar({ itens: [atrasado], proximo: null }); });
+    expect(screen.queryByText("Sondagem do filtro antigo")).toBeNull();
+    expect(screen.getByText("Do filtro atual")).not.toBeNull();
   });
 
   it("a cada 4 consultas relê também o resumo", async () => {

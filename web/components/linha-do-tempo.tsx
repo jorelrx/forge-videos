@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  agruparPorDia, agruparVizinhos, destinoDoMarco, diaLocal, fontesAtividades, fundirGemeos, horaLocal, juntarMarcos,
+  agruparPorDia, agruparVizinhos, destinoDoMarco, diaLocal, fontesAtividades, fundirGemeos, horaLocal, juntarMarcos, maisAntigoQue,
   resumoDoDia, ROTULO_ATOR, ROTULO_CATEGORIA, ROTULO_ESTADO, tituloDoDia,
   type Ator, type Categoria, type FiltroMarcos, type FontesAtividades, type LinhaMarco, type Marco, type ResumoAtividades,
 } from "../lib/atividades";
@@ -152,9 +152,14 @@ export function LinhaDoTempo({ canal, fontes = fontesAtividades, agora = () => n
         if (!vigente()) return;
         const corrente = leituraRef.current;
         if (corrente && corrente.chave === chave) {
+          // Com mais páginas a caminho, o que é mais antigo que a lista (retroativo de id alto) não entra
+          // aqui: "Carregar mais" o traz em ordem, sem buracos nos dias de baixo.
+          const ultimo = corrente.marcos[corrente.marcos.length - 1];
+          const itens = maior !== null && corrente.proximo !== null && ultimo
+            ? pagina.itens.filter((m) => !maisAntigoQue(m, ultimo)) : pagina.itens;
           gravarLeitura({
             ...corrente,
-            marcos: juntarMarcos(corrente.marcos, pagina.itens),
+            marcos: juntarMarcos(corrente.marcos, itens),
             // Só a leitura sem âncora traz o cursor do passado; a de `depois` não mexe nele.
             proximo: maior === null ? pagina.proximo : corrente.proximo,
           });

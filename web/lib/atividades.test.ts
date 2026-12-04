@@ -126,15 +126,20 @@ describe("juntarMarcos", () => {
 
 describe("resumoDoDia", () => {
   it("monta as partes com singular e plural e some com as vazias", () => {
-    expect(resumoDoDia({ dia: "d", tipos: { "video.criado": 2, "publicacao.enviada": 1, "decisao.aprovada": 1 },
-      videos: { concluidos: 2, falhas: 1 } }))
+    expect(resumoDoDia({ dia: "d", tipos: { "video.criado": 2, "video.concluido": 2, "video.falhou": 1,
+      "publicacao.enviada": 1, "decisao.aprovada": 1 }, videos: { concluidos: 2, falhas: 1 } }))
       .toBe("2 vídeos criados · 2 concluídos · 1 falha · 1 envio ao YouTube · 1 decisão");
-    expect(resumoDoDia({ dia: "d", tipos: { "video.criado": 1, "publicacao.enviada": 1, "publicacao.agendada": 1,
+    expect(resumoDoDia({ dia: "d", tipos: { "video.criado": 1, "video.concluido": 1, "video.falhou": 2,
+      "publicacao.enviada": 1, "publicacao.agendada": 1,
       "decisao.aprovada": 1, "decisao.recusada": 1, "decisao.dispensada": 1 }, videos: { concluidos: 1, falhas: 2 } }))
       .toBe("1 vídeo criado · 1 concluído · 2 falhas · 2 envios ao YouTube · 3 decisões");
     expect(resumoDoDia({ dia: "d", tipos: { "decisao.recusada": 1 }, videos: { concluidos: 0, falhas: 0 } })).toBe("1 decisão");
     expect(resumoDoDia({ dia: "d", tipos: {}, videos: { concluidos: 0, falhas: 0 } })).toBe("");
     expect(resumoDoDia(undefined)).toBe("");
+  });
+  it("concluídos e falhas vêm dos marcos do dia, não da contagem por criação", () => {
+    expect(resumoDoDia({ dia: "d", tipos: { "video.concluido": 1 }, videos: { concluidos: 4, falhas: 3 } })).toBe("1 concluído");
+    expect(resumoDoDia({ dia: "d", tipos: {}, videos: { concluidos: 4, falhas: 3 } })).toBe("");
   });
 });
 

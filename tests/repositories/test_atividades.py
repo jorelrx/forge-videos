@@ -39,6 +39,17 @@ def test_listar_ordena_por_tempo_e_pagina_pelo_par(db):
     assert [i["chave"][-1] for i in repo.listar("UC1", depois=primeira[0]["id"])] == ["c"]  # id maior que o de "b"
 
 
+def test_depois_traz_os_mais_antigos_primeiro_sem_perder_os_do_meio(db):
+    for n, ident in enumerate("abcdefg"):
+        registrar(db, _m("mente.ativada", ident, quando=_quando(hora=8 + n)))
+    repo = AtividadesRepository(db)
+    base = repo.listar("UC1", limite=7)[-1]["id"]  # id de "a"
+    primeira = repo.listar("UC1", depois=base, limite=2)
+    assert [i["chave"][-1] for i in primeira] == ["c", "b"]  # os dois mais antigos, do mais novo ao mais antigo
+    segunda = repo.listar("UC1", depois=max(i["id"] for i in primeira), limite=2)
+    assert [i["chave"][-1] for i in segunda] == ["e", "d"]
+
+
 def test_listar_devolve_detalhe_lido(db):
     registrar(db, _m("mente.ativada", "a", detalhe={"x": 1}))
     item = AtividadesRepository(db).listar("UC1")[0]

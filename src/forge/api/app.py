@@ -8,6 +8,7 @@ from fastapi import Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from forge.api.errors import ApiError, ApiErrorDetail, transition_error, not_found, validation_error
+from forge.api.routes.atividades import atividades_router
 from forge.api.routes.board import board_router
 from forge.api.routes.shorts import shorts_router
 from forge.api.routes.mente_canal import mente_canal_router
@@ -146,6 +147,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
         return response
 
     app.include_router(board_router, prefix="/api")
+    app.include_router(atividades_router, prefix="/api")
     app.include_router(insights.insights_router, prefix="/api")
     app.include_router(runs.runs_router, prefix="/api")
     app.include_router(shorts_router, prefix="/api")

@@ -58,10 +58,17 @@ class AtividadesRepository:
             if ate is not None:
                 sql += " AND ocorrido_em < ?"
                 args.append(instante(ate))
-            sql += " ORDER BY ocorrido_em DESC, id DESC LIMIT ?"
+            if depois is not None:
+                # os `limite` mais antigos desde `depois`: quem sondou pega o resto na próxima volta
+                sql += " ORDER BY id ASC LIMIT ?"
+            else:
+                sql += " ORDER BY ocorrido_em DESC, id DESC LIMIT ?"
             args.append(limite)
             rows = conn.execute(sql, args).fetchall()
-        return [_item(r) for r in rows]
+        itens = [_item(r) for r in rows]
+        if depois is not None:
+            itens.reverse()
+        return itens
 
     def contagem_por_tipo(self, canal: str, de: datetime, ate: datetime) -> list[tuple[str, str]]:
         """`(ocorrido_em, tipo)` do período; quem agrupa por dia local é o chamador."""

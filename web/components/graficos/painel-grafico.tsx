@@ -14,7 +14,7 @@ export function PainelGrafico({ titulo, subtitulo, legenda, fonte, lidoEm, nota,
   const [emTabela, setEmTabela] = useState(false);
   const mostrarTabela = emTabela && tabela !== undefined;
   const lido = lidoEm ? new Date(lidoEm) : null;
-  const lidoTexto = lido && !Number.isNaN(lido.getTime()) ? lido.toLocaleString("pt-BR") : null;
+  const lidoTexto = lido && !Number.isNaN(lido.getTime()) ? lido.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : null;
 
   let corpo: ReactNode;
   if (vazio) corpo = <p className="empty-state">{vazio}</p>;
@@ -24,8 +24,10 @@ export function PainelGrafico({ titulo, subtitulo, legenda, fonte, lidoEm, nota,
   return (
     <section className="panel painel-grafico" aria-label={titulo}>
       <header>
-        <h3>{titulo}</h3>
-        {subtitulo ? <p>{subtitulo}</p> : null}
+        <div className="painel-grafico-titulo">
+          <h3>{titulo}</h3>
+          {subtitulo ? <p>{subtitulo}</p> : null}
+        </div>
         {legenda && legenda.length > 0 ? (
           <ul className="legenda-grafico">
             {legenda.map((item) => (

@@ -46,6 +46,11 @@ describe("PainelGrafico", () => {
     expect(screen.getByText("Concluído")).toBeTruthy();
     expect(screen.getByText(/Fonte: arquivos de revisão/)).toBeTruthy();
     expect(screen.getByText(/lido em 04\/12\/2026/)).toBeTruthy();
+    expect(screen.getByText(/Fonte:/).textContent).not.toMatch(/\d{2}:\d{2}:\d{2}/);
+    const titulo = screen.getByRole("heading", { name: "Rodadas" });
+    const subtitulo = screen.getByText("por vídeo");
+    expect(subtitulo.parentElement).toBe(titulo.parentElement);
+    expect(subtitulo.parentElement?.querySelector(".legenda-grafico")).toBeNull();
     expect(screen.queryByRole("button", { name: "Ver como tabela" })).toBeNull();
   });
   it("alterna entre gráfico e tabela", async () => {

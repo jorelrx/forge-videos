@@ -2832,8 +2832,9 @@ button.nav-item {
   gap: var(--s-3);
   padding: var(--s-3) var(--s-4) 0;
 }
-.painel-grafico > header h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
-.painel-grafico > header p { margin: 0; color: var(--muted); font-size: var(--text-xs); }
+.painel-grafico-titulo { min-width: 0; }
+.painel-grafico-titulo h3 { margin: 0; font-size: var(--text-md); font-weight: 600; }
+.painel-grafico-titulo p { margin: 2px 0 0; color: var(--muted); font-size: var(--text-xs); text-align: left; }
 .painel-grafico-corpo { padding: var(--s-2) var(--s-4) var(--s-3); min-width: 0; }
 .painel-grafico-tabela { overflow-x: auto; }
 .painel-grafico > footer {

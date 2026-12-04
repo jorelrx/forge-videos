@@ -30,7 +30,7 @@ function veioDeInterativo(alvo: EventTarget, linha: Element): boolean {
   return el !== null && el !== undefined && linha.contains(el);
 }
 
-export function TabelaDados<T>({ colunas, linhas, chave, legenda, ordemInicial, aoOrdenar, aoClicarLinha, vazio = "Nenhum dado." }: {
+export function TabelaDados<T>({ colunas, linhas, chave, legenda, ordemInicial, aoOrdenar, aoClicarLinha, alturaMaxima, vazio = "Nenhum dado." }: {
   colunas: ColunaTabela<T>[];
   linhas: T[];
   chave: (linha: T) => string;
@@ -38,6 +38,8 @@ export function TabelaDados<T>({ colunas, linhas, chave, legenda, ordemInicial, 
   ordemInicial?: { coluna: string; sentido: Sentido };
   aoOrdenar?: (coluna: string, sentido: Sentido) => void;
   aoClicarLinha?: (linha: T) => void;
+  // px; com ela o invólucro rola na vertical e o cabeçalho fica fixo no topo.
+  alturaMaxima?: number;
   vazio?: string;
 }) {
   const [ordem, setOrdem] = useState<{ coluna: string; sentido: Sentido } | null>(ordemInicial ?? null);
@@ -75,7 +77,11 @@ export function TabelaDados<T>({ colunas, linhas, chave, legenda, ordemInicial, 
   }
 
   return (
-    <div className="table-wrap">
+    <div
+      className="table-wrap"
+      style={alturaMaxima !== undefined ? { maxHeight: alturaMaxima, overflowY: "auto" } : undefined}
+      data-rolagem={alturaMaxima !== undefined ? "" : undefined}
+    >
       <table className="tabela-dados">
         <caption className="sr-only">{legenda}</caption>
         <thead>

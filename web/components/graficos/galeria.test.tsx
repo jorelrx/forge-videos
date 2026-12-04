@@ -5,7 +5,7 @@ import { render } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { FiltrosPainel, GraficoBarrasEmpilhadas, GraficoBarrasOrdenadas, GraficoColunas, GraficoFaixa, GraficoLinha, Indicador, Indicadores, Minigrafico, PainelGrafico, TabelaDados, type ColunaTabela } from "./index";
 import { duracaoCurta, percentual, tempoDeVideo } from "../../lib/graficos";
-import { ETAPAS, MEDIANA_CANAL_D7, RESUMO_POR_FLUXO, type ResumoFluxo, NOTAS_POR_DIMENSAO, RETENCAO, RODADAS, SECOES, TEMPO_POR_ETAPA, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
+import { COMPARACAO, ETAPAS, MEDIANA_CANAL_D7, RESUMO_POR_FLUXO, type ResumoFluxo, NOTAS_POR_DIMENSAO, RETENCAO, RODADAS, RODADAS_AGRUPADAS, SECOES, TABELA_ALTA, TEMPO_POR_ETAPA, VIEWS_COM_PEQUENO, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
 
 const FILTROS = [
   { id: "formato", rotulo: "Formato", tipo: "segmentado" as const, valor: "longo", opcoes: [{ valor: "longo", rotulo: "Longo" }, { valor: "short", rotulo: "Short" }] },
@@ -23,7 +23,7 @@ const tabelaResumo = (
 );
 
 function Galeria() {
-  const serie = VIEWS_POR_DIA.map((d) => d.valores.views ?? 0);
+  const serie = VIEWS_POR_DIA.map((d) => d.valores.views);
   return (
     <>
       <FiltrosPainel filtros={FILTROS} aoMudar={() => {}} />
@@ -68,6 +68,13 @@ function Galeria() {
       <PainelGrafico titulo="Views por dia" subtitulo="últimos 14 dias" fonte="YouTube Analytics">
         <GraficoColunas series={[{ id: "views", rotulo: "Views", cor: "var(--mark)" }]} colunas={VIEWS_POR_DIA} rotulo="Views por dia" unidade="views" />
       </PainelGrafico>
+      <PainelGrafico titulo="Views por dia, com valor minúsculo" subtitulo="o 3 e o 12 continuam visíveis ao lado de 5.000" fonte="YouTube Analytics">
+        <GraficoColunas series={[{ id: "views", rotulo: "Views", cor: "var(--mark)" }]} colunas={VIEWS_COM_PEQUENO} rotulo="Views por dia, com valor minúsculo" unidade="views" />
+      </PainelGrafico>
+      <PainelGrafico titulo="Rodadas com marca agrupada" subtitulo="8 vídeos em 3 rodadas, 3 deles falharam" fonte="arquivos de revisão"
+        legenda={[{ rotulo: "Concluído", cor: "var(--mark)", forma: "ponto" }, { rotulo: "Falhou", cor: "var(--mark-crit)", forma: "anel" }]}>
+        <GraficoFaixa linhas={RODADAS_AGRUPADAS} rotulo="Rodadas com marca agrupada" unidade="rodadas" />
+      </PainelGrafico>
       <PainelGrafico titulo="Notas do revisor por dimensão" fonte="arquivos de revisão">
         <GraficoBarrasOrdenadas itens={NOTAS_POR_DIMENSAO} rotulo="Notas do revisor por dimensão" unidade="notas" />
       </PainelGrafico>
@@ -88,8 +95,24 @@ function Galeria() {
           formatarX={(x) => tempoDeVideo(x * 700)} formatarY={(y) => percentual(y)}
         />
       </PainelGrafico>
+      <PainelGrafico
+        titulo="Comparação de duas curvas" fonte="YouTube Analytics"
+        legenda={[{ rotulo: "Vídeo A", cor: "var(--mark)", forma: "traco" }, { rotulo: "Vídeo B", cor: "var(--mark-neutral)", forma: "traco" }]}
+      >
+        <GraficoLinha
+          rotulo="Comparação de duas curvas" dominioX={[0, 1]} maxY={1}
+          series={[
+            { id: "a", rotulo: "Vídeo A", cor: "var(--mark)", pontos: COMPARACAO.a },
+            { id: "b", rotulo: "Vídeo B", cor: "var(--mark-neutral)", pontos: COMPARACAO.b },
+          ]}
+          formatarX={(x) => tempoDeVideo(x * 700)} formatarY={(y) => percentual(y)}
+        />
+      </PainelGrafico>
       <PainelGrafico titulo="Resumo por fluxo" fonte="execuções e YouTube Analytics">
         {tabelaResumo}
+      </PainelGrafico>
+      <PainelGrafico titulo="Tabela alta com cabeçalho fixo" subtitulo="alturaMaxima de 240 px" fonte="execuções e YouTube Analytics">
+        <TabelaDados colunas={COLUNAS_RESUMO} linhas={TABELA_ALTA} chave={(l) => l.id} legenda="Tabela alta" alturaMaxima={240} />
       </PainelGrafico>
     </>
   );
@@ -101,11 +124,15 @@ it("a galeria desenha sem NaN nem undefined", () => {
   expect(container.innerHTML).not.toContain("undefined");
   expect(container.querySelector(".indicadores .indicador")).toBeTruthy();
   expect(container.querySelector(".painel-grafico")).toBeTruthy();
-  expect(container.querySelectorAll(".grafico-faixa")).toHaveLength(2);
+  expect(container.querySelectorAll(".grafico-faixa")).toHaveLength(3);
+  expect(container.querySelector(".grafico-marca-grupo-falha")).toBeTruthy();
+  expect(container.querySelectorAll(".grafico-linha")).toHaveLength(2);
+  expect(container.querySelectorAll(".grafico-colunas")).toHaveLength(2);
+  expect(container.querySelector("[data-rolagem]")).toBeTruthy();
+  expect(container.querySelectorAll(".minigrafico polyline").length).toBeGreaterThan(1);
   expect(container.querySelector(".grafico-barras-empilhadas")).toBeTruthy();
   expect(container.querySelector(".grafico-barras-ordenadas")).toBeTruthy();
   expect(container.querySelector(".grafico-colunas")).toBeTruthy();
-  expect(container.querySelector(".grafico-linha")).toBeTruthy();
   expect(container.querySelector(".filtros-painel")).toBeTruthy();
   expect(container.querySelector(".tabela-dados")).toBeTruthy();
 });

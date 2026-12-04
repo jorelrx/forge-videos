@@ -30,7 +30,28 @@ export const NOTAS_POR_DIMENSAO = [
 ];
 const DIAS = ["20/11", "21/11", "22/11", "23/11", "24/11", "25/11", "26/11", "27/11", "28/11", "29/11", "30/11", "01/12", "02/12", "03/12"];
 const VIEWS: (number | null)[] = [9, 14, 6, 4, 3, null, 2, 1, 0, 1, 2, null, 1, 0];
-export const VIEWS_POR_DIA = DIAS.map((rotulo, i) => ({ chave: "2026-" + rotulo.slice(3) + "-" + rotulo.slice(0, 2), rotulo, valores: { views: VIEWS[i] } }));
+export const VIEWS_POR_DIA = DIAS.map((rotulo, i) => ({ id: "2026-" + rotulo.slice(3) + "-" + rotulo.slice(0, 2), rotulo, valores: { views: VIEWS[i] } }));
+// Um valor minúsculo ao lado de um grande: a coluna do 3 ainda aparece (1 px no mínimo).
+export const VIEWS_COM_PEQUENO = ["01/12", "02/12", "03/12", "04/12", "05/12", "06/12", "07/12"].map((rotulo, i) => ({
+  id: "d" + i, rotulo, valores: { views: [5200, 3, 0, 4800, null, 12, 5000][i] },
+}));
+// Linha com 8 vídeos no mesmo valor (vira marca agrupada) e 3 falhas entre eles.
+export const RODADAS_AGRUPADAS = [{
+  id: "comentarios", nome: "Comentários", nota: "10 vídeos",
+  pontos: [
+    ...Array.from({ length: 5 }, (_, i) => v("a" + i, 3)),
+    v("f1", 3, "roteiro reprovado"), v("f2", 3, "áudio"), v("f3", 3, "roteiro reprovado"),
+    v("b1", 5), v("b2", 1),
+  ],
+}];
+// Duas séries com X em pontos diferentes: a mira percorre a união.
+export const COMPARACAO = {
+  a: [0.1, 0.25, 0.4, 0.55, 0.7, 0.85].map((x, i) => ({ x, y: [0.9, 0.7, 0.55, 0.5, 0.44, 0.4][i] })),
+  b: [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8].map((x, i) => ({ x, y: [0.8, 0.66, 0.6, 0.52, 0.47, 0.42, 0.4, 0.33][i] })),
+};
+export const TABELA_ALTA = Array.from({ length: 24 }, (_, i) => ({
+  id: "f" + i, nome: "Fluxo " + (i + 1), videos: 3 + (i % 7), concluidos: 2 + (i % 5), tempo: 40 + i * 7.5, viewsD7: i % 6 === 5 ? null : 10 + i * 3,
+}));
 export const RETENCAO = Array.from({ length: 100 }, (_, i) => {
   const x = (i + 1) / 100;
   return { x, video: 0.24 + 0.76 * Math.exp(-x * 9), canal: 0.2 + 0.7 * Math.exp(-x * 7) };

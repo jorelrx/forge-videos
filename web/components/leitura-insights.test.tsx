@@ -24,3 +24,11 @@ it("período acima de 93 dias não desenha colunas e abre a tabela", () => {
   expect(container.querySelectorAll("[data-coluna]")).toHaveLength(0);
   expect(container.querySelector("details")?.open).toBe(true);
 });
+it("a tabela de dados fica a 12 px do gráfico, por classe", () => {
+  const { container } = render(<SerieDiaria serie={serie} inicio="2026-11-24" fim="2026-11-26"/>);
+  expect(container.querySelector("details")?.classList.contains("serie-diaria-dados")).toBe(true);
+});
+it("o gráfico diário tem uma só parada de Tab", () => {
+  const { container } = render(<SerieDiaria serie={serie} inicio="2026-11-24" fim="2026-11-26"/>);
+  expect(container.querySelectorAll("[data-marca][tabindex='0']")).toHaveLength(1);
+});

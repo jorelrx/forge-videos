@@ -1674,6 +1674,7 @@ button.nav-item {
 .evidence-panel dt, .insight-empty { color: var(--muted); }
 .evidence-panel dd { margin: var(--s-1) 0; }
 .evidence-panel a + a { margin-left: var(--s-4); }
+.serie-diaria-dados { margin-top: var(--s-3); }
 .catalog-results { margin-top: var(--s-5); border-top: 1px solid var(--border); }
 .catalog-definition { color: var(--muted); font-size: var(--text-sm); max-width: 80ch; }
 .catalog-columns, .catalog-items li {
@@ -2930,6 +2931,7 @@ button.nav-item {
 .grafico-mediana { stroke: var(--text); stroke-width: 2; stroke-linecap: round; opacity: 0.55; }
 .grafico-referencia { stroke: var(--warn); stroke-width: 2; }
 .grafico-marca { fill: var(--mark); stroke: var(--surface); stroke-width: 2; }
+.grafico-marca-grupo-falha { fill: none; stroke: var(--mark-crit); stroke-width: 2; }
 .grafico-marca-falha { fill: var(--surface); stroke: var(--mark-crit); stroke-width: 2; }
 .grafico-marca-x { fill: none; stroke: var(--mark-crit); stroke-width: 1.5; stroke-linecap: round; }
 .grafico-acerto { fill: transparent; }
@@ -2955,6 +2957,7 @@ button.nav-item {
 .tabela-dados th {
   text-align: left; color: var(--muted); font-weight: 500; font-size: var(--text-xs);
   padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border-strong); white-space: nowrap;
+  position: sticky; top: 0; background: var(--surface); z-index: 1;
 }
 .tabela-dados td { padding: 10px var(--s-3); border-bottom: 1px solid var(--border); color: var(--text-2); }
 .tabela-dados th.num, .tabela-dados td.num { text-align: right; font-variant-numeric: tabular-nums; }

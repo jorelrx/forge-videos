@@ -32,6 +32,18 @@ describe("TabelaDados", () => {
     await userEvent.click(screen.getByRole("button", { name: "Fluxo" }));
     expect(nomes()).toEqual(["Comentários", "Gancho inicial", "Padrão"]);
   });
+  it("alturaMaxima dá rolagem vertical ao invólucro; sem ela nada muda", () => {
+    const { container, rerender } = render(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t" alturaMaxima={240}/>);
+    const invol = container.querySelector(".table-wrap") as HTMLElement;
+    expect(invol.style.maxHeight).toBe("240px");
+    expect(invol.style.overflowY).toBe("auto");
+    expect(invol.hasAttribute("data-rolagem")).toBe(true);
+    rerender(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t"/>);
+    const sem = container.querySelector(".table-wrap") as HTMLElement;
+    expect(sem.style.maxHeight).toBe("");
+    expect(sem.style.overflowY).toBe("");
+    expect(sem.hasAttribute("data-rolagem")).toBe(false);
+  });
   it("com aoOrdenar não reordena, só avisa", async () => {
     const aoOrdenar = vi.fn();
     render(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t" aoOrdenar={aoOrdenar}/>);

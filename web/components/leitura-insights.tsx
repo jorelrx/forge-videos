@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { ApiError, studioRequest } from "../lib/api";
 import { comConsulta, dataCivil, numero, somentePeriodo, type Dia, type Observacao } from "../lib/insights";
 import { IconRefresh } from "./icons";
-import { GraficoColunas } from "./graficos/grafico-colunas";
+import { GraficoColunas } from "./graficos";
 
 export function useLeitura<T>(url: string, versao: number) {
   const [resposta,setResposta] = useState<{url:string;dados:T} | null>(null);
@@ -85,12 +85,12 @@ export function SerieDiaria({serie, inicio, fim}:{serie:Dia[];inicio:string;fim:
       series={[{id: medida, rotulo: medida === "views" ? "Visualizações" : "Minutos assistidos", cor: "var(--mark)"}]}
       colunas={Array.from({length: totalDias}, (_, indice) => {
         const dia = new Date(primeiro + indice * 86400000).toISOString().slice(0,10);
-        return {chave: dia, rotulo: dia.slice(8, 10) + "/" + dia.slice(5, 7), valores: {[medida]: valores.get(dia) ?? null}};
+        return {id: dia, rotulo: dia.slice(8, 10) + "/" + dia.slice(5, 7), valores: {[medida]: valores.get(dia) ?? null}};
       })}
       rotulo="Evolução diária"
       unidade={medida === "views" ? "views" : "min"}
     />}
-    {serie.length > 0 ? <details className="evidence-panel" open={!desenhar && pontos.length > 0}>
+    {serie.length > 0 ? <details className="evidence-panel serie-diaria-dados" open={!desenhar && pontos.length > 0}>
       <summary>Dados por dia · {serie.length} {serie.length === 1 ? "dia" : "dias"} com registro</summary>
       <table><thead><tr><th scope="col">Dia</th><th scope="col">Visualizações</th><th scope="col">Minutos assistidos</th></tr></thead>
         <tbody>{serie.map(d=><tr key={d.dia}><th scope="row">{dataCivil(d.dia)}</th><td>{numero(d.views)}</td><td>{numero(d.minutos)}</td></tr>)}</tbody></table>

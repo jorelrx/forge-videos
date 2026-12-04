@@ -689,7 +689,7 @@ Entra na `lista` base de `montar_ferramentas` (antes do `if not pausada`), com `
 
 **Files:**
 - Create: `web/lib/atividades.ts`, `web/lib/atividades.test.ts`
-- Modify: `web/components/graficos/filtros-painel.tsx`, `web/components/graficos/tabela-filtros.test.tsx`, `web/app/globals.css`
+- Modify: `web/components/graficos/filtros-painel.tsx`, `web/components/graficos/tabela-filtros.test.tsx`, `web/app/globals.css`, `web/components/graficos/grafico-colunas.tsx`, `web/components/graficos/grafico-colunas.test.tsx`, `web/components/graficos/grafico-linha.tsx`, `web/components/graficos/grafico-linha.test.tsx`, `web/components/graficos/galeria.test.tsx` (se usar `destaque`), `CLAUDE.md` (se citar `destaque.chave`)
 
 **Interfaces:**
 - Consumes: `studioRequest` de `web/lib/api.ts`; o padrão `FontesMente`/`consulta` de `web/lib/mente.ts`.
@@ -734,6 +734,12 @@ Regras das funções puras:
 - Datas sempre com `Intl.DateTimeFormat("pt-BR", { timeZone: fuso, ... })`.
 
 `FiltrosPainel`: `OpcaoFiltro` ganha `cor?: string`. Num filtro `segmentado`, opção com `cor` mostra uma bolinha de 8 px dessa cor antes do rótulo (`<span className="filtro-ponto" style={{ background: cor }} aria-hidden="true" />`). Texto do rótulo continua em token de texto.
+
+Três sobras da revisão final da base de gráficos (Projeto 1), que entram aqui porque esta tarefa já mexe na base:
+
+- `GraficoColunas`: a prop `destaque` passa de `{ chave, texto }` para `{ id, texto }` (a coluna já é identificada por `Coluna.id`). Atualize todos os usos.
+- `GraficoLinha`: depois de Escape (ou de perder o foco) a mira fica sem posição, e a próxima seta para a direita cai no segundo ponto. Com a mira sem posição, `ArrowRight` e `Home` vão ao primeiro ponto, `ArrowLeft` e `End` ao último. Teste: Escape, depois `ArrowRight`, mostra o primeiro ponto.
+- Foco itinerante num gráfico real: em `grafico-colunas.test.tsx`, um teste que foca a primeira coluna, manda `ArrowRight` e confere que `document.activeElement` é a segunda coluna e que a dica mostra o valor dela; `End` vai à última.
 
 `globals.css`, em `:root`: tintas de categoria que apontam para tintas já validadas — `--cat-producao: var(--e-imagens); --cat-publicacao: var(--e-audio); --cat-mente: var(--e-roteiro); --cat-decisao: var(--mark); --cat-fluxo: var(--e-pesquisa); --cat-estudo: var(--e-pesquisa);`.
 

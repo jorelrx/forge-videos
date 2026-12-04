@@ -93,7 +93,7 @@ Categoria = Literal["producao", "publicacao", "mente", "decisao", "fluxo", "estu
 Ator = Literal["criador", "mente", "sistema"]
 EstadoMarco = Literal["ok", "falha", "atencao"]
 Origem = Literal["ao_vivo", "retroativo"]
-TIPOS: dict[str, Categoria]          # os 35 tipos da spec, cada um com a sua categoria
+TIPOS: dict[str, Categoria]          # os 34 tipos da spec, cada um com a sua categoria
 def instante(quando: datetime) -> str            # UTC, isoformat(timespec="microseconds"); levanta ValueError se sem fuso
 def ler_instante(texto: str) -> datetime         # aceita "Z", "+00:00", com ou sem microssegundos; devolve com fuso UTC
 
@@ -171,7 +171,7 @@ Regras de `listar`: ordem `ocorrido_em DESC, id DESC`. `antes=<id>`: lê o `ocor
 ```python
 # tests/domain/test_atividade.py
 def test_tipos_fechados_e_categorias():
-    assert len(TIPOS) == 35
+    assert len(TIPOS) == 34
     assert TIPOS["video.criado"] == "producao" and TIPOS["shorts.lote_gerado"] == "producao"
     assert TIPOS["pauta.aprovada"] == "producao" and TIPOS["desempenho.registrado"] == "publicacao"
     assert TIPOS["mente.orcamento_esgotado"] == "mente" and TIPOS["decisao.dispensada"] == "decisao"
@@ -218,7 +218,7 @@ def test_rollback_da_acao_leva_o_marco_junto(db):
     with db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM atividades").fetchone()[0] == 0
 
-def test_erro_de_insercao_nao_derruba_nem_envenena_a_transacao(db, caplog_ou_structlog):
+def test_erro_de_insercao_nao_derruba_nem_envenena_a_transacao(db):
     with db.transaction(immediate=True) as conn:
         conn.execute("DROP TABLE atividades")
         assert registrar(conn, _marco()) is False
@@ -226,7 +226,8 @@ def test_erro_de_insercao_nao_derruba_nem_envenena_a_transacao(db, caplog_ou_str
         conn.execute("INSERT INTO prova VALUES (1)")
     with db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM prova").fetchone()[0] == 1
-    # e o log `atividade_nao_registrada` saiu com a chave (use a captura de structlog já usada na suíte)
+    # e o log `atividade_nao_registrada` saiu com a chave: envolva a chamada em `structlog.testing.capture_logs()`
+    # (ou na captura de structlog que a suíte já usa) e confira o evento e o campo `chave`
 
 def test_sem_canal_nao_grava(db):
     assert registrar(db, _marco(canal=None)) is False
@@ -452,8 +453,8 @@ A publicação grava arquivo, não banco. Aqui `registrar` recebe um `Database` 
 | Função | Onde | Marco |
 |---|---|---|
 | `_publicar`, caminho feliz | depois de `etapa = "concluida"` e `salvar()` | `marco_publicacao_concluida(publicar_em=estado.publicar_em, quando=<atualizado_em gravado>)` |
-| `_publicar`, `except YouTubeError` | depois do `salvar()` da falha, antes do `raise` | `marco_publicacao_falhou(codigo=erro.codigo)` |
-| `registrar_falha_inesperada` | depois de gravar a falha | `marco_publicacao_falhou(codigo="unexpected")` |
+| `_publicar`, `except YouTubeError` | depois do `salvar()` da falha, antes do `raise` | `marco_publicacao_falhou(codigo=erro.codigo, quando=<atualizado_em gravado>)` |
+| `registrar_falha_inesperada` | depois de gravar a falha | `marco_publicacao_falhou(codigo="unexpected", quando=<atualizado_em gravado>)` |
 | `PlanoMente.cancelar_agendamento` | depois de `marcar_agendamento_cancelado` e de `registrar_evento` | `marco_agendamento_cancelado(evento_id=<id devolvido>, conta_id=conta)`, com `registrar(self.db, ...)` |
 | rota `PUT /runs/{run_id}/desempenho` | depois de `salvar_medicao` | `marco_desempenho_registrado(conta_id=conta_atual(request))` |
 
@@ -726,7 +727,7 @@ export const ROTULO_ESTADO: Record<"ok" | "falha" | "atencao", string>;      // 
 Regras das funções puras:
 
 - `fundirGemeos`: tira da lista todo `pauta.aprovada` e `shorts.proposta_aprovada` cujo `run_id` não é nulo e aparece num `video.criado` da mesma lista.
-- `agruparVizinhos`: recebe a lista já ordenada (mais recente primeiro). Marcos vizinhos do mesmo `tipo` e do mesmo `ator`, cada um a no máximo 5 minutos do anterior, viram uma linha. Linha de um marco: `titulo`, `texto` e `notas` do marco. Linha de grupo: `titulo` do plural da tabela abaixo (tipo sem plural: `"{n} × {titulo}"`), `texto` = os textos distintos não vazios unidos por `" · "`, `notas` = `["entre HH:MM e HH:MM"]` no fuso recebido... a hora é formatada pela tela; aqui `notas` fica vazia e a tela mostra o intervalo a partir de `marcos`.
+- `agruparVizinhos`: recebe a lista já ordenada (mais recente primeiro). Marcos vizinhos do mesmo `tipo` e do mesmo `ator`, cada um a no máximo 5 minutos do anterior, viram uma linha. Linha de um marco: `titulo`, `texto` e `notas` do marco. Linha de grupo: `titulo` do plural da tabela abaixo (tipo sem plural: `"{n} × {titulo}"`), `texto` = os textos distintos não vazios unidos por `" · "`, `notas` = `[]` (o intervalo "entre HH:MM e HH:MM" é montado pela tela a partir de `marcos`, porque depende do fuso).
 - Plurais: `video.criado` → `"{n} vídeos entraram na fila"`; `video.concluido` → `"{n} vídeos concluídos"`; `video.falhou` → `"{n} vídeos falharam"`; `referencia.adicionada` → `"{n} canais de referência adicionados"`; `decisao.aprovada` → `"{n} decisões aprovadas"`; `decisao.dispensada` → `"{n} avisos dispensados"`; `licao.registrada` → `"{n} lições registradas"`; `shorts.proposta_aprovada` → `"{n} propostas de Short aprovadas"`; `shorts.proposta_descartada` → `"{n} propostas de Short descartadas"`.
 - `resumoDoDia`: partes na ordem vídeos criados (`video.criado`), concluídos (`videos.concluidos`), falhas (`videos.falhas`), envios ao YouTube (`publicacao.enviada` + `publicacao.agendada`), decisões (`decisao.aprovada` + `.recusada` + `.dispensada`); parte com zero some; singular e plural corretos; nada a mostrar devolve `""`.
 - `destinoDoMarco`: `run_id` → `/runs/{run_id}` (confira no painel qual é a rota real da página de uma execução e use-a); senão categoria `mente` com `sessao_id` → `/canais/{canal}/mente?aba=log&sessao={id}`; `decisao` → `/canais/{canal}/mente?aba=decisoes`; `fluxo` → `/canais/{canal}/mente?aba=experimentos`; `estudo` → `/canais/{canal}/mente?aba=estudos`; senão `null`. Confira como a página da Mente lê a aba (parâmetro ou estado); se ela não lê a URL, o destino é só `/canais/{canal}/mente`, e isso vai no relatório.

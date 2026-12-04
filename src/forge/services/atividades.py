@@ -24,16 +24,16 @@ def _valores(marco: Marco) -> tuple:
     return (
         marco.chave, marco.canal_id, marco.tipo, marco.categoria, marco.ator, marco.conta_id,
         marco.run_id, marco.sessao_id, marco.fluxo_id, marco.versao, marco.titulo,
-        json.dumps(marco.detalhe, ensure_ascii=False), marco.estado, instante(marco.ocorrido_em),
-        marco.origem,
+        json.dumps(marco.detalhe, ensure_ascii=False, default=str), marco.estado,
+        instante(marco.ocorrido_em), marco.origem,
     )
 
 
-def _gravar(conn: sqlite3.Connection, marco: Marco) -> bool:
+def _gravar(conn: sqlite3.Connection, valores: tuple) -> bool:
     """Grava sob SAVEPOINT: um erro aqui não contamina a transação da ação."""
     conn.execute("SAVEPOINT atividade")
     try:
-        novo = conn.execute(_INSERIR, _valores(marco)).rowcount > 0
+        novo = conn.execute(_INSERIR, valores).rowcount > 0
     except sqlite3.Error:
         conn.execute("ROLLBACK TO atividade")
         conn.execute("RELEASE atividade")
@@ -48,10 +48,15 @@ def registrar(alvo: sqlite3.Connection | Database, marco: Marco) -> bool:
         log.debug("atividade_sem_canal", chave=marco.chave)
         return False
     try:
+        valores = _valores(marco)  # antes do SAVEPOINT: nunca fica um aberto se a serialização falhar
+    except (TypeError, ValueError) as erro:
+        log.warning("atividade_nao_registrada", chave=marco.chave, erro=str(erro))
+        return False
+    try:
         if isinstance(alvo, Database):
             with alvo.connection() as conn:
-                return _gravar(conn, marco)
-        return _gravar(alvo, marco)
+                return _gravar(conn, valores)
+        return _gravar(alvo, valores)
     except sqlite3.Error as erro:
         log.warning("atividade_nao_registrada", chave=marco.chave, erro=str(erro))
         return False

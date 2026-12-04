@@ -109,3 +109,27 @@ def test_dados_da_execucao(db):
         assert dados_da_execucao(conn, run_id).finished_at == datetime(2026, 12, 4, 4, tzinfo=UTC)
 
         assert dados_da_execucao(conn, "inexistente") is None
+
+
+def test_detalhe_com_tipo_nao_serializavel_vira_texto(db):
+    quando = datetime(2026, 12, 4, 12, tzinfo=UTC)
+    with db.transaction(immediate=True) as conn:
+        assert registrar(conn, _marco(detalhe={"quando": quando})) is True
+    with db.connection() as conn:
+        linha = conn.execute("SELECT detalhe_json FROM atividades").fetchone()
+    assert json.loads(linha["detalhe_json"]) == {"quando": str(quando)}
+
+
+def test_detalhe_circular_nao_derruba_nem_deixa_savepoint_aberto(db):
+    circular: dict = {}
+    circular["si"] = circular
+    with db.transaction(immediate=True) as conn:
+        with capture_logs() as logs:
+            assert registrar(conn, _marco(detalhe=circular)) is False
+        conn.execute("CREATE TABLE prova (x)")
+        conn.execute("INSERT INTO prova VALUES (1)")
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM prova").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM atividades").fetchone()[0] == 0
+    eventos = [e for e in logs if e["event"] == "atividade_nao_registrada"]
+    assert len(eventos) == 1 and eventos[0]["chave"] == "video.criado:r1"

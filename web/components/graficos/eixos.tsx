@@ -23,6 +23,18 @@ export function GradeDeValor({ marcas, escala, y1, y2, formatar, sufixo }: {
   );
 }
 
+// Barra horizontal de `x` a `x + comprimento`, centrada em `y`. Só a ponta do dado (direita) é arredondada;
+// o raio nunca passa de 4, da metade da espessura nem do comprimento.
+export function caminhoDeBarra(x: number, y: number, comprimento: number, espessura: number, arredondar: boolean): string {
+  const c = Math.max(0, comprimento);
+  const r = arredondar ? Math.max(0, Math.min(4, espessura / 2, c)) : 0;
+  const t = y - espessura / 2;
+  const b = y + espessura / 2;
+  const f = x + c;
+  if (r === 0) return `M${x} ${t}H${f}V${b}H${x}Z`;
+  return `M${x} ${t}H${f - r}A${r} ${r} 0 0 1 ${f} ${t + r}V${b - r}A${r} ${r} 0 0 1 ${f - r} ${b}H${x}Z`;
+}
+
 // `largura` é a largura da coluna de rótulos em px; dela sai o corte do nome quando `max` não vem.
 export function RotuloDeLinha({ nome, nota, y, largura, max }: {
   nome: string; nota?: string; y: number; largura: number; max?: number;

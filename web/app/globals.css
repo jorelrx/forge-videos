@@ -2947,3 +2947,7 @@ button.nav-item {
 .grafico-marca-x { fill: none; stroke: var(--mark-crit); stroke-width: 1.5; stroke-linecap: round; }
 .grafico-acerto { fill: transparent; }
 .grafico-faixa svg [data-ponto], .grafico-faixa svg [data-agrupado] { cursor: default; }
+
+.grafico svg text.grafico-total,
+.grafico svg text.grafico-valor { fill: var(--text-2); font-size: 11.5px; }
+.grafico-barras-empilhadas svg [data-trecho], .grafico-barras-ordenadas svg [data-item] { cursor: default; }

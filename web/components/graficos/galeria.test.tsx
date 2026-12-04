@@ -7,7 +7,9 @@ import { Indicador, Indicadores } from "./indicador";
 import { Minigrafico } from "./minigrafico";
 import { PainelGrafico } from "./painel-grafico";
 import { GraficoFaixa } from "./grafico-faixa";
-import { MEDIANA_CANAL_D7, RODADAS, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
+import { GraficoBarrasEmpilhadas } from "./grafico-barras-empilhadas";
+import { GraficoBarrasOrdenadas } from "./grafico-barras-ordenadas";
+import { ETAPAS, MEDIANA_CANAL_D7, NOTAS_POR_DIMENSAO, RODADAS, TEMPO_POR_ETAPA, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
 
 function Galeria() {
   const serie = VIEWS_POR_DIA.map((d) => d.valores.views ?? 0);
@@ -45,6 +47,15 @@ function Galeria() {
       >
         <GraficoFaixa linhas={VIEWS_D7} rotulo="Views em 7 dias por vídeo" unidade="views" referencia={{ valor: MEDIANA_CANAL_D7, rotulo: "Mediana do canal" }} />
       </PainelGrafico>
+      <PainelGrafico
+        titulo="Tempo de máquina por etapa" subtitulo="minutos por fluxo" fonte="execuções das etapas"
+        legenda={ETAPAS.map((e) => ({ rotulo: e.rotulo, cor: e.cor, forma: "quadrado" as const }))}
+      >
+        <GraficoBarrasEmpilhadas series={ETAPAS} linhas={TEMPO_POR_ETAPA} rotulo="Tempo de máquina por etapa" unidade="min" />
+      </PainelGrafico>
+      <PainelGrafico titulo="Notas do revisor por dimensão" fonte="arquivos de revisão">
+        <GraficoBarrasOrdenadas itens={NOTAS_POR_DIMENSAO} rotulo="Notas do revisor por dimensão" unidade="notas" />
+      </PainelGrafico>
     </>
   );
 }
@@ -56,6 +67,8 @@ it("a galeria desenha sem NaN nem undefined", () => {
   expect(container.querySelector(".indicadores .indicador")).toBeTruthy();
   expect(container.querySelector(".painel-grafico")).toBeTruthy();
   expect(container.querySelectorAll(".grafico-faixa")).toHaveLength(2);
+  expect(container.querySelector(".grafico-barras-empilhadas")).toBeTruthy();
+  expect(container.querySelector(".grafico-barras-ordenadas")).toBeTruthy();
 });
 
 it("exporta a galeria em HTML quando GALERIA_SAIDA está definida", () => {

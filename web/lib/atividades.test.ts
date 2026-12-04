@@ -83,6 +83,15 @@ describe("agruparVizinhos", () => {
   it("encadeia: 0, 4 e 8 minutos ficam no mesmo grupo", () => {
     expect(agruparVizinhos([ref("10:08"), ref("10:04"), ref("10:00")])).toHaveLength(1);
   });
+  it("com fuso, uma rajada não atravessa a meia-noite local", () => {
+    // 23:58 e 00:03 em São Paulo (UTC-3): 5 minutos de distância, dias locais diferentes.
+    const depois = ref("03:03", { ocorrido_em: "2026-12-04T03:03:00+00:00" });
+    const antes = ref("02:58", { ocorrido_em: "2026-12-04T02:58:00+00:00" });
+    expect(agruparVizinhos([depois, antes])).toHaveLength(1);
+    const linhas = agruparVizinhos([depois, antes], "America/Sao_Paulo");
+    expect(linhas).toHaveLength(2);
+    expect(agruparPorDia(linhas, "America/Sao_Paulo").map((d) => d.dia)).toEqual(["2026-12-04", "2026-12-03"]);
+  });
 });
 
 describe("agruparPorDia", () => {
@@ -141,11 +150,11 @@ describe("tituloDoDia", () => {
 
 describe("destinoDoMarco", () => {
   const m = (extra: Partial<Marco>) => marco({ tipo: "a.a", ocorrido_em: "2026-12-04T10:00:00+00:00", ...extra });
-  it("aponta execução, sessão, decisões, fluxo e estudos (a página da Mente não lê a URL)", () => {
-    expect(destinoDoMarco("c1", m({ categoria: "decisao", run_id: "r1" }))).toBe("/canais/c1/mente");
-    expect(destinoDoMarco("c1", m({ categoria: "fluxo", run_id: "r1" }))).toBe("/canais/c1/mente");
-    expect(destinoDoMarco("c1", m({ categoria: "estudo" }))).toBe("/canais/c1/mente");
-    expect(destinoDoMarco("c1", m({ categoria: "mente", sessao_id: "s1", run_id: "r1" }))).toBe("/canais/c1/mente");
+  it("aponta execução, sessão, decisões, fluxo e estudos com a aba na URL", () => {
+    expect(destinoDoMarco("c1", m({ categoria: "decisao", run_id: "r1" }))).toBe("/canais/c1/mente?aba=decisoes");
+    expect(destinoDoMarco("c1", m({ categoria: "fluxo", run_id: "r1" }))).toBe("/canais/c1/mente?aba=experimentos");
+    expect(destinoDoMarco("c1", m({ categoria: "estudo" }))).toBe("/canais/c1/mente?aba=estudos");
+    expect(destinoDoMarco("c1", m({ categoria: "mente", sessao_id: "s 1", run_id: "r1" }))).toBe("/canais/c1/mente?aba=log&sessao=s%201");
     expect(destinoDoMarco("c1", m({ categoria: "mente", run_id: "r 1" }))).toBe("/canais/c1/producao#/producao?run=r%201");
     expect(destinoDoMarco("c1", m({ categoria: "producao", run_id: "r1", sessao_id: "s1" }))).toBe("/canais/c1/producao#/producao?run=r1");
     expect(destinoDoMarco("c1", m({ categoria: "publicacao" }))).toBeNull();

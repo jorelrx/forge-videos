@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Mente } from "./mente";
@@ -261,5 +261,34 @@ describe("abas do plano", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Abrir Decisões" }));
     expect(screen.getByRole("tab", { name: "Decisões" }).getAttribute("aria-selected")).toBe("true");
     vi.unstubAllGlobals();
+  });
+});
+
+describe("aba na URL", () => {
+  afterEach(() => { window.history.replaceState(null, "", "/"); vi.unstubAllGlobals(); });
+  const vazio = () => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ decisoes: [], pendentes: 0, agendados: [], em_producao: [], prontos: [], uso_semana: null }))));
+
+  it("?aba=decisoes abre a aba Decisões", async () => {
+    vazio();
+    window.history.replaceState(null, "", "/canais/UC1/mente?aba=decisoes");
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    const aba = await screen.findByRole("tab", { name: "Decisões" });
+    await waitFor(() => expect(aba.getAttribute("aria-selected")).toBe("true"));
+  });
+
+  it("aba desconhecida cai na Visão geral", async () => {
+    vazio();
+    window.history.replaceState(null, "", "/canais/UC1/mente?aba=nada");
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    const aba = await screen.findByRole("tab", { name: "Visão geral" });
+    expect(aba.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("?aba=log&sessao=<id> abre a sessão no Log", async () => {
+    const f = fontes(ATIVA, { sessao: vi.fn(async () => { throw new Error("sem detalhe"); }) });
+    window.history.replaceState(null, "", "/canais/UC1/mente?aba=log&sessao=s7");
+    render(<Mente canal="UC1" fontes={f} />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true"));
+    await waitFor(() => expect(f.sessao).toHaveBeenCalledWith("UC1", "s7"));
   });
 });

@@ -121,14 +121,18 @@ function linhaDe(grupo: Marco[]): LinhaMarco {
   };
 }
 
-/** Recebe a lista mais recente primeiro; o encadeamento mede cada marco contra o anterior do grupo. */
-export function agruparVizinhos(marcos: Marco[]): LinhaMarco[] {
+/**
+ * Recebe a lista mais recente primeiro; o encadeamento mede cada marco contra o anterior do grupo.
+ * Com `fuso`, o grupo também se parte na virada do dia local: uma linha nunca atravessa a meia-noite.
+ */
+export function agruparVizinhos(marcos: Marco[], fuso?: string): LinhaMarco[] {
   const grupos: Marco[][] = [];
   for (const m of marcos) {
     const atual = grupos[grupos.length - 1];
     const anterior = atual?.[atual.length - 1];
     if (anterior && anterior.tipo === m.tipo && anterior.ator === m.ator
-      && Math.abs(Date.parse(anterior.ocorrido_em) - Date.parse(m.ocorrido_em)) <= JANELA_MS) atual.push(m);
+      && Math.abs(Date.parse(anterior.ocorrido_em) - Date.parse(m.ocorrido_em)) <= JANELA_MS
+      && (!fuso || diaLocal(anterior.ocorrido_em, fuso) === diaLocal(m.ocorrido_em, fuso))) atual.push(m);
     else grupos.push([m]);
   }
   return grupos.map(linhaDe);
@@ -200,13 +204,15 @@ export function resumoDoDia(resumo: DiaResumo | undefined): string {
 // ---------------------------------------------------------------- destino
 
 /**
- * A página da Mente guarda a aba em estado, não na URL (`useState` em `components/mente.tsx`): por isso
- * decisão, fluxo, estudo e sessão levam só à página da Mente. A execução abre pelo hash do painel de produção.
+ * A página da Mente lê a aba de `?aba=` (e a sessão do Log de `?sessao=`). A execução abre pelo hash do
+ * painel de produção.
  */
 export function destinoDoMarco(canal: string, marco: Marco): string | null {
   const base = "/canais/" + encodeURIComponent(canal);
-  if (marco.categoria === "decisao" || marco.categoria === "fluxo" || marco.categoria === "estudo") return base + "/mente";
-  if (marco.categoria === "mente" && marco.sessao_id) return base + "/mente";
+  if (marco.categoria === "decisao") return base + "/mente?aba=decisoes";
+  if (marco.categoria === "fluxo") return base + "/mente?aba=experimentos";
+  if (marco.categoria === "estudo") return base + "/mente?aba=estudos";
+  if (marco.categoria === "mente" && marco.sessao_id) return `${base}/mente?aba=log&sessao=${encodeURIComponent(marco.sessao_id)}`;
   if (marco.run_id) return `${base}/producao#/producao?run=${encodeURIComponent(marco.run_id)}`;
   return null;
 }

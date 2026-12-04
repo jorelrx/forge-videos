@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { screenHref, type Screen } from "../hooks/use-screen";
-import { IconActivity, IconChart, IconIdea, IconMap, IconMente, IconPlus } from "./icons";
+import { IconActivity, IconChart, IconHistory, IconIdea, IconMap, IconMente, IconPlus } from "./icons";
 import { SCREEN_META } from "./screen-meta";
 import { useSharedDashboard } from "./dashboard-provider";
 import { pendencias } from "../lib/pendencias";
@@ -37,6 +37,7 @@ export function Sidebar({
   boardAtivo = false,
   mapaAtivo = false,
   menteAtivo = false,
+  linhaDoTempoAtiva = false,
   activityOpen,
   onToggleActivity,
   connection,
@@ -50,6 +51,7 @@ export function Sidebar({
   boardAtivo?: boolean;
   mapaAtivo?: boolean;
   menteAtivo?: boolean;
+  linhaDoTempoAtiva?: boolean;
   /** Só a produção tem o painel de atividade; fora dela o botão não aparece. */
   activityOpen?: boolean;
   onToggleActivity?: () => void;
@@ -63,7 +65,7 @@ export function Sidebar({
   const shared = useSharedDashboard();
   const fila = queueCount ?? shared?.state.queue?.length ?? 0;
   const pendentes = pendingCount ?? (shared ? pendencias(shared.state.runs ?? []).length : 0);
-  const insightsAtivo = !!channelBase && !screen && !boardAtivo && !mapaAtivo && !menteAtivo;
+  const insightsAtivo = !!channelBase && !screen && !boardAtivo && !mapaAtivo && !menteAtivo && !linhaDoTempoAtiva;
 
   useEffect(() => {
     if (!open) return;
@@ -170,6 +172,10 @@ export function Sidebar({
             <Link href={channelBase} className={`nav-item${insightsAtivo ? " active" : ""}`}
               onClick={() => setOpen(false)} data-screen="insights" aria-current={insightsAtivo ? "page" : undefined} title="Vídeos e insights">
               <IconChart size={17} /><span className="nav-label">Vídeos e insights</span>
+            </Link>
+            <Link href={channelBase + "/linha-do-tempo"} className={`nav-item${linhaDoTempoAtiva ? " active" : ""}`}
+              onClick={() => setOpen(false)} data-screen="linha-do-tempo" aria-current={linhaDoTempoAtiva ? "page" : undefined} title="Linha do tempo">
+              <IconHistory size={17} /><span className="nav-label">Linha do tempo</span>
             </Link>
             <Link href={channelBase + "/mapa"} className={`nav-item${mapaAtivo ? " active" : ""}`}
               onClick={() => setOpen(false)} data-screen="mapa" aria-current={mapaAtivo ? "page" : undefined} title="Mapa de conteúdo">

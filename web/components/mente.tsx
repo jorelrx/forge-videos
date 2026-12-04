@@ -35,6 +35,15 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
   const [aba, setAba] = useState<AbaMente>("visao");
   /** Sessão que o Log abre ao ser selecionada ("Ver no Log"). */
   const [sessaoAberta, setSessaoAberta] = useState<string | null>(null);
+  // A URL só é lida depois da montagem: lida no render, a página estática e o cliente discordariam.
+  useEffect(() => {
+    const busca = new URLSearchParams(window.location.search);
+    const pedida = ABAS.find((a) => a.id === busca.get("aba"))?.id;
+    if (!pedida) return;
+    const sessao = busca.get("sessao");
+    if (pedida === "log" && sessao) setSessaoAberta(sessao);
+    setAba(pedida);
+  }, []);
   const [conversaAberta, setConversaAberta] = useState(false);
   const [pedidoAberto, setPedidoAberto] = useState(false);
   const [versao, setVersao] = useState(0);

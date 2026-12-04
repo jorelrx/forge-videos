@@ -11,10 +11,7 @@ from pydantic import BaseModel
 
 from forge.domain.atividade import Ator, marco_lote_shorts, marco_proposta_short
 from forge.domain.shorts import Descarte, PropostaShort
-from forge.infrastructure.logging import get_logger
 from forge.services.atividades import dados_da_execucao, registrar
-
-log = get_logger(__name__)
 
 
 class LoteEmAndamento(ValueError):
@@ -49,20 +46,11 @@ def _descartes_json(descartes: Sequence[Descarte]) -> str:
     return json.dumps([d.model_dump() for d in descartes], ensure_ascii=False)
 
 
-def _dados_da_run(conn: sqlite3.Connection, run_id: str):
-    """Dados da execução longa para o marco; dado gravado ilegível nunca derruba a ação."""
-    try:
-        return dados_da_execucao(conn, run_id)
-    except ValueError as erro:  # data ou snapshot ilegível (JSONDecodeError é ValueError)
-        log.warning("atividade_nao_registrada", run_id=run_id, erro=str(erro))
-        return None
-
-
 def _marco_do_lote(
     conn: sqlite3.Connection, lote_id: str, run_id: str, erro: str | None, propostas: int = 0,
 ) -> None:
     """Marco do desfecho do lote, na transação do chamador; execução sem canal não grava."""
-    dados = _dados_da_run(conn, run_id)
+    dados = dados_da_execucao(conn, run_id)
     if dados is not None:
         registrar(conn, marco_lote_shorts(
             lote_id, run_id, dados.canal_id, dados.tema, propostas, erro, datetime.now(UTC),
@@ -213,10 +201,15 @@ class ShortsRepository:
     ) -> None:
         """Marco da decisão sobre a proposta, na transação do chamador."""
         lote = conn.execute("SELECT run_id FROM shorts_lotes WHERE id=?", (row["lote_id"],)).fetchone()
-        dados = _dados_da_run(conn, lote["run_id"])
+        if lote is None:
+            return
+        dados = dados_da_execucao(conn, lote["run_id"])
         if dados is None:
             return
-        gancho = PropostaShort.model_validate_json(row["proposta_json"]).gancho
+        try:
+            gancho = PropostaShort.model_validate_json(row["proposta_json"]).gancho
+        except ValueError:  # proposta ilegível: o marco sai sem gancho, a decisão segue
+            gancho = None
         registrar(conn, marco_proposta_short(
             proposta_id, aprovada, lote["run_id"], dados.canal_id, gancho, datetime.now(UTC),
             ator, conta_id,

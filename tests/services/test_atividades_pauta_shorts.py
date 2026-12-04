@@ -215,3 +215,14 @@ def test_descartar_grava_so_quando_mudou_a_linha(db):
     assert (marco["ator"], marco["conta_id"], marco["run_id"]) == ("criador", CONTA, "r1")
     repo.descartar(ids, conta_id=CONTA)
     assert len(_marcos(db, "shorts.proposta_descartada")) == 1
+
+
+def test_descartar_proposta_ilegivel_descarta_sem_erro(db):
+    ids = _lote_pronto(db)
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE shorts_propostas SET proposta_json='{nao e json' WHERE id=?", (ids[0],))
+    ShortsRepository(db).descartar(ids[:1], conta_id=CONTA)
+    with db.connection() as conn:
+        assert conn.execute("SELECT status FROM shorts_propostas WHERE id=?", (ids[0],)).fetchone()[0] == "descartada"
+    [marco] = _marcos(db, "shorts.proposta_descartada")
+    assert marco["chave"] == f"shorts.proposta_descartada:{ids[0]}"

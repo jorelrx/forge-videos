@@ -133,3 +133,22 @@ def test_detalhe_circular_nao_derruba_nem_deixa_savepoint_aberto(db):
         assert conn.execute("SELECT COUNT(*) FROM atividades").fetchone()[0] == 0
     eventos = [e for e in logs if e["event"] == "atividade_nao_registrada"]
     assert len(eventos) == 1 and eventos[0]["chave"] == "video.criado:r1"
+
+
+def _run_com(db, rid, created_at="2026-12-04T12:00:00+00:00", snapshot="{}"):
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT OR IGNORE INTO videos (id, tema, created_at, updated_at) VALUES ('vi','T','x','x')")
+        conn.execute(
+            "INSERT INTO runs (id, video_id, status, priority, queue_position, config_snapshot_json, "
+            "workflow_version, git_commit, created_at) VALUES (?, 'vi', 'completed', 50, 1, ?, 1, 'g', ?)",
+            (rid, snapshot, created_at),
+        )
+
+
+@pytest.mark.parametrize("campos", [{"created_at": "x"}, {"snapshot": "{ilegivel"}])
+def test_dados_da_execucao_ilegivel_devolve_none_e_loga(db, campos):
+    _run_com(db, "ruim", **campos)
+    with db.connection() as conn, capture_logs() as logs:
+        assert dados_da_execucao(conn, "ruim") is None
+    [aviso] = [e for e in logs if e["event"] == "atividade_execucao_ilegivel"]
+    assert aviso["run_id"] == "ruim" and aviso["log_level"] == "warning" and aviso["erro"]

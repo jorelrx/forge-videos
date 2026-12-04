@@ -87,12 +87,16 @@ def dados_da_execucao(conn: sqlite3.Connection, run_id: str) -> DadosExecucao | 
     ).fetchone()
     if row is None:
         return None
-    return DadosExecucao(
-        canal_id=row["canal_id"],
-        tema=row["tema"],
-        snapshot=json.loads(row["config_snapshot_json"]),
-        somente_leitura=bool(row["is_read_only"]),
-        created_at=ler_instante(row["created_at"]),
-        started_at=_data(row["started_at"]),
-        finished_at=_data(row["finished_at"]),
-    )
+    try:
+        return DadosExecucao(
+            canal_id=row["canal_id"],
+            tema=row["tema"],
+            snapshot=json.loads(row["config_snapshot_json"]),
+            somente_leitura=bool(row["is_read_only"]),
+            created_at=ler_instante(row["created_at"]),
+            started_at=_data(row["started_at"]),
+            finished_at=_data(row["finished_at"]),
+        )
+    except (ValueError, TypeError) as erro:  # dado gravado ilegível: o marco não derruba a ação
+        log.warning("atividade_execucao_ilegivel", run_id=run_id, erro=str(erro))
+        return None

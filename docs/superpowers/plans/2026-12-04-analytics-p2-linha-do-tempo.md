@@ -897,4 +897,10 @@ Aceitas como estão (casos estreitos):
 
 ### Aceite visual (feito em 2026-12-04)
 
-Sobre cópia do banco de produção (backup somente leitura), API da worktree com o agendador da Mente desligado e sem worker: o preenchimento gerou 112 marcos sem linha ignorada; a linha do tempo foi conferida no desktop e a 390 px (sem rolagem lateral), com filtros, agrupamento, gráfico e "Carregar mais"; o foco itinerante e o anel de foco do gráfico funcionam num navegador de verdade; `?aba=decisoes` abre a aba certa da Mente; a evolução diária de Vídeos e insights aparece com dados reais. O painel só tem tema escuro, então não há tema claro a conferir. O 404 no console é o `favicon.ico`, que o painel nunca teve.
+Sobre cópia do banco de produção (backup somente leitura), API da worktree com o agendador da Mente desligado e sem worker, em duas rodadas.
+
+Primeira rodada (código até `d6bbd65`): o preenchimento gerou 112 marcos sem linha ignorada; capturas da linha do tempo no desktop e a 390 px (sem rolagem lateral); foco itinerante e anel de foco do gráfico num navegador de verdade; `?aba=decisoes` abre a aba certa da Mente; a evolução diária de Vídeos e insights aparece com dados reais. Abrir Vídeos e insights disparou a atualização do catálogo e do relatório pela credencial do canal gravada na cópia: chamadas reais de leitura à Data API e ao Analytics, nada escrito no YouTube. Para as próximas conferências, a credencial da cópia é apagada antes de subir a API.
+
+Segunda rodada (código em `7240a6d`, depois da correção final, credencial apagada da cópia): período de 90 dias com mais de uma página; um marco antigo inserido na cópia com id alto não entra na lista pela consulta periódica (a lista fica igual) e o cursor avança (`depois` 112, 113, 114); um marco novo aparece no topo na consulta seguinte; "Carregar mais" até o fim traz o marco antigo uma vez, sem linha repetida; cada filtro de Tipo e de Autor pede os parâmetros certos (`categoria=fluxo&categoria=estudo` em "Estudos e fluxos") e mostra só as categorias pedidas; os links de execução, decisões, experimentos, estudos e sessão abrem o destino certo (a sessão abre a aba Log).
+
+O painel só tem tema escuro, então não há tema claro a conferir. O 404 no console é o `favicon.ico`, que o painel nunca teve. Não conferido: leitor de tela.

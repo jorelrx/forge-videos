@@ -858,3 +858,43 @@ A spec pede cada tela aberta no painel de verdade, com os dados do canal, confer
 - `FORGE_MENTE_CANAL_AGENDADOR=false` e nenhum worker: uma Mente ativa na cópia rodaria um ciclo pago.
 - Conferir a página Linha do tempo (filtros, gráfico, agrupamento, links, "Carregar mais") e, de passagem, os dois pontos do Projeto 1 que ficaram sem conferência: foco itinerante e anel de foco num navegador de verdade, e a evolução diária em Vídeos e insights.
 - O que não der para abrir (sessão do Google, por exemplo) é dito ao criador como não conferido.
+
+
+---
+
+### Decisões tomadas durante a execução (2026-12-04)
+
+Decisões que mudam ou completam o texto deste plano, tomadas por quem conduziu a execução. Cada uma diz o custo se estiver errada.
+
+1. **Testes listados só pelo nome são contrato.** O implementador escreve cada um com as asserções descritas; o revisor de cada tarefa recusa teste vazio. Custo: nenhum além de testes mais longos.
+2. **`registrar` não deixa erro de serialização escapar.** Os valores da linha são montados antes do `SAVEPOINT`, o `detalhe` vai com `json.dumps(..., default=str)` e `TypeError`/`ValueError` viram o log `atividade_nao_registrada`. Custo: um valor estranho num construtor vira texto em vez de falhar alto.
+3. **Plurais corretos para 1** ("1 ferramenta usada", "1 vídeo", "1 view", "1 imagem"), no lugar dos textos literais do plano. Custo: um helper.
+4. **Construtores toleram dado gravado.** Duração de sessão negativa ou com datas mistas omite a nota; `publicar_em` ilegível vira "agendado no YouTube"; tipo ou par de decisão fora da tabela ganha título neutro. Só `acao`/`resultado` desconhecidos levantam (erro de programação). Custo: título menos preciso para um dado ruim.
+5. **`dados_da_execucao` é tolerante em si** (devolve `None` com o log `atividade_execucao_ilegivel`), em vez de cada chamador se proteger. Custo: execução com linha corrompida perde o marco, com log.
+6. **Execuções importadas entram no preenchimento** com publicações, lotes de Shorts e comandos; só os marcos `video.*` ficam de fora (decisão 10 vale só para eles). Os pontos ao vivo já gravavam esses marcos. Custo: execução importada aparece sem a linha "entrou na fila", que é a verdade do histórico importado.
+7. **Tolerância do preenchimento é por marco** (uma resolução de decisão ilegível não derruba a criação da mesma linha), com guarda `Path(run_id).name == run_id` e uma leitura por arquivo. Custo: nenhum.
+8. **`listar(depois=)` devolve os `limite` mais antigos depois do id**, apresentados do mais novo ao mais antigo, para a consulta periódica não perder linhas. Custo: uma rajada grande chega em várias consultas.
+9. **A ferramenta `linha_do_tempo` cabe no limite de saída**: corta `texto` em 300 e `titulo` em 120 e tira os marcos mais antigos até o JSON ficar em 7000 caracteres, com `listados` e `cortados`. Custo: dois campos a mais na saída.
+10. **A página da Mente lê `?aba=` e `?sessao=`** ao montar, para os links da linha do tempo abrirem a aba certa. Custo: mudança pequena no estado das abas.
+11. **`--cat-fluxo` e `--cat-estudo` compartilham a tinta**, porque o filtro junta as duas categorias numa opção. Custo: nenhum.
+12. **Decisão 4 (órfãos viram falha) vale para lotes de Shorts e sessões da Mente.** A recuperação de execuções interrompe etapas e não encerra a execução, então não grava marco. Custo: execução interrompida fica sem linha até concluir ou falhar.
+13. **`GraficoColunas` ganhou `unidadeSingular`** (achado do aceite visual: "1 vídeos"). Custo: uma prop opcional.
+14. **A consulta periódica descarta o que está abaixo da borda carregada** enquanto há mais páginas, e usa um cursor próprio (o maior id já devolvido por qualquer leitura), para o preenchimento do passado não abrir buracos nos dias antigos nem travar a consulta. Custo: um marco ao vivo carimbado antes da borda só aparece em "Carregar mais".
+15. **Cabeçalho do dia conta concluídos e falhas pelos marcos** (dia da conclusão), não pelas execuções (dia da criação); o gráfico continua nas execuções. Custo: nenhum.
+16. **O preenchimento não grava a marca quando nada entrou por falha de escrita** (log `atividades_retroativas_incompleto`), para a próxima subida tentar de novo; sessão sem nenhuma data legível é pulada. Custo: um aviso por subida enquanto a falha persistir.
+
+### Pendências deixadas pela revisão final (2026-12-04)
+
+Antes do Projeto 3:
+- **Helper único para montar e gravar o marco** (`registrar_marco(alvo, construir)`, montando e gravando sob um só `try`). Hoje a montagem fica fora da proteção de `registrar` na maioria dos pontos de escrita; a revisão final verificou que nenhuma entrada real faz um construtor levantar, mas a garantia depende de cada chamador.
+
+Aceitas como estão (casos estreitos):
+- Publicação preenchida cujo agendamento foi cancelado depois aparece no instante do cancelamento.
+- Safari antigo pode não ler microssegundos nas datas ISO.
+- Primeira página usa São Paulo antes de `/resumo` devolver o fuso configurado.
+- "Carregar mais" pode passar o cursor por cima de linhas ao vivo se a API reiniciar com a página aberta.
+- Falha parcial de escrita no preenchimento (com algum marco gravado) ainda grava a marca; apagar a linha de `atividades_retroativas` e reiniciar refaz o preenchimento.
+
+### Aceite visual (feito em 2026-12-04)
+
+Sobre cópia do banco de produção (backup somente leitura), API da worktree com o agendador da Mente desligado e sem worker: o preenchimento gerou 112 marcos sem linha ignorada; a linha do tempo foi conferida no desktop e a 390 px (sem rolagem lateral), com filtros, agrupamento, gráfico e "Carregar mais"; o foco itinerante e o anel de foco do gráfico funcionam num navegador de verdade; `?aba=decisoes` abre a aba certa da Mente; a evolução diária de Vídeos e insights aparece com dados reais. O painel só tem tema escuro, então não há tema claro a conferir. O 404 no console é o `favicon.ico`, que o painel nunca teve.

@@ -2950,3 +2950,34 @@ button.nav-item {
 .grafico-mira { stroke: var(--text-2); stroke-width: 1; }
 .grafico-mira-ponto, .grafico-ponto-unico { stroke: var(--surface); stroke-width: 2; }
 .grafico-plano { fill: transparent; cursor: crosshair; }
+
+.tabela-dados { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.tabela-dados th {
+  text-align: left; color: var(--muted); font-weight: 500; font-size: var(--text-xs);
+  padding: var(--s-2) var(--s-3); border-bottom: 1px solid var(--border-strong); white-space: nowrap;
+}
+.tabela-dados td { padding: 10px var(--s-3); border-bottom: 1px solid var(--border); color: var(--text-2); }
+.tabela-dados th.num, .tabela-dados td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.tabela-dados tbody tr:last-child td { border-bottom: 0; }
+.tabela-dados-ordem {
+  display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent;
+  color: inherit; font: inherit; cursor: pointer;
+}
+.tabela-dados-ordem:hover { color: var(--text); }
+.tabela-dados-ordem:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.tabela-dados-seta { color: var(--muted); font-size: 0.7em; }
+.tabela-dados tr.clicavel { cursor: pointer; }
+.tabela-dados tr.clicavel:hover, .tabela-dados tr.clicavel:focus-visible { background: var(--surface-2); }
+.tabela-dados tr.clicavel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabela-dados-vazio { text-align: center; color: var(--muted); }
+
+.filtros-painel {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3);
+  padding-block: var(--s-3); border-block: 1px solid var(--border);
+}
+.filtro-painel { display: inline-flex; align-items: center; gap: var(--s-2); }
+.filtro-rotulo { color: var(--muted); font-size: var(--text-xs); }
+.filtro-painel select {
+  padding: 5px var(--s-3); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--surface-0); color: var(--text-2); font-size: var(--text-sm);
+}

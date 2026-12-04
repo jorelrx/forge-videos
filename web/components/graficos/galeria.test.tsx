@@ -11,13 +11,31 @@ import { GraficoBarrasEmpilhadas } from "./grafico-barras-empilhadas";
 import { GraficoBarrasOrdenadas } from "./grafico-barras-ordenadas";
 import { GraficoColunas } from "./grafico-colunas";
 import { GraficoLinha } from "./grafico-linha";
-import { percentual, tempoDeVideo } from "../../lib/graficos";
-import { ETAPAS, MEDIANA_CANAL_D7, NOTAS_POR_DIMENSAO, RETENCAO, RODADAS, SECOES, TEMPO_POR_ETAPA, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
+import { TabelaDados, type ColunaTabela } from "./tabela-dados";
+import { FiltrosPainel } from "./filtros-painel";
+import { duracaoCurta, percentual, tempoDeVideo } from "../../lib/graficos";
+import { ETAPAS, MEDIANA_CANAL_D7, RESUMO_POR_FLUXO, type ResumoFluxo, NOTAS_POR_DIMENSAO, RETENCAO, RODADAS, SECOES, TEMPO_POR_ETAPA, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
+
+const FILTROS = [
+  { id: "formato", rotulo: "Formato", tipo: "segmentado" as const, valor: "longo", opcoes: [{ valor: "longo", rotulo: "Longo" }, { valor: "short", rotulo: "Short" }] },
+  { id: "periodo", rotulo: "Período", tipo: "selecao" as const, valor: "tudo", opcoes: [{ valor: "tudo", rotulo: "Desde o início" }, { valor: "30", rotulo: "Últimos 30 dias" }] },
+];
+const COLUNAS_RESUMO: ColunaTabela<ResumoFluxo>[] = [
+  { id: "nome", titulo: "Fluxo", ordenavel: true, valor: (l) => l.nome },
+  { id: "videos", titulo: "Vídeos", numerica: true, ordenavel: true, valor: (l) => l.videos },
+  { id: "concluidos", titulo: "Concluídos", numerica: true, ordenavel: true, valor: (l) => l.concluidos },
+  { id: "tempo", titulo: "Tempo de máquina", numerica: true, ordenavel: true, valor: (l) => l.tempo, celula: (l) => duracaoCurta(l.tempo) },
+  { id: "viewsD7", titulo: "Views D+7", numerica: true, ordenavel: true, valor: (l) => l.viewsD7 },
+];
+const tabelaResumo = (
+  <TabelaDados colunas={COLUNAS_RESUMO} linhas={RESUMO_POR_FLUXO} chave={(l) => l.id} legenda="Resumo por fluxo" ordemInicial={{ coluna: "viewsD7", sentido: "desc" }} />
+);
 
 function Galeria() {
   const serie = VIEWS_POR_DIA.map((d) => d.valores.views ?? 0);
   return (
     <>
+      <FiltrosPainel filtros={FILTROS} aoMudar={() => {}} />
       <Indicadores>
         <Indicador rotulo="Views em 7 dias" valor="43" detalhe="2,7× a mediana" variacao={{ texto: "+20%", sentido: "bom" }} serie={serie} />
         <Indicador rotulo="Tempo médio" valor="1h 58min" variacao={{ texto: "+12%", sentido: "ruim" }} />
@@ -42,7 +60,7 @@ function Galeria() {
         <GraficoFaixa linhas={RODADAS} rotulo="Rodadas de revisão por vídeo" unidade="rodadas" />
       </PainelGrafico>
       <PainelGrafico
-        titulo="Views em 7 dias" fonte="YouTube Analytics"
+        titulo="Views em 7 dias" fonte="YouTube Analytics" tabela={tabelaResumo}
         legenda={[
           { rotulo: "Vídeo do fluxo", cor: "var(--mark)", forma: "ponto" },
           { rotulo: "Mediana do canal", cor: "var(--warn)", forma: "traco" },
@@ -79,6 +97,9 @@ function Galeria() {
           formatarX={(x) => tempoDeVideo(x * 700)} formatarY={(y) => percentual(y)}
         />
       </PainelGrafico>
+      <PainelGrafico titulo="Resumo por fluxo" fonte="execuções e YouTube Analytics">
+        {tabelaResumo}
+      </PainelGrafico>
     </>
   );
 }
@@ -94,6 +115,8 @@ it("a galeria desenha sem NaN nem undefined", () => {
   expect(container.querySelector(".grafico-barras-ordenadas")).toBeTruthy();
   expect(container.querySelector(".grafico-colunas")).toBeTruthy();
   expect(container.querySelector(".grafico-linha")).toBeTruthy();
+  expect(container.querySelector(".filtros-painel")).toBeTruthy();
+  expect(container.querySelector(".tabela-dados")).toBeTruthy();
 });
 
 it("exporta a galeria em HTML quando GALERIA_SAIDA está definida", () => {

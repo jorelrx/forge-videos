@@ -1,0 +1,74 @@
+import { describe, expect, it, vi } from "vitest";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { TabelaDados, type ColunaTabela } from "./tabela-dados";
+import { FiltrosPainel } from "./filtros-painel";
+
+interface L { id: string; nome: string; views: number | null }
+const linhas: L[] = [{ id: "a", nome: "Padrão", views: 18 }, { id: "b", nome: "Comentários", views: null }, { id: "c", nome: "Gancho inicial", views: 1200 }];
+const colunas: ColunaTabela<L>[] = [
+  { id: "nome", titulo: "Fluxo", ordenavel: true, valor: (l) => l.nome },
+  { id: "views", titulo: "Views D+7", numerica: true, ordenavel: true, valor: (l) => l.views },
+];
+const nomes = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].textContent);
+
+describe("TabelaDados", () => {
+  it("mostra número em pt-BR, ausente como travessão e legenda acessível", () => {
+    render(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="Resumo por fluxo"/>);
+    expect(screen.getByRole("table", { name: "Resumo por fluxo" })).toBeTruthy();
+    expect(screen.getByText("1.200").className).toContain("num");
+    expect(screen.getByText("—")).toBeTruthy();
+    expect(nomes()).toEqual(["Padrão", "Comentários", "Gancho inicial"]);
+  });
+  it("ordena numérica decrescente primeiro, inverte, e deixa nulo por último", async () => {
+    render(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t"/>);
+    const botao = screen.getByRole("button", { name: "Views D+7" });
+    await userEvent.click(botao);
+    expect(nomes()).toEqual(["Gancho inicial", "Padrão", "Comentários"]);
+    expect(botao.closest("th")?.getAttribute("aria-sort")).toBe("descending");
+    await userEvent.click(botao);
+    expect(nomes()).toEqual(["Padrão", "Gancho inicial", "Comentários"]);
+    expect(botao.closest("th")?.getAttribute("aria-sort")).toBe("ascending");
+    await userEvent.click(screen.getByRole("button", { name: "Fluxo" }));
+    expect(nomes()).toEqual(["Comentários", "Gancho inicial", "Padrão"]);
+  });
+  it("com aoOrdenar não reordena, só avisa", async () => {
+    const aoOrdenar = vi.fn();
+    render(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t" aoOrdenar={aoOrdenar}/>);
+    await userEvent.click(screen.getByRole("button", { name: "Views D+7" }));
+    expect(aoOrdenar).toHaveBeenCalledWith("views", "desc");
+    expect(nomes()).toEqual(["Padrão", "Comentários", "Gancho inicial"]);
+  });
+  it("linha clicável por mouse e Enter; lista vazia mostra o texto", async () => {
+    const aoClicar = vi.fn();
+    const { rerender } = render(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t" aoClicarLinha={aoClicar}/>);
+    await userEvent.click(screen.getByText("Padrão"));
+    expect(aoClicar).toHaveBeenCalledWith(linhas[0]);
+    screen.getAllByRole("row")[3].focus();
+    await userEvent.keyboard("{Enter}");
+    expect(aoClicar).toHaveBeenLastCalledWith(linhas[2]);
+    rerender(<TabelaDados colunas={colunas} linhas={[]} chave={(l) => l.id} legenda="t" vazio="Nenhum fluxo no período."/>);
+    expect(screen.getByText("Nenhum fluxo no período.")).toBeTruthy();
+  });
+});
+
+describe("FiltrosPainel", () => {
+  const filtros = [
+    { id: "formato", rotulo: "Formato", tipo: "segmentado" as const, valor: "longo", opcoes: [{ valor: "longo", rotulo: "Longo" }, { valor: "short", rotulo: "Short" }] },
+    { id: "periodo", rotulo: "Período", tipo: "selecao" as const, valor: "tudo", opcoes: [{ valor: "tudo", rotulo: "Desde o início" }, { valor: "30", rotulo: "Últimos 30 dias" }] },
+  ];
+  it("segmentado marca o ativo e avisa a troca", async () => {
+    const aoMudar = vi.fn();
+    render(<FiltrosPainel filtros={filtros} aoMudar={aoMudar}/>);
+    const grupo = screen.getByRole("group", { name: "Formato" });
+    expect(within(grupo).getByRole("button", { name: "Longo" }).getAttribute("aria-pressed")).toBe("true");
+    await userEvent.click(within(grupo).getByRole("button", { name: "Short" }));
+    expect(aoMudar).toHaveBeenCalledWith("formato", "short");
+  });
+  it("seleção com rótulo avisa a troca", async () => {
+    const aoMudar = vi.fn();
+    render(<FiltrosPainel filtros={filtros} aoMudar={aoMudar}/>);
+    await userEvent.selectOptions(screen.getByLabelText("Período"), "30");
+    expect(aoMudar).toHaveBeenCalledWith("periodo", "30");
+  });
+});

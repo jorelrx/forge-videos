@@ -259,7 +259,7 @@ function GraficoDias({ leitura, carregando }: { leitura: LeituraResumo | null; c
     vazio={total === 0 ? "Nenhum vídeo gerado no período" : null}
     tabela={<TabelaDados colunas={colunasTabela} linhas={linhas} chave={(l) => l.dia} legenda={titulo}/>}
   >
-    <GraficoColunas series={SERIES} colunas={colunas} rotulo={`${titulo}, ${plural(dias.length, "dia", "dias")}`} unidade="vídeos"/>
+    <GraficoColunas series={SERIES} colunas={colunas} rotulo={`${titulo}, ${plural(dias.length, "dia", "dias")}`} unidade="vídeos" unidadeSingular="vídeo"/>
   </PainelGrafico>;
 }
 

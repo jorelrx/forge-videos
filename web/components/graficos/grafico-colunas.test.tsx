@@ -17,6 +17,22 @@ describe("GraficoColunas", () => {
     expect(container.querySelectorAll("[data-coluna='2026-12-02'] [data-trecho]")).toHaveLength(2);
     expect(container.querySelectorAll("[data-coluna='2026-12-03'] [data-trecho]")).toHaveLength(0);
   });
+  it("unidadeSingular vale só para total 1; sem ela a unidade não muda", () => {
+    const rotuloDe = (c: Element, id: string) => c.querySelector(`[data-coluna='${id}'] [data-acerto]`)!.getAttribute("aria-label")!;
+    const com = render(<GraficoColunas series={series} colunas={colunas} rotulo="r" unidade="vídeos" unidadeSingular="vídeo"/>);
+    expect(rotuloDe(com.container, "2026-12-01")).toContain("1 vídeo.");
+    expect(rotuloDe(com.container, "2026-12-01")).not.toContain("1 vídeos");
+    expect(rotuloDe(com.container, "2026-12-02")).toContain("3 vídeos");
+    fireEvent.focus(com.container.querySelector("[data-coluna='2026-12-01'] [data-acerto]")!);
+    expect(screen.getByRole("tooltip").querySelector("strong")?.textContent).toBe("1 vídeo");
+    com.unmount();
+    const dois = [{ id: "d", rotulo: "d", valores: { ok: 2, falha: 0 } }];
+    const dobro = render(<GraficoColunas series={series} colunas={dois} rotulo="r" unidade="vídeos" unidadeSingular="vídeo"/>);
+    expect(rotuloDe(dobro.container, "d")).toContain("2 vídeos");
+    dobro.unmount();
+    const sem = render(<GraficoColunas series={series} colunas={colunas} rotulo="r" unidade="vídeos"/>);
+    expect(rotuloDe(sem.container, "2026-12-01")).toContain("1 vídeos");
+  });
   it("dica com a soma e cada série; coluna sem dado diz isso", () => {
     const { container } = render(<GraficoColunas series={series} colunas={colunas} rotulo="r" unidade="vídeos"/>);
     fireEvent.focus(container.querySelector("[data-coluna='2026-12-02'] [data-acerto]")!);

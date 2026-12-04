@@ -14,8 +14,10 @@ const DIREITA = 16;
 const COLUNA_MAXIMA = 24;
 const MAX_ROTULOS_TODOS = 14;
 
-export function GraficoColunas({ series, colunas, rotulo, unidade, formatar = numeroCompacto, destaque }: {
+export function GraficoColunas({ series, colunas, rotulo, unidade, unidadeSingular, formatar = numeroCompacto, destaque }: {
   series: SerieGrafico[]; colunas: Coluna[]; rotulo: string; unidade: string;
+  /** Usada no lugar de `unidade` quando o total da coluna é exatamente 1. */
+  unidadeSingular?: string;
   formatar?: (v: number) => string;
   destaque?: { id: string; texto: string };
 }) {
@@ -98,7 +100,7 @@ export function GraficoColunas({ series, colunas, rotulo, unidade, formatar = nu
                 y={y1}
                 width={passo}
                 height={ALTURA_AREA}
-                {...alvo({ valor: semDado ? "Sem dado" : `${formatar(total)} ${unidade}`, linhas })}
+                {...alvo({ valor: semDado ? "Sem dado" : `${formatar(total)} ${total === 1 && unidadeSingular ? unidadeSingular : unidade}`, linhas })}
               />
             </g>
           );

@@ -150,6 +150,15 @@ describe("LinhaDoTempo", () => {
     expect(within(linha).getAllByRole("cell").map((c) => c.textContent)).toEqual(["04/12", "2", "1"]);
   });
 
+  it("dia com um vídeo tem a marca rotulada no singular", async () => {
+    const { container } = render(<LinhaDoTempo canal="c1" fontes={fontes()} agora={AGORA} />);
+    await screen.findByRole("heading", { name: /Hoje/ });
+    const marca = container.querySelector("[data-coluna='2026-12-03'] [data-acerto]")!;
+    expect(marca.getAttribute("aria-label")).toContain("1 vídeo.");
+    expect(marca.getAttribute("aria-label")).not.toContain("1 vídeos");
+    expect(container.querySelector("[data-coluna='2026-12-04'] [data-acerto]")!.getAttribute("aria-label")).toContain("3 vídeos");
+  });
+
   it("período sem vídeo mostra o vazio do gráfico", async () => {
     render(<LinhaDoTempo canal="c1" fontes={fontes(PAGINA, { fuso: "America/Sao_Paulo", dias: [] })} agora={AGORA} />);
     expect(await screen.findByText("Nenhum vídeo gerado no período")).not.toBeNull();

@@ -31,7 +31,7 @@
 - Valores negativos não existem nestas métricas: trate como 0.
 - Formato de número em `pt-BR`.
 - Testes ficam ao lado do arquivo (`*.test.ts`, `*.test.tsx`), sem rede.
-- Base medida em 2026-12-04 nesta worktree: `npx vitest run` passa com 360 testes; `npm run lint` tem 1 erro e 8 avisos que já existiam (`texto-mente.test.tsx:66` e outros); `npx tsc --noEmit` tem 3 erros `PageProps` que já existiam. Nenhuma tarefa pode aumentar esses números.
+- Base medida em 2026-12-04 nesta worktree: `npx vitest run` passa com 360 testes; `npm run lint` tem 1 erro e 8 avisos que já existiam (`texto-mente.test.tsx:66` e outros); `npx tsc --noEmit` tem 4 erros que já existiam (3 `PageProps` e 1 `LayoutProps` em `app/canais/[canal]/layout.tsx`). Nenhuma tarefa pode aumentar esses números.
 - Dependências: `npm ci --legacy-peer-deps` (o `npm ci` puro falha por conflito de peer do eslint).
 - Commits em português, no formato dos existentes (`feat(web): ...`), terminando com `Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>`.
 
@@ -1204,7 +1204,7 @@ Run: `npm run lint`
 Expected: no máximo 1 erro e 8 avisos, os mesmos de antes.
 
 Run: `npx tsc --noEmit`
-Expected: só os 3 erros `PageProps` de antes.
+Expected: só os 4 erros de antes (3 `PageProps`, 1 `LayoutProps`).
 
 - [ ] **Step 5: Commit**
 

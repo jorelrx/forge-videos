@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Insights do vídeo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; padding: 12px; background: var(--background, #0b0c18); color: var(--foreground, #e8e9f2);
+    font-family: var(--font-sans, "Inter", "Segoe UI", system-ui, sans-serif); }
+  .mock-note { font-size: 12px; opacity: .75; margin: 10px 4px 0; line-height: 1.5; }
+
+  /* Paleta fixa do Forge Studio, restrita à tela-modelo */
+  .fs {
+    color-scheme: dark;
+    --fs-bg: #090a1b; --fs-surface-0: #0e0f23; --fs-surface: #13152a; --fs-surface-2: #1a1d35; --fs-surface-3: #242743;
+    --fs-border: #292c47; --fs-border-strong: #3e4262;
+    --fs-text: #f3f5fc; --fs-text-2: #cfd3e8; --fs-muted: #a4a9c4;
+    --fs-accent: #50dfe6; --fs-ok: #61da92; --fs-warn: #f7c15f; --fs-fail: #fe7878; --fs-violet: #b99cff;
+    /* tinta de gráfico: mesmos matizes do painel, um degrau abaixo, validados */
+    --fs-mark: #00aeb5; --fs-mark-crit: #e94f55; --fs-mark-neutral: #6f7389;
+    --fs-grid: #21243c; --fs-axis: #373a57;
+    --fs-e-pesquisa: #ca8a00; --fs-e-roteiro: #886acf; --fs-e-audio: #db5fa1; --fs-e-imagens: #2f8adc; --fs-e-montagem: #00b593;
+    background: var(--fs-bg);
+    background-image:
+      radial-gradient(52rem 22rem at 80% -8rem, rgba(185,156,255,.26), transparent 70%),
+      radial-gradient(40rem 18rem at 20% -9rem, rgba(80,223,230,.16), transparent 70%);
+    color: var(--fs-text); border-radius: 14px; padding: 24px; font-size: 14px; line-height: 1.5;
+    font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; position: relative; overflow: hidden;
+  }
+  .fs * { box-sizing: border-box; }
+  .fs h1 { font-size: 24px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  .fs h2 { font-size: 14px; font-weight: 600; margin: 0; }
+  .fs p { margin: 0; }
+  .fs .sub { color: var(--fs-muted); margin-top: 4px; max-width: 70ch; }
+  .fs .crumb { color: var(--fs-muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+  .fs .head { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; }
+  .fs .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 20px 0 16px; padding-block: 12px; border-block: 1px solid var(--fs-border); }
+  .fs .filters .lbl { color: var(--fs-muted); font-size: 12px; margin-right: -4px; }
+  .fs .seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--fs-surface-0); border: 1px solid var(--fs-border); border-radius: 8px; }
+  .fs .seg span { padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--fs-text-2); }
+  .fs .seg .on { background: var(--fs-surface-3); color: var(--fs-text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--fs-border-strong); }
+  .fs .sel { padding: 5px 10px; border: 1px solid var(--fs-border-strong); border-radius: 8px; background: var(--fs-surface-0); font-size: 13px; color: var(--fs-text-2); }
+  .fs .grid { display: grid; gap: 16px; }
+  .fs .g2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+  .fs .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .fs .kpi { background: var(--fs-surface); border: 1px solid var(--fs-border); border-radius: 10px; padding: 14px 16px; box-shadow: inset 0 1px 0 rgba(243,245,252,.05); min-width: 0; }
+  .fs .kpi .k { color: var(--fs-text-2); font-size: 13px; }
+  .fs .kpi .v { font-size: 28px; font-weight: 650; letter-spacing: -.02em; line-height: 1.15; margin-top: 4px; }
+  .fs .kpi .d { color: var(--fs-muted); font-size: 12px; margin-top: 2px; }
+  .fs .panel { background: var(--fs-surface); border: 1px solid var(--fs-border); border-radius: 10px; box-shadow: inset 0 1px 0 rgba(243,245,252,.05); min-width: 0; }
+  .fs .panel > header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 14px 16px 0; }
+  .fs .panel > header p { color: var(--fs-muted); font-size: 12px; }
+  .fs .panel .body { padding: 8px 16px 12px; }
+  .fs .panel footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--fs-border); color: var(--fs-muted); font-size: 12px; }
+  .fs .panel footer b { color: var(--fs-text-2); font-weight: 500; }
+  .fs .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--fs-text-2); font-size: 12px; align-items: center; }
+  .fs .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .fs .legend i.dot { border-radius: 50%; }
+  .fs .legend i.ring { border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 2px var(--fs-mark-crit); }
+  .fs .legend i.tick { width: 2px; height: 12px; border-radius: 1px; background: var(--fs-text); vertical-align: -2px; }
+  .fs svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .fs svg text { font-family: inherit; fill: var(--fs-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .fs svg text.row { fill: var(--fs-text); font-size: 13px; font-weight: 500; }
+  .fs svg text.val { fill: var(--fs-text); font-size: 12px; font-weight: 600; }
+  .fs svg .hit { fill: transparent; cursor: default; }
+  .fs svg .hit:focus { outline: none; }
+  .fs svg .hit:focus-visible + .ringfx, .fs svg .mk:hover { filter: brightness(1.25); }
+  .fs .badge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid var(--fs-border-strong); color: var(--fs-text-2); white-space: nowrap; }
+  .fs .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--fs-muted); }
+  .fs .badge.ok::before { background: var(--fs-ok); } .fs .badge.warn::before { background: var(--fs-warn); }
+  .fs .badge.fail::before { background: var(--fs-fail); } .fs .badge.live::before { background: var(--fs-accent); }
+  .fs .badge.violet::before { background: var(--fs-violet); }
+  .fs table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .fs th { text-align: left; color: var(--fs-muted); font-weight: 500; font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--fs-border-strong); white-space: nowrap; }
+  .fs td { padding: 10px 12px; border-bottom: 1px solid var(--fs-border); color: var(--fs-text-2); }
+  .fs td.n, .fs th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .fs td strong { color: var(--fs-text); font-weight: 600; }
+  .fs td small { color: var(--fs-muted); }
+  .fs tr:last-child td { border-bottom: 0; }
+  .fs .tablewrap { overflow-x: auto; }
+  .fs .tip { position: absolute; pointer-events: none; background: #05060f; border: 1px solid var(--fs-border-strong); border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--fs-text-2); max-width: 260px; box-shadow: 0 8px 24px rgba(0,0,0,.45); opacity: 0; transition: opacity .12s; z-index: 5; }
+  .fs .tip b { display: block; color: var(--fs-text); font-size: 13px; font-weight: 600; }
+  .fs .empty { color: var(--fs-muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<style>
+  .fs .vhead { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 16px; align-items: center; }
+  .fs .thumb { aspect-ratio: 16/9; border-radius: 8px; border: 1px solid var(--fs-border-strong);
+    background: linear-gradient(135deg, #242743, #13152a 60%), var(--fs-surface-2); display: grid; place-items: center; color: var(--fs-muted); font-size: 12px; }
+  .fs .meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+  .fs .ilustr { color: var(--fs-warn); font-size: 12px; }
+  @media (max-width: 560px) { .fs .vhead { grid-template-columns: 1fr; } .fs .thumb { max-width: 220px; } }
+</style>
+<div class="fs">
+  <div class="tip" role="status"></div>
+  <div class="crumb">Acompanhar · Vídeos e insights · Vídeo</div>
+  <div class="vhead">
+    <div class="thumb">thumbnail</div>
+    <div>
+      <h1>Como parar de trabalhar sem terminar tudo?</h1>
+      <div class="meta">
+        <span class="badge">Longo · ≈ 11:40</span><span class="badge">Publicado em 24/11</span>
+        <span class="badge">Fluxo Padrão</span><span class="badge ok">7 dias fechados</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="filters">
+    <span class="lbl">Período</span>
+    <span class="seg"><span class="on">7 primeiros dias</span><span>28 primeiros dias</span><span>Desde a publicação</span></span>
+    <span class="sel">24/11 a 30/11</span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="k">Views</div><div class="v">43</div><div class="d">2,7× a mediana dos longos (16)</div></div>
+    <div class="kpi"><div class="k">Ainda assistindo aos 30 s</div><div class="v">39%</div><div class="d">lido da curva de retenção</div></div>
+    <div class="kpi"><div class="k">Duração média</div><div class="v">1:22</div><div class="d">11,7% do vídeo</div></div>
+    <div class="kpi"><div class="k">Minutos assistidos</div><div class="v">42</div><div class="d">no período</div></div>
+    <div class="kpi"><div class="k">Comentários</div><div class="v">0</div><div class="d">1 curtida</div></div>
+  </div>
+
+  <section class="panel">
+    <header><h2>Retenção: quem continua assistindo</h2><p>parcela do público em cada ponto do vídeo</p></header>
+    <div class="body"><svg id="ret" viewBox="0 0 1060 260" role="img" aria-label="Curva de retenção do vídeo, com marca aos 30 segundos"></svg></div>
+    <footer><span><b>Fonte:</b> YouTube Analytics, audienceWatchRatio em 100 pontos do vídeo</span><span>Com 43 views, cada degrau da curva é uma ou duas pessoas</span></footer>
+  </section>
+
+  <div class="grid g2" style="margin-top:16px">
+    <section class="panel">
+      <header><h2>Views por dia</h2><p>7 primeiros dias</p></header>
+      <div class="body"><svg id="vd" viewBox="0 0 520 190" role="img" aria-label="Views por dia nos sete primeiros dias"></svg></div>
+      <footer><span><b>Fonte:</b> YouTube Analytics, views por dia</span><span>Ver como tabela</span></footer>
+    </section>
+    <section class="panel">
+      <header><h2>De onde vieram as views</h2><p class="ilustr">exemplo ilustrativo: fonte ainda não coletada</p></header>
+      <div class="body"><svg id="tr" viewBox="0 0 520 190" role="img" aria-label="Origem do tráfego, exemplo ilustrativo"></svg></div>
+      <footer><span><b>Fonte:</b> YouTube Analytics, origem do tráfego (coleta nova)</span><span>Ver como tabela</span></footer>
+    </section>
+  </div>
+</div>
+<p class="mock-note">Tela-modelo. Views, retenção, duração média e views por dia são reais (vídeo publicado em 24/11, lido do cache do Analytics). A duração do vídeo é estimada pela duração média e pelo percentual assistido. O painel de origem do tráfego usa valores inventados, só para mostrar a forma.</p>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+function mk(svg, tag, a, t) { const n = document.createElementNS(NS, tag); for (const k in a) n.setAttribute(k, a[k]); if (t != null) n.textContent = t; svg.appendChild(n); return n; }
+const SURF = '#13152a';
+
+(function () { // Retenção: linha de 2px, lavagem de 10%, mira que acha o X, marca aos 30 s.
+  const svg = document.getElementById('ret'), dur = 700;
+  const r = [1,0.548,0.484,0.419,0.323,0.323,0.29,0.29,0.29,0.29,0.258,0.226,0.194,0.194,0.194,0.194,0.194,0.194,0.194,0.194,0.161,0.161,0.161,0.161,0.161,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.129,0.097,0.097,0.097,0.097,0.097,0.097,0.097,0.097,0.097,0.161,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.065,0.032];
+  const x0 = 44, x1 = 1040, y0 = 214, y1 = 18, sx = p => x0 + (x1 - x0) * p, sy = v => y0 - (y0 - y1) * v;
+  const tempo = s => Math.floor(s / 60) + ':' + String(Math.round(s % 60)).padStart(2, '0');
+  [0, .25, .5, .75, 1].forEach(v => { mk(svg, 'line', { x1: x0, x2: x1, y1: sy(v), y2: sy(v), stroke: v ? 'var(--fs-grid)' : 'var(--fs-axis)' }); mk(svg, 'text', { x: x0 - 8, y: sy(v) + 4, 'text-anchor': 'end' }, Math.round(v * 100) + '%'); });
+  [0, .25, .5, .75, 1].forEach(p => mk(svg, 'text', { x: sx(p), y: y0 + 20, 'text-anchor': p === 0 ? 'start' : p === 1 ? 'end' : 'middle' }, tempo(dur * p)));
+  const pts = r.map((v, i) => [sx((i + 1) / 100), sy(v)]);
+  const linha = 'M' + pts.map(p => p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join('L');
+  mk(svg, 'path', { d: linha + `L${x1} ${y0}L${pts[0][0]} ${y0}z`, fill: 'var(--fs-mark)', opacity: .1 });
+  mk(svg, 'path', { d: linha, fill: 'none', stroke: 'var(--fs-mark)', 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+  const p30 = 30 / dur, v30 = 0.391, xm = sx(p30);
+  mk(svg, 'line', { x1: xm, x2: xm, y1: y1, y2: y0, stroke: 'var(--fs-text)', 'stroke-width': 1 });
+  mk(svg, 'circle', { cx: xm, cy: sy(v30), r: 5, fill: 'var(--fs-mark)', stroke: SURF, 'stroke-width': 2 });
+  mk(svg, 'text', { x: xm + 10, y: sy(v30) - 8, class: 'val' }, '39% aos 30 s');
+  mk(svg, 'text', { x: xm + 10, y: sy(v30) + 8 }, 'fim do Gancho');
+  mk(svg, 'text', { x: x1, y: sy(.032) - 10, 'text-anchor': 'end', class: 'val' }, '3% no fim');
+  // mira
+  const mira = mk(svg, 'line', { y1: y1, y2: y0, stroke: 'var(--fs-border-strong)', opacity: 0 });
+  const ponto = mk(svg, 'circle', { r: 5, fill: 'var(--fs-mark)', stroke: SURF, 'stroke-width': 2, opacity: 0 });
+  const alvo = mk(svg, 'rect', { x: x0, y: y1, width: x1 - x0, height: y0 - y1, fill: 'transparent', tabindex: 0, 'data-tip': '' });
+  function mover(i) { i = Math.max(0, Math.min(99, i)); const [x, y] = pts[i];
+    mira.setAttribute('x1', x); mira.setAttribute('x2', x); mira.setAttribute('opacity', 1);
+    ponto.setAttribute('cx', x); ponto.setAttribute('cy', y); ponto.setAttribute('opacity', 1);
+    alvo.dataset.tip = `${Math.round(r[i] * 100)}% ainda assistindo|aos ${tempo(dur * (i + 1) / 100)} do vídeo`; }
+  let foco = 4;
+  alvo.addEventListener('pointermove', e => { const b = svg.getBoundingClientRect(); const px = (e.clientX - b.left) / b.width * 1060; mover(Math.round((px - x0) / (x1 - x0) * 100) - 1);
+    alvo.dispatchEvent(new PointerEvent('pointerover', { bubbles: true })); });
+  alvo.addEventListener('pointerleave', () => { mira.setAttribute('opacity', 0); ponto.setAttribute('opacity', 0); });
+  alvo.addEventListener('keydown', e => { if (e.key === 'ArrowRight') foco++; else if (e.key === 'ArrowLeft') foco--; else return; mover(foco); alvo.dispatchEvent(new FocusEvent('focusin', { bubbles: true })); });
+  mover(foco); mira.setAttribute('opacity', 0); ponto.setAttribute('opacity', 0);
+})();
+
+(function () { // Views por dia: colunas finas, ponta arredondada, valor só no pico.
+  const svg = document.getElementById('vd'), d = [['24/11',31],['25/11',4],['26/11',4],['27/11',3],['28/11',0],['29/11',0],['30/11',1]];
+  const x0 = 34, x1 = 510, y0 = 150, y1 = 16, max = 40, passo = (x1 - x0) / d.length, w = 22, sy = v => y0 - (y0 - y1) * v / max;
+  [0, 10, 20, 30, 40].forEach(t => { mk(svg, 'line', { x1: x0, x2: x1, y1: sy(t), y2: sy(t), stroke: t ? 'var(--fs-grid)' : 'var(--fs-axis)' }); mk(svg, 'text', { x: x0 - 8, y: sy(t) + 4, 'text-anchor': 'end' }, t); });
+  d.forEach(([dia, v], i) => { const cx = x0 + passo * i + passo / 2, x = cx - w / 2, h = y0 - sy(v);
+    if (v) mk(svg, 'path', { d: h > 4 ? `M${x} ${y0}v${-(h - 4)}a4 4 0 0 1 4 -4h${w - 8}a4 4 0 0 1 4 4v${h - 4}z` : `M${x} ${y0}v${-h}h${w}v${h}z`, fill: 'var(--fs-mark)', class: 'mk' });
+    mk(svg, 'rect', { x: cx - passo / 2, y: y1, width: passo, height: y0 - y1, class: 'hit', tabindex: 0, 'data-tip': `${v} views|${dia}` });
+    mk(svg, 'text', { x: cx, y: y0 + 18, 'text-anchor': 'middle' }, dia);
+    if (i === 0) mk(svg, 'text', { x: cx + w / 2 + 6, y: sy(v) + 12, class: 'val' }, '31 no dia da publicação'); });
+})();
+
+(function () { // Origem do tráfego: barras ordenadas, um matiz só. Valores inventados.
+  const svg = document.getElementById('tr'), d = [['Pesquisa do YouTube',16],['Vídeos sugeridos',11],['Página do canal',7],['Externo',5],['Outros',3]];
+  const x0 = 150, x1 = 470, max = 20, alt = 30, topo = 12, sx = v => x0 + (x1 - x0) * v / max;
+  [0, 5, 10, 15, 20].forEach(t => { mk(svg, 'line', { x1: sx(t), x2: sx(t), y1: topo - 4, y2: topo + alt * d.length, stroke: t ? 'var(--fs-grid)' : 'var(--fs-axis)' }); mk(svg, 'text', { x: sx(t), y: topo + alt * d.length + 16, 'text-anchor': 'middle' }, t); });
+  d.forEach(([nome, v], i) => { const cy = topo + alt * i + alt / 2, w = sx(v) - x0, y = cy - 7, h = 14;
+    mk(svg, 'text', { x: x0 - 10, y: cy + 4, 'text-anchor': 'end', style: 'fill:var(--fs-text-2);font-size:12px' }, nome);
+    mk(svg, 'path', { d: `M${x0} ${y}h${w - 4}a4 4 0 0 1 4 4v${h - 8}a4 4 0 0 1 -4 4h${-(w - 4)}z`, fill: 'var(--fs-mark-neutral)', class: 'mk', tabindex: 0, 'data-tip': `${v} views (ilustrativo)|${nome}` });
+    mk(svg, 'text', { x: sx(v) + 8, y: cy + 4, class: 'val' }, v); });
+})();
+</script>
+<script>
+// Dica única por tela: valor primeiro, rótulo depois; mesma leitura no foco do teclado.
+(function () {
+  const root = document.querySelector('.fs'); const tip = root.querySelector('.tip');
+  function show(el) {
+    const [titulo, ...resto] = (el.dataset.tip || '').split('|');
+    tip.textContent = ''; const b = document.createElement('b'); b.textContent = titulo; tip.appendChild(b);
+    resto.forEach(t => { const d = document.createElement('div'); d.textContent = t; tip.appendChild(d); });
+    const r = el.getBoundingClientRect(), p = root.getBoundingClientRect();
+    tip.style.opacity = 1;
+    const x = Math.min(Math.max(8, r.left - p.left + r.width / 2 - tip.offsetWidth / 2), p.width - tip.offsetWidth - 8);
+    let y = r.top - p.top - tip.offsetHeight - 8; if (y < 4) y = r.bottom - p.top + 8;
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  }
+  root.addEventListener('pointerover', e => { const el = e.target.closest('[data-tip]'); if (el) show(el); });
+  root.addEventListener('pointerout', e => { if (e.target.closest('[data-tip]')) tip.style.opacity = 0; });
+  root.addEventListener('focusin', e => { const el = e.target.closest('[data-tip]'); if (el) show(el); });
+  root.addEventListener('focusout', () => { tip.style.opacity = 0; });
+})();
+</script>
+</body>
+</html>

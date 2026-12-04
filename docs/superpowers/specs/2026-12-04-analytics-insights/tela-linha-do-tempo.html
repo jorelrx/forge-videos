@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linha do tempo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; padding: 12px; background: var(--background, #0b0c18); color: var(--foreground, #e8e9f2);
+    font-family: var(--font-sans, "Inter", "Segoe UI", system-ui, sans-serif); }
+  .mock-note { font-size: 12px; opacity: .75; margin: 10px 4px 0; line-height: 1.5; }
+
+  /* Paleta fixa do Forge Studio, restrita à tela-modelo */
+  .fs {
+    color-scheme: dark;
+    --fs-bg: #090a1b; --fs-surface-0: #0e0f23; --fs-surface: #13152a; --fs-surface-2: #1a1d35; --fs-surface-3: #242743;
+    --fs-border: #292c47; --fs-border-strong: #3e4262;
+    --fs-text: #f3f5fc; --fs-text-2: #cfd3e8; --fs-muted: #a4a9c4;
+    --fs-accent: #50dfe6; --fs-ok: #61da92; --fs-warn: #f7c15f; --fs-fail: #fe7878; --fs-violet: #b99cff;
+    /* tinta de gráfico: mesmos matizes do painel, um degrau abaixo, validados */
+    --fs-mark: #00aeb5; --fs-mark-crit: #e94f55; --fs-mark-neutral: #6f7389;
+    --fs-grid: #21243c; --fs-axis: #373a57;
+    --fs-e-pesquisa: #ca8a00; --fs-e-roteiro: #886acf; --fs-e-audio: #db5fa1; --fs-e-imagens: #2f8adc; --fs-e-montagem: #00b593;
+    background: var(--fs-bg);
+    background-image:
+      radial-gradient(52rem 22rem at 80% -8rem, rgba(185,156,255,.26), transparent 70%),
+      radial-gradient(40rem 18rem at 20% -9rem, rgba(80,223,230,.16), transparent 70%);
+    color: var(--fs-text); border-radius: 14px; padding: 24px; font-size: 14px; line-height: 1.5;
+    font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; position: relative; overflow: hidden;
+  }
+  .fs * { box-sizing: border-box; }
+  .fs h1 { font-size: 24px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  .fs h2 { font-size: 14px; font-weight: 600; margin: 0; }
+  .fs p { margin: 0; }
+  .fs .sub { color: var(--fs-muted); margin-top: 4px; max-width: 70ch; }
+  .fs .crumb { color: var(--fs-muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+  .fs .head { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; }
+  .fs .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 20px 0 16px; padding-block: 12px; border-block: 1px solid var(--fs-border); }
+  .fs .filters .lbl { color: var(--fs-muted); font-size: 12px; margin-right: -4px; }
+  .fs .seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--fs-surface-0); border: 1px solid var(--fs-border); border-radius: 8px; }
+  .fs .seg span { padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--fs-text-2); }
+  .fs .seg .on { background: var(--fs-surface-3); color: var(--fs-text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--fs-border-strong); }
+  .fs .sel { padding: 5px 10px; border: 1px solid var(--fs-border-strong); border-radius: 8px; background: var(--fs-surface-0); font-size: 13px; color: var(--fs-text-2); }
+  .fs .grid { display: grid; gap: 16px; }
+  .fs .g2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+  .fs .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .fs .kpi { background: var(--fs-surface); border: 1px solid var(--fs-border); border-radius: 10px; padding: 14px 16px; box-shadow: inset 0 1px 0 rgba(243,245,252,.05); min-width: 0; }
+  .fs .kpi .k { color: var(--fs-text-2); font-size: 13px; }
+  .fs .kpi .v { font-size: 28px; font-weight: 650; letter-spacing: -.02em; line-height: 1.15; margin-top: 4px; }
+  .fs .kpi .d { color: var(--fs-muted); font-size: 12px; margin-top: 2px; }
+  .fs .panel { background: var(--fs-surface); border: 1px solid var(--fs-border); border-radius: 10px; box-shadow: inset 0 1px 0 rgba(243,245,252,.05); min-width: 0; }
+  .fs .panel > header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 14px 16px 0; }
+  .fs .panel > header p { color: var(--fs-muted); font-size: 12px; }
+  .fs .panel .body { padding: 8px 16px 12px; }
+  .fs .panel footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--fs-border); color: var(--fs-muted); font-size: 12px; }
+  .fs .panel footer b { color: var(--fs-text-2); font-weight: 500; }
+  .fs .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--fs-text-2); font-size: 12px; align-items: center; }
+  .fs .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .fs .legend i.dot { border-radius: 50%; }
+  .fs .legend i.ring { border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 2px var(--fs-mark-crit); }
+  .fs .legend i.tick { width: 2px; height: 12px; border-radius: 1px; background: var(--fs-text); vertical-align: -2px; }
+  .fs svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .fs svg text { font-family: inherit; fill: var(--fs-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .fs svg text.row { fill: var(--fs-text); font-size: 13px; font-weight: 500; }
+  .fs svg text.val { fill: var(--fs-text); font-size: 12px; font-weight: 600; }
+  .fs svg .hit { fill: transparent; cursor: default; }
+  .fs svg .hit:focus { outline: none; }
+  .fs svg .hit:focus-visible + .ringfx, .fs svg .mk:hover { filter: brightness(1.25); }
+  .fs .badge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid var(--fs-border-strong); color: var(--fs-text-2); white-space: nowrap; }
+  .fs .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--fs-muted); }
+  .fs .badge.ok::before { background: var(--fs-ok); } .fs .badge.warn::before { background: var(--fs-warn); }
+  .fs .badge.fail::before { background: var(--fs-fail); } .fs .badge.live::before { background: var(--fs-accent); }
+  .fs .badge.violet::before { background: var(--fs-violet); }
+  .fs table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .fs th { text-align: left; color: var(--fs-muted); font-weight: 500; font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--fs-border-strong); white-space: nowrap; }
+  .fs td { padding: 10px 12px; border-bottom: 1px solid var(--fs-border); color: var(--fs-text-2); }
+  .fs td.n, .fs th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .fs td strong { color: var(--fs-text); font-weight: 600; }
+  .fs td small { color: var(--fs-muted); }
+  .fs tr:last-child td { border-bottom: 0; }
+  .fs .tablewrap { overflow-x: auto; }
+  .fs .tip { position: absolute; pointer-events: none; background: #05060f; border: 1px solid var(--fs-border-strong); border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--fs-text-2); max-width: 260px; box-shadow: 0 8px 24px rgba(0,0,0,.45); opacity: 0; transition: opacity .12s; z-index: 5; }
+  .fs .tip b { display: block; color: var(--fs-text); font-size: 13px; font-weight: 600; }
+  .fs .empty { color: var(--fs-muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<style>
+  .fs .tl { position: relative; margin: 0; padding: 0; list-style: none; }
+  .fs .day { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin: 22px 0 6px; padding-bottom: 8px; border-bottom: 1px solid var(--fs-border); }
+  .fs .day h2 { font-size: 16px; }
+  .fs .day p { color: var(--fs-muted); font-size: 12px; }
+  .fs .ev { display: grid; grid-template-columns: 52px 22px minmax(0, 1fr) auto; gap: 0 10px; align-items: start; padding: 10px 6px; border-radius: 8px; }
+  .fs .ev:hover { background: var(--fs-surface); }
+  .fs .ev time { color: var(--fs-muted); font-size: 12px; font-variant-numeric: tabular-nums; padding-top: 2px; text-align: right; }
+  .fs .rail { position: relative; align-self: stretch; }
+  .fs .rail::before { content: ""; position: absolute; left: 10px; top: -10px; bottom: -10px; width: 1px; background: var(--fs-border); }
+  .fs .ev:first-child .rail::before { top: 8px; } .fs .ev:last-child .rail::before { bottom: calc(100% - 12px); }
+  .fs .rail i { position: absolute; left: 5px; top: 5px; width: 11px; height: 11px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px var(--fs-bg); }
+  .fs .ev .t { color: var(--fs-text); font-weight: 600; }
+  .fs .ev .t span { color: var(--fs-muted); font-weight: 400; font-size: 12px; margin-right: 6px; text-transform: uppercase; letter-spacing: .05em; }
+  .fs .ev .m { color: var(--fs-text-2); font-size: 13px; margin-top: 2px; overflow-wrap: anywhere; }
+  .fs .ev .m em { font-style: normal; color: var(--fs-muted); }
+  .fs .ev .a { display: flex; gap: 6px; align-items: center; padding-top: 1px; }
+  .fs .who { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--fs-surface-2); color: var(--fs-text-2); border: 1px solid var(--fs-border); white-space: nowrap; }
+  .fs .who.mente { color: var(--fs-violet); border-color: rgba(185,156,255,.35); }
+  .fs .chips { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  .fs .chip { font-size: 13px; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--fs-border); color: var(--fs-text-2); background: var(--fs-surface-0); }
+  .fs .chip.on { border-color: var(--fs-border-strong); background: var(--fs-surface-3); color: var(--fs-text); font-weight: 600; }
+  .fs .chip i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--c); }
+  .fs .c-prod { --c: #73bdff; } .fs .c-pub { --c: #fe86c2; } .fs .c-mente { --c: #b99cff; } .fs .c-dec { --c: #50dfe6; } .fs .c-est { --c: #fcbe54; }
+  @media (max-width: 560px) { .fs .ev { grid-template-columns: 44px 22px minmax(0, 1fr); } .fs .ev .a { grid-column: 3; padding-top: 6px; } }
+</style>
+<div class="fs">
+  <div class="tip" role="status"></div>
+  <div class="head">
+    <div>
+      <div class="crumb">Acompanhar · Linha do tempo</div>
+      <h1>Linha do tempo</h1>
+      <p class="sub">Tudo o que o Studio fez neste canal, em ordem: o que você fez, o que a Mente fez e o que a máquina terminou.</p>
+    </div>
+    <span class="badge live">Ao vivo</span>
+  </div>
+
+  <div class="filters">
+    <span class="lbl">Período</span><span class="sel">Últimos 14 dias</span>
+    <span class="lbl">Tipo</span>
+    <span class="chips">
+      <span class="chip on">Tudo</span><span class="chip c-prod"><i></i>Produção</span><span class="chip c-pub"><i></i>Publicação</span>
+      <span class="chip c-mente"><i></i>Mente</span><span class="chip c-dec"><i></i>Decisões</span><span class="chip c-est"><i></i>Estudos e fluxos</span>
+    </span>
+    <span class="lbl">Autor</span><span class="seg"><span class="on">Todos</span><span>Você</span><span>Mente</span></span>
+  </div>
+
+  <section class="panel">
+    <header><h2>Vídeos gerados por dia</h2>
+      <div class="legend"><span><i style="background:var(--fs-mark)"></i>Concluído</span><span><i style="background:var(--fs-mark-crit)"></i>Falhou</span></div></header>
+    <div class="body"><svg id="dias" viewBox="0 0 1060 150" role="img" aria-label="Vídeos gerados por dia nos últimos 14 dias"></svg></div>
+    <footer><span><b>Fonte:</b> execuções do canal (data de criação, estado final)</span><span>16 vídeos em 14 dias · 3 falhas</span></footer>
+  </section>
+
+  <div class="day"><h2>Hoje · sexta, 4 de dezembro</h2><p>2 vídeos criados · 2 concluídos · 1 falha · 1 envio ao YouTube · 1 decisão</p></div>
+  <ol class="tl">
+    <li class="ev c-prod"><time>11:39</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Produção</span>Vídeo longo concluído</div><div class="m">Disponibilidade fora do expediente: responder agora à mensagem… <em>· fluxo Comentários · 1 rodada de revisão · 1 h 58 min</em></div></div>
+      <div class="a"><span class="badge ok">Concluído</span><span class="who mente">Mente</span></div></li>
+    <li class="ev c-dec"><time>11:29</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Decisão</span>Aviso de vídeo reprovado dispensado</div><div class="m">Ansiedade enquanto espera uma resposta: o que depende de você</div></div>
+      <div class="a"><span class="who">Você</span></div></li>
+    <li class="ev c-pub"><time>10:28</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Publicação</span>Short enviado ao YouTube, privado</div><div class="m">Ficar só esta noite é abrigo ou abandono?</div></div>
+      <div class="a"><span class="badge">Privado</span><span class="who">Você</span></div></li>
+    <li class="ev c-prod"><time>10:26</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Produção</span>Short concluído</div><div class="m">E se ficar só, nesta noite, for abrigo em vez de abandono? <em>· fluxo Padrão · 46 min</em></div></div>
+      <div class="a"><span class="badge ok">Concluído</span><span class="who mente">Mente</span></div></li>
+    <li class="ev c-prod"><time>09:40</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Produção</span>2 vídeos entraram na fila</div><div class="m">1 longo no fluxo Comentários e 1 Short no fluxo Padrão <em>· pedidos pelo ciclo diário</em></div></div>
+      <div class="a"><span class="who mente">Mente</span></div></li>
+    <li class="ev c-mente"><time>09:38</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Mente</span>Ciclo diário concluído</div><div class="m">22 ferramentas usadas · US$ 1,52 · 3 min 56 s <em>· relatório emitido</em></div></div>
+      <div class="a"><span class="badge ok">Concluído</span><span class="who mente">Mente</span></div></li>
+    <li class="ev c-prod"><time>01:06</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Produção</span>Vídeo longo falhou no roteiro</div><div class="m">Ansiedade enquanto espera uma resposta: o que depende de você <em>· fluxo Comentários · reprovado no gate depois de 2 rodadas</em></div></div>
+      <div class="a"><span class="badge fail">Falhou</span><span class="who mente">Mente</span></div></li>
+  </ol>
+
+  <div class="day"><h2>Ontem · quinta, 3 de dezembro</h2><p>2 vídeos criados · 1 concluído · 2 envios ao YouTube · 4 decisões · 3 referências</p></div>
+  <ol class="tl">
+    <li class="ev c-dec"><time>18:04</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Decisão</span>2 vídeos aprovados para publicação, 2 avisos dispensados</div><div class="m">Como responder a uma crítica que parece injusta? · Preciso entender tudo para cuidar de um amigo?</div></div>
+      <div class="a"><span class="who">Você</span></div></li>
+    <li class="ev c-pub"><time>16:57</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Publicação</span>Short agendado para 03/12 às 20:00</div><div class="m">Preciso entender tudo para cuidar de um amigo?</div></div>
+      <div class="a"><span class="badge live">Agendado</span><span class="who">Você</span></div></li>
+    <li class="ev c-est"><time>16:51</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Estudos</span>3 canais de referência adicionados</div><div class="m"><em>entre 16:51 e 16:54</em></div></div>
+      <div class="a"><span class="who">Você</span></div></li>
+    <li class="ev c-prod"><time>16:37</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Produção</span>Short concluído</div><div class="m">Cuidar de um amigo não dá a você o direito de saber tudo. <em>· fluxo Padrão · 42 min</em></div></div>
+      <div class="a"><span class="badge ok">Concluído</span><span class="who mente">Mente</span></div></li>
+    <li class="ev c-pub"><time>16:35</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Publicação</span>Vídeo longo enviado ao YouTube, privado</div><div class="m">Como responder a uma crítica que parece injusta?</div></div>
+      <div class="a"><span class="badge">Privado</span><span class="who">Você</span></div></li>
+    <li class="ev c-prod"><time>15:55</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Produção</span>2 vídeos entraram na fila</div><div class="m">1 longo no fluxo Comentários e 1 Short no fluxo Padrão <em>· pedidos pelo ciclo diário</em></div></div>
+      <div class="a"><span class="who mente">Mente</span></div></li>
+    <li class="ev c-mente"><time>15:52</time><div class="rail"><i></i></div>
+      <div><div class="t"><span>Mente</span>Ciclo diário parou: orçamento de tokens esgotado</div><div class="m">21 ferramentas usadas · US$ 0,94 · 3 min 37 s</div></div>
+      <div class="a"><span class="badge warn">Atenção</span><span class="who mente">Mente</span></div></li>
+  </ol>
+</div>
+<p class="mock-note">Tela-modelo. Os marcos, horários (fuso de Brasília), custos e contagens são reais, lidos do banco em 04/12. Quem enviou cada vídeo ao YouTube é inferido: hoje o Studio não registra o autor do envio, e a spec corrige isso.</p>
+
+<script>
+(function () {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.getElementById('dias');
+  const el = (tag, a, t) => { const n = document.createElementNS(NS, tag); for (const k in a) n.setAttribute(k, a[k]); if (t != null) n.textContent = t; svg.appendChild(n); return n; };
+  const dias = [['21/11',1,0],['22/11',1,0],['23/11',3,0],['24/11',0,0],['25/11',0,0],['26/11',0,0],['27/11',1,0],['28/11',1,1],['29/11',0,1],['30/11',0,0],['01/12',1,0],['02/12',2,0],['03/12',1,1],['04/12',2,0]];
+  const x0 = 34, x1 = 1050, y0 = 112, un = 26, passo = (x1 - x0) / dias.length, w = 22;
+  for (let t = 0; t <= 4; t += 2) { const y = y0 - t * un; el('line', { x1: x0, x2: x1, y1: y, y2: y, stroke: t ? 'var(--fs-grid)' : 'var(--fs-axis)' }); el('text', { x: x0 - 8, y: y + 4, 'text-anchor': 'end' }, t); }
+  dias.forEach(([d, ok, falha], i) => {
+    const cx = x0 + passo * i + passo / 2, x = cx - w / 2; let y = y0;
+    const barra = (n, cor, topo, rot) => { if (!n) return; const h = n * un - (y < y0 ? 2 : 0); y -= n * un;
+      el('path', { d: topo ? `M${x} ${y + h}v${-(h - 4)}a4 4 0 0 1 4 -4h${w - 8}a4 4 0 0 1 4 4v${h - 4}z` : `M${x} ${y}h${w}v${h}h${-w}z`, fill: cor, class: 'mk', tabindex: 0, 'data-tip': `${n} ${rot}|${d}` }); };
+    barra(ok, 'var(--fs-mark)', !falha, ok === 1 ? 'vídeo concluído' : 'vídeos concluídos');
+    barra(falha, 'var(--fs-mark-crit)', true, falha === 1 ? 'vídeo falhou' : 'vídeos falharam');
+    if (i % 2 === 1 || i === dias.length - 1 || i === 0) el('text', { x: cx, y: y0 + 18, 'text-anchor': 'middle' }, d);
+  });
+})();
+</script>
+<script>
+// Dica única por tela: valor primeiro, rótulo depois; mesma leitura no foco do teclado.
+(function () {
+  const root = document.querySelector('.fs'); const tip = root.querySelector('.tip');
+  function show(el) {
+    const [titulo, ...resto] = (el.dataset.tip || '').split('|');
+    tip.textContent = ''; const b = document.createElement('b'); b.textContent = titulo; tip.appendChild(b);
+    resto.forEach(t => { const d = document.createElement('div'); d.textContent = t; tip.appendChild(d); });
+    const r = el.getBoundingClientRect(), p = root.getBoundingClientRect();
+    tip.style.opacity = 1;
+    const x = Math.min(Math.max(8, r.left - p.left + r.width / 2 - tip.offsetWidth / 2), p.width - tip.offsetWidth - 8);
+    let y = r.top - p.top - tip.offsetHeight - 8; if (y < 4) y = r.bottom - p.top + 8;
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  }
+  root.addEventListener('pointerover', e => { const el = e.target.closest('[data-tip]'); if (el) show(el); });
+  root.addEventListener('pointerout', e => { if (e.target.closest('[data-tip]')) tip.style.opacity = 0; });
+  root.addEventListener('focusin', e => { const el = e.target.closest('[data-tip]'); if (el) show(el); });
+  root.addEventListener('focusout', () => { tip.style.opacity = 0; });
+})();
+</script>
+</body>
+</html>

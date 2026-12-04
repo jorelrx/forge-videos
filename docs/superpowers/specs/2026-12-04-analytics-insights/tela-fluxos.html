@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fluxos de geração</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  body { margin: 0; padding: 12px; background: var(--background, #0b0c18); color: var(--foreground, #e8e9f2);
+    font-family: var(--font-sans, "Inter", "Segoe UI", system-ui, sans-serif); }
+  .mock-note { font-size: 12px; opacity: .75; margin: 10px 4px 0; line-height: 1.5; }
+
+  /* Paleta fixa do Forge Studio, restrita à tela-modelo */
+  .fs {
+    color-scheme: dark;
+    --fs-bg: #090a1b; --fs-surface-0: #0e0f23; --fs-surface: #13152a; --fs-surface-2: #1a1d35; --fs-surface-3: #242743;
+    --fs-border: #292c47; --fs-border-strong: #3e4262;
+    --fs-text: #f3f5fc; --fs-text-2: #cfd3e8; --fs-muted: #a4a9c4;
+    --fs-accent: #50dfe6; --fs-ok: #61da92; --fs-warn: #f7c15f; --fs-fail: #fe7878; --fs-violet: #b99cff;
+    /* tinta de gráfico: mesmos matizes do painel, um degrau abaixo, validados */
+    --fs-mark: #00aeb5; --fs-mark-crit: #e94f55; --fs-mark-neutral: #6f7389;
+    --fs-grid: #21243c; --fs-axis: #373a57;
+    --fs-e-pesquisa: #ca8a00; --fs-e-roteiro: #886acf; --fs-e-audio: #db5fa1; --fs-e-imagens: #2f8adc; --fs-e-montagem: #00b593;
+    background: var(--fs-bg);
+    background-image:
+      radial-gradient(52rem 22rem at 80% -8rem, rgba(185,156,255,.26), transparent 70%),
+      radial-gradient(40rem 18rem at 20% -9rem, rgba(80,223,230,.16), transparent 70%);
+    color: var(--fs-text); border-radius: 14px; padding: 24px; font-size: 14px; line-height: 1.5;
+    font-family: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; position: relative; overflow: hidden;
+  }
+  .fs * { box-sizing: border-box; }
+  .fs h1 { font-size: 24px; font-weight: 650; margin: 0; letter-spacing: -.01em; }
+  .fs h2 { font-size: 14px; font-weight: 600; margin: 0; }
+  .fs p { margin: 0; }
+  .fs .sub { color: var(--fs-muted); margin-top: 4px; max-width: 70ch; }
+  .fs .crumb { color: var(--fs-muted); font-size: 12px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 6px; }
+  .fs .head { display: flex; justify-content: space-between; align-items: end; gap: 16px; flex-wrap: wrap; }
+  .fs .filters { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 20px 0 16px; padding-block: 12px; border-block: 1px solid var(--fs-border); }
+  .fs .filters .lbl { color: var(--fs-muted); font-size: 12px; margin-right: -4px; }
+  .fs .seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--fs-surface-0); border: 1px solid var(--fs-border); border-radius: 8px; }
+  .fs .seg span { padding: 4px 10px; border-radius: 6px; font-size: 13px; color: var(--fs-text-2); }
+  .fs .seg .on { background: var(--fs-surface-3); color: var(--fs-text); font-weight: 600; box-shadow: inset 0 0 0 1px var(--fs-border-strong); }
+  .fs .sel { padding: 5px 10px; border: 1px solid var(--fs-border-strong); border-radius: 8px; background: var(--fs-surface-0); font-size: 13px; color: var(--fs-text-2); }
+  .fs .grid { display: grid; gap: 16px; }
+  .fs .g2 { grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); }
+  .fs .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .fs .kpi { background: var(--fs-surface); border: 1px solid var(--fs-border); border-radius: 10px; padding: 14px 16px; box-shadow: inset 0 1px 0 rgba(243,245,252,.05); min-width: 0; }
+  .fs .kpi .k { color: var(--fs-text-2); font-size: 13px; }
+  .fs .kpi .v { font-size: 28px; font-weight: 650; letter-spacing: -.02em; line-height: 1.15; margin-top: 4px; }
+  .fs .kpi .d { color: var(--fs-muted); font-size: 12px; margin-top: 2px; }
+  .fs .panel { background: var(--fs-surface); border: 1px solid var(--fs-border); border-radius: 10px; box-shadow: inset 0 1px 0 rgba(243,245,252,.05); min-width: 0; }
+  .fs .panel > header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; padding: 14px 16px 0; }
+  .fs .panel > header p { color: var(--fs-muted); font-size: 12px; }
+  .fs .panel .body { padding: 8px 16px 12px; }
+  .fs .panel footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 10px 16px; border-top: 1px solid var(--fs-border); color: var(--fs-muted); font-size: 12px; }
+  .fs .panel footer b { color: var(--fs-text-2); font-weight: 500; }
+  .fs .legend { display: flex; gap: 14px; flex-wrap: wrap; color: var(--fs-text-2); font-size: 12px; align-items: center; }
+  .fs .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+  .fs .legend i.dot { border-radius: 50%; }
+  .fs .legend i.ring { border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 2px var(--fs-mark-crit); }
+  .fs .legend i.tick { width: 2px; height: 12px; border-radius: 1px; background: var(--fs-text); vertical-align: -2px; }
+  .fs svg { display: block; width: 100%; height: auto; overflow: visible; }
+  .fs svg text { font-family: inherit; fill: var(--fs-muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+  .fs svg text.row { fill: var(--fs-text); font-size: 13px; font-weight: 500; }
+  .fs svg text.val { fill: var(--fs-text); font-size: 12px; font-weight: 600; }
+  .fs svg .hit { fill: transparent; cursor: default; }
+  .fs svg .hit:focus { outline: none; }
+  .fs svg .hit:focus-visible + .ringfx, .fs svg .mk:hover { filter: brightness(1.25); }
+  .fs .badge { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 500; border: 1px solid var(--fs-border-strong); color: var(--fs-text-2); white-space: nowrap; }
+  .fs .badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--fs-muted); }
+  .fs .badge.ok::before { background: var(--fs-ok); } .fs .badge.warn::before { background: var(--fs-warn); }
+  .fs .badge.fail::before { background: var(--fs-fail); } .fs .badge.live::before { background: var(--fs-accent); }
+  .fs .badge.violet::before { background: var(--fs-violet); }
+  .fs table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .fs th { text-align: left; color: var(--fs-muted); font-weight: 500; font-size: 12px; padding: 8px 12px; border-bottom: 1px solid var(--fs-border-strong); white-space: nowrap; }
+  .fs td { padding: 10px 12px; border-bottom: 1px solid var(--fs-border); color: var(--fs-text-2); }
+  .fs td.n, .fs th.n { text-align: right; font-variant-numeric: tabular-nums; }
+  .fs td strong { color: var(--fs-text); font-weight: 600; }
+  .fs td small { color: var(--fs-muted); }
+  .fs tr:last-child td { border-bottom: 0; }
+  .fs .tablewrap { overflow-x: auto; }
+  .fs .tip { position: absolute; pointer-events: none; background: #05060f; border: 1px solid var(--fs-border-strong); border-radius: 8px; padding: 8px 10px; font-size: 12px; color: var(--fs-text-2); max-width: 260px; box-shadow: 0 8px 24px rgba(0,0,0,.45); opacity: 0; transition: opacity .12s; z-index: 5; }
+  .fs .tip b { display: block; color: var(--fs-text); font-size: 13px; font-weight: 600; }
+  .fs .empty { color: var(--fs-muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="fs">
+  <div class="tip" role="status"></div>
+  <div class="head">
+    <div>
+      <div class="crumb">Acompanhar · Fluxos</div>
+      <h1>Fluxos de geração</h1>
+      <p class="sub">Como cada fluxo se comporta na produção e com o público. Cada ponto é um vídeo, nunca uma média escondida.</p>
+    </div>
+    <span class="badge live">Atualizado há 12 min</span>
+  </div>
+
+  <div class="filters">
+    <span class="lbl">Formato</span>
+    <span class="seg"><span class="on">Longo</span><span>Short</span></span>
+    <span class="lbl">Período</span>
+    <span class="sel">Desde o início · 02/11 a 04/12</span>
+    <span class="lbl">Autor</span>
+    <span class="seg"><span class="on">Todos</span><span>Você</span><span>Mente</span></span>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="k">Vídeos longos gerados</div><div class="v">14</div><div class="d">3 fluxos em uso</div></div>
+    <div class="kpi"><div class="k">Concluídos</div><div class="v">10 <span style="font-size:14px;color:var(--fs-muted);font-weight:500">de 14</span></div><div class="d">4 falharam antes do vídeo</div></div>
+    <div class="kpi"><div class="k">Rodadas de revisão</div><div class="v">3</div><div class="d">mediana por roteiro aprovado</div></div>
+    <div class="kpi"><div class="k">Tempo de máquina</div><div class="v">1 h 50</div><div class="d">mediana por vídeo concluído</div></div>
+  </div>
+
+  <div class="grid g2">
+    <section class="panel">
+      <header><h2>Rodadas de revisão até o roteiro passar</h2>
+        <div class="legend"><span><i class="dot" style="background:var(--fs-mark)"></i>Concluído</span><span><i class="ring"></i>Falhou</span><span><i class="tick"></i>Mediana</span></div></header>
+      <div class="body"><svg id="rodadas" viewBox="0 0 520 236" role="img" aria-label="Rodadas de revisão por vídeo, uma linha por fluxo"></svg></div>
+      <footer><span><b>Fonte:</b> arquivos de revisão de cada vídeo (04-review-rN) e estado da execução</span><span>Ver como tabela</span></footer>
+    </section>
+
+    <section class="panel">
+      <header><h2>Tempo de máquina por etapa</h2><p>mediana de cada etapa, em minutos; os trechos não somam o total</p></header>
+      <div class="body">
+        <svg id="etapas" viewBox="0 0 520 190" role="img" aria-label="Tempo mediano por etapa, uma barra por fluxo"></svg>
+        <div class="legend" style="margin-top:4px">
+          <span><i style="background:var(--fs-e-pesquisa)"></i>Pesquisa</span><span><i style="background:var(--fs-e-roteiro)"></i>Roteiro e plano</span>
+          <span><i style="background:var(--fs-e-audio)"></i>Áudio</span><span><i style="background:var(--fs-e-imagens)"></i>Imagens</span>
+          <span><i style="background:var(--fs-e-montagem)"></i>Montagem</span>
+        </div>
+      </div>
+      <footer><span><b>Fonte:</b> eventos de início e fim de cada etapa, todas as retomadas somadas</span><span>Ver como tabela</span></footer>
+    </section>
+  </div>
+
+  <section class="panel" style="margin-top:16px">
+    <header><h2>Público: views nos 7 primeiros dias</h2>
+      <div class="legend"><span><i class="dot" style="background:var(--fs-mark)"></i>Vídeo do fluxo</span><span><i class="tick" style="background:var(--fs-warn)"></i>Mediana dos longos do canal (16)</span></div></header>
+    <div class="body"><svg id="publico" viewBox="0 0 1060 226" role="img" aria-label="Views em 7 dias por vídeo, uma linha por fluxo, contra a mediana do canal"></svg></div>
+    <footer><span><b>Fonte:</b> YouTube Analytics, janela D+7 fechada há 3 dias ou mais</span><span>Amostra pequena: nenhum fluxo passa de confiança baixa ainda</span></footer>
+  </section>
+
+  <section class="panel" style="margin-top:16px">
+    <header><h2>Resumo por fluxo</h2><p>longos · desde 02/11</p></header>
+    <div class="body tablewrap" style="padding-inline:4px">
+      <table>
+        <thead><tr><th>Fluxo</th><th>Estado</th><th class="n">Gerados</th><th class="n">Concluídos</th><th class="n">Falhas</th><th class="n">Rodadas</th><th class="n">Tempo</th><th class="n">Tokens</th><th class="n">Views D+7</th><th>Confiança</th></tr></thead>
+        <tbody>
+          <tr><td><strong>Padrão</strong><br><small>versão e3b0c442… · embutido</small></td><td><span class="badge">Experimental</span></td><td class="n">10</td><td class="n">7</td><td class="n">3</td><td class="n"><strong>3</strong></td><td class="n">1 h 58</td><td class="n">178 mil <small>n=2</small></td><td class="n"><strong>18</strong> <small>n=4</small></td><td><span class="badge warn">Baixa</span></td></tr>
+          <tr><td><strong>Gancho inicial</strong><br><small>embutido</small></td><td><span class="badge">Experimental</span></td><td class="n">2</td><td class="n">2</td><td class="n">0</td><td class="n"><strong>3</strong></td><td class="n">1 h 36</td><td class="n">—</td><td class="n"><strong>12</strong> <small>n=1</small></td><td><span class="badge warn">Baixa</span></td></tr>
+          <tr><td><strong>Comentários</strong><br><small>versão d5d05887… · embutido</small></td><td><span class="badge ok">Aprovado</span></td><td class="n">2</td><td class="n">1</td><td class="n">1</td><td class="n"><strong>1</strong></td><td class="n">1 h 23</td><td class="n">151 mil <small>n=1</small></td><td class="n">— <small>n=0</small></td><td><span class="badge">Sem dado</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <footer><span><b>Tokens:</b> só existem para vídeos gerados desde 28/11, quando o registro de chamadas entrou</span><span>A Mente lê esta mesma tabela pela ferramenta de leitura</span></footer>
+  </section>
+</div>
+<p class="mock-note">Tela-modelo. Todos os números são reais, lidos do banco e das pastas das execuções em 04/12. Só o "atualizado há 12 min" é ilustrativo.</p>
+
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+function el(svg, tag, attrs, text) { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (text != null) n.textContent = text; svg.appendChild(n); return n; }
+const SURF = '#13152a';
+
+// Um ponto por vídeo, uma linha por fluxo. Empilha na vertical quando o valor repete.
+function faixa(id, linhas, { max, passo, x0, x1, unidade, referencia }) {
+  const svg = document.getElementById(id); const alt = 60, topo = 26;
+  const sx = v => x0 + (x1 - x0) * v / max;
+  for (let t = 0; t <= max; t += passo) {
+    el(svg, 'line', { x1: sx(t), x2: sx(t), y1: topo - 8, y2: topo + alt * linhas.length - 8, stroke: 'var(--fs-grid)' });
+    el(svg, 'text', { x: sx(t), y: topo + alt * linhas.length + 8, 'text-anchor': 'middle' }, String(t));
+  }
+  if (referencia != null) el(svg, 'line', { x1: sx(referencia), x2: sx(referencia), y1: topo - 8, y2: topo + alt * linhas.length - 8, stroke: 'var(--fs-warn)', 'stroke-width': 2 });
+  linhas.forEach((l, i) => {
+    const cy = topo + alt * i + alt / 2 - 8;
+    el(svg, 'text', { x: 0, y: cy - 2, class: 'row' }, l.nome);
+    el(svg, 'text', { x: 0, y: cy + 14 }, l.nota);
+    if (i) el(svg, 'line', { x1: 0, x2: x1 + 20, y1: topo + alt * i - 8, y2: topo + alt * i - 8, stroke: 'var(--fs-grid)' });
+    if (l.mediana != null) {
+      el(svg, 'line', { x1: sx(l.mediana), x2: sx(l.mediana), y1: cy - 20, y2: cy + 20, stroke: 'var(--fs-text)', 'stroke-width': 2, opacity: .55, 'stroke-linecap': 'round' });
+    }
+    const porValor = {};
+    l.pontos.forEach(p => { (porValor[p.v] = porValor[p.v] || []).push(p); });
+    Object.values(porValor).forEach(grupo => grupo.forEach((p, k) => {
+      const y = cy + (k - (grupo.length - 1) / 2) * 13, x = sx(p.v);
+      if (p.falhou) {
+        el(svg, 'circle', { cx: x, cy: y, r: 5, fill: SURF, stroke: 'var(--fs-mark-crit)', 'stroke-width': 2, class: 'mk' });
+        el(svg, 'path', { d: `M${x - 2} ${y - 2}l4 4m0 -4l-4 4`, stroke: 'var(--fs-mark-crit)', 'stroke-width': 1.5, 'stroke-linecap': 'round' });
+      } else el(svg, 'circle', { cx: x, cy: y, r: 5, fill: 'var(--fs-mark)', stroke: SURF, 'stroke-width': 2, class: 'mk' });
+      el(svg, 'circle', { cx: x, cy: y, r: 12, class: 'hit', tabindex: 0, 'data-tip': `${p.v} ${unidade}|${p.titulo}|${p.falhou ? 'Falhou: ' + p.falhou : 'Concluído'} · ${p.data}` });
+    }));
+  });
+}
+
+faixa('rodadas', [
+  { nome: 'Padrão', nota: '10 vídeos · mediana 3', mediana: 3, pontos: [
+    { v: 3, titulo: 'Por que continuo conferindo tudo, mesmo depois de terminar?', data: '16/11' },
+    { v: 3, titulo: 'Por que ficar só me faz sentir que há algo errado comigo?', data: '19/11' },
+    { v: 5, titulo: 'Por que sinto culpa quando tento descansar?', data: '20/11' },
+    { v: 5, titulo: 'Como parar de trabalhar sem terminar tudo?', data: '22/11' },
+    { v: 1, titulo: 'Posso querer companhia sem querer conversar?', data: '28/11' },
+    { v: 2, titulo: 'O que fazer quando a rotina parece vazia?', data: '01/12' },
+    { v: 2, titulo: 'Como responder a uma crítica que parece injusta?', data: '02/12' },
+    { v: 1, titulo: 'O que é ética?', data: '02/11', falhou: 'áudio incompleto' },
+    { v: 0, titulo: 'Limites depois de dizer sim', data: '28/11', falhou: 'pesquisa sem fontes suficientes' },
+    { v: 2, titulo: 'Disponibilidade fora do expediente', data: '29/11', falhou: 'roteiro reprovado no gate' } ] },
+  { nome: 'Gancho inicial', nota: '2 vídeos · mediana 3', mediana: 3, pontos: [
+    { v: 3, titulo: 'Por que eu disse sim se não queria ir?', data: '21/11' },
+    { v: 3, titulo: 'Por que a conquista dos outros me faz sentir pra trás?', data: '27/11' } ] },
+  { nome: 'Comentários', nota: '2 vídeos · 1 concluído', mediana: null, pontos: [
+    { v: 1, titulo: 'Disponibilidade fora do expediente', data: '04/12' },
+    { v: 2, titulo: 'Ansiedade enquanto espera uma resposta', data: '03/12', falhou: 'roteiro reprovado no gate' } ] },
+], { max: 5, passo: 1, x0: 180, x1: 490, unidade: 'rodadas de revisão' });
+
+faixa('publico', [
+  { nome: 'Padrão', nota: '4 vídeos com 7 dias fechados · mediana 18', mediana: 18, pontos: [
+    { v: 11, titulo: 'Por que continuo conferindo tudo, mesmo depois de terminar?', data: 'publicado 20/11' },
+    { v: 20, titulo: 'Por que ficar só me faz sentir que há algo errado comigo?', data: 'publicado 20/11' },
+    { v: 16, titulo: 'Por que sinto culpa quando tento descansar?', data: 'publicado 21/11' },
+    { v: 42, titulo: 'Como parar de trabalhar sem terminar tudo?', data: 'publicado 24/11' } ] },
+  { nome: 'Gancho inicial', nota: '1 vídeo com 7 dias fechados', mediana: null, pontos: [
+    { v: 12, titulo: 'Por que eu disse sim se não queria ir?', data: 'publicado 22/11' } ] },
+  { nome: 'Comentários', nota: 'nenhum vídeo com 7 dias fechados', mediana: null, pontos: [] },
+], { max: 50, passo: 10, x0: 320, x1: 1030, unidade: 'views em 7 dias', referencia: 16 });
+
+// Barra empilhada: 2px de fundo entre os trechos, só a ponta final arredondada.
+(function () {
+  const svg = document.getElementById('etapas'); const x0 = 130, x1 = 490, max = 125, alt = 46, topo = 14;
+  const sx = v => x0 + (x1 - x0) * v / max;
+  const cores = ['var(--fs-e-pesquisa)', 'var(--fs-e-roteiro)', 'var(--fs-e-audio)', 'var(--fs-e-imagens)', 'var(--fs-e-montagem)'];
+  const nomes = ['Pesquisa', 'Roteiro e plano de mídia', 'Áudio', 'Imagens', 'Montagem'];
+  for (let t = 0; t <= max; t += 25) {
+    el(svg, 'line', { x1: sx(t), x2: sx(t), y1: topo - 4, y2: topo + alt * 3, stroke: t ? 'var(--fs-grid)' : 'var(--fs-axis)' });
+    el(svg, 'text', { x: sx(t), y: topo + alt * 3 + 16, 'text-anchor': 'middle' }, t + (t === max ? ' min' : ''));
+  }
+  [ { nome: 'Padrão', nota: '7 vídeos', v: [1.7, 9.9, 74.1, 24.2, 11.9] },
+    { nome: 'Gancho inicial', nota: '2 vídeos', v: [2.4, 12.9, 49.0, 20.7, 10.9] },
+    { nome: 'Comentários', nota: '1 vídeo', v: [1.4, 8.6, 37.1, 25.1, 10.8] } ].forEach((l, i) => {
+    const cy = topo + alt * i + alt / 2; let acc = 0; const total = l.v.reduce((a, b) => a + b, 0);
+    el(svg, 'text', { x: 0, y: cy - 1, class: 'row' }, l.nome);
+    el(svg, 'text', { x: 0, y: cy + 14 }, l.nota);
+    l.v.forEach((v, k) => {
+      const xa = sx(acc) + (k ? 1 : 0), xb = sx(acc + v) - (k < l.v.length - 1 ? 1 : 0), w = Math.max(1, xb - xa), y = cy - 9, h = 16;
+      const ultimo = k === l.v.length - 1;
+      el(svg, 'path', { d: ultimo ? `M${xa} ${y}h${w - 4}a4 4 0 0 1 4 4v${h - 8}a4 4 0 0 1 -4 4h${-(w - 4)}z` : `M${xa} ${y}h${w}v${h}h${-w}z`,
+        fill: cores[k], class: 'mk', tabindex: 0, 'data-tip': `${v.toLocaleString('pt-BR')} min|${nomes[k]}|${l.nome} · ${Math.round(v / total * 100)}% do tempo` });
+      acc += v;
+    });
+  });
+})();
+</script>
+<script>
+// Dica única por tela: valor primeiro, rótulo depois; mesma leitura no foco do teclado.
+(function () {
+  const root = document.querySelector('.fs'); const tip = root.querySelector('.tip');
+  function show(el) {
+    const [titulo, ...resto] = (el.dataset.tip || '').split('|');
+    tip.textContent = ''; const b = document.createElement('b'); b.textContent = titulo; tip.appendChild(b);
+    resto.forEach(t => { const d = document.createElement('div'); d.textContent = t; tip.appendChild(d); });
+    const r = el.getBoundingClientRect(), p = root.getBoundingClientRect();
+    tip.style.opacity = 1;
+    const x = Math.min(Math.max(8, r.left - p.left + r.width / 2 - tip.offsetWidth / 2), p.width - tip.offsetWidth - 8);
+    let y = r.top - p.top - tip.offsetHeight - 8; if (y < 4) y = r.bottom - p.top + 8;
+    tip.style.left = x + 'px'; tip.style.top = y + 'px';
+  }
+  root.addEventListener('pointerover', e => { const el = e.target.closest('[data-tip]'); if (el) show(el); });
+  root.addEventListener('pointerout', e => { if (e.target.closest('[data-tip]')) tip.style.opacity = 0; });
+  root.addEventListener('focusin', e => { const el = e.target.closest('[data-tip]'); if (el) show(el); });
+  root.addEventListener('focusout', () => { tip.style.opacity = 0; });
+})();
+</script>
+</body>
+</html>

@@ -10,7 +10,7 @@ export function Indicadores({ children }: { children: ReactNode }) {
 export function Indicador({ rotulo, valor, detalhe, variacao, serie }: {
   rotulo: string; valor: string; detalhe?: string;
   variacao?: { texto: string; sentido: "bom" | "ruim" | "neutro" };
-  serie?: number[];
+  serie?: (number | null)[];
 }) {
   return (
     <div className="indicador">

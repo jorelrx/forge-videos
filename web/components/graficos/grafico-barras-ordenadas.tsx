@@ -3,11 +3,10 @@
 import { escalaLinear, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
 import { useLargura } from "./largura";
-import { RotuloDeLinha, caminhoDeBarra, reservaDeTexto, limpo } from "./eixos";
+import { RotuloDeLinha, caminhoDeBarra, colunaDeRotulos, reservaDeTexto, limpo } from "./eixos";
 
 export interface ItemOrdenado { id: string; rotulo: string; valor: number; detalhe?: string }
 
-const COLUNA_MAXIMA = 180;
 const ALTURA_LINHA = 30;
 const ESPESSURA = 14;
 const TOPO = 4;
@@ -19,11 +18,11 @@ export function GraficoBarrasOrdenadas({ itens, rotulo, unidade, formatar = nume
 }) {
   const { refRaiz, alvo, dica } = useDica();
   const largura = useLargura(refRaiz);
-  const coluna = Math.min(COLUNA_MAXIMA, Math.round(largura * 0.36));
+  const coluna = colunaDeRotulos(largura);
   const ordenados = itens.map((i) => ({ ...i, valor: limpo(i.valor) })).sort((a, b) => b.valor - a.valor);
   const corte = Math.max(1, limite);
   const visiveis: ItemOrdenado[] = ordenados.length > corte
-    ? [...ordenados.slice(0, corte), { id: "outros", rotulo: "Outros", valor: ordenados.slice(corte).reduce((s, i) => s + i.valor, 0) }]
+    ? [...ordenados.slice(0, corte), { id: "__outros", rotulo: "Outros", valor: ordenados.slice(corte).reduce((s, i) => s + i.valor, 0) }]
     : ordenados;
   const maior = Math.max(0, ...visiveis.map((i) => i.valor));
   const x0 = coluna;
@@ -33,7 +32,7 @@ export function GraficoBarrasOrdenadas({ itens, rotulo, unidade, formatar = nume
 
   return (
     <div className="grafico grafico-barras-ordenadas" ref={refRaiz}>
-      <svg viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="img" aria-label={rotulo}>
+      <svg viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="group" aria-label={rotulo}>
         <line className="grafico-eixo" x1={x0} x2={x0} y1={0} y2={altura} />
         {visiveis.map((item, i) => {
           const cy = TOPO + ALTURA_LINHA * i + ALTURA_LINHA / 2;

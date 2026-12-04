@@ -49,8 +49,10 @@ const formatador = (casas: number) => new Intl.NumberFormat("pt-BR", { maximumFr
 export function numeroCompacto(v: number | null | undefined): string {
   if (v == null || !Number.isFinite(v)) return "—";
   const x = Math.max(0, v);
-  if (x < 10_000) return formatador(1).format(x);
-  if (x < 1_000_000) return `${formatador(1).format(x / 1_000)} mil`;
+  // Decide a unidade pelo valor já arredondado a 1 casa: 999.950 vira "1 mi", não "1.000 mil".
+  const arredondado = (n: number) => Math.round(n * 10) / 10;
+  if (arredondado(x) < 10_000) return formatador(1).format(x);
+  if (arredondado(x / 1_000) < 1_000) return `${formatador(1).format(x / 1_000)} mil`;
   return `${formatador(1).format(x / 1_000_000)} mi`;
 }
 

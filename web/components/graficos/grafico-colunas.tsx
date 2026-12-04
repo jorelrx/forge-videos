@@ -3,16 +3,15 @@
 import { escalaLinear, marcasDeEixo, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
 import { useLargura } from "./largura";
-import { caminhoDeColuna, larguraDeTexto, limpo, reservaDeTexto } from "./eixos";
+import { caminhoDeColuna, larguraDeTexto, limpo, medirTrechos, reservaDeTexto } from "./eixos";
 import type { SerieGrafico } from "./grafico-barras-empilhadas";
 
-export interface Coluna { chave: string; rotulo: string; valores: Record<string, number | null> }
+export interface Coluna { id: string; rotulo: string; valores: Record<string, number | null> }
 
 const ALTURA_AREA = 160;
 const TOPO = 12;
 const DIREITA = 16;
 const COLUNA_MAXIMA = 24;
-const FOLGA_TRECHO = 2;
 const MAX_ROTULOS_TODOS = 14;
 
 export function GraficoColunas({ series, colunas, rotulo, unidade, formatar = numeroCompacto, destaque }: {
@@ -42,8 +41,8 @@ export function GraficoColunas({ series, colunas, rotulo, unidade, formatar = nu
 
   return (
     <div className="grafico grafico-colunas" ref={refRaiz}>
-      <svg viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="img" aria-label={rotulo}>
-        <g className="grafico-grade">
+      <svg viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="group" aria-label={rotulo}>
+        <g className="grafico-grade" aria-hidden="true">
           {marcas.map((m, i) => {
             const y = escalaY(m);
             return (
@@ -60,29 +59,27 @@ export function GraficoColunas({ series, colunas, rotulo, unidade, formatar = nu
           const total = somas[i];
           const semDado = series.every((s) => coluna.valores[s.id] == null);
           const desenhados = series.filter((s) => limpo(coluna.valores[s.id]) > 0);
-          let acumulado = 0;
+          const medidos = medirTrechos(desenhados.map((s) => limpo(coluna.valores[s.id])), (c) => escalaY(0) - escalaY(c));
           const linhas = [coluna.rotulo, ...(series.length > 1
             ? series.filter((s) => coluna.valores[s.id] != null).map((s) => `${s.rotulo}: ${formatar(limpo(coluna.valores[s.id]))}`)
             : [])];
           return (
-            <g key={coluna.chave} data-coluna={coluna.chave}>
+            <g key={coluna.id} data-coluna={coluna.id}>
               {desenhados.map((serie, k) => {
-                const v = limpo(coluna.valores[serie.id]);
-                const de = escalaY(acumulado);
-                acumulado += v;
-                const ate = escalaY(acumulado);
-                const base = k === 0 ? de : de - FOLGA_TRECHO;
+                const m = medidos[k];
                 return (
                   <path
                     key={serie.id}
                     data-trecho={serie.id}
+                    data-comprimento={m.comprimento}
+                    data-fim={m.fim}
                     className="grafico-trecho"
                     fill={serie.cor}
-                    d={caminhoDeColuna(esquerda, base, espessura, base - ate, k === desenhados.length - 1)}
+                    d={caminhoDeColuna(esquerda, y2 - m.inicio, espessura, m.comprimento, k === desenhados.length - 1)}
                   />
                 );
               })}
-              {destaque?.chave === coluna.chave ? (
+              {destaque?.chave === coluna.id ? (
                 <text
                   className="grafico-destaque"
                   data-destaque=""

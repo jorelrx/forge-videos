@@ -7,7 +7,7 @@ export function GradeDeValor({ marcas, escala, y1, y2, formatar, sufixo }: {
   formatar: (v: number) => string; sufixo?: string;
 }) {
   return (
-    <g className="grafico-grade">
+    <g className="grafico-grade" aria-hidden="true">
       {marcas.map((m, i) => {
         const x = escala(m);
         return (
@@ -21,6 +21,36 @@ export function GradeDeValor({ marcas, escala, y1, y2, formatar, sufixo }: {
       })}
     </g>
   );
+}
+
+// Largura da coluna de rótulos das linhas (px) para um gráfico de `largura` px.
+export function colunaDeRotulos(largura: number): number {
+  return Math.min(180, Math.round(largura * 0.36));
+}
+
+export const FOLGA_TRECHO = 2;
+
+export interface TrechoMedido { inicio: number; comprimento: number; fim: number }
+
+// Trechos de uma pilha (só valores > 0, na ordem). `posicao(acumulado)` é a distância, em px, da origem até o
+// acumulado. Os limites vêm da escala acumulada: o fim da pilha fica exatamente em `posicao(total)`. Dentro de
+// um trecho: com 3 px ou mais ele perde 2 px de folga na frente; abaixo disso desenha sem folga, com ao menos
+// 1 px e preso ao fim do seu limite. Só o primeiro trecho de uma pilha menor que 1 px passa do fim da escala.
+export function medirTrechos(valores: number[], posicao: (acumulado: number) => number): TrechoMedido[] {
+  let acumulado = 0;
+  return valores.map((v, k) => {
+    const de = posicao(acumulado);
+    acumulado += v;
+    const ate = posicao(acumulado);
+    const natural = Math.max(0, ate - de);
+    if (k === 0) {
+      const c = Math.max(1, natural);
+      return { inicio: de, comprimento: c, fim: natural >= 1 ? ate : de + c };
+    }
+    if (natural >= FOLGA_TRECHO + 1) return { inicio: de + FOLGA_TRECHO, comprimento: natural - FOLGA_TRECHO, fim: ate };
+    const c = Math.max(1, natural);
+    return { inicio: ate - c, comprimento: c, fim: ate };
+  });
 }
 
 // Valor desenhável: ausente, NaN e negativo valem 0.
@@ -66,7 +96,8 @@ export function RotuloDeLinha({ nome, nota, y, largura, max }: {
   nome: string; nota?: string; y: number; largura: number; max?: number;
 }) {
   const util = Math.max(0, largura - 12);
-  const corteNome = max ?? Math.max(8, Math.floor(util / 7));
+  // `max` é teto: o corte nunca passa do que a coluna comporta.
+  const corteNome = Math.min(max ?? Infinity, Math.max(8, Math.floor(util / 7)));
   const corteNota = Math.max(8, Math.floor(util / 6));
   return (
     <g className="grafico-linha-rotulo">

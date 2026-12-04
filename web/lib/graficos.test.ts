@@ -67,6 +67,15 @@ describe("formatos", () => {
     expect(numeroCompacto(4200000)).toBe("4,2 mi");
     expect(numeroCompacto(2.5)).toBe("2,5");
   });
+  it("numeroCompacto troca de unidade quando o arredondamento cruza a fronteira", () => {
+    expect(numeroCompacto(999_949)).toBe("999,9 mil");
+    expect(numeroCompacto(999_950)).toBe("1 mi");
+    expect(numeroCompacto(999_999)).toBe("1 mi");
+    expect(numeroCompacto(1_000_000)).toBe("1 mi");
+    expect(numeroCompacto(9_999.94)).toBe("9.999,9");
+    expect(numeroCompacto(9_999.95)).toBe("10 mil");
+    expect(numeroCompacto(10_000)).toBe("10 mil");
+  });
   it("duracaoCurta", () => {
     expect(duracaoCurta(null)).toBe("—");
     expect(duracaoCurta(46)).toBe("46 min");

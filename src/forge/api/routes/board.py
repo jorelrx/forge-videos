@@ -98,6 +98,7 @@ def aprovar_pauta(canal_id: str, pedido: AprovarPauta, request: Request, tarefas
             conn, tema=board.pauta.tema, tese=board.pauta.promessa, priority=50,
             config_snapshot=snapshot_de_pauta(fluxo, board.pauta, aprovacao_id, pedido.revisao),
             workflow_version=services.workflow_version, git_commit=services.git_commit, canal_id=ctx.canal,
+            conta_id=ctx.conta,
         )
         return run.id
 

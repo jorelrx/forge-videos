@@ -9,6 +9,7 @@ from contextlib import nullcontext
 from pathlib import Path
 
 from forge.agents.propostas_short import SemPropostaValida, propor_shorts
+from forge.domain.atividade import ator_da_execucao
 from forge.domain.formato import formato_da_run
 from forge.domain.models import Roteiro
 from forge.domain.operacao import Run, RunStatus, Video
@@ -97,7 +98,7 @@ class ErroShorts(Exception):
 
 def aprovar_propostas(
     db, run_id: str, proposta_ids: list[str], *, runs_dir: Path, workflow_version: int,
-    git_commit: str, extra_snapshot: dict | None = None,
+    git_commit: str, extra_snapshot: dict | None = None, conta_id: str | None = None,
     antes_de_criar: Callable[[sqlite3.Connection], None] | None = None,
 ) -> dict[str, str]:
     """Aprova propostas de um lote do longo, criando uma run de Short por proposta.
@@ -132,7 +133,7 @@ def aprovar_propostas(
             # A ideia chega ao roteiro pelas diretrizes do derivado.
             conn, tema=proposta.gancho, tese=None, priority=run.priority,
             config_snapshot=snapshot, workflow_version=workflow_version, git_commit=git_commit,
-            canal_id=canal,
+            canal_id=canal, conta_id=conta_id,
         )
         return nova.id
 
@@ -151,4 +152,7 @@ def aprovar_propostas(
             if linha["status"] == "proposta" and linha["roteiro_sha256"] != sha:
                 raise ErroShorts(409, "lote_desatualizado",
                                  "O roteiro mudou depois deste lote; gere um novo lote de propostas.")
-        return repo.aprovar(conn, proposta_ids, lambda proposta: criar_run(conn, proposta))
+        return repo.aprovar(
+            conn, proposta_ids, lambda proposta: criar_run(conn, proposta),
+            ator=ator_da_execucao(extra_snapshot or {}), conta_id=conta_id,
+        )

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from forge.api.acesso import autorizar_producao
 from forge.api.errors import not_found, validation_error
+from forge.api.routes.sessao import conta_atual
 from forge.domain.operacao import Run, Video
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
@@ -100,6 +101,7 @@ def aprovar_propostas(run_id: str, payload: PropostasIds, request: Request) -> d
             services.commands.db, run_id, payload.proposta_ids,
             runs_dir=Path(services.settings.studio_runs_dir),
             workflow_version=services.workflow_version, git_commit=services.git_commit,
+            conta_id=conta_atual(request),
         )
     except ErroShorts as erro:
         if erro.status == 422:
@@ -121,5 +123,5 @@ def descartar_propostas(run_id: str, payload: PropostasIds, request: Request) ->
         ).fetchall()
     if len(validas) != len(set(payload.proposta_ids)):
         validation_error("Proposta desconhecida para este vídeo.")
-    repo.descartar(payload.proposta_ids)
+    repo.descartar(payload.proposta_ids, conta_id=conta_atual(request))
     return _corpo(request, run)

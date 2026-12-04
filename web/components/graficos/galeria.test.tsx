@@ -10,7 +10,9 @@ import { GraficoFaixa } from "./grafico-faixa";
 import { GraficoBarrasEmpilhadas } from "./grafico-barras-empilhadas";
 import { GraficoBarrasOrdenadas } from "./grafico-barras-ordenadas";
 import { GraficoColunas } from "./grafico-colunas";
-import { ETAPAS, MEDIANA_CANAL_D7, NOTAS_POR_DIMENSAO, RODADAS, TEMPO_POR_ETAPA, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
+import { GraficoLinha } from "./grafico-linha";
+import { percentual, tempoDeVideo } from "../../lib/graficos";
+import { ETAPAS, MEDIANA_CANAL_D7, NOTAS_POR_DIMENSAO, RETENCAO, RODADAS, SECOES, TEMPO_POR_ETAPA, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
 
 function Galeria() {
   const serie = VIEWS_POR_DIA.map((d) => d.valores.views ?? 0);
@@ -60,6 +62,23 @@ function Galeria() {
       <PainelGrafico titulo="Notas do revisor por dimensão" fonte="arquivos de revisão">
         <GraficoBarrasOrdenadas itens={NOTAS_POR_DIMENSAO} rotulo="Notas do revisor por dimensão" unidade="notas" />
       </PainelGrafico>
+      <PainelGrafico
+        titulo="Retenção ao longo do vídeo" fonte="YouTube Analytics"
+        legenda={[
+          { rotulo: "Este vídeo", cor: "var(--mark)", forma: "traco" },
+          { rotulo: "Mediana do canal", cor: "var(--mark-neutral)", forma: "traco" },
+        ]}
+      >
+        <GraficoLinha
+          rotulo="Retenção ao longo do vídeo" dominioX={[0, 1]} maxY={1} faixas={SECOES}
+          series={[
+            { id: "video", rotulo: "Este vídeo", cor: "var(--mark)", area: true, pontos: RETENCAO.map((r) => ({ x: r.x, y: r.video })) },
+            { id: "canal", rotulo: "Mediana do canal", cor: "var(--mark-neutral)", fina: true, pontos: RETENCAO.map((r) => ({ x: r.x, y: r.canal })) },
+          ]}
+          marcadores={[{ x: 30 / 700, rotulo: "39% aos 30 s", detalhe: "fim do Gancho" }]}
+          formatarX={(x) => tempoDeVideo(x * 700)} formatarY={(y) => percentual(y)}
+        />
+      </PainelGrafico>
     </>
   );
 }
@@ -74,6 +93,7 @@ it("a galeria desenha sem NaN nem undefined", () => {
   expect(container.querySelector(".grafico-barras-empilhadas")).toBeTruthy();
   expect(container.querySelector(".grafico-barras-ordenadas")).toBeTruthy();
   expect(container.querySelector(".grafico-colunas")).toBeTruthy();
+  expect(container.querySelector(".grafico-linha")).toBeTruthy();
 });
 
 it("exporta a galeria em HTML quando GALERIA_SAIDA está definida", () => {

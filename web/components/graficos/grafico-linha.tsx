@@ -1,0 +1,203 @@
+"use client";
+
+import { useRef, useState } from "react";
+import type { KeyboardEvent, PointerEvent } from "react";
+import { cortarTexto, escalaLinear, marcasDeEixo } from "../../lib/graficos";
+import { useDica } from "./dica";
+import { useLargura } from "./largura";
+import { larguraDeTexto, limpo, reservaDeTexto } from "./eixos";
+import type { SerieGrafico } from "./grafico-barras-empilhadas";
+
+export interface PontoLinha { x: number; y: number | null }
+export interface SerieLinha extends SerieGrafico { pontos: PontoLinha[]; area?: boolean; fina?: boolean }
+export interface MarcadorX { x: number; rotulo: string; detalhe?: string }
+export interface FaixaX { de: number; ate: number; rotulo: string }
+
+const ALTURA_AREA = 220;
+const TOPO = 12;
+const DIREITA = 16;
+const FAIXA_MINIMA_ROTULO = 28;
+const MARCAS_X_PADRAO = 5;
+
+type PontoValido = { x: number; y: number };
+
+const valido = (p: PontoLinha): p is PontoValido => p.y !== null && Number.isFinite(p.y) && Number.isFinite(p.x);
+
+// Trechos contínuos: um `y` nulo encerra o trecho; nunca se liga por cima da lacuna.
+function trechos(pontos: PontoLinha[]): PontoValido[][] {
+  const saida: PontoValido[][] = [];
+  let atual: PontoValido[] = [];
+  for (const p of pontos) {
+    if (valido(p)) atual.push(p);
+    else if (atual.length) { saida.push(atual); atual = []; }
+  }
+  if (atual.length) saida.push(atual);
+  return saida;
+}
+
+export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, formatarY, marcasX, marcadores = [], faixas = [] }: {
+  series: SerieLinha[]; rotulo: string;
+  dominioX: [number, number]; maxY?: number;
+  formatarX: (x: number) => string; formatarY: (y: number) => string;
+  marcasX?: number[]; marcadores?: MarcadorX[]; faixas?: FaixaX[];
+}) {
+  const { refRaiz, mostrar, esconder, dica } = useDica();
+  const refSvg = useRef<SVGSVGElement | null>(null);
+  const largura = useLargura(refRaiz);
+  const [posicao, setPosicao] = useState<number | null>(null);
+
+  const maiorDado = Math.max(0, ...series.flatMap((s) => s.pontos.map((p) => limpo(p.y))));
+  const marcasY = marcasDeEixo(Math.max(maxY ?? 0, maiorDado));
+  const teto = marcasY[marcasY.length - 1];
+  const x0 = reservaDeTexto(marcasY.map(formatarY));
+  const x1 = Math.max(x0 + 1, largura - DIREITA);
+  const y1 = TOPO;
+  const y2 = TOPO + ALTURA_AREA;
+  const altura = y2 + 28;
+  const [d0, d1] = dominioX;
+  const escalaX = escalaLinear([d0, d1], [x0, x1]);
+  const escalaY = escalaLinear([0, teto], [y2, y1]);
+  const px = (x: number) => Math.min(x1, Math.max(x0, escalaX(x)));
+  const py = (y: number | null) => escalaY(limpo(y));
+
+  const ticksX = marcasX ?? Array.from({ length: MARCAS_X_PADRAO }, (_, i) => d0 + ((d1 - d0) * i) / (MARCAS_X_PADRAO - 1));
+  const validos = (series[0]?.pontos ?? []).filter(valido);
+
+  const selecionar = (pos: number) => {
+    const i = Math.min(validos.length - 1, Math.max(0, pos));
+    const ponto = validos[i];
+    if (!ponto) return;
+    setPosicao(i);
+    const escala = refSvg.current && refSvg.current.getBoundingClientRect().width > 0
+      ? refSvg.current.getBoundingClientRect().width / largura : 1;
+    const outras = series.slice(1).flatMap((s) => {
+      const p = s.pontos.find((q) => valido(q) && q.x === ponto.x);
+      return p && p.y !== null ? [`${s.rotulo}: ${formatarY(p.y)}`] : [];
+    });
+    mostrar(
+      { valor: formatarY(ponto.y), linhas: [formatarX(ponto.x), ...outras] },
+      { x: px(ponto.x) * escala, y: py(ponto.y) * escala },
+    );
+  };
+
+  const aoMover = (e: PointerEvent<SVGRectElement>) => {
+    if (validos.length === 0) return;
+    const caixa = (refSvg.current ?? e.currentTarget).getBoundingClientRect();
+    const xSvg = caixa.width > 0 ? ((e.clientX - caixa.left) * largura) / caixa.width : e.clientX;
+    let melhor = 0;
+    for (let i = 1; i < validos.length; i++) {
+      if (Math.abs(px(validos[i].x) - xSvg) < Math.abs(px(validos[melhor].x) - xSvg)) melhor = i;
+    }
+    selecionar(melhor);
+  };
+
+  const aoTeclar = (e: KeyboardEvent<SVGRectElement>) => {
+    const atual = posicao ?? 0;
+    if (e.key === "ArrowRight") selecionar(atual + 1);
+    else if (e.key === "ArrowLeft") selecionar(atual - 1);
+    else if (e.key === "Home") selecionar(0);
+    else if (e.key === "End") selecionar(validos.length - 1);
+    else return;
+    e.preventDefault();
+  };
+
+  const sair = () => { setPosicao(null); esconder(); };
+  const escolhido = posicao !== null ? validos[posicao] : undefined;
+
+  return (
+    <div className="grafico grafico-linha" ref={refRaiz}>
+      <svg ref={refSvg} viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="img" aria-label={rotulo}>
+        {faixas.map((f, i) => {
+          const a = px(f.de);
+          const b = px(f.ate);
+          const w = Math.max(0, b - a);
+          return (
+            <g key={`${f.rotulo}-${i}`}>
+              <rect data-faixa="" className="grafico-banda" x={a} y={y1} width={w} height={ALTURA_AREA}
+                fill={i % 2 === 0 ? "var(--surface-2)" : "transparent"} />
+              {w >= FAIXA_MINIMA_ROTULO ? (
+                <text className="grafico-banda-rotulo" x={a + 6} y={y1 + 14}>{cortarTexto(f.rotulo, Math.max(3, Math.floor((w - 12) / 6)))}</text>
+              ) : null}
+            </g>
+          );
+        })}
+        <g className="grafico-grade">
+          {marcasY.map((m, i) => {
+            const y = escalaY(m);
+            return (
+              <g key={m}>
+                <line className={i === 0 ? "grafico-eixo" : "grafico-grade-linha"} x1={x0} x2={x1} y1={y} y2={y} />
+                <text x={x0 - 8} y={y + 4} textAnchor="end">{formatarY(m)}</text>
+              </g>
+            );
+          })}
+          {ticksX.map((t) => {
+            const x = px(t);
+            return (
+              <text key={t} data-rotulo-x="" x={x} y={y2 + 18} textAnchor={x > x1 - 20 ? "end" : x < x0 + 20 ? "start" : "middle"}>{formatarX(t)}</text>
+            );
+          })}
+        </g>
+        {series.map((s) => {
+          const partes = trechos(s.pontos);
+          const corridas = partes.filter((t) => t.length >= 2);
+          const linha = corridas.map((t) => t.map((p, i) => `${i === 0 ? "M" : "L"}${px(p.x)} ${py(p.y)}`).join("")).join("");
+          const area = corridas.map((t) =>
+            `${t.map((p, i) => `${i === 0 ? "M" : "L"}${px(p.x)} ${py(p.y)}`).join("")}L${px(t[t.length - 1].x)} ${y2}L${px(t[0].x)} ${y2}Z`).join("");
+          return (
+            <g key={s.id}>
+              {s.area && area ? <path data-area={s.id} className="grafico-area" fill={s.cor} d={area} /> : null}
+              {linha ? (
+                <path data-serie={s.id} className="grafico-curva" stroke={s.cor} strokeWidth={s.fina ? 1 : 2} d={linha} />
+              ) : null}
+              {partes.filter((t) => t.length === 1).map((t) => (
+                <circle key={t[0].x} data-ponto-unico={s.id} className="grafico-ponto-unico" fill={s.cor} cx={px(t[0].x)} cy={py(t[0].y)} r={3} />
+              ))}
+            </g>
+          );
+        })}
+        {marcadores.map((m, i) => {
+          const x = px(m.x);
+          const larg = Math.max(larguraDeTexto(m.rotulo, 6.5), larguraDeTexto(m.detalhe ?? "", 6));
+          const esquerda = x + 8 + larg > x1;
+          return (
+            <g key={`${m.rotulo}-${i}`}>
+              <line data-marcador="" className="grafico-marcador" x1={x} x2={x} y1={y1} y2={y2} />
+              <text className="grafico-marcador-rotulo" x={esquerda ? x - 6 : x + 6} y={y1 + 34} textAnchor={esquerda ? "end" : "start"}>{m.rotulo}</text>
+              {m.detalhe ? (
+                <text className="grafico-marcador-detalhe" x={esquerda ? x - 6 : x + 6} y={y1 + 48} textAnchor={esquerda ? "end" : "start"}>{m.detalhe}</text>
+              ) : null}
+            </g>
+          );
+        })}
+        {escolhido ? (
+          <g className="grafico-mira-grupo">
+            <line data-mira="" className="grafico-mira" x1={px(escolhido.x)} x2={px(escolhido.x)} y1={y1} y2={y2} />
+            {series.map((s) => {
+              const p = s.pontos.find((q) => valido(q) && q.x === escolhido.x);
+              return p && p.y !== null ? (
+                <circle key={s.id} className="grafico-mira-ponto" fill={s.cor} cx={px(p.x)} cy={py(p.y)} r={5} />
+              ) : null;
+            })}
+          </g>
+        ) : null}
+        <rect
+          data-plano=""
+          className="grafico-plano"
+          x={x0}
+          y={y1}
+          width={Math.max(0, x1 - x0)}
+          height={ALTURA_AREA}
+          tabIndex={0}
+          aria-label={`${rotulo}. Use as setas para percorrer os pontos.`}
+          onPointerMove={aoMover}
+          onPointerLeave={sair}
+          onFocus={() => selecionar(posicao ?? 0)}
+          onBlur={sair}
+          onKeyDown={aoTeclar}
+        />
+      </svg>
+      {dica}
+    </div>
+  );
+}

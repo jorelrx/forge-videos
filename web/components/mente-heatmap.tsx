@@ -21,7 +21,7 @@ export function MenteHeatmap({ heatmap }: { heatmap: HeatmapVideo }) {
         const h = (p.value / max) * (A - 4);
         const pico = dentroDoPico(p.start_time);
         return <rect key={i} x={x} y={A - h} width={w} height={h}
-          fill={pico ? "var(--accent, #c2410c)" : "currentColor"} opacity={pico ? 1 : 0.45}>
+          fill={pico ? "var(--mark)" : "currentColor"} opacity={pico ? 1 : 0.45}>
           <title>{formatarSegundos(p.start_time)}{pico?.trecho ? ` — ${pico.trecho}` : ""}</title>
         </rect>;
       })}

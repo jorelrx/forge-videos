@@ -9,6 +9,7 @@ import { PainelGrafico } from "./painel-grafico";
 import { GraficoFaixa } from "./grafico-faixa";
 import { GraficoBarrasEmpilhadas } from "./grafico-barras-empilhadas";
 import { GraficoBarrasOrdenadas } from "./grafico-barras-ordenadas";
+import { GraficoColunas } from "./grafico-colunas";
 import { ETAPAS, MEDIANA_CANAL_D7, NOTAS_POR_DIMENSAO, RODADAS, TEMPO_POR_ETAPA, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
 
 function Galeria() {
@@ -53,6 +54,9 @@ function Galeria() {
       >
         <GraficoBarrasEmpilhadas series={ETAPAS} linhas={TEMPO_POR_ETAPA} rotulo="Tempo de máquina por etapa" unidade="min" />
       </PainelGrafico>
+      <PainelGrafico titulo="Views por dia" subtitulo="últimos 14 dias" fonte="YouTube Analytics">
+        <GraficoColunas series={[{ id: "views", rotulo: "Views", cor: "var(--mark)" }]} colunas={VIEWS_POR_DIA} rotulo="Views por dia" unidade="views" />
+      </PainelGrafico>
       <PainelGrafico titulo="Notas do revisor por dimensão" fonte="arquivos de revisão">
         <GraficoBarrasOrdenadas itens={NOTAS_POR_DIMENSAO} rotulo="Notas do revisor por dimensão" unidade="notas" />
       </PainelGrafico>
@@ -69,6 +73,7 @@ it("a galeria desenha sem NaN nem undefined", () => {
   expect(container.querySelectorAll(".grafico-faixa")).toHaveLength(2);
   expect(container.querySelector(".grafico-barras-empilhadas")).toBeTruthy();
   expect(container.querySelector(".grafico-barras-ordenadas")).toBeTruthy();
+  expect(container.querySelector(".grafico-colunas")).toBeTruthy();
 });
 
 it("exporta a galeria em HTML quando GALERIA_SAIDA está definida", () => {

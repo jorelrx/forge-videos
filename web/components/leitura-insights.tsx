@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { ApiError, studioRequest } from "../lib/api";
 import { comConsulta, dataCivil, numero, somentePeriodo, type Dia, type Observacao } from "../lib/insights";
 import { IconRefresh } from "./icons";
+import { GraficoColunas } from "./graficos/grafico-colunas";
 
 export function useLeitura<T>(url: string, versao: number) {
   const [resposta,setResposta] = useState<{url:string;dados:T} | null>(null);
@@ -65,7 +66,6 @@ export function Atualizacao({canal,consulta,estado,estadoCatalogo,ultima,atualiz
 export function SerieDiaria({serie, inicio, fim}:{serie:Dia[];inicio:string;fim:string}) {
   const [medida, setMedida] = useState<"views" | "minutos">("views");
   const pontos = serie.filter(dia => dia[medida] !== null);
-  const maximo = Math.max(0, ...pontos.map(dia => dia[medida]!));
   const primeiro = Date.parse(inicio);
   const ultimo = Date.parse(fim);
   const totalDias = (ultimo - primeiro) / 86400000 + 1;
@@ -81,19 +81,15 @@ export function SerieDiaria({serie, inicio, fim}:{serie:Dia[];inicio:string;fim:
         <button type="button" aria-pressed={medida === "minutos"} onClick={() => setMedida("minutos")}>Minutos assistidos</button>
       </div>}
     </div>
-    {desenhar && <div className="trend-figure">
-      <div className="trend-scale" aria-hidden="true"><span>{numero(maximo)}</span><span>0</span></div>
-      <div className="trend-bars" aria-hidden="true">
-        {Array.from({length: totalDias}, (_, indice) => {
-          const dia = new Date(primeiro + indice * 86400000).toISOString().slice(0,10);
-          const valor = valores.get(dia);
-          return <div className="trend-day" key={dia} title={dataCivil(dia) + " · " + numero(valor)}>
-            {valor != null && <span className="trend-bar" style={{height: (maximo ? valor / maximo * 100 : 0) + "%"}}/>}
-          </div>;
-        })}
-      </div>
-      <div className="trend-dates"><time dateTime={inicio}>{dataCivil(inicio)}</time><time dateTime={fim}>{dataCivil(fim)}</time></div>
-    </div>}
+    {desenhar && <GraficoColunas
+      series={[{id: medida, rotulo: medida === "views" ? "Visualizações" : "Minutos assistidos", cor: "var(--mark)"}]}
+      colunas={Array.from({length: totalDias}, (_, indice) => {
+        const dia = new Date(primeiro + indice * 86400000).toISOString().slice(0,10);
+        return {chave: dia, rotulo: dia.slice(8, 10) + "/" + dia.slice(5, 7), valores: {[medida]: valores.get(dia) ?? null}};
+      })}
+      rotulo="Evolução diária"
+      unidade={medida === "views" ? "views" : "min"}
+    />}
     {serie.length > 0 ? <details className="evidence-panel" open={!desenhar && pontos.length > 0}>
       <summary>Dados por dia · {serie.length} {serie.length === 1 ? "dia" : "dias"} com registro</summary>
       <table><thead><tr><th scope="col">Dia</th><th scope="col">Visualizações</th><th scope="col">Minutos assistidos</th></tr></thead>

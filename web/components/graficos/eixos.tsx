@@ -23,6 +23,9 @@ export function GradeDeValor({ marcas, escala, y1, y2, formatar, sufixo }: {
   );
 }
 
+// Valor desenhável: ausente, NaN e negativo valem 0.
+export const limpo = (v: number | null | undefined): number => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
+
 // Estimativa da largura de um texto de 11,5 px com numerais tabulares.
 export function larguraDeTexto(texto: string, pxPorCaractere = 6.5): number {
   return Math.ceil(texto.length * pxPorCaractere);
@@ -44,6 +47,18 @@ export function caminhoDeBarra(x: number, y: number, comprimento: number, espess
   const f = x + c;
   if (r === 0) return `M${x} ${t}H${f}V${b}H${x}Z`;
   return `M${x} ${t}H${f - r}A${r} ${r} 0 0 1 ${f} ${t + r}V${b - r}A${r} ${r} 0 0 1 ${f - r} ${b}H${x}Z`;
+}
+
+// Coluna vertical de `x` a `x + largura`, com a base em `yBase` e `altura` para cima. Só o topo (lado do dado)
+// é arredondado; o raio nunca passa de 4, da metade da largura nem da altura.
+export function caminhoDeColuna(x: number, yBase: number, largura: number, altura: number, arredondar: boolean): string {
+  const w = Math.max(0, largura);
+  const h = Math.max(0, altura);
+  const r = arredondar ? Math.max(0, Math.min(4, w / 2, h)) : 0;
+  const t = yBase - h;
+  const f = x + w;
+  if (r === 0) return `M${x} ${yBase}V${t}H${f}V${yBase}Z`;
+  return `M${x} ${yBase}V${t + r}A${r} ${r} 0 0 1 ${x + r} ${t}H${f - r}A${r} ${r} 0 0 1 ${f} ${t + r}V${yBase}Z`;
 }
 
 // `largura` é a largura da coluna de rótulos em px; dela sai o corte do nome quando `max` não vem.

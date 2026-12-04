@@ -3,7 +3,7 @@
 import { escalaLinear, marcasDeEixo, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
 import { useLargura } from "./largura";
-import { GradeDeValor, RotuloDeLinha, caminhoDeBarra, reservaDeTexto } from "./eixos";
+import { GradeDeValor, RotuloDeLinha, caminhoDeBarra, reservaDeTexto, limpo } from "./eixos";
 
 export interface SerieGrafico { id: string; rotulo: string; cor: string }
 export interface LinhaEmpilhada { id: string; nome: string; nota?: string; valores: Record<string, number | null> }
@@ -15,7 +15,6 @@ const ESPESSURA = 16;
 const TOPO = 12;
 const FOLGA_TRECHO = 2;
 
-const limpo = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
 
 export function GraficoBarrasEmpilhadas({ series, linhas, rotulo, unidade, formatar = numeroCompacto, comTotal = false }: {
   series: SerieGrafico[]; linhas: LinhaEmpilhada[]; rotulo: string; unidade: string;

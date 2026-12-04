@@ -3,7 +3,7 @@
 import { empilharPontos, escalaLinear, marcasDeEixo, mediana, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
 import { useLargura } from "./largura";
-import { GradeDeValor, RotuloDeLinha } from "./eixos";
+import { GradeDeValor, RotuloDeLinha, limpo } from "./eixos";
 
 export interface PontoFaixa { id: string; valor: number; titulo: string; detalhe?: string; falhou?: string }
 export interface LinhaFaixa { id: string; nome: string; nota?: string; pontos: PontoFaixa[] }
@@ -14,7 +14,6 @@ const ALTURA_LINHA = 60;
 const TOPO = 26;
 const PASSO_PILHA = 10;
 
-const limpo = (v: number) => (Number.isFinite(v) ? Math.max(0, v) : 0);
 
 export function GraficoFaixa({ linhas, rotulo, unidade, max, formatar = numeroCompacto, referencia, medianaMinima = 3 }: {
   linhas: LinhaFaixa[]; rotulo: string; unidade: string;

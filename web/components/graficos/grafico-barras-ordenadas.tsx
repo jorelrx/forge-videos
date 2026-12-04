@@ -3,7 +3,7 @@
 import { escalaLinear, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
 import { useLargura } from "./largura";
-import { RotuloDeLinha, caminhoDeBarra, reservaDeTexto } from "./eixos";
+import { RotuloDeLinha, caminhoDeBarra, reservaDeTexto, limpo } from "./eixos";
 
 export interface ItemOrdenado { id: string; rotulo: string; valor: number; detalhe?: string }
 
@@ -12,7 +12,6 @@ const ALTURA_LINHA = 30;
 const ESPESSURA = 14;
 const TOPO = 4;
 
-const limpo = (v: number) => (Number.isFinite(v) ? Math.max(0, v) : 0);
 
 export function GraficoBarrasOrdenadas({ itens, rotulo, unidade, formatar = numeroCompacto, cor = "var(--mark)", limite = 8 }: {
   itens: ItemOrdenado[]; rotulo: string; unidade: string;

@@ -52,6 +52,17 @@
   --tint-ok: color-mix(in oklch, var(--ok) 14%, transparent);
   --tint-warn: color-mix(in oklch, var(--warn) 14%, transparent);
   --tint-fail: color-mix(in oklch, var(--fail) 15%, transparent);
+  /* Tinta de gráfico: mesmos matizes do painel, um degrau abaixo, validados contra --surface. */
+  --mark: #00aeb5;
+  --mark-crit: #e94f55;
+  --mark-neutral: #6f7389;
+  --grid: #21243c;
+  --axis: #373a57;
+  --e-pesquisa: #ca8a00;
+  --e-roteiro: #886acf;
+  --e-audio: #db5fa1;
+  --e-imagens: #2f8adc;
+  --e-montagem: #00b593;
 
   /* Tipografia: uma família, escala ~1.15 */
   --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;

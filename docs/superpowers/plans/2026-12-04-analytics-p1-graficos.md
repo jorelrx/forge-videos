@@ -1219,3 +1219,34 @@ Expected: só os 4 erros de antes (3 `PageProps`, 1 `LayoutProps`).
 git add CLAUDE.md web/components/graficos
 git commit -m "feat(web): indice dos graficos e documentacao"
 ```
+
+---
+
+## Pendências deixadas pela revisão final (2026-12-04)
+
+O plano foi executado até o commit `2303026`. A revisão final da branch e a onda única de correções deixaram estes pontos para os planos seguintes; nenhum bloqueia o uso da base.
+
+Entram na Tarefa 11 do plano do Projeto 2 (`2026-12-04-analytics-p2-linha-do-tempo.md`):
+
+- `GraficoColunas`: `destaque.chave` vira `destaque.id`.
+- `GraficoLinha`: depois de Escape, a seta para a direita deve ir ao primeiro ponto.
+- Teste de foco itinerante num gráfico real (hoje só o componente de teste de `useDica` anda com as setas).
+
+Antes do Projeto 3 (painéis lado a lado e mais gráficos):
+
+- Decidir `contain: inline-size` em `.grafico`, com conferência visual: o SVG de largura fixa em px alimenta `clientWidth` quando o pai se ajusta ao conteúdo. Risco conhecido da correção: largura zero em trilha `auto`.
+- Unidade no eixo de valor: só as barras empilhadas põem a unidade na última marca.
+- Um único estimador de largura de texto em `eixos.tsx` (hoje há constantes 6, 6,5 e 7 espalhadas).
+- Marcadores e faixas fora do domínio já não são desenhados; falta o mesmo cuidado para `escalaLinear` com X negativo.
+
+Antes do Projeto 5 (tabela do catálogo e ranking):
+
+- `TabelaDados` com ordenação controlada por prop, para paginação ordenada no servidor; papel acessível da linha clicável; comparador para colunas mistas.
+- Última marca do eixo X pode encostar na vizinha em largura estreita (`GraficoColunas`, `GraficoLinha`).
+
+Sem data:
+
+- Tamanho da dica é estimado, não medido; círculos de acerto empilhados se sobrepõem (alvo de cerca de 10 px); anel de foco depende de `outline` em filho de SVG (Safari); rótulos `dd/mm` da evolução diária ficam ambíguos numa janela que cruza o ano.
+- Testes que a revisão pediu e ficaram de fora: âncora por ponto e inversão da dica, arredondamento só do último trecho, geometria das colunas, `ordemInicial` e tecla Espaço da tabela.
+
+Não conferido: foco itinerante, anel de foco e ordem de Tab num navegador de verdade (só jsdom; a galeria é HTML estático), e a evolução diária aberta no painel com os dados do canal.

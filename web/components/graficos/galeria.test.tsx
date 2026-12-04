@@ -6,7 +6,8 @@ import { expect, it } from "vitest";
 import { Indicador, Indicadores } from "./indicador";
 import { Minigrafico } from "./minigrafico";
 import { PainelGrafico } from "./painel-grafico";
-import { VIEWS_POR_DIA } from "./galeria-dados";
+import { GraficoFaixa } from "./grafico-faixa";
+import { MEDIANA_CANAL_D7, RODADAS, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
 
 function Galeria() {
   const serie = VIEWS_POR_DIA.map((d) => d.valores.views ?? 0);
@@ -26,6 +27,24 @@ function Galeria() {
       >
         <Minigrafico valores={serie} rotulo="Views por dia" largura={320} altura={80} />
       </PainelGrafico>
+      <PainelGrafico
+        titulo="Rodadas de revisão por vídeo" subtitulo="uma linha por fluxo" fonte="arquivos de revisão"
+        legenda={[
+          { rotulo: "Concluído", cor: "var(--mark)", forma: "ponto" },
+          { rotulo: "Falhou", cor: "var(--mark-crit)", forma: "anel" },
+        ]}
+      >
+        <GraficoFaixa linhas={RODADAS} rotulo="Rodadas de revisão por vídeo" unidade="rodadas" />
+      </PainelGrafico>
+      <PainelGrafico
+        titulo="Views em 7 dias" fonte="YouTube Analytics"
+        legenda={[
+          { rotulo: "Vídeo do fluxo", cor: "var(--mark)", forma: "ponto" },
+          { rotulo: "Mediana do canal", cor: "var(--warn)", forma: "traco" },
+        ]}
+      >
+        <GraficoFaixa linhas={VIEWS_D7} rotulo="Views em 7 dias por vídeo" unidade="views" referencia={{ valor: MEDIANA_CANAL_D7, rotulo: "Mediana do canal" }} />
+      </PainelGrafico>
     </>
   );
 }
@@ -36,6 +55,7 @@ it("a galeria desenha sem NaN nem undefined", () => {
   expect(container.innerHTML).not.toContain("undefined");
   expect(container.querySelector(".indicadores .indicador")).toBeTruthy();
   expect(container.querySelector(".painel-grafico")).toBeTruthy();
+  expect(container.querySelectorAll(".grafico-faixa")).toHaveLength(2);
 });
 
 it("exporta a galeria em HTML quando GALERIA_SAIDA está definida", () => {

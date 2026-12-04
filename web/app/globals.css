@@ -2933,3 +2933,16 @@ button.nav-item {
 .indicador-variacao[data-sentido="ruim"] { color: var(--fail); }
 .indicador-variacao[data-sentido="neutro"] { color: var(--muted); }
 .indicador .minigrafico { margin-top: var(--s-2); width: 100%; max-width: 96px; height: auto; }
+
+.grafico-grade-linha { stroke: var(--grid); stroke-width: 1; }
+.grafico-eixo { stroke: var(--axis); stroke-width: 1; }
+.grafico svg text.grafico-linha-nome { fill: var(--text); font-size: 13px; font-weight: 500; }
+.grafico svg text.grafico-linha-nota { fill: var(--muted); }
+.grafico svg text.grafico-contagem { fill: var(--text-2); font-size: 12px; font-weight: 600; }
+.grafico-mediana { stroke: var(--text); stroke-width: 2; stroke-linecap: round; opacity: 0.55; }
+.grafico-referencia { stroke: var(--warn); stroke-width: 2; }
+.grafico-marca { fill: var(--mark); stroke: var(--surface); stroke-width: 2; }
+.grafico-marca-falha { fill: var(--surface); stroke: var(--mark-crit); stroke-width: 2; }
+.grafico-marca-x { fill: none; stroke: var(--mark-crit); stroke-width: 1.5; stroke-linecap: round; }
+.grafico-acerto { fill: transparent; }
+.grafico-faixa svg [data-ponto], .grafico-faixa svg [data-agrupado] { cursor: default; }

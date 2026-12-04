@@ -1,0 +1,100 @@
+"use client";
+
+import { empilharPontos, escalaLinear, marcasDeEixo, mediana, numeroCompacto } from "../../lib/graficos";
+import { useDica } from "./dica";
+import { GradeDeValor, RotuloDeLinha } from "./eixos";
+
+export interface PontoFaixa { id: string; valor: number; titulo: string; detalhe?: string; falhou?: string }
+export interface LinhaFaixa { id: string; nome: string; nota?: string; pontos: PontoFaixa[] }
+
+const LARGURA = 520;
+const COLUNA = 180;
+const DIREITA = 30;
+const ALTURA_LINHA = 60;
+const TOPO = 26;
+const PASSO_PILHA = 13;
+
+const limpo = (v: number) => (Number.isFinite(v) ? Math.max(0, v) : 0);
+
+export function GraficoFaixa({ linhas, rotulo, unidade, max, formatar = numeroCompacto, referencia, medianaMinima = 3 }: {
+  linhas: LinhaFaixa[]; rotulo: string; unidade: string;
+  max?: number; formatar?: (v: number) => string;
+  referencia?: { valor: number; rotulo: string };
+  medianaMinima?: number;
+}) {
+  const { refRaiz, alvo, dica } = useDica();
+  const maior = Math.max(
+    0,
+    referencia ? limpo(referencia.valor) : 0,
+    ...linhas.flatMap((l) => l.pontos.map((p) => limpo(p.valor))),
+  );
+  const marcas = marcasDeEixo(max ?? maior);
+  const teto = marcas[marcas.length - 1];
+  const x0 = COLUNA;
+  const x1 = LARGURA - DIREITA;
+  const escala = escalaLinear([0, teto], [x0, x1]);
+  const y1 = TOPO - 8;
+  const y2 = TOPO + ALTURA_LINHA * linhas.length - 8;
+  const altura = y2 + 28;
+
+  return (
+    <div className="grafico grafico-faixa" ref={refRaiz}>
+      <svg viewBox={`0 0 ${LARGURA} ${altura}`} role="img" aria-label={rotulo}>
+        <GradeDeValor marcas={marcas} escala={escala} y1={y1} y2={y2} formatar={formatar} />
+        {referencia ? (
+          <g>
+            <line className="grafico-referencia" data-referencia="" x1={escala(limpo(referencia.valor))} x2={escala(limpo(referencia.valor))} y1={y1} y2={y2}>
+              <title>{`${referencia.rotulo}: ${formatar(referencia.valor)}`}</title>
+            </line>
+          </g>
+        ) : null}
+        {linhas.map((linha, i) => {
+          const cy = TOPO + ALTURA_LINHA * i + ALTURA_LINHA / 2 - 8;
+          const concluidos = linha.pontos.filter((p) => !p.falhou).map((p) => limpo(p.valor));
+          const med = concluidos.length >= medianaMinima ? mediana(concluidos) : null;
+          const grupos = empilharPontos(linha.pontos.map((p) => ({ ...p, valor: limpo(p.valor) })));
+          return (
+            <g key={linha.id} data-linha={linha.id}>
+              {i > 0 ? <line className="grafico-grade-linha" x1={0} x2={x1 + 20} y1={y1 + ALTURA_LINHA * i} y2={y1 + ALTURA_LINHA * i} /> : null}
+              <RotuloDeLinha nome={linha.nome} nota={linha.nota} y={cy} largura={COLUNA - 12} />
+              {med !== null ? (
+                <line className="grafico-mediana" data-mediana="" x1={escala(med)} x2={escala(med)} y1={cy - 20} y2={cy + 20} />
+              ) : null}
+              {grupos.map((g) => {
+                const x = escala(g.valor);
+                if (g.agrupado) {
+                  const dicaGrupo = { valor: `${g.itens.length} vídeos`, linhas: g.itens.slice(0, 5).map((p) => p.titulo) };
+                  return (
+                    <g key={`g${g.valor}`} data-agrupado={g.itens.length} {...alvo(dicaGrupo)}>
+                      <circle className="grafico-marca" cx={x} cy={cy} r={6} />
+                      <text className="grafico-contagem" x={x + 11} y={cy + 4}>{g.itens.length}</text>
+                      <circle className="grafico-acerto" cx={x} cy={cy} r={12} />
+                    </g>
+                  );
+                }
+                return g.itens.map((p, k) => {
+                  const y = cy + (k - (g.itens.length - 1) / 2) * PASSO_PILHA;
+                  const linhasDica = [p.titulo, p.detalhe ?? (p.falhou ? `Falhou: ${p.falhou}` : "")].filter(Boolean);
+                  return (
+                    <g key={p.id} data-ponto={p.id} data-falhou={p.falhou ? "" : undefined} {...alvo({ valor: `${formatar(p.valor)} ${unidade}`, linhas: linhasDica })}>
+                      <circle className="grafico-acerto" cx={x} cy={y} r={12} />
+                      {p.falhou ? (
+                        <>
+                          <circle className="grafico-marca-falha" cx={x} cy={y} r={5} />
+                          <path className="grafico-marca-x" d={`M${x - 2} ${y - 2}l4 4m0 -4l-4 4`} />
+                        </>
+                      ) : (
+                        <circle className="grafico-marca" cx={x} cy={y} r={5} />
+                      )}
+                    </g>
+                  );
+                });
+              })}
+            </g>
+          );
+        })}
+      </svg>
+      {dica}
+    </div>
+  );
+}

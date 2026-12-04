@@ -209,6 +209,27 @@ describe("LinhaDoTempo", () => {
     expect(screen.getByRole("button", { name: "Carregar mais" })).not.toBeNull();
   });
 
+  it("a sondagem avança o cursor mesmo com as linhas descartadas e acrescenta a nova depois", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const velho = (id: number) => marco(id, { tipo: "decisao.aprovada", categoria: "decisao", titulo: "Velho " + id, origem: "retroativo", ocorrido_em: "2026-12-01T10:00:00+00:00" });
+    const novo = marco(40, { tipo: "decisao.aprovada", categoria: "decisao", titulo: "Decisão nova", ocorrido_em: "2026-12-04T14:50:00+00:00" });
+    const f = fontes();
+    let chamadas = 0;
+    (f.lista as ReturnType<typeof vi.fn>).mockImplementation(async (_c: string, filtro: { depois?: number }) => {
+      if (filtro.depois === undefined) return { itens: [CONCLUIDO, DISPENSADO], proximo: 9 };
+      chamadas += 1;
+      return chamadas === 1 ? { itens: [velho(30), velho(31)], proximo: null } : { itens: [novo], proximo: null };
+    });
+    render(<LinhaDoTempo canal="c1" fontes={f} agora={AGORA} />);
+    await screen.findByRole("heading", { name: /Hoje/ });
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(f.lista).toHaveBeenLastCalledWith("c1", expect.objectContaining({ depois: 10 }));
+    expect(screen.queryByText("Velho 31")).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(f.lista).toHaveBeenLastCalledWith("c1", expect.objectContaining({ depois: 31 }));
+    expect(screen.getByText("Decisão nova")).not.toBeNull();
+  });
+
   it("com tudo carregado, a sondagem acrescenta também o que é mais antigo", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const f = fontes({ itens: [CONCLUIDO, DISPENSADO], proximo: null });

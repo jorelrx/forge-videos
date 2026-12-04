@@ -77,7 +77,9 @@ const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um :
 
 // ---------------------------------------------------------------- estado
 
-interface Leitura { chave: string; marcos: Marco[]; proximo: number | null; erro: string | null }
+// `cursor`: maior id já devolvido por qualquer leitura (incluindo o que a lista descartou); é ele que a sondagem envia.
+interface Leitura { chave: string; marcos: Marco[]; proximo: number | null; erro: string | null; cursor: number | null }
+const maiorId = (itens: Marco[], base: number | null = null) => itens.reduce<number | null>((a, m) => (a === null || m.id > a ? m.id : a), base);
 interface LeituraResumo { chave: string; resumo: ResumoAtividades | null; de: string; ate: string }
 type Atualizacao = { ok: true } | { ok: false; mensagem: string };
 
@@ -131,10 +133,10 @@ export function LinhaDoTempo({ canal, fontes = fontesAtividades, agora = () => n
       ]);
       if (!vigente()) return;
       if (pagina.status === "fulfilled") {
-        gravarLeitura({ chave, marcos: juntarMarcos([], pagina.value.itens), proximo: pagina.value.proximo, erro: null });
+        gravarLeitura({ chave, marcos: juntarMarcos([], pagina.value.itens), proximo: pagina.value.proximo, erro: null, cursor: maiorId(pagina.value.itens) });
         setAtualizacao({ ok: true });
       } else {
-        gravarLeitura({ chave, marcos: [], proximo: null, erro: mensagemDeErro(pagina.reason, "Não foi possível ler a linha do tempo.") });
+        gravarLeitura({ chave, marcos: [], proximo: null, erro: mensagemDeErro(pagina.reason, "Não foi possível ler a linha do tempo."), cursor: null });
         setAtualizacao({ ok: false, mensagem: "a leitura falhou." });
       }
     })();
@@ -146,7 +148,7 @@ export function LinhaDoTempo({ canal, fontes = fontesAtividades, agora = () => n
       consultas += 1;
       const janela = intervalo(filtros.periodo, fusoRef.current, agoraRef.current());
       const filtro = filtroDaConsulta(filtros, janela.de, janela.ate);
-      const maior = atual.marcos.length ? Math.max(...atual.marcos.map((m) => m.id)) : null;
+      const maior = atual.cursor;
       try {
         const pagina = await fontes.lista(canal, maior === null ? { limite: LIMITE, ...filtro } : { depois: maior, ...filtro });
         if (!vigente()) return;
@@ -162,6 +164,7 @@ export function LinhaDoTempo({ canal, fontes = fontesAtividades, agora = () => n
             marcos: juntarMarcos(corrente.marcos, itens),
             // Só a leitura sem âncora traz o cursor do passado; a de `depois` não mexe nele.
             proximo: maior === null ? pagina.proximo : corrente.proximo,
+            cursor: maiorId(pagina.itens, corrente.cursor),
           });
         }
         setAtualizacao({ ok: true });
@@ -183,7 +186,7 @@ export function LinhaDoTempo({ canal, fontes = fontesAtividades, agora = () => n
       const pagina = await fontes.lista(canal, { antes: lido.proximo, limite: LIMITE, ...filtroDaConsulta(filtros, de, ate) });
       const corrente = leituraRef.current;
       if (minha !== geracao.current || !corrente || corrente.chave !== chave) return;
-      gravarLeitura({ ...corrente, marcos: juntarMarcos(corrente.marcos, pagina.itens), proximo: pagina.proximo });
+      gravarLeitura({ ...corrente, marcos: juntarMarcos(corrente.marcos, pagina.itens), proximo: pagina.proximo, cursor: maiorId(pagina.itens, corrente.cursor) });
     } catch (erro) {
       if (minha === geracao.current) setAtualizacao({ ok: false, mensagem: mensagemDeErro(erro, "não foi possível carregar mais.") });
     } finally {

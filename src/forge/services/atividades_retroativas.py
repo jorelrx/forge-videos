@@ -214,10 +214,14 @@ def _marcos_das_sessoes(conn: sqlite3.Connection) -> Iterator[Marco]:
     ).fetchall()
 
     def construir(linha: sqlite3.Row) -> list[Marco]:
+        iniciada, terminada = _tolerante(linha["iniciada_em"]), _tolerante(linha["terminada_em"])
+        if iniciada is None and terminada is None:
+            # Sem nenhuma data, o marco ficaria com a hora do preenchimento: pior que não ter a linha.
+            raise ValueError("sessão sem data legível")
         marco = marco_sessao_mente(
             linha["id"], linha["canal_id"], linha["tipo"], linha["estado"], linha["conta_id"],
-            linha["ferramentas"], linha["custo_usd"], _tolerante(linha["iniciada_em"]),  # type: ignore[arg-type]
-            _tolerante(linha["terminada_em"]), linha["erro_codigo"], linha["erro"], origem="retroativo")
+            linha["ferramentas"], linha["custo_usd"], iniciada,  # type: ignore[arg-type]
+            terminada, linha["erro_codigo"], linha["erro"], origem="retroativo")
         return [marco] if marco is not None else []
 
     yield from _por_linha("mente_canal_sessoes", linhas, construir)

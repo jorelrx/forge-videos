@@ -326,7 +326,7 @@ def test_linha_ilegivel_e_pulada(db, runs):
     ignoradas = {(g["fonte"], g["id"]) for g in logs if g["event"] == "atividade_retroativa_ignorada"}
     assert ("runs", ruim) in ignoradas and ("publicacao.json", ruim_pub) in ignoradas
     assert any(fonte == "mente_canal_eventos" for fonte, _ in ignoradas)
-    assert ("mente_canal_sessoes", "s-ruim") not in ignoradas  # as duas datas ilegíveis: como ao vivo, grava
+    assert ("mente_canal_sessoes", "s-ruim") in ignoradas
     assert ("mente_canal_decisoes", "d-ruim") in ignoradas
     assert sum(1 for g in logs if g["event"] == "atividade_retroativa_ignorada" and g["id"] == ruim_pub) == 1
     assert "mente.sessao_concluida:s-sem-inicio" in _chaves(db)  # iniciada_em ilegível: grava mesmo assim

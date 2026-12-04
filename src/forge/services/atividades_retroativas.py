@@ -217,7 +217,7 @@ def _marcos_das_sessoes(conn: sqlite3.Connection) -> Iterator[Marco]:
         marco = marco_sessao_mente(
             linha["id"], linha["canal_id"], linha["tipo"], linha["estado"], linha["conta_id"],
             linha["ferramentas"], linha["custo_usd"], _tolerante(linha["iniciada_em"]),  # type: ignore[arg-type]
-            ler_instante(linha["terminada_em"]), linha["erro_codigo"], linha["erro"], origem="retroativo")
+            _tolerante(linha["terminada_em"]), linha["erro_codigo"], linha["erro"], origem="retroativo")
         return [marco] if marco is not None else []
 
     yield from _por_linha("mente_canal_sessoes", linhas, construir)
@@ -315,7 +315,7 @@ def _marcos_das_decisoes(conn: sqlite3.Connection) -> Iterator[Marco]:
                     linha["id"], linha["canal_id"], linha["tipo"], linha["estado"], linha["titulo"],
                     linha["motivo"], linha["decidido_por"], ler_instante(linha["decidido_em"]),
                     linha["run_id"], linha["fluxo_id"], linha["versao"], origem="retroativo"))
-            except (ValueError, TypeError) as erro:
+            except (ValueError, TypeError, AttributeError) as erro:
                 _ignorar("mente_canal_decisoes", linha["id"], erro)
         return marcos
 
@@ -409,6 +409,15 @@ def _gravar(conn: sqlite3.Connection, marcos: list[Marco]) -> int:
     return sum(1 for marco in marcos if registrar(conn, marco))
 
 
+def _faltam_gravar(conn: sqlite3.Connection, marcos: list[Marco]) -> bool:
+    """Algum marco com canal ficou fora da tabela. `registrar` não separa chave repetida de erro."""
+    esperadas = {m.chave for m in marcos if m.canal_id is not None}
+    if not esperadas:
+        return False
+    gravadas = {r["chave"] for r in conn.execute("SELECT chave FROM atividades")}
+    return not esperadas <= gravadas
+
+
 def preencher(db: Database, runs_dir: Path, fuso: ZoneInfo) -> int:
     """Grava os marcos do passado numa transação; devolve quantos entraram (chave nova)."""
     marcos = marcos_do_passado(db, runs_dir, fuso)  # arquivos lidos antes da trava de escrita
@@ -426,6 +435,11 @@ def preencher_uma_vez(db: Database, runs_dir: Path, fuso: ZoneInfo) -> int | Non
         if conn.execute("SELECT 1 FROM atividades_retroativas WHERE id = 1").fetchone():
             return None  # outro processo terminou primeiro
         entraram = _gravar(conn, marcos)
+        if entraram == 0 and _faltam_gravar(conn, marcos):
+            # Havia o que gravar e nada entrou, e não foi por chave repetida: falha de escrita.
+            # Sem marca, a próxima subida tenta de novo.
+            log.warning("atividades_retroativas_incompleto", marcos=len(marcos), entraram=entraram)
+            return entraram
         conn.execute(
             "INSERT INTO atividades_retroativas (id, concluido_em, marcos) VALUES (1, ?, ?)",
             (datetime.now(UTC).isoformat(timespec="microseconds"), entraram),

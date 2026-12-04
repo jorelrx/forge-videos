@@ -326,7 +326,7 @@ def test_linha_ilegivel_e_pulada(db, runs):
     ignoradas = {(g["fonte"], g["id"]) for g in logs if g["event"] == "atividade_retroativa_ignorada"}
     assert ("runs", ruim) in ignoradas and ("publicacao.json", ruim_pub) in ignoradas
     assert any(fonte == "mente_canal_eventos" for fonte, _ in ignoradas)
-    assert ("mente_canal_sessoes", "s-ruim") in ignoradas
+    assert ("mente_canal_sessoes", "s-ruim") not in ignoradas  # as duas datas ilegíveis: como ao vivo, grava
     assert ("mente_canal_decisoes", "d-ruim") in ignoradas
     assert sum(1 for g in logs if g["event"] == "atividade_retroativa_ignorada" and g["id"] == ruim_pub) == 1
     assert "mente.sessao_concluida:s-sem-inicio" in _chaves(db)  # iniciada_em ilegível: grava mesmo assim
@@ -370,6 +370,49 @@ def test_falha_no_meio_nao_grava_a_marca(db, runs, monkeypatch):
     assert _linhas(db) == []  # a transação inteira voltou
     monkeypatch.setattr(atividades_retroativas, "registrar", real)
     assert preencher_uma_vez(db, runs, FUSO) is not None
+
+
+def test_sessao_sem_terminada_em_cai_na_data_de_inicio(db, runs):
+    _sql(db, "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em, terminada_em) "
+             "VALUES ('s-aberta', ?, 'ciclo_diario', 'falhou', 'm', '2026-09-12T06:00:00+00:00', NULL)", CANAL)
+    _sql(db, "DELETE FROM atividades")
+    with capture_logs() as logs:
+        preencher(db, runs, FUSO)
+    linha = next(r for r in _linhas(db) if r["chave"] == "mente.sessao_falhou:s-aberta")
+    assert linha["ocorrido_em"].startswith("2026-09-12T06:00:00")
+    assert not any(g["event"] == "atividade_retroativa_ignorada" and g["id"] == "s-aberta" for g in logs)
+
+
+def test_decisao_resolvida_sem_decidido_em_mantem_a_criacao(db, runs):
+    _sql(db, "INSERT INTO mente_canal_decisoes (id, canal_id, tipo, estado, titulo, decidido_por, decidido_em, "
+             "criada_em) VALUES ('d-nula', ?, 'video', 'aprovada', 'T', ?, NULL, '2026-09-12T06:05:00+00:00')",
+         CANAL, CONTA)
+    _sql(db, "DELETE FROM atividades")
+    with capture_logs() as logs:
+        preencher(db, runs, FUSO)
+    chaves = _chaves(db)
+    assert "decisao.criada:d-nula" in chaves and "decisao.aprovada:d-nula" not in chaves
+    assert any(g["event"] == "atividade_retroativa_ignorada" and g["id"] == "d-nula" for g in logs)
+
+
+def test_marca_nao_e_gravada_quando_nenhum_marco_entrou_por_falha(db, runs, monkeypatch):
+    _montar(db, runs)
+    monkeypatch.setattr(atividades_retroativas, "registrar", lambda alvo, marco: False)
+    with capture_logs() as logs:
+        n = preencher_uma_vez(db, runs, FUSO)
+    assert n == 0
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM atividades_retroativas").fetchone()[0] == 0
+    incompleto = [g for g in logs if g["event"] == "atividades_retroativas_incompleto"]
+    assert len(incompleto) == 1 and incompleto[0]["marcos"] > 0 and incompleto[0]["entraram"] == 0
+
+
+def test_tudo_ja_gravado_ainda_recebe_a_marca(db, runs):
+    _montar(db, runs)
+    preencher(db, runs, FUSO)
+    assert preencher_uma_vez(db, runs, FUSO) == 0
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM atividades_retroativas").fetchone()[0] == 1
 
 
 def test_marcos_do_passado_so_le(db, runs):

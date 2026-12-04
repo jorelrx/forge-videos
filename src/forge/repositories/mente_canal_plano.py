@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime
 from uuid import uuid4
 
+from forge.domain.atividade import marco_decisao_criada, marco_decisao_resolvida
 from forge.domain.mente_canal_plano import (
     AcaoDecisao,
     EstadoDecisao,
@@ -13,6 +14,7 @@ from forge.domain.mente_canal_plano import (
     resolver as resolver_estado,
 )
 from forge.repositories.mente_canal import MenteRepository, _instante, _json
+from forge.services.atividades import registrar
 
 
 def _decisao(row: sqlite3.Row) -> dict:
@@ -50,6 +52,9 @@ class PlanoRepository:
             )
             if cursor.rowcount:
                 row = conn.execute("SELECT * FROM mente_canal_decisoes WHERE id=?", (novo_id,)).fetchone()
+                registrar(conn, marco_decisao_criada(
+                    novo_id, canal, tipo, titulo, quando, run_id, fluxo_id, versao, sessao_id,
+                ))
                 return _decisao(row), True
             if run_id is not None:
                 row = conn.execute(
@@ -164,6 +169,10 @@ class PlanoRepository:
                     "fluxo_id": row["fluxo_id"], "versao": row["versao"], "motivo": motivo,
                 }),
             )
+            registrar(conn, marco_decisao_resolvida(
+                decisao_id, canal, row["tipo"], novo, row["titulo"], motivo, conta, quando,
+                row["run_id"], row["fluxo_id"], row["versao"],
+            ))
             atual = conn.execute("SELECT * FROM mente_canal_decisoes WHERE id=?", (decisao_id,)).fetchone()
         return _decisao(atual)
 

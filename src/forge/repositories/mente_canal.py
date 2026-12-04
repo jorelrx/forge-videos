@@ -16,7 +16,9 @@ from forge.domain.mente_canal import (
     TipoSessao,
     Uso,
 )
+from forge.domain.atividade import marco_mente_estado, marco_sessao_mente
 from forge.infrastructure.logging import get_logger
+from forge.services.atividades import registrar
 
 log = get_logger(__name__)
 
@@ -45,13 +47,35 @@ def _json(valor: object) -> str:
 
 def liberar_sessoes_orfas(db) -> int:
     """Sessão `em_andamento` na subida da API não tem mais processo vivo: vira `falhou`."""
-    agora = _agora()
+    quando = datetime.now(UTC)
+    agora = quando.isoformat()
     with db.transaction(immediate=True) as conn:
-        return conn.execute(
+        presas = conn.execute(
+            "SELECT id, canal_id, tipo, conta_id, iniciada_em, ferramentas, custo_usd "
+            "FROM mente_canal_sessoes WHERE estado='em_andamento'"
+        ).fetchall()
+        varridas = conn.execute(
             "UPDATE mente_canal_sessoes SET estado='falhou', erro_codigo='interrompida', "
             "terminada_em=? WHERE estado='em_andamento'",
             (agora,),
         ).rowcount
+        for presa in presas:
+            marco = _marco_da_sessao(presa, "falhou", presa["ferramentas"], presa["custo_usd"], quando, "interrompida", None)
+            if marco is not None:
+                registrar(conn, marco)
+        return varridas
+
+
+def _marco_da_sessao(row, estado, ferramentas, custo, terminada_em, erro_codigo, erro):
+    """Marco do fechamento de uma sessão; `iniciada_em` ilegível vira `None` e o builder tolera."""
+    try:
+        iniciada = datetime.fromisoformat(str(row["iniciada_em"]).replace("Z", "+00:00"))
+    except ValueError:
+        iniciada = None
+    return marco_sessao_mente(
+        row["id"], row["canal_id"], row["tipo"], estado, row["conta_id"], ferramentas, custo,
+        iniciada, terminada_em, erro_codigo, erro,
+    )
 
 
 def _estado(row: sqlite3.Row) -> EstadoMente:
@@ -108,7 +132,8 @@ class MenteRepository:
                 "dono=excluded.dono, ativa=1, pausada=0",
                 (canal, conta, _agora()),
             )
-            self._evento(conn, canal, conta, "ativar")
+            evento_id = self._evento(conn, canal, conta, "ativar")
+            registrar(conn, marco_mente_estado(str(evento_id), "ativar", canal, conta, datetime.now(UTC)))
         return self.estado(canal)  # type: ignore[return-value]
 
     def _definir_pausa(self, canal: str, conta: str, pausada: bool) -> None:
@@ -118,7 +143,9 @@ class MenteRepository:
             ).rowcount
             if not n:
                 raise KeyError(canal)
-            self._evento(conn, canal, conta, "pausar" if pausada else "retomar")
+            acao = "pausar" if pausada else "retomar"
+            evento_id = self._evento(conn, canal, conta, acao)
+            registrar(conn, marco_mente_estado(str(evento_id), acao, canal, conta, datetime.now(UTC)))
 
     def pausar(self, canal: str, conta: str) -> None:
         self._definir_pausa(canal, conta, True)
@@ -209,7 +236,8 @@ class MenteRepository:
         """
         with self.db.transaction(immediate=True) as conn:
             row = conn.execute(
-                "SELECT estado, custo_usd FROM mente_canal_sessoes WHERE id=?", (sessao_id,)
+                "SELECT id, estado, custo_usd, tipo, canal_id, conta_id, iniciada_em, ferramentas "
+                "FROM mente_canal_sessoes WHERE id=?", (sessao_id,)
             ).fetchone()
             if row is None:
                 raise KeyError(sessao_id)
@@ -223,6 +251,7 @@ class MenteRepository:
                 return False
             anterior = row["custo_usd"]
             custo = None if anterior is None or uso.custo_usd is None else anterior + uso.custo_usd
+            quando = datetime.now(UTC)
             conn.execute(
                 "UPDATE mente_canal_sessoes SET estado=?, "
                 "tokens_entrada=tokens_entrada+?, tokens_saida=tokens_saida+?, "
@@ -230,9 +259,14 @@ class MenteRepository:
                 "terminada_em=? WHERE id=? AND estado='em_andamento'",
                 (
                     estado, uso.tokens_entrada, uso.tokens_saida, custo, uso.ferramentas,
-                    erro_codigo, erro, _agora(), sessao_id,
+                    erro_codigo, erro, quando.isoformat(), sessao_id,
                 ),
             )
+            marco = _marco_da_sessao(
+                row, estado, row["ferramentas"] + uso.ferramentas, custo, quando, erro_codigo, erro,
+            )
+            if marco is not None:
+                registrar(conn, marco)
         return True
 
     def adicionar_mensagem(self, sessao_id: str, papel: str, texto: str) -> None:

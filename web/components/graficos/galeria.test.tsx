@@ -3,16 +3,7 @@ import { resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { render } from "@testing-library/react";
 import { expect, it } from "vitest";
-import { Indicador, Indicadores } from "./indicador";
-import { Minigrafico } from "./minigrafico";
-import { PainelGrafico } from "./painel-grafico";
-import { GraficoFaixa } from "./grafico-faixa";
-import { GraficoBarrasEmpilhadas } from "./grafico-barras-empilhadas";
-import { GraficoBarrasOrdenadas } from "./grafico-barras-ordenadas";
-import { GraficoColunas } from "./grafico-colunas";
-import { GraficoLinha } from "./grafico-linha";
-import { TabelaDados, type ColunaTabela } from "./tabela-dados";
-import { FiltrosPainel } from "./filtros-painel";
+import { FiltrosPainel, GraficoBarrasEmpilhadas, GraficoBarrasOrdenadas, GraficoColunas, GraficoFaixa, GraficoLinha, Indicador, Indicadores, Minigrafico, PainelGrafico, TabelaDados, type ColunaTabela } from "./index";
 import { duracaoCurta, percentual, tempoDeVideo } from "../../lib/graficos";
 import { ETAPAS, MEDIANA_CANAL_D7, RESUMO_POR_FLUXO, type ResumoFluxo, NOTAS_POR_DIMENSAO, RETENCAO, RODADAS, SECOES, TEMPO_POR_ETAPA, VIEWS_D7, VIEWS_POR_DIA } from "./galeria-dados";
 

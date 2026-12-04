@@ -272,6 +272,17 @@ O Studio registra cada chamada ao modelo de uma etapa e mostra o andamento do gr
 - **Painel**: [web/components/activity-dock.tsx](web/components/activity-dock.tsx) (etapa em cada linha, expansão, filtros Etapa e Nível, itens `item.planned` agrupados, histórico em "Em foco" e "Ver chamada"), [web/components/chamada-detalhe.tsx](web/components/chamada-detalhe.tsx) e a aba Chamadas ([web/components/chamadas-run.tsx](web/components/chamadas-run.tsx), ligada em [web/components/run-outputs.tsx](web/components/run-outputs.tsx)).
 - **Fora do escopo**: Board, lotes de Shorts e chamadas da Mente não são registrados (a Mente tem o próprio Log).
 
+### Gráficos do painel ([web/components/graficos/](web/components/graficos/))
+
+Base de gráficos do painel, em SVG desenhado à mão: sem biblioteca de gráficos. Os dados chegam por props e nenhum componente busca nada. Import: `@/components/graficos` (o [index.ts](web/components/graficos/index.ts) reexporta só o público; `galeria-dados.ts` e os helpers de `eixos.tsx` ficam de fora).
+
+- **Funções puras** em [web/lib/graficos.ts](web/lib/graficos.ts): escala linear, marcas de eixo, mediana, empilhamento de pontos e formatos `pt-BR` (número compacto, duração, tempo de vídeo, percentual).
+- **Componentes**: `PainelGrafico` (moldura: título, legenda, fonte, estados vazio/carregando e a tabela gêmea), `Indicador`/`Indicadores` (número com variação), `Minigrafico`, `GraficoFaixa` (pontos por linha, com mediana), `GraficoBarrasEmpilhadas`, `GraficoBarrasOrdenadas`, `GraficoColunas`, `GraficoLinha` (mira, marcadores e faixas), `TabelaDados` (ordenável) e `FiltrosPainel`. `useDica` dá a dica de mouse e foco; `useLargura` mede a largura do gráfico.
+- **Tokens de tinta** em [web/app/globals.css](web/app/globals.css): `--mark`, `--mark-crit`, `--mark-neutral`, `--grid`, `--axis` e `--e-pesquisa`, `--e-roteiro`, `--e-audio`, `--e-imagens`, `--e-montagem`. Não reusam os matizes do painel porque estes reprovam como preenchimento de gráfico (faixa de luminosidade e pares próximos demais): são os mesmos matizes um passo abaixo, validados contra `--surface`. Nenhum token existente mudou.
+- **Regras de todo gráfico**: largura medida por `useLargura` (1 unidade do SVG = 1 px, o texto mantém o tamanho do CSS); texto nunca usa a cor da série; `null` é dado ausente e não desenha nada; `max` é piso, nunca teto; mediana só com 3 ou mais pontos; `n` sempre visível; longo e Short nunca na mesma escala; um eixo de valor por gráfico; toda marca tem tabela gêmea, passada em `tabela` do `PainelGrafico`; dica no mouse e no foco; raio da ponta de barra limitado a `min(4, espessura / 2, comprimento)`; grade e eixos em traço contínuo de 1 px.
+- **Já usa a base**: `SerieDiaria` em [web/components/leitura-insights.tsx](web/components/leitura-insights.tsx) (evolução diária em Vídeos e insights).
+- **Galeria visual**: de `web/`, `GALERIA_SAIDA=<caminho absoluto>.html npx vitest run components/graficos/galeria.test.tsx` grava uma página HTML estática com o CSS do painel embutido, na largura padrão de 640 px.
+
 ### Publicação no YouTube ([services/publicacao.py](src/forge/services/publicacao.py))
 
 `forge publicar <run>` ou o botão da aba Publicação sobem uma run aprovada

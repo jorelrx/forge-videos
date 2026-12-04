@@ -23,6 +23,9 @@
 - Um eixo de valor por gráfico.
 - Raio da ponta de qualquer barra: `min(4, espessura / 2, comprimento)`. Coluna de 3 px e trecho de 2 px não podem gerar arco maior que a própria barra.
 - Raiz de cada gráfico: `<div className="grafico grafico-<nome>" ref={refRaiz}>`, com `<nome>` igual a `faixa`, `barras-empilhadas`, `barras-ordenadas`, `colunas` ou `linha`.
+- Largura: todo gráfico chama `useLargura(refRaiz)` (`web/components/graficos/largura.ts`, padrão 640 quando não há medida) e desenha com `viewBox="0 0 {largura} {altura}"`, `width={largura}` e `height={altura}`. Uma unidade do SVG é 1 px, e o texto mantém o tamanho do CSS (nome de linha 13 px, nota 11,5 px, marcas de eixo 11 px). `.grafico svg` é `display: block; max-width: 100%; height: auto`. Nunca um `viewBox` de largura fixa esticado com `width: 100%`: num painel largo o texto dobra de tamanho.
+- Coluna de rótulos de linha, quando existe: `Math.min(180, Math.round(largura * 0.36))`.
+- Domínio de valor: a prop `max` é piso, nunca teto. O topo do domínio é o maior entre `max`, os dados e a referência, e nada é desenhado fora da área do gráfico.
 - Toda marca interativa é focável (`tabIndex={0}`) e mostra no foco a mesma dica do mouse. Ponto e coluna têm um elemento de acerto próprio, de pelo menos 24 px, e é ele que leva o `data-*`, o foco e a dica, como diz o contrato de cada tarefa. Trecho de barra horizontal recebe foco e dica no próprio `path`: o comprimento da barra é o alvo.
 - Galeria: cada tarefa de componente acrescenta o seu exemplar a `Galeria` em `web/components/graficos/galeria.test.tsx`, com os dados de `galeria-dados.ts`, e uma asserção de que a classe raiz do componente aparece na galeria. O controlador gera o HTML da galeria e olha o desenho antes de aceitar a tarefa.
 - Rótulos vindos de dados entram como filho de texto do React. Nunca `dangerouslySetInnerHTML`.
@@ -54,6 +57,7 @@
 | `web/components/graficos/painel-grafico.tsx` | Moldura do painel, legenda, rodapé de fonte, alternância para tabela |
 | `web/components/graficos/indicador.tsx` | Indicador e a grade de indicadores |
 | `web/components/graficos/minigrafico.tsx` | Linha sem eixos |
+| `web/components/graficos/largura.ts` | `useLargura`: largura medida do contêiner |
 | `web/components/graficos/eixos.tsx` | Peças SVG compartilhadas: grade de valor, rótulos de linha |
 | `web/components/graficos/grafico-faixa.tsx` | Um ponto por item, uma linha por grupo |
 | `web/components/graficos/grafico-barras-empilhadas.tsx` | Barras horizontais empilhadas |
@@ -485,7 +489,7 @@ git commit -m "feat(web): moldura de grafico, dica, indicador e minigrafico"
 ### Task 3: GraficoFaixa
 
 **Files:**
-- Create: `web/components/graficos/eixos.tsx`, `web/components/graficos/grafico-faixa.tsx`
+- Create: `web/components/graficos/largura.ts`, `web/components/graficos/eixos.tsx`, `web/components/graficos/grafico-faixa.tsx`
 - Modify: `web/app/globals.css` (seção Gráficos)
 - Test: `web/components/graficos/grafico-faixa.test.tsx`
 
@@ -494,9 +498,12 @@ git commit -m "feat(web): moldura de grafico, dica, indicador e minigrafico"
 - Produces:
 
 ```ts
+// largura.ts
+export function useLargura(ref: React.RefObject<HTMLElement | null>, padrao?: number): number;   // padrão 640
+
 // eixos.tsx
 export function GradeDeValor(props: { marcas: number[]; escala: (v: number) => number; y1: number; y2: number; formatar: (v: number) => string; sufixo?: string }): React.JSX.Element;
-export function RotuloDeLinha(props: { nome: string; nota?: string; y: number; largura: number; max?: number }): React.JSX.Element;   // max: caracteres antes de cortar, padrão 22
+export function RotuloDeLinha(props: { nome: string; nota?: string; y: number; largura: number; max?: number }): React.JSX.Element;   // largura: largura da coluna de rótulos em px; max: caracteres antes de cortar, padrão derivado da largura
 
 // grafico-faixa.tsx
 export interface PontoFaixa { id: string; valor: number; titulo: string; detalhe?: string; falhou?: string }
@@ -591,7 +598,7 @@ Expected: FAIL, módulo não encontrado.
 
 - [ ] **Step 3: Implement `eixos.tsx` and `grafico-faixa.tsx`**
 
-Geometria de referência (a da tela-modelo): `viewBox` de largura 520, coluna de rótulos de 180, linha de 60 de altura, pontos empilhados a cada 13 na vertical e centrados na linha, área de acerto transparente de raio 12 por ponto. A altura do `viewBox` cresce com o número de linhas. O `<svg>` tem `width: 100%` e altura automática.
+Geometria: largura por `useLargura` (ver Global Constraints), linha de 60 de altura, pontos empilhados a cada 10 na vertical e centrados na linha (5 pontos de raio 6 cabem em 52), área de acerto transparente de raio 12 por ponto. A altura do `viewBox` cresce com o número de linhas. A linha de referência leva um rótulo de texto no topo, `{rotulo} · {valor}`, em `--text-2`.
 
 - [ ] **Step 4: Add two exemplars to the gallery**
 

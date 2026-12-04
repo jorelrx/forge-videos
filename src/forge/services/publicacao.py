@@ -23,6 +23,7 @@ from typing import Callable, Literal
 from filelock import FileLock, Timeout
 from pydantic import BaseModel, Field
 
+from forge.domain.atividade import Ator
 from forge.domain.embalagem import Embalagem
 from forge.domain.editorial import AberturaAprovada
 from forge.services.persistencia import carregar_modelo
@@ -221,7 +222,8 @@ def publicar(run_dir: Path, *, cliente, settings, titulo: str | None,
              agora: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
              ao_progredir: Callable[[EstadoPublicacao], None] | None = None,
              canal_id: str | None = None, canal_titulo: str | None = None,
-             runs_root: Path | None = None) -> EstadoPublicacao:
+             runs_root: Path | None = None, ator: Ator | None = None,
+             conta_id: str | None = None) -> EstadoPublicacao:
     run_dir = Path(run_dir)
     trava = FileLock(str(_caminho(run_dir)) + ".lock", timeout=0)
     try:
@@ -230,7 +232,7 @@ def publicar(run_dir: Path, *, cliente, settings, titulo: str | None,
         raise PublicacaoEmAndamento("Publicação desta run já está em andamento") from None
     try:
         return _publicar(run_dir, cliente, settings, titulo, publicar_em, agora(), ao_progredir,
-                         canal_id, canal_titulo, runs_root)
+                         canal_id, canal_titulo, runs_root, ator=ator, conta_id=conta_id)
     finally:
         trava.release()
 
@@ -284,8 +286,50 @@ def verificar_pedido(run_dir: Path, *, titulo: str | None, publicar_em: datetime
     return embalagem, estado
 
 
+def _registrar_marco(settings, run_dir: Path, estado: EstadoPublicacao, construir) -> None:
+    """Grava o marco do desfecho no diário, depois de `publicacao.json` já estar no disco.
+
+    A publicação escreve arquivo, não banco: aqui `registrar` recebe um `Database` e abre a
+    conexão curta dele; a leitura da execução usa outra, fechada antes. O instante é o
+    `atualizado_em` que acabou de ser gravado, para o preenchimento do passado remontar a
+    mesma chave. Sem banco do Studio, ou com a execução desconhecida dele, nada é gravado e a
+    publicação segue.
+    """
+    db_path = getattr(settings, "studio_db_path", None)
+    if not db_path or not Path(db_path).is_file():
+        return
+    try:
+        from zoneinfo import ZoneInfo
+
+        from forge.domain.atividade import ler_instante
+        from forge.repositories.connection import Database
+        from forge.services.atividades import dados_da_execucao, registrar
+
+        banco = Database(db_path)
+        with banco.connection() as conn:
+            dados = dados_da_execucao(conn, Path(run_dir).name)
+        if dados is None:
+            return
+        marco = construir(
+            dados, estado.canal_id or dados.canal_id, ler_instante(estado.atualizado_em),
+            ZoneInfo(settings.mente_canal_fuso))
+        registrar(banco, marco)
+    except Exception as erro:  # noqa: BLE001 — o diário nunca derruba a publicação
+        log.warning("atividade_nao_registrada", run=Path(run_dir).name, erro=str(erro))
+
+
+def _marco_de_falha(run_dir: Path, estado: EstadoPublicacao, codigo: str, settings,
+                    ator, conta_id) -> None:
+    from forge.domain.atividade import marco_publicacao_falhou
+
+    _registrar_marco(settings, run_dir, estado, lambda dados, canal, quando, fuso: (
+        marco_publicacao_falhou(
+            Path(run_dir).name, canal, estado.titulo, dados.snapshot, codigo, estado.erro,
+            quando, ator, conta_id)))
+
+
 def _publicar(run_dir, cliente, settings, titulo, publicar_em, agora, ao_progredir,
-              canal_id=None, canal_titulo=None, runs_root=None):
+              canal_id=None, canal_titulo=None, runs_root=None, *, ator=None, conta_id=None):
     embalagem, estado = verificar_pedido(run_dir, titulo=titulo, publicar_em=publicar_em,
                                          agora=agora, canal_id=canal_id,
                                          canal_titulo=canal_titulo)
@@ -337,6 +381,11 @@ def _publicar(run_dir, cliente, settings, titulo, publicar_em, agora, ao_progred
                 video / "legendas.srt", "legenda_recusada", estado)
         estado.etapa = "concluida"
         salvar()
+        from forge.domain.atividade import marco_publicacao_concluida
+        _registrar_marco(settings, run_dir, estado, lambda dados, canal, quando, fuso: (
+            marco_publicacao_concluida(
+                run_dir.name, canal, estado.video_id, estado.titulo, dados.snapshot,
+                estado.publicar_em, quando, fuso, ator, conta_id)))
         db_path = getattr(settings, "studio_db_path", None)
         if estado.canal_id and db_path and Path(db_path).is_file():
             from sqlite3 import Error as DatabaseError
@@ -354,6 +403,7 @@ def _publicar(run_dir, cliente, settings, titulo, publicar_em, agora, ao_progred
         estado.erro = str(erro)
         estado.erro_codigo = erro.codigo
         salvar()
+        _marco_de_falha(run_dir, estado, erro.codigo, settings, ator, conta_id)
         log.warning("publicacao_falhou", run=run_dir.name, codigo=erro.codigo)
         raise
 
@@ -426,7 +476,8 @@ def _passo_opcional(acao, arquivo: Path, aviso: str, estado: EstadoPublicacao) -
         return "recusada"
 
 
-def registrar_falha_inesperada(run_dir: Path, erro: BaseException) -> None:
+def registrar_falha_inesperada(run_dir: Path, erro: BaseException, *, settings=None,
+                               ator: Ator | None = None, conta_id: str | None = None) -> None:
     """Erro fora do contrato (disco, bug): o estado não pode ficar "enviando"."""
     estado = ler_estado(run_dir)
     if estado is None or estado.etapa == "concluida":
@@ -435,6 +486,8 @@ def registrar_falha_inesperada(run_dir: Path, erro: BaseException) -> None:
     estado.erro = f"Erro inesperado: {type(erro).__name__}: {erro}"
     estado.erro_codigo = "unexpected"
     _gravar(run_dir, estado)
+    if settings is not None:
+        _marco_de_falha(run_dir, estado, "unexpected", settings, ator, conta_id)
 
 
 class Publicador:
@@ -481,7 +534,8 @@ class Publicador:
             self._cliente_factory(credenciais), estado.publicar_em)
 
     def iniciar(self, run_dir: Path, *, titulo: str | None, publicar_em: datetime | None,
-                canal_id: str | None = None, canais=None) -> None:
+                canal_id: str | None = None, canais=None, ator: Ator | None = None,
+                conta_id: str | None = None) -> None:
         canais = self.canais if canais is None else canais
         run_dir = Path(run_dir)
         chave = str(run_dir.resolve())
@@ -522,12 +576,14 @@ class Publicador:
                 publicar(run_dir, cliente=self._cliente_factory(credenciais),
                          settings=self.settings, titulo=titulo, publicar_em=publicar_em,
                          canal_id=canal, canal_titulo=canal_titulo,
-                         runs_root=Path(self.settings.studio_runs_dir))
+                         runs_root=Path(self.settings.studio_runs_dir),
+                         ator=ator, conta_id=conta_id)
             except YouTubeError:
                 pass  # já gravado no estado
             except Exception as erro:  # noqa: BLE001 — a thread não tem quem a ouça
                 log.exception("publicacao_erro_inesperado", run=run_dir.name)
-                registrar_falha_inesperada(run_dir, erro)
+                registrar_falha_inesperada(run_dir, erro, settings=self.settings,
+                                           ator=ator, conta_id=conta_id)
             finally:
                 liberar()
 

@@ -85,20 +85,20 @@ class MenteRepository:
     @staticmethod
     def _evento(
         conn, canal: str, conta: str, acao: AcaoEvento, detalhe: str | None = None
-    ) -> None:
+    ) -> int:
         if acao not in get_args(AcaoEvento):
             raise ValueError(f"ação de evento desconhecida: {acao}")
-        conn.execute(
+        return conn.execute(
             "INSERT INTO mente_canal_eventos (canal_id, conta_id, acao, detalhe, criado_em) "
             "VALUES (?, ?, ?, ?, ?)",
             (canal, conta, acao, detalhe, _agora()),
-        )
+        ).lastrowid
 
     def registrar_evento(
         self, canal: str, conta: str, acao: AcaoEvento, detalhe: str | None
-    ) -> None:
+    ) -> int:
         with self.db.transaction(immediate=True) as conn:
-            self._evento(conn, canal, conta, acao, detalhe)
+            return self._evento(conn, canal, conta, acao, detalhe)
 
     def ativar(self, canal: str, conta: str) -> EstadoMente:
         with self.db.transaction(immediate=True) as conn:

@@ -14,6 +14,7 @@ from fastapi import Depends, APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from forge.api.routes.sessao import conta_atual
 from forge.api.errors import not_found, transition_error, validation_error
 from forge.domain.operacao import RunStatus
 from forge.services.desempenho import Medicao, ler_desempenho, salvar_medicao
@@ -21,7 +22,10 @@ from forge.repositories.shorts import ShortsRepository
 from forge.services.agenda_shorts import sugerir_data
 from forge.services.origem_short import extrair_video_id, gravar_longo_manual, ler_origem, resolver_longo
 from forge.services.publicacao import OrdemDoShortRecusada, Publicador, ler_estado
+from forge.infrastructure.logging import get_logger
 from forge.services.youtube import YouTubeAuthError, YouTubeError
+
+log = get_logger(__name__)
 
 publication_router = APIRouter(dependencies=[Depends(autorizar_producao)])
 
@@ -159,7 +163,8 @@ def publish(run_id: str, payload: PublishRequest, request: Request):
     publicador = _publicador(request)
     try:
         publicador.iniciar(run_dir, titulo=payload.titulo, publicar_em=payload.publicar_em,
-                           canal_id=canal, canais=_canais(request))
+                           canal_id=canal, canais=_canais(request),
+                           ator="criador", conta_id=conta_atual(request))
     except OrdemDoShortRecusada as erro:
         return JSONResponse(status_code=422, content={
             "error": {"code": erro.codigo, "message": str(erro)}})
@@ -184,7 +189,30 @@ def get_performance(run_id: str, request: Request) -> dict:
     return ler_desempenho(run_dir, _publicacao_concluida(run_dir)).para_api()
 
 
+def _marco_do_desempenho(request: Request, run_dir: Path, estado, desempenho, payload: Medicao) -> None:
+    """Marco da medição manual: o instante é o `registrado_em` que `salvar_medicao` gravou."""
+    from forge.domain.atividade import ler_instante, marco_desempenho_registrado
+    from forge.services.atividades import dados_da_execucao, registrar
+
+    try:
+        banco = request.app.state.services.commands.db
+        with banco.connection() as conn:
+            dados = dados_da_execucao(conn, run_dir.name)
+        if dados is None:
+            return
+        registrada = next(m for m in desempenho.medicoes if m.janela == payload.janela)
+        registrar(banco, marco_desempenho_registrado(
+            run_dir.name, estado.canal_id or dados.canal_id, estado.video_id, estado.titulo,
+            payload.janela, payload.visualizacoes, ler_instante(registrada.registrado_em),
+            conta_atual(request)))
+    except Exception as erro:  # noqa: BLE001 — o diário nunca derruba a medição já salva
+        log.warning("atividade_nao_registrada", run=run_dir.name, erro=str(erro))
+
+
 @publication_router.put("/runs/{run_id}/desempenho")
 def save_performance(run_id: str, payload: Medicao, request: Request) -> dict:
     run_dir = _run_dir(request, run_id)
-    return salvar_medicao(run_dir, _publicacao_concluida(run_dir), payload).para_api()
+    estado = _publicacao_concluida(run_dir)
+    desempenho = salvar_medicao(run_dir, estado, payload)
+    _marco_do_desempenho(request, run_dir, estado, desempenho, payload)
+    return desempenho.para_api()

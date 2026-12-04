@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from forge.domain.atividade import marco_agendamento_cancelado
 from forge.domain.embalagem import Embalagem
 from forge.domain.formato import formato_da_run
 from forge.domain.mente_canal_experimentos import EstadoFluxo, TransicaoInvalida
@@ -36,6 +37,7 @@ from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
+from forge.services.atividades import registrar
 from forge.services.board_criativo import snapshot_de_pauta
 from forge.services.acervo import Acervo, AcervoIndisponivel, Livro, Passagem
 from forge.services.control_plane import ControlPlaneService
@@ -106,7 +108,8 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
 
         canais = AcessoCanais(db, conta, settings)
         (publicador or Publicador(settings, canais=canais)).iniciar(
-            run_dir, titulo=titulo, publicar_em=publicar_em, canal_id=canal, canais=canais)
+            run_dir, titulo=titulo, publicar_em=publicar_em, canal_id=canal, canais=canais,
+            ator="mente", conta_id=conta)
 
     def cancelar(video_id: str) -> None:
         from forge.services.youtube import YouTubeClient
@@ -735,8 +738,11 @@ class PlanoMente:
             raise DecisaoInvalida("ja_publico") from None
         marcar_agendamento_cancelado(self._run_dir(run_id), self.agora())
         detalhe = {"run_id": run_id, "video_id": publicacao.video_id, "publicar_em": publicacao.publicar_em}
-        MenteRepository(self.db).registrar_evento(
+        evento_id = MenteRepository(self.db).registrar_evento(
             self.canal, conta, "agendamento_cancelado", json.dumps(detalhe, ensure_ascii=False))
+        registrar(self.db, marco_agendamento_cancelado(
+            str(evento_id), run_id, self.canal, publicacao.video_id, publicacao.titulo,
+            publicacao.publicar_em, self.agora(), conta))
         log.info("mente_canal_agendamento_cancelado", canal=self.canal, **detalhe)
         return detalhe
 

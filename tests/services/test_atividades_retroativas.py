@@ -109,7 +109,11 @@ def _montar(db, runs):
          ids["falha"])
     _sql(db, "INSERT INTO shorts_lotes (id, run_id, status, roteiro_sha256, criado_em) "
              "VALUES ('lote-gerando', ?, 'gerando', 'h', '2026-09-12T19:20:00+00:00')", ids["cancelada"])
-    esperadas |= {"shorts.lote_gerado:lote-ok", "shorts.lote_falhou:lote-ruim"}
+    _sql(db, "INSERT INTO shorts_lotes (id, run_id, status, roteiro_sha256, criado_em, concluido_em) "
+             "VALUES ('lote-importada', ?, 'pronto', 'h', '2026-09-12T19:30:00+00:00', "
+             "'2026-09-12T19:31:00+00:00')", ids["importada"])
+    esperadas |= {"shorts.lote_gerado:lote-ok", "shorts.lote_falhou:lote-ruim",
+                   "shorts.lote_gerado:lote-importada"}
 
     # pautas
     _sql(db, "INSERT INTO contas (id, nome) VALUES (?, 'Joel')", CONTA)
@@ -178,11 +182,13 @@ def _montar(db, runs):
     _publicacao(runs, ids["pub_falhou"], etapa="falhou", erro="boom", erro_codigo="youtube_erro")
     _publicacao(runs, ids["pub_enviada"])
     _publicacao(runs, ids["ok"], etapa="enviando")
+    _publicacao(runs, ids["importada"], publicar_em="2026-12-10T21:00:00+00:00")
     esperadas |= {
         f"publicacao.agendada:{ids['pub_agendada']}:v-{ids['pub_agendada'][:6]}",
         f"publicacao.agendada:{ids['pub_cancelada']}:v-{ids['pub_cancelada'][:6]}",
         f"publicacao.falhou:{ids['pub_falhou']}:2026-09-13T12:00:00.000000+00:00",
         f"publicacao.enviada:{ids['pub_enviada']}:v-{ids['pub_enviada'][:6]}",
+        f"publicacao.agendada:{ids['importada']}:v-{ids['importada'][:6]}",
     }
     _sql(db, "DELETE FROM atividades")
     return ids, esperadas
@@ -203,7 +209,9 @@ def test_preencher_gera_os_marcos_de_cada_fonte(db, runs):
     assert {linha["chave"] for linha in linhas} == esperadas
     assert n == len(esperadas)
     assert {linha["origem"] for linha in linhas} == {"retroativo"}
-    assert not any(ids["importada"] in chave for chave in esperadas)
+    # execução importada: publicação e lote entram, os marcos video.* não
+    assert any(c.startswith("publicacao.") and ids["importada"] in c for c in esperadas)
+    assert not any(c.startswith("video.") and ids["importada"] in c for c in esperadas)
     assert not any(ids["sem_canal"] in chave for chave in esperadas)
     assert {"event": "atividades_retroativas_sem_canal", "execucoes": 1, "log_level": "info"} in logs
     por_chave = {linha["chave"]: linha for linha in linhas}
@@ -305,6 +313,13 @@ def test_linha_ilegivel_e_pulada(db, runs):
     _evento(db, "ativar")
     _sql(db, "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em, terminada_em) "
              "VALUES ('s-ruim', ?, 'ciclo_diario', 'concluida', 'm', 'lixo', 'lixo')", CANAL)
+    _sql(db, "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em, terminada_em) "
+             "VALUES ('s-sem-inicio', ?, 'ciclo_diario', 'concluida', 'm', 'lixo', '2026-09-12T06:05:00+00:00')",
+         CANAL)
+    _sql(db, "INSERT INTO mente_canal_decisoes (id, canal_id, tipo, estado, titulo, decidido_por, decidido_em, "
+             "criada_em) VALUES ('d-ruim', ?, 'video', 'aprovada', 'T', ?, 'lixo', '2026-09-12T06:05:00+00:00')",
+         CANAL, CONTA)
+    _evento(db, "agendamento_cancelado", json.dumps({"run_id": "../fora", "video_id": "v"}))
     _sql(db, "DELETE FROM atividades")
     with capture_logs() as logs:
         preencher(db, runs, FUSO)
@@ -312,6 +327,11 @@ def test_linha_ilegivel_e_pulada(db, runs):
     assert ("runs", ruim) in ignoradas and ("publicacao.json", ruim_pub) in ignoradas
     assert any(fonte == "mente_canal_eventos" for fonte, _ in ignoradas)
     assert ("mente_canal_sessoes", "s-ruim") in ignoradas
+    assert ("mente_canal_decisoes", "d-ruim") in ignoradas
+    assert sum(1 for g in logs if g["event"] == "atividade_retroativa_ignorada" and g["id"] == ruim_pub) == 1
+    assert "mente.sessao_concluida:s-sem-inicio" in _chaves(db)  # iniciada_em ilegível: grava mesmo assim
+    assert "decisao.criada:d-ruim" in _chaves(db) and "decisao.aprovada:d-ruim" not in _chaves(db)
+    assert not any("fora" in c for c in _chaves(db))
     chaves = _chaves(db)
     assert f"video.criado:{boa}" in chaves and f"video.criado:{ruim_pub}" in chaves
     assert any(chave.startswith("publicacao.enviada:") for chave in chaves)

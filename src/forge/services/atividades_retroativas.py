@@ -65,6 +65,7 @@ class _Execucao:
     finished_at: str | None
     failure_code: str | None
     failure_message: str | None
+    importada: bool
 
 
 def _ignorar(fonte: str, id_: object, erro: object) -> None:
@@ -80,10 +81,6 @@ def _por_linha(fonte: str, linhas, construir: Callable[[sqlite3.Row], list[Marco
             _ignorar(fonte, linha["id"] if "id" in linha.keys() else "?", erro)
 
 
-def _data(texto: str) -> datetime:
-    return ler_instante(texto)
-
-
 def _json(texto: str | None) -> dict:
     valor = json.loads(texto) if texto else {}
     if not isinstance(valor, dict):
@@ -94,23 +91,24 @@ def _json(texto: str | None) -> dict:
 # --- execuções ------------------------------------------------------------
 
 def _execucoes(conn: sqlite3.Connection) -> tuple[dict[str, _Execucao], int]:
-    """Execuções geradas pelo Studio (não importadas) com canal; e quantas ficaram sem canal."""
+    """Execuções com canal (importadas inclusive); e quantas, geradas pelo Studio, ficaram sem canal."""
     linhas = conn.execute(
         "SELECT r.id, r.canal_id, r.status, r.config_snapshot_json, r.created_at, r.finished_at, "
-        "r.failure_code, r.failure_message, v.tema FROM runs r JOIN videos v ON v.id = r.video_id "
-        "WHERE r.is_read_only = 0 ORDER BY r.created_at, r.id"
+        "r.failure_code, r.failure_message, r.is_read_only, v.tema "
+        "FROM runs r JOIN videos v ON v.id = r.video_id ORDER BY r.created_at, r.id"
     ).fetchall()
     execucoes: dict[str, _Execucao] = {}
     sem_canal = 0
     for linha in linhas:
         if linha["canal_id"] is None:
-            sem_canal += 1
+            if not linha["is_read_only"]:
+                sem_canal += 1
             continue
         try:
             execucoes[linha["id"]] = _Execucao(
                 linha["id"], linha["canal_id"], linha["tema"], _json(linha["config_snapshot_json"]),
                 linha["status"], linha["created_at"], linha["finished_at"],
-                linha["failure_code"], linha["failure_message"],
+                linha["failure_code"], linha["failure_message"], bool(linha["is_read_only"]),
             )
         except ValueError as erro:
             _ignorar("runs", linha["id"], erro)
@@ -119,23 +117,25 @@ def _execucoes(conn: sqlite3.Connection) -> tuple[dict[str, _Execucao], int]:
 
 def _marcos_da_execucao(e: _Execucao) -> list[Marco]:
     marcos = [marco_video_criado(
-        e.id, e.canal_id, e.tema, e.snapshot, _data(e.created_at), origem="retroativo")]
+        e.id, e.canal_id, e.tema, e.snapshot, ler_instante(e.created_at), origem="retroativo")]
     if e.status == "completed" and e.finished_at:
         marcos.append(marco_video_concluido(
-            e.id, e.canal_id, e.tema, e.snapshot, _data(e.finished_at), origem="retroativo"))
+            e.id, e.canal_id, e.tema, e.snapshot, ler_instante(e.finished_at), origem="retroativo"))
     elif e.status == "failed" and e.finished_at:
         marcos.append(marco_video_falhou(
             e.id, e.canal_id, e.tema, e.snapshot, None, e.failure_code, e.failure_message,
-            _data(e.finished_at), origem="retroativo"))
+            ler_instante(e.finished_at), origem="retroativo"))
     elif e.status == "cancelled":
         marcos.append(marco_video_cancelado(
-            e.id, e.canal_id, e.tema, e.snapshot, _data(e.finished_at or e.created_at),
+            e.id, e.canal_id, e.tema, e.snapshot, ler_instante(e.finished_at or e.created_at),
             origem="retroativo"))
     return marcos
 
 
 def _marcos_das_execucoes(execucoes: dict[str, _Execucao]) -> Iterator[Marco]:
     for e in execucoes.values():
+        if e.importada:
+            continue  # decisão 10: execução importada não foi gerada pelo Studio (só os marcos video.*)
         try:
             yield from _marcos_da_execucao(e)
         except (ValueError, TypeError) as erro:
@@ -152,7 +152,7 @@ def _marcos_dos_comandos(conn: sqlite3.Connection, execucoes: dict[str, _Execuca
         e = execucoes.get(linha["run_id"])
         if e is None:
             return []
-        quando = _data(linha["applied_at"] or linha["created_at"])
+        quando = ler_instante(linha["applied_at"] or linha["created_at"])
         if linha["type"] == "editar":
             return [marco_video_editado(
                 linha["id"], e.id, e.canal_id, e.tema, e.snapshot, {}, quando, origem="retroativo")]
@@ -177,7 +177,7 @@ def _marcos_dos_lotes(conn: sqlite3.Connection, execucoes: dict[str, _Execucao])
         erro = None if linha["status"] == "pronto" else (linha["erro"] or "falhou")
         return [marco_lote_shorts(
             linha["id"], e.id, e.canal_id, e.tema, linha["propostas"], erro,
-            _data(linha["concluido_em"] or linha["criado_em"]), origem="retroativo")]
+            ler_instante(linha["concluido_em"] or linha["criado_em"]), origem="retroativo")]
 
     yield from _por_linha("shorts_lotes", linhas, construir)
 
@@ -190,7 +190,7 @@ def _marcos_das_pautas(conn: sqlite3.Connection) -> Iterator[Marco]:
         da_mente = linha["origem"] == "mente"
         return [marco_pauta_aprovada(
             linha["id"], linha["run_id"], linha["canal_id"], pauta.get("titulo") or pauta.get("tema"),
-            linha["fluxo_id"], _data(linha["criada_em"]), "mente" if da_mente else "criador",
+            linha["fluxo_id"], ler_instante(linha["criada_em"]), "mente" if da_mente else "criador",
             None if da_mente else linha["conta_id"], linha["mente_sessao_id"] if da_mente else None,
             origem="retroativo")]
 
@@ -198,6 +198,14 @@ def _marcos_das_pautas(conn: sqlite3.Connection) -> Iterator[Marco]:
 
 
 # --- Mente ----------------------------------------------------------------
+
+def _tolerante(texto: str | None) -> datetime | None:
+    """Data de dado gravado: ilegível ou ausente vira None (como a escrita ao vivo faz)."""
+    try:
+        return ler_instante(texto) if texto else None
+    except ValueError:
+        return None
+
 
 def _marcos_das_sessoes(conn: sqlite3.Connection) -> Iterator[Marco]:
     linhas = conn.execute(
@@ -208,36 +216,67 @@ def _marcos_das_sessoes(conn: sqlite3.Connection) -> Iterator[Marco]:
     def construir(linha: sqlite3.Row) -> list[Marco]:
         marco = marco_sessao_mente(
             linha["id"], linha["canal_id"], linha["tipo"], linha["estado"], linha["conta_id"],
-            linha["ferramentas"], linha["custo_usd"], _data(linha["iniciada_em"]),
-            _data(linha["terminada_em"]) if linha["terminada_em"] else None,
-            linha["erro_codigo"], linha["erro"], origem="retroativo")
+            linha["ferramentas"], linha["custo_usd"], _tolerante(linha["iniciada_em"]),  # type: ignore[arg-type]
+            ler_instante(linha["terminada_em"]), linha["erro_codigo"], linha["erro"], origem="retroativo")
         return [marco] if marco is not None else []
 
     yield from _por_linha("mente_canal_sessoes", linhas, construir)
 
 
-def _estado_publicacao(runs_dir: Path, run_id: str) -> EstadoPublicacao | None:
-    try:
-        return ler_estado(runs_dir / run_id)
-    except (ValueError, OSError) as erro:  # pydantic ValidationError e JSON inválido são ValueError
-        _ignorar("publicacao.json", run_id, erro)
-        return None
+class _Estados:
+    """`publicacao.json` de cada execução, lido uma só vez (arquivo corrompido é logado uma só vez)."""
+
+    def __init__(self, runs_dir: Path) -> None:
+        self.runs_dir = runs_dir
+        self._lidos: dict[str, EstadoPublicacao | None] = {}
+
+    def get(self, run_id: str) -> EstadoPublicacao | None:
+        if run_id not in self._lidos:
+            try:
+                self._lidos[run_id] = ler_estado(self.runs_dir / run_id)
+            except (ValueError, OSError) as erro:  # pydantic ValidationError e JSON inválido são ValueError
+                _ignorar("publicacao.json", run_id, erro)
+                self._lidos[run_id] = None
+        return self._lidos[run_id]
 
 
-def _marcos_dos_eventos(conn: sqlite3.Connection, runs_dir: Path) -> Iterator[Marco]:
+def _cancelamentos(conn: sqlite3.Connection) -> dict[int, dict]:
+    """Detalhe de cada evento `agendamento_cancelado`, lido uma vez; o ilegível fica de fora."""
+    lidos: dict[int, dict] = {}
+    for linha in conn.execute(
+        "SELECT id, detalhe FROM mente_canal_eventos WHERE acao = 'agendamento_cancelado' ORDER BY id"
+    ):
+        try:
+            d = _json(linha["detalhe"])
+            run_id = d["run_id"]
+            if not isinstance(run_id, str) or Path(run_id).name != run_id:
+                raise ValueError("run_id inválido")  # vira nome de pasta: nada de caminho
+            lidos[linha["id"]] = d
+        except (ValueError, KeyError):
+            continue  # o evento é pulado (e logado) por `_marcos_dos_eventos`
+    return lidos
+
+
+def _nomes_de_fluxo(conn: sqlite3.Connection) -> dict[tuple[str, str], str]:
+    return {
+        (r["canal_id"], r["id"]): r["nome"]
+        for r in conn.execute("SELECT id, canal_id, nome FROM fluxos_geracao WHERE canal_id IS NOT NULL")
+    }
+
+
+def _marcos_dos_eventos(
+    conn: sqlite3.Connection, nomes_fluxo: dict[tuple[str, str], str],
+    cancelamentos: dict[int, dict], estados: _Estados,
+) -> Iterator[Marco]:
     titulos_ref = {
         (r["canal_id"], r["ref_canal_id"]): r["titulo"]
         for r in conn.execute("SELECT canal_id, ref_canal_id, titulo FROM mente_canal_referencias")
-    }
-    nomes_fluxo = {
-        (r["canal_id"], r["id"]): r["nome"]
-        for r in conn.execute("SELECT id, canal_id, nome FROM fluxos_geracao WHERE canal_id IS NOT NULL")
     }
     linhas = conn.execute("SELECT * FROM mente_canal_eventos ORDER BY id").fetchall()
 
     def construir(linha: sqlite3.Row) -> list[Marco]:
         acao, canal, conta = linha["acao"], linha["canal_id"], linha["conta_id"]
-        evento_id, quando = str(linha["id"]), _data(linha["criado_em"])
+        evento_id, quando = str(linha["id"]), ler_instante(linha["criado_em"])
         if acao in _ESTADO_MENTE:
             return [marco_mente_estado(evento_id, acao, canal, conta, quando, origem="retroativo")]
         if acao in _REFERENCIA:
@@ -251,8 +290,10 @@ def _marcos_dos_eventos(conn: sqlite3.Connection, runs_dir: Path) -> Iterator[Ma
                 evento_id, canal, d["fluxo_id"], d.get("versao"), nomes_fluxo.get((canal, d["fluxo_id"])),
                 acao == "fluxo_aprovado", d.get("motivo"), conta, quando, origem="retroativo")]
         if acao == "agendamento_cancelado":
-            d = _json(linha["detalhe"])
-            estado = _estado_publicacao(runs_dir, d["run_id"])
+            d = cancelamentos.get(linha["id"])
+            if d is None:
+                raise ValueError("detalhe do cancelamento ilegível")
+            estado = estados.get(d["run_id"])
             return [marco_agendamento_cancelado(
                 evento_id, d["run_id"], canal, d.get("video_id"), estado.titulo if estado else None,
                 d.get("publicar_em"), quando, conta, origem="retroativo")]
@@ -266,23 +307,22 @@ def _marcos_das_decisoes(conn: sqlite3.Connection) -> Iterator[Marco]:
 
     def construir(linha: sqlite3.Row) -> list[Marco]:
         marcos = [marco_decisao_criada(
-            linha["id"], linha["canal_id"], linha["tipo"], linha["titulo"], _data(linha["criada_em"]),
+            linha["id"], linha["canal_id"], linha["tipo"], linha["titulo"], ler_instante(linha["criada_em"]),
             linha["run_id"], linha["fluxo_id"], linha["versao"], linha["sessao_id"], origem="retroativo")]
         if linha["estado"] != "pendente":
-            marcos.append(marco_decisao_resolvida(
-                linha["id"], linha["canal_id"], linha["tipo"], linha["estado"], linha["titulo"],
-                linha["motivo"], linha["decidido_por"], _data(linha["decidido_em"]),
-                linha["run_id"], linha["fluxo_id"], linha["versao"], origem="retroativo"))
+            try:  # tolerância por marco: a resolução ilegível não derruba o marco de criação
+                marcos.append(marco_decisao_resolvida(
+                    linha["id"], linha["canal_id"], linha["tipo"], linha["estado"], linha["titulo"],
+                    linha["motivo"], linha["decidido_por"], ler_instante(linha["decidido_em"]),
+                    linha["run_id"], linha["fluxo_id"], linha["versao"], origem="retroativo"))
+            except (ValueError, TypeError) as erro:
+                _ignorar("mente_canal_decisoes", linha["id"], erro)
         return marcos
 
     yield from _por_linha("mente_canal_decisoes", linhas, construir)
 
 
-def _marcos_dos_fluxos(conn: sqlite3.Connection) -> Iterator[Marco]:
-    nomes = {
-        (r["canal_id"], r["id"]): r["nome"]
-        for r in conn.execute("SELECT id, canal_id, nome FROM fluxos_geracao WHERE canal_id IS NOT NULL")
-    }
+def _marcos_dos_fluxos(conn: sqlite3.Connection, nomes: dict[tuple[str, str], str]) -> Iterator[Marco]:
     linhas = conn.execute(
         "SELECT rowid AS id, * FROM mente_canal_fluxo_versoes WHERE origem = 'mente' ORDER BY criada_em, rowid"
     ).fetchall()
@@ -290,7 +330,7 @@ def _marcos_dos_fluxos(conn: sqlite3.Connection) -> Iterator[Marco]:
     def construir(linha: sqlite3.Row) -> list[Marco]:
         return [marco_fluxo_criado(
             linha["canal_id"], linha["fluxo_id"], linha["versao"], nomes.get((linha["canal_id"], linha["fluxo_id"])),
-            _data(linha["criada_em"]), "mente", sessao_id=linha["sessao_id"], origem="retroativo")]
+            ler_instante(linha["criada_em"]), "mente", sessao_id=linha["sessao_id"], origem="retroativo")]
 
     yield from _por_linha("mente_canal_fluxo_versoes", linhas, construir)
 
@@ -301,38 +341,26 @@ def _marcos_das_licoes(conn: sqlite3.Connection) -> Iterator[Marco]:
     def construir(linha: sqlite3.Row) -> list[Marco]:
         return [marco_licao(
             str(linha["id"]), linha["canal_id"], linha["sessao_id"], linha["regra"], linha["confianca"],
-            linha["amostra"], _data(linha["criada_em"]), origem="retroativo")]
+            linha["amostra"], ler_instante(linha["criada_em"]), origem="retroativo")]
 
     yield from _por_linha("mente_canal_licoes", linhas, construir)
 
 
 # --- publicações ----------------------------------------------------------
 
-def _publicar_em_cancelado(conn: sqlite3.Connection) -> dict[str, str | None]:
-    """Data original de cada agendamento cancelado, do evento da própria execução (o último vence)."""
-    datas: dict[str, str | None] = {}
-    for linha in conn.execute(
-        "SELECT id, detalhe FROM mente_canal_eventos WHERE acao = 'agendamento_cancelado' ORDER BY id"
-    ):
-        try:
-            d = _json(linha["detalhe"])
-            datas[d["run_id"]] = d.get("publicar_em")
-        except (ValueError, KeyError):
-            continue  # o próprio evento é pulado (e logado) por `_marcos_dos_eventos`
-    return datas
-
-
 def _marcos_das_publicacoes(
-    conn: sqlite3.Connection, execucoes: dict[str, _Execucao], runs_dir: Path, fuso: ZoneInfo,
+    conn: sqlite3.Connection, execucoes: dict[str, _Execucao], estados: _Estados,
+    cancelamentos: dict[int, dict], fuso: ZoneInfo,
 ) -> Iterator[Marco]:
     da_mente = {r["run_id"] for r in conn.execute("SELECT run_id FROM mente_canal_publicacoes")}
-    cancelados = _publicar_em_cancelado(conn)
+    # Data original do agendamento cancelado, do evento da própria execução (o último vence).
+    datas = {d["run_id"]: d.get("publicar_em") for _, d in sorted(cancelamentos.items())}
     for e in execucoes.values():
-        estado = _estado_publicacao(runs_dir, e.id)
+        estado = estados.get(e.id)
         if estado is None or estado.etapa not in ("concluida", "falhou"):
             continue
         try:
-            quando = _data(estado.atualizado_em)
+            quando = ler_instante(estado.atualizado_em)
             canal = estado.canal_id or e.canal_id
             ator = "mente" if e.id in da_mente else None
             if estado.etapa == "falhou":
@@ -343,7 +371,7 @@ def _marcos_das_publicacoes(
                 if not estado.video_id:
                     raise ValueError("publicação concluída sem video_id")
                 foi_agendada = bool(estado.agendamento_cancelado_em)
-                publicar_em = estado.publicar_em or (cancelados.get(e.id) if foi_agendada else None)
+                publicar_em = estado.publicar_em or (datas.get(e.id) if foi_agendada else None)
                 marco = marco_publicacao_concluida(
                     e.id, canal, estado.video_id, estado.titulo, e.snapshot, publicar_em, quando, fuso,
                     ator, foi_agendada=foi_agendada, origem="retroativo")
@@ -356,20 +384,22 @@ def _marcos_das_publicacoes(
 
 def marcos_do_passado(db: Database, runs_dir: Path, fuso: ZoneInfo) -> list[Marco]:
     """Todos os marcos reconstruíveis do passado; só lê (banco e arquivos). Conexão curta, fechada ao fim."""
-    runs_dir = Path(runs_dir)
+    estados = _Estados(Path(runs_dir))
     with db.connection() as conn:
         execucoes, sem_canal = _execucoes(conn)
+        nomes_fluxo = _nomes_de_fluxo(conn)
+        cancelamentos = _cancelamentos(conn)
         marcos: list[Marco] = []
         marcos.extend(_marcos_das_execucoes(execucoes))
         marcos.extend(_marcos_dos_comandos(conn, execucoes))
         marcos.extend(_marcos_dos_lotes(conn, execucoes))
         marcos.extend(_marcos_das_pautas(conn))
         marcos.extend(_marcos_das_sessoes(conn))
-        marcos.extend(_marcos_dos_eventos(conn, runs_dir))
+        marcos.extend(_marcos_dos_eventos(conn, nomes_fluxo, cancelamentos, estados))
         marcos.extend(_marcos_das_decisoes(conn))
-        marcos.extend(_marcos_dos_fluxos(conn))
+        marcos.extend(_marcos_dos_fluxos(conn, nomes_fluxo))
         marcos.extend(_marcos_das_licoes(conn))
-        marcos.extend(_marcos_das_publicacoes(conn, execucoes, runs_dir, fuso))
+        marcos.extend(_marcos_das_publicacoes(conn, execucoes, estados, cancelamentos, fuso))
     if sem_canal:
         log.info("atividades_retroativas_sem_canal", execucoes=sem_canal)
     return marcos

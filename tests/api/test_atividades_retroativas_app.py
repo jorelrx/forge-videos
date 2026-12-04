@@ -1,7 +1,7 @@
 """A subida da API preenche o passado do diário e nunca falha por causa dele (Tarefa 8)."""
 from __future__ import annotations
 
-import pytest
+from structlog.testing import capture_logs
 
 from forge.api import app as modulo_app
 from forge.api.app import create_app
@@ -38,6 +38,9 @@ def test_create_app_sobe_mesmo_com_erro_no_preenchimento(services, monkeypatch):
         raise RuntimeError("banco indisponível")
 
     monkeypatch.setattr(modulo_app, "preencher_uma_vez", quebra)
-    app = create_app(services)
+    with capture_logs() as logs:
+        app = create_app(services)
     assert app.state.services is services
+    assert any(g["event"] == "atividades_retroativas_falhou" and "banco indisponível" in g["erro"]
+               for g in logs)
     assert _contar(services, "SELECT COUNT(*) FROM atividades_retroativas") == 0

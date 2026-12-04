@@ -1250,3 +1250,32 @@ Sem data:
 - Testes que a revisão pediu e ficaram de fora: âncora por ponto e inversão da dica, arredondamento só do último trecho, geometria das colunas, `ordemInicial` e tecla Espaço da tabela.
 
 Não conferido: foco itinerante, anel de foco e ordem de Tab num navegador de verdade (só jsdom; a galeria é HTML estático), e a evolução diária aberta no painel com os dados do canal.
+
+## Decisões tomadas durante a execução (2026-12-04)
+
+Decisões de quem conduziu o plano, na ordem em que foram tomadas, cada uma com o que custa se estiver errada. O criador não as tomou; qualquer uma pode ser revista.
+
+1. **Raio da ponta de barra limitado a `min(4, espessura / 2, comprimento)`.** Barra de 3 px ou trecho de 2 px geraria arco maior que a barra. Custo: uma fórmula em `eixos.tsx`.
+2. **Área de acerto:** trecho de barra horizontal é o próprio alvo (o comprimento é o alvo); ponto e coluna ganham elemento de acerto de 24 px. Custo: trechos muito curtos são alvos pequenos.
+3. **Conferência visual por tarefa:** depois de cada gráfico, a galeria foi exportada em HTML e fotografada. O jsdom confere atributos, não geometria. Custo: alguns minutos por tarefa.
+4. **Base do `tsc` é 4 erros antigos, não 3** (`LayoutProps` em `app/canais/[canal]/layout.tsx`). Sem custo.
+5. **Subtítulo do painel fica sob o título, e "lido em" sem segundos.** Achado da conferência visual. Custo: nenhum.
+6. **Largura medida (`useLargura`) no lugar do `viewBox` fixo de 520:** 1 unidade do SVG = 1 px, e o texto mantém o tamanho do CSS. O `viewBox` fixo dobrava o texto em painel largo. Custo: um hook a mais; se a medição falhar, o gráfico usa 640.
+7. **Linha de referência com rótulo de texto no topo** (`{rótulo} · {valor}`). Só a legenda deixava a linha sem nome dentro do gráfico. Custo: pode encostar na coluna de rótulos em largura muito estreita.
+8. **Pontos empilhados a cada 10 px** (o plano dizia 13): cinco pontos não cabiam na linha de 60. Custo: uma constante.
+9. **`max` é piso, nunca teto:** dado acima de `max` alarga o domínio em vez de sair do gráfico. Custo: quem quiser cortar em um teto fixo não consegue.
+10. **`RotuloDeLinha.largura` define o corte do nome** (antes era ignorada). Custo: nenhum.
+11. **Reserva do texto na ponta da barra calculada do texto desenhado** (antes 56 e 72 px fixos, e o valor saía do SVG). Custo: a largura do texto é estimada, não medida.
+12. **Modelos:** haiku na Tarefa 1, sonnet nas Tarefas 2 a 8 e na onda de correções, sonnet nas revisões por tarefa, opus só na revisão final da branch. Pedido do criador: modelos mais leves para implementar. Custo: três tarefas precisaram de uma rodada de correção.
+13. **Foco itinerante:** cada gráfico é uma parada de Tab; setas, Home e End andam entre as marcas; Escape fecha a dica. O plano dizia `tabIndex=0` em toda marca, o que punha até 93 paradas na evolução diária. Custo: reverter é mexer em um hook (`useDica`).
+14. **Papéis ARIA:** `role="group"` no `<svg>` e `role="img"` em cada marca (o plano punha `role="img"` no `<svg>`, que esconde os filhos do leitor de tela). Não foi testado com leitor de tela real. Custo: dois atributos.
+15. **Dica de linha com várias séries abre com o valor de X e lista cada série como "rótulo: valor"**; com uma série fica como estava. A mira anda pela união dos X. Custo: texto da dica de um gráfico.
+16. **Valor pequeno e não zero desenha pelo menos 1 px**; em pilha, trecho menor que 3 px perde a folga de 2 px, e a ponta da barra continua em `escala(total)`. A evolução diária antiga tinha `min-height: 1px`. Custo: regra de subpixel em dois gráficos.
+17. **Cabeçalho fixo da tabela por CSS, com `alturaMaxima` opcional.** A spec pedia "cabeçalho fixo" e o plano tinha deixado de fora. Custo: uma prop.
+18. **`Coluna.chave` virou `Coluna.id`**; `GraficoLinha` mantém `maxY`, `formatarX` e `formatarY` (tem dois eixos). Custo: um nome.
+19. **Marca agrupada da faixa tem raio 6** (o ponto tem 5): é outra marca, que carrega a contagem. Custo: uma constante.
+20. **`max` de `RotuloDeLinha` é teto sobre o corte calculado da largura.** O 24 fixo invadia as barras em painel estreito. Custo: só o corte do nome.
+21. **Sobras da re-revisão vão para a Tarefa 11 do Projeto 2** (`destaque.id`, Escape seguido de seta na linha, teste de foco num gráfico real), porque a onda de correções é única. Custo: três acertos pequenos chegam um projeto depois.
+22. **`SerieDiaria` importa o índice dos gráficos por caminho relativo** (`./graficos`): o alias `@/` não resolve no Vitest. Custo: uma linha.
+23. **`numeroCompacto` mantém "1.000" para 999,96:** só as viradas de unidade (mil, mi) foram corrigidas. Custo: um ramo numa função pura.
+24. **Pontos menores adiados ou descartados na triagem da revisão final:** os adiados estão em "Pendências deixadas"; descartados por não serem problema real: `cortarTexto` com `max <= 0`, `Intl.NumberFormat` por chamada, tabela aberta sobrevivendo ao estado vazio, import de `CSSProperties`, chave de fixture, rótulo final do eixo 7 px para fora, linha longa do `CLAUDE.md`.

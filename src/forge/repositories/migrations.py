@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 16
+LATEST_SCHEMA_VERSION = 17
 
 SCHEMA_SQL = (
     """
@@ -529,6 +529,33 @@ def _upgrade_v15_to_v16(conn: sqlite3.Connection) -> None:
             conn.execute(f"ALTER TABLE tentativas_oidc ADD COLUMN {coluna}")
 
 
+def _upgrade_v16_to_v17(conn: sqlite3.Connection) -> None:
+    """Diário de atividades do canal (linha do tempo) e a marca do preenchimento do passado."""
+    conn.execute("""CREATE TABLE atividades (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        chave TEXT NOT NULL UNIQUE,
+        canal_id TEXT NOT NULL,
+        tipo TEXT NOT NULL,
+        categoria TEXT NOT NULL CHECK(categoria IN
+            ('producao','publicacao','mente','decisao','fluxo','estudo')),
+        ator TEXT CHECK(ator IN ('criador','mente','sistema')),
+        conta_id TEXT, run_id TEXT, sessao_id TEXT, fluxo_id TEXT, versao TEXT,
+        titulo TEXT NOT NULL,
+        detalhe_json TEXT NOT NULL DEFAULT '{}',
+        estado TEXT CHECK(estado IN ('ok','falha','atencao')),
+        ocorrido_em TEXT NOT NULL,
+        origem TEXT NOT NULL CHECK(origem IN ('ao_vivo','retroativo')))""")
+    conn.execute("""CREATE INDEX idx_atividades_canal_tempo
+        ON atividades(canal_id, ocorrido_em DESC, id DESC)""")
+    conn.execute("""CREATE INDEX idx_atividades_canal_categoria
+        ON atividades(canal_id, categoria, ocorrido_em)""")
+    conn.execute("CREATE INDEX idx_atividades_run ON atividades(run_id)")
+    conn.execute("""CREATE TABLE atividades_retroativas (
+        id INTEGER PRIMARY KEY CHECK(id = 1),
+        concluido_em TEXT NOT NULL,
+        marcos INTEGER NOT NULL)""")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -545,6 +572,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     13: _upgrade_v13_to_v14,
     14: _upgrade_v14_to_v15,
     15: _upgrade_v15_to_v16,
+    16: _upgrade_v16_to_v17,
 }
 
 

@@ -6,7 +6,9 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
+from forge.domain.atividade import marco_licao
 from forge.repositories.mente_canal import _agora, _instante, _json
+from forge.services.atividades import registrar
 
 _CAMPOS_CANAL = (
     "titulo", "handle", "link", "inscritos", "total_videos", "frequencia_dias", "mediana_views",
@@ -428,12 +430,17 @@ class EstudosRepository:
         amostra: int,
         videos: list[str],
     ) -> int:
+        agora = _agora()
         with self.db.transaction(immediate=True) as conn:
-            return conn.execute(
+            licao_id = conn.execute(
                 "INSERT INTO mente_canal_licoes (canal_id, sessao_id, regra, confianca, amostra, "
                 "videos_json, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (canal, sessao_id, regra, confianca, amostra, _json(videos), _agora()),
+                (canal, sessao_id, regra, confianca, amostra, _json(videos), agora),
             ).lastrowid
+            registrar(conn, marco_licao(
+                str(licao_id), canal, sessao_id, regra, confianca, amostra, datetime.fromisoformat(agora),
+            ))
+            return licao_id
 
     def registrar_aplicacao(
         self, canal: str, licao_id: int, aplicacao: dict, *, conn=None

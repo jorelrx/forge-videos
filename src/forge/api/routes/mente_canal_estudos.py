@@ -22,8 +22,10 @@ from forge.api.routes.sessao import conta_atual, exigir_canal
 from forge.domain.mente_canal_demanda import (
     ROTULO_DEMANDA, ROTULO_HEATMAP, concorrencia, demanda, perguntas, picos_heatmap, trecho_do_pico,
 )
+from forge.domain.atividade import marco_referencia
 from forge.repositories.demanda import DemandaRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.services.atividades import registrar
 from forge.services.catalogo_canal import ContextoCanal
 from forge.services.mente_canal_coleta import coletor_real
 from forge.services.mente_canal_coleta_aberta import caminho_estado, ler_estado_disjuntor
@@ -99,32 +101,47 @@ def adicionar_referencia(request: Request, canal_id: str, corpo: NovaReferencia)
     except YouTubeQuotaError:
         return _erro_http(429, "cota_youtube",
                           "Cota diária da YouTube Data API esgotada; tente de novo amanhã.")
-    _repo(request).registrar_evento(canal_id, conta, "referencia_adicionada", ref["ref_canal_id"])
+    evento_id = _repo(request).registrar_evento(canal_id, conta, "referencia_adicionada", ref["ref_canal_id"])
+    _marcar_referencia(request, evento_id, "adicionada", canal_id, ref["ref_canal_id"], ref.get("titulo"), conta)
     return JSONResponse(status_code=201, content=ref)
 
 
-def _mudar(request: Request, canal_id: str, ref: str, estado: str, acao) -> dict:
+def _marcar_referencia(
+    request: Request, evento_id: int, acao: str, canal_id: str, ref: str, titulo: str | None, conta: str,
+) -> None:
+    """Marco do diário depois de a ação fechar a transação dela; só ações do criador chegam aqui."""
+    registrar(request.app.state.services.commands.db, marco_referencia(
+        str(evento_id), acao, canal_id, ref, titulo, conta, datetime.now(UTC),
+    ))
+
+
+def _mudar(request: Request, canal_id: str, ref: str, estado: str, acao, marco: str) -> dict:
     exigir_canal(request, canal_id)
     resultado = _estudos_repo(request).mudar_estado_referencia(canal_id, ref, estado)  # KeyError -> 404
-    _repo(request).registrar_evento(canal_id, conta_atual(request), acao, ref)
+    conta = conta_atual(request)
+    evento_id = _repo(request).registrar_evento(canal_id, conta, acao, ref)
+    _marcar_referencia(request, evento_id, marco, canal_id, ref, resultado.get("titulo"), conta)
     return resultado
 
 
 @mente_canal_estudos_router.post("/referencias/{ref}/aceitar")
 def aceitar_referencia(request: Request, canal_id: str, ref: str) -> dict:
-    return _mudar(request, canal_id, ref, "lista", "referencia_aceita")
+    return _mudar(request, canal_id, ref, "lista", "referencia_aceita", "aceita")
 
 
 @mente_canal_estudos_router.post("/referencias/{ref}/descartar")
 def descartar_referencia(request: Request, canal_id: str, ref: str) -> dict:
-    return _mudar(request, canal_id, ref, "descartado", "referencia_descartada")
+    return _mudar(request, canal_id, ref, "descartado", "referencia_descartada", "descartada")
 
 
 @mente_canal_estudos_router.delete("/referencias/{ref}", status_code=204)
 def remover_referencia(request: Request, canal_id: str, ref: str) -> Response:
     exigir_canal(request, canal_id)
+    atual = _estudos_repo(request).referencia(canal_id, ref)  # o título some com a linha
     _estudos_repo(request).remover_referencia(canal_id, ref)  # KeyError -> 404, sem evento
-    _repo(request).registrar_evento(canal_id, conta_atual(request), "referencia_removida", ref)
+    conta = conta_atual(request)
+    evento_id = _repo(request).registrar_evento(canal_id, conta, "referencia_removida", ref)
+    _marcar_referencia(request, evento_id, "removida", canal_id, ref, (atual or {}).get("titulo"), conta)
     return Response(status_code=204)
 
 

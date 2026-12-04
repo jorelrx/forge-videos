@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 from typing import Literal
 
+from forge.domain.atividade import marco_fluxo_criado, marco_fluxo_decidido
 from forge.domain.fluxo_geracao import FluxoGeracao
 from forge.domain.mente_canal_experimentos import (
     AcaoFluxo,
@@ -14,6 +15,7 @@ from forge.domain.mente_canal_experimentos import (
 )
 from forge.repositories.mente_canal import MenteRepository, _instante, _json
 from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.services.atividades import registrar
 
 
 def _versao(row) -> dict:
@@ -78,6 +80,9 @@ class ExperimentosRepository:
                      "sessao_id": sessao_id, "em": _instante(quando)},
                     conn=conn,
                 )
+            registrar(conn, marco_fluxo_criado(
+                canal, fluxo.id, fluxo.versao, fluxo.nome, quando, "mente", sessao_id=sessao_id,
+            ))
 
     def decidir(
         self,
@@ -107,7 +112,7 @@ class ExperimentosRepository:
                 "motivo=excluded.motivo",
                 (canal, fluxo_id, versao, novo, origem_padrao, instante, conta, instante, motivo),
             )
-            MenteRepository._evento(
+            evento_id = MenteRepository._evento(
                 conn,
                 canal,
                 conta,
@@ -115,6 +120,14 @@ class ExperimentosRepository:
                 json.dumps({"fluxo_id": fluxo_id, "versao": versao, "motivo": motivo},
                            ensure_ascii=False),
             )
+            # Fluxo embutido não tem linha em `fluxos_geracao`: sem nome, o marco usa o id.
+            linha = conn.execute(
+                "SELECT nome FROM fluxos_geracao WHERE id=? AND canal_id=?", (fluxo_id, canal)
+            ).fetchone()
+            registrar(conn, marco_fluxo_decidido(
+                str(evento_id), canal, fluxo_id, versao, linha["nome"] if linha else None,
+                acao == "aprovar", motivo, conta, quando,
+            ))
         return novo
 
     def experimentais_da_mente(self, canal: str) -> int:

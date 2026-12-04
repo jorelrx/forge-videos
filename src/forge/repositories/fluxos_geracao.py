@@ -1,7 +1,10 @@
+from datetime import UTC, datetime
 from uuid import uuid4
 
+from forge.domain.atividade import marco_fluxo_criado
 from forge.domain.fluxo_geracao import FLUXOS_INICIAIS, FluxoGeracao, NovoFluxoGeracao
 from forge.repositories.connection import Database
+from forge.services.atividades import registrar
 
 
 class FluxosGeracaoRepository:
@@ -27,7 +30,9 @@ class FluxosGeracaoRepository:
             ).fetchone()
         return FluxoGeracao.model_validate(dict(row)) if row is not None else None
 
-    def criar(self, entrada: NovoFluxoGeracao, *, canal_id: str | None = None) -> FluxoGeracao:
+    def criar(
+        self, entrada: NovoFluxoGeracao, *, canal_id: str | None = None, conta_id: str | None = None
+    ) -> FluxoGeracao:
         fluxo = FluxoGeracao(id=f"personalizado-{uuid4().hex}", **entrada.model_dump())
         with self.db.transaction(immediate=True) as conn:
             conn.execute(
@@ -35,4 +40,9 @@ class FluxosGeracaoRepository:
                 "VALUES (:id, :nome, :descricao, :instrucoes, :canal_id)",
                 {**fluxo.model_dump(), "canal_id": canal_id},
             )
+            # A tabela não guarda data: o instante do marco é o do INSERT.
+            if canal_id:
+                registrar(conn, marco_fluxo_criado(
+                    canal_id, fluxo.id, fluxo.versao, fluxo.nome, datetime.now(UTC), "criador", conta_id=conta_id,
+                ))
         return fluxo

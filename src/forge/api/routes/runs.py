@@ -97,7 +97,9 @@ def list_generation_flows(request: Request) -> list[dict]:
 
 @runs_router.post("/fluxos-geracao", status_code=201)
 def create_generation_flow(payload: NovoFluxoGeracao, request: Request) -> FluxoGeracao:
-    return FluxosGeracaoRepository(_control(request).db).criar(payload, canal_id=canal_da_consulta(request))
+    return FluxosGeracaoRepository(_control(request).db).criar(
+        payload, canal_id=canal_da_consulta(request), conta_id=conta_atual(request)
+    )
 
 
 @runs_router.post("/videos", status_code=201)

@@ -331,7 +331,7 @@ Tarefas 1, 2, 3, 4, 5, 5b, 6 e 8 feitas (commits `4266b20`..`80d1208`); **Tarefa
 ### Pendências (para o Projeto 5 ou depois)
 
 - A coleta disparada pelas telas não busca duração e formato; só `atualizar_janelas` (botão "Atualizar números" ou a Mente) os busca. Sem isso a abertura fica nula. O Projeto 5, que desenha a abertura, decide se a coleta passa a completar os formatos.
-- Tarefa 7 (Reporting API), quando a API for ativada.
+- Tarefa 7 (Reporting API). O criador ativou a API em 2026-12-05; no mesmo dia, com a cópia do token, `GET /v1/reportTypes` respondeu 200 com 20 tipos (inclusive `channel_reach_basic_a1` e `channel_reach_combined_a1`), `GET /v1/jobs` veio vazio e o job foi criado: id `a94d1790-31aa-40df-87d8-3463fea62453`, tipo `channel_reach_basic_a1`, nome `forge-alcance`, criado em 2026-12-05T19:08:27Z. O brief e a ingestão esperam o primeiro relatório (até 48 h), para conferir as colunas do CSV ao vivo; `garantir_job` deve reaproveitar este job.
 - Com teto de 30 por dia e catálogo de 55 vídeos, cada vídeo é relido a cada 2 dias; reavaliar prioridade para vídeos novos no Projeto 5.
 - Menores deixados: `_completar_abertura` relê a curva guardada a cada coleta enquanto não consegue valor; a Mente chama `coletar` sem passar pelo `leitura()` (pode sobrepor uma coleta das telas); a rota de Fluxos lê o catálogo antes de agendar sua renovação; a reserva de 400 numa janela só tira as duas médias.
 

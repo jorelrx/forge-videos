@@ -382,17 +382,21 @@ def test_jovem_vem_antes_dos_velhos_ja_coletados(db, tmp_path):
 
 
 def test_jovens_nao_tomam_o_teto_inteiro(db, tmp_path):
+    # velhos coletados há 5 dias, jovens há 1: a rotação pura leria só velhos; a cota (teto // 2)
+    # garante 15 jovens, e os outros 15 lugares seguem a rotação (velhos, os de coleta mais antiga)
     settings = _settings(tmp_path, metricas_max_videos_por_coleta=30)
-    catalogo = [_item(f"j{i:02d}", 5 + i % 20) for i in range(40)] + [_item(f"v{i}", 60 + i) for i in range(10)]
+    catalogo = [_item(f"j{i:02d}", 5 + i % 20) for i in range(20)] + [_item(f"v{i:02d}", 60 + i) for i in range(40)]
     for item in catalogo:
-        _coletado_ha(db, item["video_id"], 3 if item["video_id"].startswith("j") else 2)
+        _coletado_ha(db, item["video_id"], 1 if item["video_id"].startswith("j") else 5)
     fonte = FakeAnalytics(catalogo)
     coletar(db, settings, C, fonte, agora=lambda: AGORA)
     lidos = [c["video"] for c in fonte.de("day")]
-    assert len(lidos) == 30 and all(v.startswith("j") for v in lidos)
-    velhos = set()
-    for hora in range(1, 4):
+    assert len(lidos) == 30
+    assert sum(v.startswith("j") for v in lidos) == 15
+    assert sum(v.startswith("v") for v in lidos) == 15
+    velhos = {v for v in lidos if v.startswith("v")}
+    for hora in range(1, 6):
         fonte.consultas.clear()
         coletar(db, settings, C, fonte, agora=lambda h=hora: AGORA + timedelta(hours=h))
         velhos |= {c["video"] for c in fonte.de("day") if c["video"].startswith("v")}
-    assert velhos == {f"v{i}" for i in range(10)}
+    assert velhos == {f"v{i:02d}" for i in range(40)}

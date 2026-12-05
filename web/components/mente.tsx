@@ -12,6 +12,7 @@ import { MenteEstudos } from "./mente-estudos";
 import { MenteExperimentos } from "./mente-experimentos";
 import { MenteLinhaEstado } from "./mente-linha-estado";
 import { MenteLog } from "./mente-log";
+import { MentePorque } from "./mente-porque";
 import { MentePedidoVideo } from "./mente-pedido-video";
 import { MenteVisaoGeral } from "./mente-visao-geral";
 
@@ -149,13 +150,6 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     setRolarAgenda(false);
   }, [rolarAgenda, carregado, aba]);
 
-  useEffect(() => {
-    if (painel?.tipo !== "porque") return;
-    const aoTeclar = (evento: KeyboardEvent) => { if (evento.key === "Escape") fecharPorque(); };
-    document.addEventListener("keydown", aoTeclar);
-    return () => document.removeEventListener("keydown", aoTeclar);
-  }, [painel?.tipo, fecharPorque]);
-
   const abrirSessao = useCallback((id: string) => {
     setSessaoAberta(id);
     setAba("historico");
@@ -236,22 +230,11 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
       </div>
       <MenteConversa key={canal} canal={canal} fontes={fontes} aberto={conversaAberta} onFechar={fecharConversa}
         onVerNoLog={(id) => { abrirSessao(id); }} rascunho={rascunho}/>
-      {painel?.tipo === "porque" && <PainelPorque runId={painel.runId} onFechar={fecharPorque}/>}
+      {painel?.tipo === "porque" && <MentePorque key={painel.runId} canal={canal} runId={painel.runId} onFechar={fecharPorque}
+        onAbrirSessao={abrirSessao}/>}
     </div>
     </AcoesMenteContext.Provider>
   </main>;
-}
-
-/** Marcador até a Task 6 trazer a vista do porquê. */
-function PainelPorque({ runId, onFechar }: { runId: string; onFechar: () => void }) {
-  const fechar = useRef<HTMLButtonElement>(null);
-  useEffect(() => { fechar.current?.focus(); }, []);
-  return <aside className="panel mente-porque" aria-label="Por que este vídeo" data-run={runId}>
-    <div className="insight-section-header">
-      <h2>Por que este vídeo</h2>
-      <button ref={fechar} type="button" className="btn btn-sm" onClick={onFechar}>Fechar</button>
-    </div>
-  </aside>;
 }
 
 function CabecalhoMente({ children }: { children?: React.ReactNode }) {

@@ -1,0 +1,150 @@
+"use client";
+
+import Link from "next/link";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ApiError } from "../lib/api";
+import { urlRunPlano } from "../lib/mente-plano";
+import { fontesPorque, type FontesPorque, type PorqueVideo } from "../lib/mente-porque";
+import { useReferencias } from "./use-referencias";
+import { TextoMente } from "./texto-mente";
+import { IconClose } from "./icons";
+
+const ROTULO_DEMANDA = "sinais relativos, sem volume de busca";
+const SEM_RACIOCINIO = "O raciocínio desta escolha não foi gravado.";
+
+type Carga = { tipo: "carregando" } | { tipo: "erro"; naoEhDaMente: boolean } | { tipo: "ok"; dados: PorqueVideo };
+
+const texto = (v: unknown): string => (typeof v === "string" ? v : "");
+const lista = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x.trim()) : []);
+
+export function MentePorque({ canal, runId, fontes = fontesPorque, onFechar, onAbrirSessao }: {
+  canal: string;
+  runId: string;
+  fontes?: FontesPorque;
+  onFechar: () => void;
+  onAbrirSessao: (id: string) => void;
+}) {
+  const [carga, setCarga] = useState<Carga>({ tipo: "carregando" });
+  const [tentativa, setTentativa] = useState(0);
+  const titulo = useRef<HTMLHeadingElement>(null);
+  const idTitulo = useId();
+
+  useEffect(() => { titulo.current?.focus(); }, []);
+  useEffect(() => {
+    const aoTeclar = (e: KeyboardEvent) => { if (e.key === "Escape") onFechar(); };
+    document.addEventListener("keydown", aoTeclar);
+    return () => document.removeEventListener("keydown", aoTeclar);
+  }, [onFechar]);
+
+  useEffect(() => {
+    let vivo = true;
+    setCarga({ tipo: "carregando" });
+    Promise.resolve().then(() => fontes.porque(canal, runId)).then(
+      (dados) => {
+        if (!vivo) return;
+        // Resposta fora do contrato (sem as listas) é falha de leitura, não tela quebrada.
+        if (!dados || !Array.isArray(dados.sinais) || !Array.isArray(dados.licoes)) setCarga({ tipo: "erro", naoEhDaMente: false });
+        else setCarga({ tipo: "ok", dados });
+      },
+      (erro) => { if (vivo) setCarga({ tipo: "erro", naoEhDaMente: erro instanceof ApiError && erro.failure.status === 404 }); },
+    );
+    return () => { vivo = false; };
+  }, [canal, runId, fontes, tentativa]);
+
+  const dados = carga.tipo === "ok" ? carga.dados : null;
+  const textos = useMemo(() => {
+    if (!dados) return [];
+    const pauta = dados.pauta ?? {};
+    return [dados.justificativa ?? "", ...dados.licoes.map((l) => l.texto), dados.tese?.texto ?? "",
+      texto(pauta.pergunta), texto(pauta.recorte), texto(pauta.promessa)];
+  }, [dados]);
+  const referencias = useReferencias(canal, textos, fontes);
+  const comRefs = (t: string) => <TextoMente texto={t} referencias={referencias} canal={canal}/>;
+
+  return <aside className="panel mente-porque" role="dialog" aria-modal="false" aria-labelledby={idTitulo}>
+    <div className="insight-section-header">
+      <div>
+        <h2 id={idTitulo} ref={titulo} tabIndex={-1}>Por que este vídeo</h2>
+        {dados?.titulo && <p className="mente-porque-video">{dados.titulo}</p>}
+      </div>
+      <button type="button" className="btn btn-sm" onClick={onFechar}><IconClose size={14}/>Fechar</button>
+    </div>
+
+    {carga.tipo === "carregando" && <p className="empty-state" role="status">Carregando…</p>}
+    {carga.tipo === "erro" && (carga.naoEhDaMente
+      ? <p className="empty-state">Este vídeo não foi gerado pela Mente.</p>
+      : <div className="insight-alert" role="alert">Não foi possível carregar o porquê deste vídeo.
+        <button type="button" className="btn" onClick={() => setTentativa((n) => n + 1)}>Tentar novamente</button></div>)}
+
+    {dados && <>
+      <ol className="mente-porque-passos">
+        <Passo titulo="1. O que a Mente leu">
+          {dados.sessao?.pedido && <p className="mente-porque-pedido">Seu pedido: {dados.sessao.pedido}</p>}
+          {dados.sinais.length > 0
+            ? <ul className="mente-porque-etiquetas">{dados.sinais.map((s) => <li key={s}>{s}</li>)}</ul>
+            : !dados.sessao?.pedido && <p className="mente-porque-vazio">Nenhum sinal gravado.</p>}
+        </Passo>
+
+        {dados.formato === "short" && dados.short ? <Passo titulo="2. A proposta de Short">
+          {dados.short.gancho && <p><strong>Gancho:</strong> {dados.short.gancho}</p>}
+          {dados.short.ideia && <p><strong>Ideia:</strong> {dados.short.ideia}</p>}
+          {dados.short.trecho && <blockquote>{dados.short.trecho}</blockquote>}
+          {dados.short.origem_run_id && <p>Vídeo de origem: <Link href={urlRunPlano(canal, dados.short.origem_run_id)}>
+            {dados.short.origem_titulo || dados.short.origem_run_id}</Link></p>}
+        </Passo> : dados.justificativa == null && dados.acervo == null
+          ? <li className="mente-porque-passo"><p className="mente-porque-vazio">{SEM_RACIOCINIO}</p></li>
+          : <>
+            <Passo titulo="2. Por que este tema">
+              {dados.justificativa ? comRefs(dados.justificativa) : <p className="mente-porque-vazio">Sem justificativa gravada.</p>}
+              {dados.licoes.length > 0 && <><h4>Lições aplicadas</h4>
+                <ul>{dados.licoes.map((l) => <li key={l.id}>{comRefs(l.texto)}</li>)}</ul></>}
+              {dados.fluxo.nome && <p>Fluxo: {dados.fluxo.nome}{dados.fluxo.estado ? ` (${dados.fluxo.estado})` : ""}
+                {dados.fluxo.metrica_alvo_efetiva ? ` · métrica-alvo: ${dados.fluxo.metrica_alvo_efetiva}` : ""}</p>}
+            </Passo>
+            <Passo titulo="3. O acervo sustenta?">
+              {dados.acervo ? <>
+                <p>{dados.acervo.aprovadas ?? "?"} de {dados.acervo.recebidas ?? "?"} passagens aprovadas, {dados.acervo.livros.length} livros</p>
+                {dados.acervo.livros.length > 0 && <ul className="mente-porque-etiquetas">{dados.acervo.livros.map((l) => <li key={l}>{l}</li>)}</ul>}
+                {dados.acervo.passagens.length > 0 && <details><summary>Ver passagens</summary>
+                  <ul>{dados.acervo.passagens.map((p, i) => <li key={i}>{p.path && <code>{p.path}</code>} {p.trecho}</li>)}</ul></details>}
+              </> : <p className="mente-porque-vazio">Sem verificação do acervo gravada.</p>}
+              {dados.demanda && <div className="mente-porque-demanda">
+                <h4>Demanda ({ROTULO_DEMANDA})</h4>
+                {dados.demanda.verificacao && <ul>{Object.entries(dados.demanda.verificacao)
+                  .filter(([, v]) => typeof v === "string" || typeof v === "number")
+                  .map(([k, v]) => <li key={k}>{k}: {String(v)}</li>)}</ul>}
+                {dados.demanda.pesquisas.map((p, i) => <p key={i}>{p.termo}{p.sugestoes.length > 0 ? `: ${p.sugestoes.join(", ")}` : ""}</p>)}
+              </div>}
+            </Passo>
+          </>}
+
+        {dados.formato !== "short" && <Passo titulo="4. A pauta">
+          {dados.pauta ? <>
+            {texto(dados.pauta.pergunta) && <div><h4>Pergunta</h4>{comRefs(texto(dados.pauta.pergunta))}</div>}
+            {texto(dados.pauta.recorte) && <div><h4>Recorte</h4>{comRefs(texto(dados.pauta.recorte))}</div>}
+            {texto(dados.pauta.promessa) && <div><h4>Promessa</h4>{comRefs(texto(dados.pauta.promessa))}
+              <small className="mente-porque-legenda">a tese que a Mente propôs</small></div>}
+            {lista(dados.pauta.blocos).length > 0 && <ol>{lista(dados.pauta.blocos).map((b, i) => <li key={i}>{b}</li>)}</ol>}
+          </> : <p className="mente-porque-vazio">Pauta não gravada.</p>}
+        </Passo>}
+
+        <Passo titulo={dados.formato === "short" ? "3. A tese do roteiro" : "5. A tese do roteiro"}>
+          {dados.tese ? <>
+            {comRefs(dados.tese.texto)}
+            <small className="mente-porque-legenda">a tese que o roteirista escreveu a partir da pauta e da pesquisa</small>
+          </> : <p className="mente-porque-vazio">O plano ainda não rodou.</p>}
+        </Passo>
+      </ol>
+
+      <div className="mente-porque-rodape">
+        <Link className="btn" href={urlRunPlano(canal, dados.run_id)}>Abrir execução</Link>
+        {dados.sessao && <button type="button" className="btn" onClick={() => onAbrirSessao(dados.sessao!.id)}>
+          Ver a sessão no Histórico</button>}
+      </div>
+    </>}
+  </aside>;
+}
+
+function Passo({ titulo, children }: { titulo: string; children: React.ReactNode }) {
+  return <li className="mente-porque-passo"><h3>{titulo}</h3>{children}</li>;
+}

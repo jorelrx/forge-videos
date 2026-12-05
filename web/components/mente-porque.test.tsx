@@ -1,0 +1,95 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MentePorque } from "./mente-porque";
+import { ApiError } from "../lib/api";
+import type { FontesPorque, PorqueVideo } from "../lib/mente-porque";
+
+vi.mock("next/link", () => ({
+  default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
+}));
+
+afterEach(cleanup);
+
+const COMPLETO: PorqueVideo = {
+  run_id: "r1", titulo: "O cálculo de Newton", formato: "longo",
+  sessao: { id: "s1", tipo: "pedido_video", iniciada_em: "2026-12-04T09:00:00+00:00", pedido: "Newton e a maçã" },
+  pauta: { pergunta: "Quem inventou o cálculo?", recorte: "Newton contra Leibniz", promessa: "Você vai entender a disputa", blocos: ["Gancho", "Disputa"] },
+  justificativa: "Tema pedido pelo público.",
+  licoes: [{ id: 3, texto: "Perguntas no gancho retêm mais" }],
+  fluxo: { id: "padrao", nome: "Padrão", versao: "abc", estado: "aprovado", metrica_alvo_efetiva: "views_d7" },
+  acervo: { consultas: ["newton"], sustentado: true, recebidas: 40, aprovadas: 9, livros: ["Principia", "Opticks", "A", "B"],
+    passagens: [{ path: "principia/1", trecho: "Trecho sobre fluxões" }] },
+  demanda: { verificacao: null, pesquisas: [{ termo: "newton", sugestoes: ["newton cálculo"] }] },
+  sinais: ["Shorts em alta", "Queda de retenção"],
+  tese: { texto: "Newton e Leibniz chegaram juntos.", eixo: null },
+  short: null,
+};
+
+const fontes = (v: PorqueVideo | Error): FontesPorque => ({
+  referencias: vi.fn().mockResolvedValue({ referencias: [] }),
+  porque: vi.fn(() => (v instanceof Error ? Promise.reject(v) : Promise.resolve(v))),
+});
+
+const montar = (v: PorqueVideo | Error, extra: Partial<Parameters<typeof MentePorque>[0]> = {}) =>
+  render(<MentePorque canal="UC1" runId="r1" fontes={fontes(v)} onFechar={vi.fn()} onAbrirSessao={vi.fn()} {...extra} />);
+
+describe("MentePorque", () => {
+  it("mostra os cinco passos, acervo, demanda, legenda da promessa e link da execução", async () => {
+    montar(COMPLETO);
+    for (const t of ["1. O que a Mente leu", "2. Por que este tema", "3. O acervo sustenta?", "4. A pauta", "5. A tese do roteiro"]) {
+      expect(await screen.findByRole("heading", { name: t })).not.toBeNull();
+    }
+    expect(screen.getByText("Seu pedido: Newton e a maçã")).not.toBeNull();
+    expect(screen.getByText("9 de 40 passagens aprovadas, 4 livros")).not.toBeNull();
+    expect(screen.getByText(/sinais relativos, sem volume de busca/)).not.toBeNull();
+    expect(screen.getByText(/a tese que a Mente propôs/)).not.toBeNull();
+    expect(screen.getByText(/a tese que o roteirista escreveu a partir da pauta e da pesquisa/)).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Abrir execução" })).not.toBeNull();
+  });
+
+  it("sem passo gerar_video mostra a nota de raciocínio e mantém os passos 4 e 5", async () => {
+    montar({ ...COMPLETO, justificativa: null, acervo: null, demanda: null });
+    expect(await screen.findByText("O raciocínio desta escolha não foi gravado.")).not.toBeNull();
+    expect(screen.queryByRole("heading", { name: "2. Por que este tema" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "4. A pauta" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "5. A tese do roteiro" })).not.toBeNull();
+  });
+
+  it("plano não rodado", async () => {
+    montar({ ...COMPLETO, tese: null });
+    expect(await screen.findByText("O plano ainda não rodou.")).not.toBeNull();
+  });
+
+  it("Short tem a proposta e o link do longo de origem", async () => {
+    montar({ ...COMPLETO, formato: "short", pauta: null, justificativa: null, acervo: null, demanda: null,
+      short: { gancho: "Você sabia?", ideia: "A disputa", trecho: "trecho literal", origem_run_id: "r0", origem_titulo: "Longo de origem" } });
+    expect(await screen.findByRole("heading", { name: "2. A proposta de Short" })).not.toBeNull();
+    expect(screen.getByRole("heading", { name: "3. A tese do roteiro" })).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Longo de origem" })).not.toBeNull();
+  });
+
+  it("404 diz que não foi gerado pela Mente", async () => {
+    montar(new ApiError({ status: 404, code: "x", message: "m" }));
+    expect(await screen.findByText("Este vídeo não foi gerado pela Mente.")).not.toBeNull();
+  });
+
+  it("outro erro oferece tentar novamente", async () => {
+    const f = fontes(new ApiError({ status: 500, code: "x", message: "m" }));
+    render(<MentePorque canal="UC1" runId="r1" fontes={f} onFechar={vi.fn()} onAbrirSessao={vi.fn()} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Tentar novamente" }));
+    await waitFor(() => expect(f.porque).toHaveBeenCalledTimes(2));
+  });
+
+  it("Esc chama onFechar e o rodapé abre a sessão", async () => {
+    const onFechar = vi.fn();
+    const onAbrirSessao = vi.fn();
+    montar(COMPLETO, { onFechar, onAbrirSessao });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Ver a sessão no Histórico" }));
+    expect(onAbrirSessao).toHaveBeenCalledWith("s1");
+    await user.keyboard("{Escape}");
+    expect(onFechar).toHaveBeenCalledTimes(1);
+  });
+});

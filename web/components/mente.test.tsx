@@ -337,9 +337,9 @@ describe("esqueleto novo", () => {
     const sonda = await screen.findByRole("button", { name: "sonda porque" });
     await user.click(sonda);
     expect(screen.queryByRole("complementary", { name: "Perguntar à Mente" })).toBeNull();
-    expect(screen.getByRole("complementary", { name: "Por que este vídeo" })).not.toBeNull();
+    expect(screen.getByRole("dialog", { name: "Por que este vídeo" })).not.toBeNull();
     await user.keyboard("{Escape}");
-    expect(screen.queryByRole("complementary", { name: "Por que este vídeo" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Por que este vídeo" })).toBeNull();
     expect(document.activeElement).toBe(sonda);
   });
 
@@ -348,9 +348,9 @@ describe("esqueleto novo", () => {
     const user = userEvent.setup();
     window.history.replaceState(null, "", "/canais/UC1/mente?aba=experimentos&porque=r1");
     render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
-    await screen.findByRole("complementary", { name: "Por que este vídeo" });
+    await screen.findByRole("dialog", { name: "Por que este vídeo" });
     await user.click(screen.getByRole("button", { name: "Fechar" }));
-    expect(screen.queryByRole("complementary", { name: "Por que este vídeo" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "Por que este vídeo" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Experimentos" }));
   });
 

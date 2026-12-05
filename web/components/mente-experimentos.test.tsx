@@ -37,6 +37,13 @@ function instalar(cenario: Record<string, Tratador>) {
 const lista = (versoes: object[]) => ({ versoes, atualizado_em: "2026-11-27T09:00:00+00:00" });
 
 describe("aba Experimentos da Mente", () => {
+  it("liga à análise completa na tela Fluxos", async () => {
+    instalar({ "GET /experimentos": () => lista([versao()]) });
+    render(<MenteExperimentos canal="UC1" />);
+    const link = await screen.findByRole("link", { name: "Ver análise completa" });
+    expect(link.getAttribute("href")).toBe("/canais/UC1/fluxos");
+  });
+
   it("mostra versões com estado, origem e versão anterior", async () => {
     instalar({ "GET /experimentos": () => lista([
       versao({ atual: false, versao: "bbbbbbbbbbbb", estado: "rebaixado", origem: "criador" }),

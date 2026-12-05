@@ -1,14 +1,16 @@
 "use client";
 
+import Link from "next/link";
 import React, { useEffect, useRef, useState } from "react";
+import { diaLocal } from "../lib/atividades";
 import { duracaoCurta, numeroCompacto } from "../lib/graficos";
 import {
   amostraPequena, COR_GRUPO_ETAPA, fontesFluxos, itensNotas, linhasEtapas, linhasPublico, linhasRodadas,
-  nomeDoFluxo, ROTULO_GRUPO_ETAPA, rotuloFalha,
-  type AnaliseFluxos, type FiltroFluxos, type FluxoAnalise, type FontesFluxos, type MedianaN,
+  nomeDoFluxo, ROTULO_DIMENSAO, ROTULO_GRUPO_ETAPA, rotuloFalha,
+  type AnaliseFluxos, type FiltroFluxos, type FluxoAnalise, type FontesFluxos, type MedianaN, type PontoProducao,
 } from "../lib/fluxos";
 import { mensagemDeErro, rotuloConfianca } from "../lib/mente";
-import { ROTULO_ESTADO, ROTULO_ORIGEM } from "../lib/mente-experimentos";
+import { ROTULO_ESTADO, ROTULO_ORIGEM, urlRun } from "../lib/mente-experimentos";
 import {
   FiltrosPainel, GraficoBarrasEmpilhadas, GraficoBarrasOrdenadas, GraficoFaixa, Indicador, Indicadores, PainelGrafico,
   TabelaDados, type ColunaTabela, type Filtro,
@@ -34,6 +36,7 @@ const LEGENDA_RODADAS = [
 ];
 
 const numero = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
+const umaCasa = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
 const chaveDe = (f: FluxoAnalise) => `${f.fluxo_id}:${f.versao ?? ""}`;
 const somaFalhas = (f: FluxoAnalise) => Object.values(f.producao.falhas).reduce((s, n) => s + n, 0);
@@ -55,6 +58,18 @@ export function Fluxos({ canal, fontes = fontesFluxos, agora = () => new Date() 
   // Chave `fluxo_id:versao` do fluxo escolhido na tabela; o detalhe (próxima etapa) lê daqui.
   const [selecionado, setSelecionado] = useState<string | null>(null);
   const [fluxoDasNotas, setFluxoDasNotas] = useState<string | null>(null);
+  // Quem abriu o detalhe (linha ou nome): o foco volta para lá ao fechar.
+  const abridor = useRef<HTMLElement | null>(null);
+
+  function selecionar(chave: string) {
+    abridor.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSelecionado(chave);
+  }
+  function fechar() {
+    const alvo = abridor.current;
+    setSelecionado(null);
+    if (alvo?.isConnected) alvo.focus();
+  }
 
   // Cada leitura toma um número; só a mais recente grava estado.
   const geracao = useRef(0);
@@ -115,15 +130,15 @@ export function Fluxos({ canal, fontes = fontesFluxos, agora = () => new Date() 
     {lido === null ? <p className="empty-state" role="status">Carregando os fluxos…</p>
       : lido.erro ? <div className="insight-alert" role="alert">{lido.erro}
         <button type="button" className="btn" onClick={() => setTentativa((t) => t + 1)}>Tentar de novo</button></div>
-        : dados && <Corpo dados={dados} filtros={filtros} selecionado={selecionado} aoSelecionar={setSelecionado}
+        : dados && <Corpo canal={canal} dados={dados} filtros={filtros} selecionado={selecionado} aoSelecionar={selecionar} aoFechar={fechar}
           fluxoDasNotas={fluxoDasNotas} aoEscolherNotas={setFluxoDasNotas}/>}
   </main>;
 }
 
 // ---------------------------------------------------------------- corpo
 
-function Corpo({ dados, filtros, selecionado, aoSelecionar, fluxoDasNotas, aoEscolherNotas }: {
-  dados: AnaliseFluxos; filtros: FiltroFluxos; selecionado: string | null; aoSelecionar: (chave: string) => void;
+function Corpo({ canal, dados, filtros, selecionado, aoSelecionar, aoFechar, fluxoDasNotas, aoEscolherNotas }: {
+  canal: string; aoFechar: () => void; dados: AnaliseFluxos; filtros: FiltroFluxos; selecionado: string | null; aoSelecionar: (chave: string) => void;
   fluxoDasNotas: string | null; aoEscolherNotas: (chave: string) => void;
 }) {
   const { fluxos, resumo, fuso } = dados;
@@ -163,8 +178,8 @@ function Corpo({ dados, filtros, selecionado, aoSelecionar, fluxoDasNotas, aoEsc
       <PainelResumo fluxos={fluxos} filtros={filtros} longo={longo} vazio={vazio} aoSelecionar={aoSelecionar}/>
     </section>
 
-    {/* Ponto de extensão do detalhe do fluxo (próxima etapa): só existe com um fluxo escolhido. */}
-    {emFoco && <div className="fluxos-detalhe" data-testid="fluxos-selecionado" data-chave={chaveDe(emFoco)}/>}
+    {emFoco && <Detalhe canal={canal} fluxo={emFoco} versoes={fluxos.filter((f) => f.fluxo_id === emFoco.fluxo_id)}
+      fuso={fuso} aoFechar={aoFechar}/>}
   </>;
 }
 
@@ -297,4 +312,96 @@ function PainelResumo({ fluxos, filtros, longo, vazio, aoSelecionar }: {
     nota="Tokens só existem para vídeos gerados desde 28/11, quando o registro de chamadas entrou.">
     <TabelaDados colunas={colunas} linhas={fluxos} chave={chaveDe} legenda={titulo} aoClicarLinha={(f) => aoSelecionar(chaveDe(f))} vazio={SEM_EXECUCAO}/>
   </PainelGrafico>;
+}
+
+// ---------------------------------------------------------------- detalhe
+
+function Detalhe({ canal, fluxo, versoes, fuso, aoFechar }: {
+  canal: string; fluxo: FluxoAnalise; versoes: FluxoAnalise[]; fuso: string; aoFechar: () => void;
+}) {
+  const titulo = useRef<HTMLHeadingElement>(null);
+  const chave = chaveDe(fluxo);
+  useEffect(() => { titulo.current?.focus(); }, [chave]);
+  // Esc com o foco dentro do detalhe fecha; listener nativo porque a seção não é um controle.
+  const raiz = useRef<HTMLElement>(null);
+  const fecharRef = useRef(aoFechar);
+  useEffect(() => { fecharRef.current = aoFechar; });
+  useEffect(() => {
+    const el = raiz.current;
+    if (!el) return;
+    const aoTeclar = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); fecharRef.current(); } };
+    el.addEventListener("keydown", aoTeclar);
+    return () => el.removeEventListener("keydown", aoTeclar);
+  }, []);
+
+  const tom = { experimental: "neutral", aprovado: "ok", rebaixado: "fail" } as const;
+  const falhas = Object.entries(fluxo.producao.falhas).sort((a, b) => b[1] - a[1]);
+  const notas = Object.entries(fluxo.producao.notas).filter(([, n]) => n.total > 0)
+    .map(([dimensao, n]) => ({ id: dimensao, rotulo: ROTULO_DIMENSAO[dimensao] ?? dimensao, total: n.total, porVideo: n.por_video }));
+  const dia = (iso: string) => { const [, m, d] = diaLocal(iso, fuso).split("-"); return `${d}/${m}`; };
+  const tituloExecucoes = `Execuções de ${nomeDoFluxo(fluxo)}`;
+  const tituloNotas = `Notas do revisor em ${nomeDoFluxo(fluxo)}`;
+
+  const colunasExec: ColunaTabela<PontoProducao>[] = [
+    { id: "data", titulo: "Data", valor: (p) => dia(p.criado_em) },
+    { id: "tema", titulo: "Tema", valor: (p) => p.tema ?? "Sem tema" },
+    { id: "estado", titulo: "Estado", valor: (p) => p.status === "failed" ? "Falhou" : "Concluído" },
+    { id: "falha", titulo: "Falha", valor: (p) => p.status === "failed"
+      ? `${rotuloFalha(p.falha_codigo)}${p.falha_etapa ? ` (${p.falha_etapa})` : ""}` : "—" },
+    { id: "rodadas", titulo: "Rodadas", numerica: true, valor: (p) => p.rodadas },
+    { id: "tempo", titulo: "Tempo", numerica: true, valor: (p) => p.minutos_maquina, celula: (p) => duracaoCurta(p.minutos_maquina) },
+    { id: "tokens", titulo: "Tokens", numerica: true, valor: (p) => p.tokens, celula: (p) => p.tokens === null ? "—" : numeroCompacto(p.tokens) },
+    { id: "abrir", titulo: "Execução", valor: () => null, celula: (p) => <Link href={urlRun(canal, p.run_id)}>Abrir</Link> },
+  ];
+  const colunasNotas: ColunaTabela<(typeof notas)[number]>[] = [
+    { id: "dimensao", titulo: "Dimensão", valor: (n) => n.rotulo },
+    { id: "total", titulo: "Total", numerica: true, valor: (n) => n.total },
+    { id: "por_video", titulo: "Por vídeo", numerica: true, valor: (n) => n.porVideo, celula: (n) => umaCasa.format(n.porVideo) },
+  ];
+
+  return <section className="panel fluxos-detalhe" data-testid="fluxos-selecionado" data-chave={chave}
+    aria-labelledby="fluxos-detalhe-titulo" ref={raiz}>
+    <header className="fluxos-detalhe-topo">
+      <div className="fluxos-detalhe-nome">
+        <h2 id="fluxos-detalhe-titulo" ref={titulo} tabIndex={-1}>{nomeDoFluxo(fluxo)}</h2>
+        <span className={`badge badge-${tom[fluxo.estado]}`}><span className="badge-dot" aria-hidden="true"/>{ROTULO_ESTADO[fluxo.estado]}</span>
+      </div>
+      <div className="fluxos-detalhe-acoes">
+        <Link href={`/canais/${encodeURIComponent(canal)}/mente?aba=experimentos`}>Decidir na aba Experimentos</Link>
+        <button type="button" className="btn btn-sm" onClick={aoFechar}>Fechar</button>
+      </div>
+    </header>
+
+    {fluxo.descricao && <p className="fluxos-detalhe-descricao">{fluxo.descricao}</p>}
+    {fluxo.instrucoes === null ? <p className="fluxos-detalhe-vazio">Sem instruções próprias</p>
+      : <details className="fluxos-detalhe-instrucoes"><summary>Instruções do fluxo</summary><pre>{fluxo.instrucoes}</pre></details>}
+
+    <div className="fluxos-detalhe-bloco">
+      <h3>Versões deste fluxo</h3>
+      <ul className="fluxos-detalhe-versoes">
+        {versoes.map((v) => <li key={chaveDe(v)}>
+          <span>{v.versao ? v.versao.slice(0, 8) : "sem versão"}{v.atual ? " · atual" : ""}</span>
+          <span className={`badge badge-${tom[v.estado]}`}><span className="badge-dot" aria-hidden="true"/>{ROTULO_ESTADO[v.estado]}</span>
+          <span>{ROTULO_ORIGEM[v.origem]}</span>
+        </li>)}
+      </ul>
+    </div>
+
+    <div className="fluxos-detalhe-bloco">
+      <h3>Execuções</h3>
+      <TabelaDados colunas={colunasExec} linhas={fluxo.pontos} chave={(p) => p.run_id} legenda={tituloExecucoes} vazio={SEM_EXECUCAO}/>
+    </div>
+
+    <div className="fluxos-detalhe-bloco">
+      <h3>Falhas</h3>
+      {falhas.length === 0 ? <p className="fluxos-detalhe-vazio">Nenhuma falha</p>
+        : <ul className="fluxos-detalhe-falhas">{falhas.map(([codigo, n]) =>
+          <li key={codigo}>{`${n} ${n === 1 ? "falha" : "falhas"}: ${rotuloFalha(codigo)}`}</li>)}</ul>}
+    </div>
+
+    <div className="fluxos-detalhe-bloco">
+      <h3>Notas do revisor</h3>
+      <TabelaDados colunas={colunasNotas} linhas={notas} chave={(n) => n.id} legenda={tituloNotas} vazio="Nenhuma nota registrada neste fluxo."/>
+    </div>
+  </section>;
 }

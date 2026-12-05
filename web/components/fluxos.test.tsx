@@ -226,6 +226,66 @@ describe("Fluxos", () => {
     expect(screen.getByTestId("fluxos-selecionado").getAttribute("data-chave")).toBe("gancho:e3b0c44298fc");
   });
 
+  it("o detalhe lista as execuções, as falhas, as notas e os links certos", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(analise())} agora={AGORA} />);
+    const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
+    await user.click(within(tabela).getAllByRole("row")[3]);
+    const detalhe = screen.getByTestId("fluxos-selecionado");
+    expect(within(detalhe).getByRole("heading", { name: /Comentários/ })).not.toBeNull();
+    expect(within(detalhe).getByRole("link", { name: "Decidir na aba Experimentos" }).getAttribute("href")).toBe("/canais/c1/mente?aba=experimentos");
+    const exec = within(detalhe).getByRole("table", { name: /Execuções/ });
+    const linhas = within(exec).getAllByRole("row");
+    expect(linhas).toHaveLength(3);
+    expect(within(linhas[1]).getByText("20/11")).not.toBeNull();
+    expect(within(linhas[1]).getByRole("link", { name: "Abrir" }).getAttribute("href")).toBe("/canais/c1/producao#/producao?run=c1");
+    expect(within(linhas[2]).getByText("Falhou")).not.toBeNull();
+    expect(within(linhas[2]).getByText(/áudio incompleto/)).not.toBeNull();
+    expect(within(detalhe).getByText("Sem instruções próprias")).not.toBeNull();
+    expect(within(detalhe).getByText("Nenhuma nota registrada neste fluxo.")).not.toBeNull();
+  });
+
+  it("o detalhe mostra instruções recolhidas, notas por dimensão e as versões do fluxo", async () => {
+    const user = userEvent.setup();
+    const comInstr = { ...PADRAO, instrucoes: "Escreva com calma." };
+    render(<Fluxos canal="c1" fontes={fontesCom(analise({ fluxos: [comInstr, GANCHO] }))} agora={AGORA} />);
+    const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
+    await user.click(within(tabela).getAllByRole("row")[1]);
+    const detalhe = screen.getByTestId("fluxos-selecionado");
+    const det = detalhe.querySelector("details")!;
+    expect(det.open).toBe(false);
+    expect(det.textContent).toContain("Escreva com calma.");
+    const notas = within(detalhe).getByRole("table", { name: /Notas do revisor/ });
+    expect(within(notas).getByText("História")).not.toBeNull();
+    expect(within(notas).getByText("2,0")).not.toBeNull();
+    expect(within(detalhe).getByText("1 falha: roteiro reprovado no gate")).not.toBeNull();
+    expect(within(detalhe).getByText("Embutido")).not.toBeNull();
+  });
+
+  it("Esc fecha o detalhe e devolve o foco à linha", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(analise())} agora={AGORA} />);
+    const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
+    const linha = within(tabela).getAllByRole("row")[2];
+    await user.click(linha);
+    const detalhe = screen.getByTestId("fluxos-selecionado");
+    expect(document.activeElement).toBe(within(detalhe).getByRole("heading", { name: /Gancho inicial/ }));
+    await user.keyboard("{Escape}");
+    expect(screen.queryByTestId("fluxos-selecionado")).toBeNull();
+    expect(document.activeElement).toBe(linha);
+  });
+
+  it("Fechar fecha o detalhe e devolve o foco ao botão do nome", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(analise())} agora={AGORA} />);
+    const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
+    const nome = within(tabela).getByRole("button", { name: "Gancho inicial" });
+    await user.click(nome);
+    await user.click(within(screen.getByTestId("fluxos-selecionado")).getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByTestId("fluxos-selecionado")).toBeNull();
+    expect(document.activeElement).toBe(nome);
+  });
+
   it("a barra lateral marca Fluxos e não Vídeos e insights", () => {
     render(<Sidebar channelBase="/canais/c1" fluxosAtivo />);
     const fluxos = document.querySelector('[data-screen="fluxos"]')!;

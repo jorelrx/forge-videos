@@ -183,6 +183,7 @@ export function MenteExperimentos({ canal }: { canal: string }) {
           <time dateTime={dados.atualizado_em}>{formatarDataHora(dados.atualizado_em)}</time></small>}
       </div>
       {resultado && <small role="status">{resultado.gravadas} gravadas, {resultado.pendentes} pendentes</small>}
+      <Link href={`/canais/${encodeURIComponent(canal)}/fluxos`}>Ver análise completa</Link>
     </div>
     {erro && <div className="insight-alert" role="alert">{erro}</div>}
     {agruparPorFluxo(dados.versoes).map((g) => <section key={g.fluxo_id} className="panel mente-exp-grupo" aria-label={`Fluxo ${g.fluxo_id}`}>

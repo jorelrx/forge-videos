@@ -57,7 +57,7 @@ describe("pedido de vídeo à Mente", () => {
 
   it("só aparece com a Mente ativa e fica desabilitado pausada ou com sessão em andamento", async () => {
     const { unmount } = render(<Mente canal="UC1" fontes={fontes({ ...ATIVA, ativa: false })} />);
-    await screen.findByText("Desligada");
+    await screen.findAllByText("Desligada");
     expect(screen.queryByRole("button", { name: "Pedir vídeo" })).toBeNull();
     unmount();
 

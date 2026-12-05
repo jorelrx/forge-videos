@@ -2593,6 +2593,26 @@ button.nav-item {
 .mente-abas button:hover { color: var(--text-2); }
 .mente-abas button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--accent); }
 .mente-painel { min-width: 0; }
+.mente-linha-estado {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-5);
+  padding-block: var(--s-2); color: var(--text-2); font-size: var(--text-sm); font-variant-numeric: tabular-nums;
+}
+.mente-linha-custo { display: inline-flex; align-items: center; gap: var(--s-2); }
+.mente-linha-custo meter { inline-size: 6rem; block-size: .5rem; }
+.mente-acoes-largas { display: contents; }
+.mente-mais { display: none; position: relative; }
+.mente-mais summary { list-style: none; cursor: pointer; }
+.mente-mais summary::-webkit-details-marker { display: none; }
+.mente-mais-menu {
+  position: absolute; inset-inline-end: 0; z-index: 5; display: grid; gap: var(--s-2); margin-top: var(--s-1);
+  padding: var(--s-2); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md, 8px);
+}
+@media (max-width: 720px) {
+  .mente-acoes-largas { display: none; }
+  .mente-mais { display: block; }
+}
+.mente-agenda { margin-top: var(--s-6); scroll-margin-top: var(--s-4); }
+.mente-porque { position: sticky; top: var(--s-4); }
 
 .mente-visao {
   display: grid; gap: var(--s-5); align-items: start;

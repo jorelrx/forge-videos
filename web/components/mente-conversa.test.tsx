@@ -209,3 +209,17 @@ describe("markdown da Mente na conversa", () => {
     expect(screen.getAllByRole("listitem").map((li) => li.textContent).filter((t) => t === "Marte" || t === "Lua")).toHaveLength(2);
   });
 });
+
+describe("rascunho", () => {
+  it("cada n novo escreve o texto na caixa e põe o foco, sem enviar", async () => {
+    const f = fontes();
+    const props = { canal: "UC1", fontes: f, aberto: true, onFechar: vi.fn(), onVerNoLog: vi.fn() };
+    const { rerender } = render(<MenteConversa {...props} rascunho={{ texto: "Primeira", n: 1 }} />);
+    const campo = screen.getByRole("textbox", { name: "Sua pergunta" }) as HTMLTextAreaElement;
+    await waitFor(() => expect(campo.value).toBe("Primeira"));
+    expect(document.activeElement).toBe(campo);
+    rerender(<MenteConversa {...props} rascunho={{ texto: "Segunda", n: 2 }} />);
+    await waitFor(() => expect(campo.value).toBe("Segunda"));
+    expect(f.perguntar).not.toHaveBeenCalled();
+  });
+});

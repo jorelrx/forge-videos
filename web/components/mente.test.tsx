@@ -2,8 +2,20 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Mente } from "./mente";
+import { useAcoesMente } from "./mente-acoes";
+import { MenteLinhaEstado } from "./mente-linha-estado";
 import { ApiError } from "../lib/api";
 import { rotuloConfianca, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
+
+vi.mock("./mente-estudos", () => ({
+  MenteEstudos: () => {
+    const acoes = useAcoesMente();
+    return <div>
+      <button type="button" onClick={(e) => acoes.onPorque("r1", e.currentTarget)}>sonda porque</button>
+      <button type="button" onClick={() => acoes.onPerguntar("Por que o vídeo X foi bem?")}>sonda perguntar</button>
+    </div>;
+  },
+}));
 
 vi.mock("next/link", () => ({
   default: ({ href, children, ...rest }: { href: string; children: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
@@ -63,15 +75,15 @@ describe("página da Mente", () => {
     });
     render(<Mente canal="UC1" fontes={f} />);
 
-    expect(await screen.findByText("Desligada")).not.toBeNull();
+    expect((await screen.findAllByText("Desligada")).length).toBeGreaterThan(0);
     expect(screen.getByText(/não gasta nada até ser ativada/)).not.toBeNull();
-    expect(screen.queryByRole("button", { name: "Rodar ciclo agora" })).toBeNull();
+    expect(screen.queryAllByRole("button", { name: "Rodar ciclo agora" })).toHaveLength(0);
 
     await user.click(screen.getByRole("button", { name: "Ativar" }));
     expect(f.acao).toHaveBeenCalledWith("UC1", "ativar");
-    expect(await screen.findByText("Ativa")).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Pausar mente" })).not.toBeNull();
-    expect(screen.getByRole("button", { name: "Rodar ciclo agora" })).not.toBeNull();
+    expect((await screen.findAllByText("Ativa")).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Pausar mente" })[0]).not.toBeNull();
+    expect(screen.getAllByRole("button", { name: "Rodar ciclo agora" })[0]).not.toBeNull();
   });
 
   it("mostra achados com confiança e amostra", async () => {
@@ -84,8 +96,8 @@ describe("página da Mente", () => {
     expect(within(relatorio).getByText("Confiança baixa")).not.toBeNull();
     expect(within(relatorio).getByText("amostra: 2 vídeos")).not.toBeNull();
     expect(within(relatorio).getByText("Testar pergunta no gancho do próximo longo.")).not.toBeNull();
-    expect(screen.getByText(/US\$\s?0,42/)).not.toBeNull();
-    expect(screen.getByText(/US\$\s?5,00/)).not.toBeNull();
+    expect(screen.getAllByText(/US\$\s?0,42/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/US\$\s?5,00/).length).toBeGreaterThan(0);
   });
 
   it("rotula a confiança em português", () => {
@@ -101,12 +113,12 @@ describe("página da Mente", () => {
     const f = fontes(ATIVA, { estado });
     render(<Mente canal="UC1" fontes={f} />);
 
-    await user.click(await screen.findByRole("button", { name: "Rodar ciclo agora" }));
+    await user.click((await screen.findAllByRole("button", { name: "Rodar ciclo agora" }))[0]);
     expect(f.iniciarCiclo).toHaveBeenCalledWith("UC1");
     expect(await screen.findByText("Ciclo em andamento")).not.toBeNull();
 
     await user.click(screen.getByRole("button", { name: "Ver no Log" }));
-    expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Histórico" }).getAttribute("aria-selected")).toBe("true");
   });
 
   it("leitura do estado anterior à ação não sobrescreve o resultado da ação", async () => {
@@ -129,14 +141,14 @@ describe("página da Mente", () => {
       await vi.advanceTimersByTimeAsync(5000);
       await waitFor(() => expect(estado).toHaveBeenCalledTimes(2));
 
-      await user.click(screen.getByRole("button", { name: "Pausar mente" }));
+      await user.click(screen.getAllByRole("button", { name: "Pausar mente" })[0]);
       expect(f.acao).toHaveBeenCalledWith("UC1", "pausar");
-      expect(await screen.findByRole("button", { name: "Retomar" })).not.toBeNull();
+      expect((await screen.findAllByRole("button", { name: "Retomar" }))[0]).not.toBeNull();
 
       soltarAntiga(emAndamento);
       await act(async () => { await antiga; });
-      expect(screen.getByText("Pausada")).not.toBeNull();
-      expect(screen.queryByRole("button", { name: "Pausar mente" })).toBeNull();
+      expect(screen.getAllByText("Pausada").length).toBeGreaterThan(0);
+      expect(screen.queryAllByRole("button", { name: "Pausar mente" })).toHaveLength(0);
       expect(screen.queryByText("Ciclo em andamento")).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -152,7 +164,7 @@ describe("página da Mente", () => {
     });
     render(<Mente canal="UC1" fontes={f} />);
 
-    await user.click(await screen.findByRole("button", { name: "Rodar ciclo agora" }));
+    await user.click((await screen.findAllByRole("button", { name: "Rodar ciclo agora" }))[0]);
     expect((await screen.findByRole("alert")).textContent).toMatch(/já está trabalhando/);
     expect(screen.getByRole("heading", { name: "Mente", level: 1 })).not.toBeNull();
     expect(screen.getByRole("region", { name: "Último relatório" })).not.toBeNull();
@@ -210,7 +222,7 @@ describe("página da Mente", () => {
     await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Oi");
     await user.click(screen.getByRole("button", { name: "Enviar" }));
     await user.click(await screen.findByRole("button", { name: "Ver no Log" }));
-    expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Histórico" }).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(f.sessao).toHaveBeenCalledWith("UC1", "c1"));
   });
 
@@ -220,7 +232,7 @@ describe("página da Mente", () => {
     render(<Mente canal="UC1" fontes={fontes(DESLIGADA, { estado })} />);
 
     await user.click(await screen.findByRole("button", { name: "Tentar novamente" }));
-    await waitFor(() => expect(screen.getByText("Desligada")).not.toBeNull());
+    await waitFor(() => expect(screen.getAllByText("Desligada").length).toBeGreaterThan(0));
   });
 });
 
@@ -230,23 +242,23 @@ describe("aba Estudos", () => {
     const user = userEvent.setup();
     render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
     const abas = (await screen.findAllByRole("tab")).map((a) => a.textContent);
-    expect(abas).toEqual(["Visão geral", "Decisões", "Calendário", "Experimentos", "Estudos", "Log"]);
+    expect(abas).toEqual(["Hoje", "Decisões e agenda", "Experimentos", "Estudos", "Histórico"]);
 
-    screen.getByRole("tab", { name: "Visão geral" }).focus();
-    await user.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}{ArrowRight}");
+    screen.getByRole("tab", { name: "Hoje" }).focus();
+    await user.keyboard("{ArrowRight}{ArrowRight}{ArrowRight}");
     expect(screen.getByRole("tab", { name: "Estudos" }).getAttribute("aria-selected")).toBe("true");
     expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Estudos" }));
-    expect(await screen.findByRole("button", { name: "Canais" })).not.toBeNull();
+    expect(await screen.findByRole("button", { name: "sonda perguntar" })).not.toBeNull();
     await user.keyboard("{ArrowRight}");
-    expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true");
-    await user.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}");
-    expect(screen.getByRole("tab", { name: "Visão geral" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Histórico" }).getAttribute("aria-selected")).toBe("true");
+    await user.keyboard("{ArrowLeft}{ArrowLeft}{ArrowLeft}{ArrowLeft}");
+    expect(screen.getByRole("tab", { name: "Hoje" }).getAttribute("aria-selected")).toBe("true");
     vi.unstubAllGlobals();
   });
 });
 
 describe("abas do plano", () => {
-  it("segue a ordem da spec e mostra pendentes e uso da semana na Visão geral", async () => {
+  it("segue a ordem da spec e mostra pendentes e uso da semana em Hoje", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("sem rede"); }));
     const estado: EstadoMente = {
       ...ATIVA, decisoes_pendentes: 3,
@@ -255,11 +267,11 @@ describe("abas do plano", () => {
     render(<Mente canal="UC1" fontes={fontes(estado)} />);
     await screen.findByRole("tablist", { name: "Seções da Mente" });
     expect(screen.getAllByRole("tab").map((t) => t.textContent))
-      .toEqual(["Visão geral", "Decisões", "Calendário", "Experimentos", "Estudos", "Log"]);
+      .toEqual(["Hoje", "Decisões e agenda", "Experimentos", "Estudos", "Histórico"]);
     expect(screen.getByText(/3 decisões pendentes/)).not.toBeNull();
     expect(screen.getByText("1 de 7")).not.toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Abrir Decisões" }));
-    expect(screen.getByRole("tab", { name: "Decisões" }).getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByRole("tab", { name: "Decisões e agenda" }).getAttribute("aria-selected")).toBe("true");
     vi.unstubAllGlobals();
   });
 });
@@ -272,23 +284,101 @@ describe("aba na URL", () => {
     vazio();
     window.history.replaceState(null, "", "/canais/UC1/mente?aba=decisoes");
     render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
-    const aba = await screen.findByRole("tab", { name: "Decisões" });
+    const aba = await screen.findByRole("tab", { name: "Decisões e agenda" });
     await waitFor(() => expect(aba.getAttribute("aria-selected")).toBe("true"));
   });
 
-  it("aba desconhecida cai na Visão geral", async () => {
+  it("aba desconhecida cai em Hoje", async () => {
     vazio();
     window.history.replaceState(null, "", "/canais/UC1/mente?aba=nada");
     render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
-    const aba = await screen.findByRole("tab", { name: "Visão geral" });
+    const aba = await screen.findByRole("tab", { name: "Hoje" });
     expect(aba.getAttribute("aria-selected")).toBe("true");
   });
 
-  it("?aba=log&sessao=<id> abre a sessão no Log", async () => {
+  it("?aba=log&sessao=<id> abre a sessão no Histórico", async () => {
     const f = fontes(ATIVA, { sessao: vi.fn(async () => { throw new Error("sem detalhe"); }) });
     window.history.replaceState(null, "", "/canais/UC1/mente?aba=log&sessao=s7");
     render(<Mente canal="UC1" fontes={f} />);
-    await waitFor(() => expect(screen.getByRole("tab", { name: "Log" }).getAttribute("aria-selected")).toBe("true"));
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Histórico" }).getAttribute("aria-selected")).toBe("true"));
     await waitFor(() => expect(f.sessao).toHaveBeenCalledWith("UC1", "s7"));
+  });
+});
+
+describe("esqueleto novo", () => {
+  afterEach(() => { window.history.replaceState(null, "", "/"); vi.unstubAllGlobals(); });
+  const vazio = () => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ decisoes: [], pendentes: 0, agendados: [], em_producao: [], prontos: [], uso_semana: null, versoes: [], atualizado_em: null }))));
+
+  it("linha de estado mostra custo e vídeo do dia", () => {
+    const estado: EstadoMente = {
+      ...ATIVA,
+      uso_semana: { geracoes: 3, max_geracoes: 10, geracoes_hoje: 1, meta_dia: 1, shorts: 2, max_shorts: 7, publicacoes_7_dias: 4, max_publicacoes: 14 },
+    };
+    render(<MenteLinhaEstado estado={estado} />);
+    expect(screen.getByText(/US\$\s0,42 de US\$\s5,00/)).not.toBeNull();
+    expect(screen.getByText("Vídeo do dia 1 de 1")).not.toBeNull();
+    expect(screen.getByText(/Shorts 2 de 7/)).not.toBeNull();
+    expect(screen.getByTitle(/claude-sonnet-5-5/)).not.toBeNull();
+  });
+
+  it("sem uso da semana só mostra estado, próximo ciclo e custo", () => {
+    render(<MenteLinhaEstado estado={ATIVA} />);
+    expect(screen.queryByText(/Vídeo do dia/)).toBeNull();
+    expect(screen.queryByText(/na semana/)).toBeNull();
+  });
+
+  it("abrir o porquê fecha a conversa e Esc devolve o foco", async () => {
+    vazio();
+    const user = userEvent.setup();
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    await user.click(await screen.findByRole("button", { name: "Perguntar à Mente" }));
+    expect(screen.getByRole("complementary", { name: "Perguntar à Mente" })).not.toBeNull();
+    await user.click(screen.getByRole("tab", { name: "Estudos" }));
+    const sonda = await screen.findByRole("button", { name: "sonda porque" });
+    await user.click(sonda);
+    expect(screen.queryByRole("complementary", { name: "Perguntar à Mente" })).toBeNull();
+    expect(screen.getByRole("complementary", { name: "Por que este vídeo" })).not.toBeNull();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary", { name: "Por que este vídeo" })).toBeNull();
+    expect(document.activeElement).toBe(sonda);
+  });
+
+  it("?porque= abre o painel e, ao fechar, o foco vai para a aba ativa", async () => {
+    vazio();
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/canais/UC1/mente?aba=experimentos&porque=r1");
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    await screen.findByRole("complementary", { name: "Por que este vídeo" });
+    await user.click(screen.getByRole("button", { name: "Fechar" }));
+    expect(screen.queryByRole("complementary", { name: "Por que este vídeo" })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Experimentos" }));
+  });
+
+  it("onPerguntar abre a conversa com o texto escrito sem enviar", async () => {
+    vazio();
+    const user = userEvent.setup();
+    const f = fontes(ATIVA);
+    render(<Mente canal="UC1" fontes={f} />);
+    await user.click(await screen.findByRole("tab", { name: "Estudos" }));
+    await user.click(await screen.findByRole("button", { name: "sonda perguntar" }));
+    const campo = screen.getByRole("textbox", { name: "Sua pergunta" }) as HTMLTextAreaElement;
+    expect(campo.value).toBe("Por que o vídeo X foi bem?");
+    expect(document.activeElement).toBe(campo);
+    expect(f.perguntar).not.toHaveBeenCalled();
+  });
+
+  it("?aba=calendario abre Decisões e agenda", async () => {
+    vazio();
+    window.history.replaceState(null, "", "/canais/UC1/mente?aba=calendario");
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    const aba = await screen.findByRole("tab", { name: "Decisões e agenda" });
+    await waitFor(() => expect(aba.getAttribute("aria-selected")).toBe("true"));
+    expect(document.getElementById("mente-agenda")).not.toBeNull();
+  });
+
+  it("Perguntar à Mente é a ação primária com a Mente ativa", async () => {
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    const botao = await screen.findByRole("button", { name: "Perguntar à Mente" });
+    expect(botao.className).toContain("btn-primary");
   });
 });

@@ -16,9 +16,11 @@ interface Props {
   aberto: boolean;
   onFechar: () => void;
   onVerNoLog: (sessaoId: string) => void;
+  /** Texto sugerido por outra parte da página; cada `n` novo preenche a caixa e põe o foco nela, sem enviar. */
+  rascunho?: { texto: string; n: number } | null;
 }
 
-export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog }: Props) {
+export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog, rascunho = null }: Props) {
   const [sessaoId, setSessaoId] = useState<string | null>(null);
   const [sessao, setSessao] = useState<SessaoDetalhe | null>(null);
   const [texto, setTexto] = useState("");
@@ -33,6 +35,14 @@ export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog }: P
   const terminada = useRef(false);
 
   useEffect(() => { if (aberto) campo.current?.focus(); }, [aberto]);
+
+  const rascunhoAplicado = useRef(0);
+  useEffect(() => {
+    if (!aberto || !rascunho || rascunho.n === rascunhoAplicado.current) return;
+    rascunhoAplicado.current = rascunho.n;
+    setTexto(rascunho.texto);
+    campo.current?.focus();
+  }, [aberto, rascunho]);
 
   useEffect(() => {
     if (!aberto || !sessaoId) return;

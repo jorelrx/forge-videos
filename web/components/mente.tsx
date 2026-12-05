@@ -1,27 +1,21 @@
 "use client";
 
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fontesMente, mensagemDeErro, type AcaoMente, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
+import { ABAS, lerUrlMente, type AbaMente } from "../lib/mente-abas";
 import { IconClose, IconMente, IconPause, IconPlay, IconRefresh } from "./icons";
+import { AcoesMenteContext } from "./mente-acoes";
 import { MenteCalendario } from "./mente-calendario";
 import { MenteConversa } from "./mente-conversa";
 import { MenteDecisoes } from "./mente-decisoes";
 import { MenteEstudos } from "./mente-estudos";
 import { MenteExperimentos } from "./mente-experimentos";
+import { MenteLinhaEstado } from "./mente-linha-estado";
 import { MenteLog } from "./mente-log";
 import { MentePedidoVideo } from "./mente-pedido-video";
 import { MenteVisaoGeral } from "./mente-visao-geral";
 
-export type AbaMente = "visao" | "decisoes" | "calendario" | "experimentos" | "estudos" | "log";
-
-const ABAS: { id: AbaMente; rotulo: string }[] = [
-  { id: "visao", rotulo: "Visão geral" },
-  { id: "decisoes", rotulo: "Decisões" },
-  { id: "calendario", rotulo: "Calendário" },
-  { id: "experimentos", rotulo: "Experimentos" },
-  { id: "estudos", rotulo: "Estudos" },
-  { id: "log", rotulo: "Log" },
-];
+type Painel = { tipo: "conversa" } | { tipo: "porque"; runId: string } | null;
 
 /** Enquanto há sessão em andamento, o estado é relido neste intervalo. */
 const INTERVALO_ANDAMENTO_MS = 5000;
@@ -32,19 +26,20 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
   const [erroCarga, setErroCarga] = useState("");
   const [aviso, setAviso] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  const [aba, setAba] = useState<AbaMente>("visao");
+  const [aba, setAba] = useState<AbaMente>("hoje");
   /** Sessão que o Log abre ao ser selecionada ("Ver no Log"). */
   const [sessaoAberta, setSessaoAberta] = useState<string | null>(null);
+  const [painel, setPainel] = useState<Painel>(null);
+  const [rascunho, setRascunho] = useState<{ texto: string; n: number } | null>(null);
+  const [rolarAgenda, setRolarAgenda] = useState(false);
   // A URL só é lida depois da montagem: lida no render, a página estática e o cliente discordariam.
   useEffect(() => {
-    const busca = new URLSearchParams(window.location.search);
-    const pedida = ABAS.find((a) => a.id === busca.get("aba"))?.id;
-    if (!pedida) return;
-    const sessao = busca.get("sessao");
-    if (pedida === "log" && sessao) setSessaoAberta(sessao);
-    setAba(pedida);
+    const url = lerUrlMente(window.location.search);
+    if (url.aba) setAba(url.aba);
+    if (url.aba === "historico" && url.sessao) setSessaoAberta(url.sessao);
+    if (url.agenda) setRolarAgenda(true);
+    if (url.porque) setPainel({ tipo: "porque", runId: url.porque });
   }, []);
-  const [conversaAberta, setConversaAberta] = useState(false);
   const [pedidoAberto, setPedidoAberto] = useState(false);
   const [versao, setVersao] = useState(0);
   /**
@@ -117,15 +112,53 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     }
   }, "Não foi possível iniciar o ciclo.");
 
+  const conversaAberta = painel?.tipo === "conversa";
   const botaoConversa = useRef<HTMLButtonElement>(null);
+  /** Quem abriu o painel do porquê; sem ele (URL), o foco volta para a aba ativa. */
+  const origemPorque = useRef<HTMLElement | null>(null);
+  const abaAtual = useRef(aba);
+  abaAtual.current = aba;
   const fecharConversa = useCallback(() => {
-    setConversaAberta(false);
+    setPainel(null);
     botaoConversa.current?.focus();
   }, []);
+  const fecharPorque = useCallback(() => {
+    setPainel(null);
+    const origem = origemPorque.current;
+    origemPorque.current = null;
+    (origem?.isConnected ? origem : document.getElementById(`mente-aba-${abaAtual.current}`))?.focus();
+  }, []);
+  const alternarConversa = () => setPainel((atual) => (atual?.tipo === "conversa" ? null : { tipo: "conversa" }));
+  const acoes = useMemo(() => ({
+    onPorque: (runId: string, origem: HTMLElement | null) => {
+      origemPorque.current = origem;
+      setPainel({ tipo: "porque", runId });
+    },
+    onPerguntar: (texto: string) => {
+      setRascunho((atual) => ({ texto, n: (atual?.n ?? 0) + 1 }));
+      setPainel({ tipo: "conversa" });
+    },
+  }), []);
+
+  const carregado = !!estado;
+  useEffect(() => {
+    if (!rolarAgenda || !carregado || aba !== "decisoes") return;
+    const alvo = document.getElementById("mente-agenda");
+    if (!alvo) return;
+    alvo.scrollIntoView?.();
+    setRolarAgenda(false);
+  }, [rolarAgenda, carregado, aba]);
+
+  useEffect(() => {
+    if (painel?.tipo !== "porque") return;
+    const aoTeclar = (evento: KeyboardEvent) => { if (evento.key === "Escape") fecharPorque(); };
+    document.addEventListener("keydown", aoTeclar);
+    return () => document.removeEventListener("keydown", aoTeclar);
+  }, [painel?.tipo, fecharPorque]);
 
   const abrirSessao = useCallback((id: string) => {
     setSessaoAberta(id);
-    setAba("log");
+    setAba("historico");
   }, []);
 
   if (!estado) {
@@ -137,26 +170,36 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     </main>;
   }
 
-  return <main className="channel-page mente-page" data-conversa={conversaAberta ? "" : undefined}>
+  const livre = ocupado || !!estado.sessao_em_andamento;
+  const botaoCiclo = (chave: string) => <button key={chave} type="button" className="btn" disabled={livre}
+    onClick={() => void rodarCiclo()}><IconRefresh size={15}/>Rodar ciclo agora</button>;
+  const botaoPausar = (chave: string) => <button key={chave} type="button" className="btn" disabled={ocupado}
+    onClick={() => void mudar("pausar")}><IconPause size={15}/>Pausar mente</button>;
+  const botaoRetomar = (chave: string, primario: boolean) => <button key={chave} type="button"
+    className={primario ? "btn btn-primary" : "btn"} disabled={ocupado} onClick={() => void mudar("retomar")}>
+    <IconPlay size={15}/>Retomar</button>;
+  const ativaViva = estado.ativa && !estado.pausada;
+
+  return <main className="channel-page mente-page" data-conversa={painel ? "" : undefined}>
     <CabecalhoMente>
       {!estado.ativa ? <button type="button" className="btn btn-primary" disabled={ocupado} onClick={() => void mudar("ativar")}>
         <IconPlay size={15}/>Ativar</button>
         : estado.pausada ? <>
-          <button type="button" className="btn btn-primary" disabled={ocupado} onClick={() => void mudar("retomar")}>
-            <IconPlay size={15}/>Retomar</button>
+          {botaoRetomar("retomar", true)}
           <button type="button" className="btn" disabled>Pedir vídeo</button>
         </>
-          : <>
-            <button type="button" className="btn btn-primary" disabled={ocupado || !!estado.sessao_em_andamento}
-              onClick={() => void rodarCiclo()}><IconRefresh size={15}/>Rodar ciclo agora</button>
-            <button type="button" className="btn" disabled={ocupado || !!estado.sessao_em_andamento}
-              aria-expanded={pedidoAberto} onClick={() => setPedidoAberto((aberto) => !aberto)}>Pedir vídeo</button>
-            <button type="button" className="btn" disabled={ocupado} onClick={() => void mudar("pausar")}>
-              <IconPause size={15}/>Pausar mente</button>
-          </>}
-      {estado.ativa && <button ref={botaoConversa} type="button" className="btn" aria-expanded={conversaAberta} aria-controls="mente-conversa"
-        onClick={() => setConversaAberta((aberta) => !aberta)}>Perguntar à Mente</button>}
+          : <button ref={botaoConversa} type="button" className="btn btn-primary" aria-expanded={conversaAberta}
+            aria-controls="mente-conversa" onClick={alternarConversa}>Perguntar à Mente</button>}
+      {ativaViva && <button type="button" className="btn" disabled={livre} aria-expanded={pedidoAberto}
+        onClick={() => setPedidoAberto((aberto) => !aberto)}>Pedir vídeo</button>}
+      {ativaViva && <span className="mente-acoes-largas">{botaoCiclo("c1")}{botaoPausar("p1")}</span>}
+      {ativaViva && <details className="mente-mais"><summary className="btn">Mais</summary>
+        <div className="mente-mais-menu">{botaoCiclo("c2")}{botaoPausar("p2")}</div></details>}
+      {estado.pausada && <button ref={botaoConversa} type="button" className="btn" aria-expanded={conversaAberta}
+        aria-controls="mente-conversa" onClick={alternarConversa}>Perguntar à Mente</button>}
     </CabecalhoMente>
+
+    <MenteLinhaEstado estado={estado}/>
 
     {aviso && <div className="insight-alert mente-alerta" role="alert">{aviso}
       <button type="button" className="btn btn-sm btn-icon" aria-label="Dispensar aviso" onClick={() => setAviso("")}>
@@ -165,6 +208,7 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     {pedidoAberto && estado.ativa && !estado.pausada && <MentePedidoVideo key={canal} canal={canal} fontes={fontes}
       onFechar={() => setPedidoAberto(false)} onVerNoLog={abrirSessao} onMudou={recarregar}/>}
 
+    <AcoesMenteContext.Provider value={acoes}>
     <div className="mente-corpo">
       <div className="mente-principal">
         <div className="mente-abas" role="tablist" aria-label="Seções da Mente">
@@ -179,19 +223,35 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
             }}>{item.rotulo}</button>)}
         </div>
         <section id={`mente-painel-${aba}`} role="tabpanel" aria-labelledby={`mente-aba-${aba}`} className="mente-painel">
-          {aba === "visao" ? <MenteVisaoGeral estado={estado} ultimaSessao={ultimaSessao} canal={canal}
+          {aba === "hoje" ? <MenteVisaoGeral estado={estado} ultimaSessao={ultimaSessao} canal={canal}
             onAbrirSessao={abrirSessao} onAbrirDecisoes={() => setAba("decisoes")}/>
-            : aba === "decisoes" ? <MenteDecisoes key={canal} canal={canal} onMudou={recarregar}/>
-            : aba === "calendario" ? <MenteCalendario key={canal} canal={canal}/>
+            : aba === "decisoes" ? <>
+              <MenteDecisoes key={canal} canal={canal} onMudou={recarregar}/>
+              <section id="mente-agenda" className="mente-agenda" aria-label="Agenda"><MenteCalendario key={canal} canal={canal}/></section>
+            </>
             : aba === "experimentos" ? <MenteExperimentos key={canal} canal={canal}/>
             : aba === "estudos" ? <MenteEstudos key={canal} canal={canal}/>
             : <MenteLog canal={canal} fontes={fontes} sessaoInicial={sessaoAberta ?? undefined}/>}
         </section>
       </div>
       <MenteConversa key={canal} canal={canal} fontes={fontes} aberto={conversaAberta} onFechar={fecharConversa}
-        onVerNoLog={(id) => { abrirSessao(id); }}/>
+        onVerNoLog={(id) => { abrirSessao(id); }} rascunho={rascunho}/>
+      {painel?.tipo === "porque" && <PainelPorque runId={painel.runId} onFechar={fecharPorque}/>}
     </div>
+    </AcoesMenteContext.Provider>
   </main>;
+}
+
+/** Marcador até a Task 6 trazer a vista do porquê. */
+function PainelPorque({ runId, onFechar }: { runId: string; onFechar: () => void }) {
+  const fechar = useRef<HTMLButtonElement>(null);
+  useEffect(() => { fechar.current?.focus(); }, []);
+  return <aside className="panel mente-porque" aria-label="Por que este vídeo" data-run={runId}>
+    <div className="insight-section-header">
+      <h2>Por que este vídeo</h2>
+      <button ref={fechar} type="button" className="btn btn-sm" onClick={onFechar}>Fechar</button>
+    </div>
+  </aside>;
 }
 
 function CabecalhoMente({ children }: { children?: React.ReactNode }) {

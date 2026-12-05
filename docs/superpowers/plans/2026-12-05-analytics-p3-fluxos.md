@@ -452,3 +452,26 @@ Na aba Experimentos, em `div.mente-exp-topo`, o link "Ver análise completa" par
 ### Aceite visual (quem conduz o plano, não um subagente)
 
 Sobre uma **cópia** do banco de produção (backup somente leitura pela API de backup do SQLite), com `UPDATE acesso_canais SET credencial=NULL` na cópia antes de subir a API, `FORGE_MENTE_CANAL_AGENDADOR=false`, sem worker, API e painel desta worktree em outras portas; pasta de execuções da cópia com os arquivos que a análise lê (`04-review-r*.md`, `03-write-r*.md`, `chamadas/*.json`, `video/publicacao.json`), copiados das execuções reais. Conferir contra a tela-modelo: filtros (formato, período, autor), indicadores, os quatro painéis e suas tabelas, foco de teclado num gráfico, o detalhe de um fluxo (abrir, Esc, links), o link da aba Experimentos, e a 390 px de largura sem rolagem lateral. Conferir que os números de público sem filtro batem com a aba Experimentos, e que o gráfico da Linha do tempo continua com a largura certa depois do `contain: inline-size`. A evolução diária de Vídeos e insights não abre sem credencial na cópia: vai como não conferida depois da Tarefa 2. Apagar a cópia ao terminar. O que não der para abrir vai ao criador como não conferido.
+
+---
+
+### Decisões tomadas durante a execução (2026-12-05)
+
+1. **Só chamadas de revisão com `desfecho == "ok"` entram no pareamento da seção** com os arquivos `04-review-rN.md`: uma chamada que falhou não grava arquivo de revisão e deslocaria o pareamento. Custo se errada: nenhum (`secao` ainda não é lida por nenhuma tela nem ferramenta; rever antes de usá-la).
+2. **Pasta da execução ausente dá `None`** em rodadas, reescritas e notas (desconhecido); pasta existente sem arquivos dá 0 e lista vazia. Custo: execuções sem pasta saem da mediana de rodadas, e o `n` mostra isso.
+3. **Etapa da falha** é a da tentativa cujo `failure_code` é o de `runs.failure_code` (falha antes de invalidada, mais nova primeiro); tokens só somam valores inteiros. Custo: nenhum.
+4. **`run.interrupted` fecha cada intervalo aberto no último evento daquele `stage_run_id`** antes dele, e minuto negativo vira zero (horários fora de ordem). Conferido na cópia do banco: a execução que a spec citou deu 118 min de máquina contra 1.190 de parede; nenhuma execução abaixo do total de `stage_runs`; mediana do Padrão longo 118,3 min (n=7).
+5. **Ícone próprio `IconFluxos`** na barra lateral, porque o ícone da Fila era o único livre e repetiria. Custo: um ícone a mais.
+6. **Gráfico de tempo por etapa não desenha mediana com menos de 3 vídeos** naquela etapa (o trecho fica vazio e a linha diz "amostra pequena"); a tabela gêmea mostra os valores com o `n`.
+7. **Trocar um filtro com o detalhe aberto fecha o detalhe** e mantém o foco no filtro (sem salto de rolagem).
+8. **A rota de análise tolera `OSError` por execução** (a execução fica de fora com log); um erro de banco geral continua derrubando a rota.
+
+### Pendências
+
+- `secao` das notas: casamento por posição pode errar em execuções antigas com revisões anteriores ao registro de chamadas e sequências de rótulos idênticas. Rever antes de qualquer tela ou ferramenta ler a seção.
+- Abridor do detalhe capturado por `document.activeElement` (Safari e Firefox no macOS não focam botão clicado): o retorno do foco pode não acontecer nesses navegadores.
+- Execuções que não podem ser resumidas são recalculadas a cada leitura (barato hoje).
+
+### Aceite visual (feito em 2026-12-05)
+
+Sobre cópia do banco de produção com a credencial apagada, API e painel da worktree em outras portas, agendador da Mente desligado: tela Fluxos com os quatro painéis e a tabela; público sem filtro igual ao da aba Experimentos por versão (Padrão 4 vídeos, mediana 18; Gancho inicial 1, 12; Comentários 0); filtros com os parâmetros certos; detalhe por clique, Esc devolve o foco à linha, links certos; foco itinerante num gráfico; link "Ver análise completa" da aba Experimentos; gráfico da Linha do tempo com a largura certa depois do `contain: inline-size`; 390 px sem rolagem lateral; depois da correção final, troca de filtro com detalhe aberto, rótulos de etapa e nota "amostra pequena" conferidos; leitura fria da rota em 0,23 s com 19 execuções. Não conferido: evolução diária de Vídeos e insights depois do `contain` (precisa de credencial) e leitor de tela.

@@ -233,4 +233,11 @@ describe("Fluxos", () => {
     expect(fluxos.getAttribute("href")).toBe("/canais/c1/fluxos");
     expect(document.querySelector('[data-screen="insights"]')!.getAttribute("aria-current")).toBeNull();
   });
+
+  it("Fluxos e Fila usam ícones diferentes na barra lateral", () => {
+    render(<Sidebar channelBase="/canais/c1" screen="fila" />);
+    const icone = (tela: string) => document.querySelector(`[data-screen="${tela}"] svg`)!.innerHTML;
+    expect(icone("fluxos")).not.toBe("");
+    expect(icone("fluxos")).not.toBe(icone("fila"));
+  });
 });

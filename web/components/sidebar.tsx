@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from "react";
 import { screenHref, type Screen } from "../hooks/use-screen";
-import { IconActivity, IconChart, IconHistory, IconIdea, IconMap, IconMente, IconPlus, IconQueue } from "./icons";
+import { IconActivity, IconChart, IconHistory, IconFluxos, IconIdea, IconMap, IconMente, IconPlus } from "./icons";
 import { SCREEN_META } from "./screen-meta";
 import { useSharedDashboard } from "./dashboard-provider";
 import { pendencias } from "../lib/pendencias";
@@ -177,7 +177,7 @@ export function Sidebar({
             </Link>
             <Link href={channelBase + "/fluxos"} className={`nav-item${fluxosAtivo ? " active" : ""}`}
               onClick={() => setOpen(false)} data-screen="fluxos" aria-current={fluxosAtivo ? "page" : undefined} title="Fluxos">
-              <IconQueue size={17} /><span className="nav-label">Fluxos</span>
+              <IconFluxos size={17} /><span className="nav-label">Fluxos</span>
             </Link>
             <Link href={channelBase + "/linha-do-tempo"} className={`nav-item${linhaDoTempoAtiva ? " active" : ""}`}
               onClick={() => setOpen(false)} data-screen="linha-do-tempo" aria-current={linhaDoTempoAtiva ? "page" : undefined} title="Linha do tempo">

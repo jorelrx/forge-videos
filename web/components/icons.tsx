@@ -228,3 +228,15 @@ export function IconFormatoShort(props: IconProps) {
     </Svg>
   );
 }
+
+export function IconFluxos(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <circle cx="6" cy="5" r="2" />
+      <circle cx="18" cy="19" r="2" />
+      <circle cx="18" cy="5" r="2" />
+      <path d="M6 7v3a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3" />
+      <path d="M18 7v3" />
+    </Svg>
+  );
+}

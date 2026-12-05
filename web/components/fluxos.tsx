@@ -13,7 +13,7 @@ import {
   FiltrosPainel, GraficoBarrasEmpilhadas, GraficoBarrasOrdenadas, GraficoFaixa, Indicador, Indicadores, PainelGrafico,
   TabelaDados, type ColunaTabela, type Filtro,
 } from "./graficos";
-import { IconQueue } from "./icons";
+import { IconFluxos } from "./icons";
 
 const FUSO_PADRAO = "America/Sao_Paulo";
 const SEM_EXECUCAO = "Nenhum vídeo no filtro.";
@@ -97,7 +97,7 @@ export function Fluxos({ canal, fontes = fontesFluxos, agora = () => new Date() 
   return <main className="channel-page fluxos-page">
     <header className="insight-heading fluxos-cabecalho">
       <div className="fluxos-titulo">
-        <span className="fluxos-marca" aria-hidden="true"><IconQueue size={22}/></span>
+        <span className="fluxos-marca" aria-hidden="true"><IconFluxos size={22}/></span>
         <div>
           <h1>Fluxos de geração</h1>
           <p>Como cada fluxo se comporta na produção e com o público. Cada ponto é um vídeo, nunca uma média escondida.</p>

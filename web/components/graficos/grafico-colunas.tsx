@@ -36,7 +36,7 @@ export function GraficoColunas({ series, colunas, rotulo, unidade, unidadeSingul
   const espessura = Math.max(1, Math.min(COLUNA_MAXIMA, passo - 2));
 
   const n = colunas.length;
-  const maiorRotulo = Math.max(0, ...colunas.map((c) => larguraDeTexto(c.rotulo, 6)));
+  const maiorRotulo = Math.max(0, ...colunas.map((c) => larguraDeTexto(c.rotulo, "referencia")));
   const salto = Math.max(n > MAX_ROTULOS_TODOS ? Math.ceil(n / 7) : 1, Math.ceil((maiorRotulo + 8) / passo));
   const comRotulo = (i: number) =>
     i === 0 || i === n - 1 || (i % salto === 0 && n - 1 - i >= Math.ceil(salto / 2));

@@ -2,6 +2,12 @@ import { describe, expect, it } from "vitest";
 import { cortarTexto, duracaoCurta, empilharPontos, escalaLinear, marcasDeEixo, mediana, numeroCompacto, percentual, tempoDeVideo } from "./graficos";
 
 describe("escalaLinear", () => {
+  it("aceita valor negativo dentro do dominio", () => {
+    const sx = escalaLinear([-10, 10], [0, 100]);
+    expect(sx(-5)).toBe(25);
+    expect(sx(Number.NaN)).toBe(0);
+    expect(sx(Number.POSITIVE_INFINITY)).toBe(0);
+  });
   it("mapeia o domínio na faixa", () => {
     const sx = escalaLinear([0, 50], [100, 600]);
     expect(sx(0)).toBe(100); expect(sx(25)).toBe(350); expect(sx(50)).toBe(600);

@@ -56,9 +56,13 @@ export function medirTrechos(valores: number[], posicao: (acumulado: number) => 
 // Valor desenhável: ausente, NaN e negativo valem 0.
 export const limpo = (v: number | null | undefined): number => (typeof v === "number" && Number.isFinite(v) ? Math.max(0, v) : 0);
 
-// Estimativa da largura de um texto de 11,5 px com numerais tabulares.
-export function larguraDeTexto(texto: string, pxPorCaractere = 6.5): number {
-  return Math.ceil(texto.length * pxPorCaractere);
+// Única estimativa de largura de texto, em px por caractere conforme o papel (numerais tabulares):
+// nome 13 px/600, nota e valor 11,5 px, referência 11 px (o tamanho de cada um está em globals.css).
+export type PapelDeTexto = "nome" | "nota" | "valor" | "referencia";
+export const PX_POR_CARACTERE: Record<PapelDeTexto, number> = { nome: 7, nota: 6.5, valor: 6.5, referencia: 6 };
+
+export function larguraDeTexto(texto: string, papel: PapelDeTexto = "valor"): number {
+  return Math.ceil(texto.length * PX_POR_CARACTERE[papel]);
 }
 
 // Espaço à direita da área do gráfico para o maior texto escrito na ponta das barras (8 px de folga + texto + margem).
@@ -97,8 +101,8 @@ export function RotuloDeLinha({ nome, nota, y, largura, max }: {
 }) {
   const util = Math.max(0, largura - 12);
   // `max` é teto: o corte nunca passa do que a coluna comporta.
-  const corteNome = Math.min(max ?? Infinity, Math.max(8, Math.floor(util / 7)));
-  const corteNota = Math.max(8, Math.floor(util / 6));
+  const corteNome = Math.min(max ?? Infinity, Math.max(8, Math.floor(util / PX_POR_CARACTERE.nome)));
+  const corteNota = Math.max(8, Math.floor(util / PX_POR_CARACTERE.nota));
   return (
     <g className="grafico-linha-rotulo">
       <text className="grafico-linha-nome" x={0} y={y - 2}>

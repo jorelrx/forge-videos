@@ -2868,7 +2868,11 @@ button.nav-item {
 .legenda-grafico i.anel { border-radius: 50%; background: transparent; box-shadow: inset 0 0 0 2px var(--cor); }
 .legenda-grafico i.traco { width: 2px; height: 12px; border-radius: 1px; vertical-align: -2px; }
 
-.grafico { position: relative; min-width: 0; }
+/* contain: inline-size: a largura medida por useLargura não é alimentada pelo próprio SVG (o gráfico
+   nunca estica o pai). Contrapartida: um pai que se ajusta ao conteúdo daria largura zero, então todo
+   contêiner de gráfico precisa de largura própria, e toda grade de painéis lado a lado usa trilhas
+   minmax(0, 1fr), nunca auto. */
+.grafico { position: relative; min-width: 0; contain: inline-size; }
 .grafico svg { display: block; max-width: 100%; height: auto; overflow: visible; }
 .grafico svg text {
   fill: var(--muted);

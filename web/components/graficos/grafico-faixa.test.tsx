@@ -171,4 +171,16 @@ describe("GraficoFaixa", () => {
     expect(l("nula").querySelector("[data-mediana]")).toBeNull();
     expect(l("poucos").querySelector("[data-mediana]")).toBeNull();
   });
+  it("unidadeEixo vai so na ultima marca do eixo", () => {
+    const { container } = render(<GraficoFaixa linhas={linhas} rotulo="r" unidade="rodadas" unidadeEixo="rodadas"/>);
+    const marcas = [...container.querySelectorAll(".grafico-grade text")].map((t) => t.textContent ?? "");
+    expect(marcas.length).toBeGreaterThan(1);
+    expect(marcas[marcas.length - 1]).toMatch(/ rodadas$/);
+    expect(marcas.slice(0, -1).some((m) => m.includes("rodadas"))).toBe(false);
+  });
+  it("sem unidadeEixo nenhuma marca leva unidade", () => {
+    const { container } = render(<GraficoFaixa linhas={linhas} rotulo="r" unidade="rodadas"/>);
+    const marcas = [...container.querySelectorAll(".grafico-grade text")].map((t) => t.textContent ?? "");
+    expect(marcas.some((m) => m.includes("rodadas"))).toBe(false);
+  });
 });

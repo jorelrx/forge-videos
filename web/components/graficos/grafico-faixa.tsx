@@ -3,7 +3,7 @@
 import { empilharPontos, escalaLinear, marcasDeEixo, mediana, numeroCompacto } from "../../lib/graficos";
 import { useDica } from "./dica";
 import { useLargura } from "./largura";
-import { GradeDeValor, RotuloDeLinha, colunaDeRotulos, limpo } from "./eixos";
+import { GradeDeValor, RotuloDeLinha, colunaDeRotulos, larguraDeTexto, limpo } from "./eixos";
 
 export interface PontoFaixa { id: string; valor: number; titulo: string; detalhe?: string; falhou?: string }
 // `mediana`: ausente = calculada (só com `medianaMinima` ou mais concluídos); número = desenhada nesse valor
@@ -16,11 +16,13 @@ const TOPO = 26;
 const PASSO_PILHA = 10;
 
 
-export function GraficoFaixa({ linhas, rotulo, unidade, max, formatar = numeroCompacto, referencia, medianaMinima = 3 }: {
+export function GraficoFaixa({ linhas, rotulo, unidade, max, formatar = numeroCompacto, referencia, medianaMinima = 3, unidadeEixo }: {
   linhas: LinhaFaixa[]; rotulo: string; unidade: string;
   max?: number; formatar?: (v: number) => string;
   referencia?: { valor: number; rotulo: string };
   medianaMinima?: number;
+  /** Sufixo da última marca do eixo ("rodadas"); sem ele o eixo não leva unidade. */
+  unidadeEixo?: string;
 }) {
   const { refRaiz, alvo, dica } = useDica();
   const largura = useLargura(refRaiz);
@@ -41,14 +43,14 @@ export function GraficoFaixa({ linhas, rotulo, unidade, max, formatar = numeroCo
   const altura = y2 + 28;
   const xRef = referencia ? escala(limpo(referencia.valor)) : 0;
   const textoReferencia = referencia ? `${referencia.rotulo} · ${formatar(referencia.valor)}` : "";
-  // ~6 px por caractere a 11 px; vira para a esquerda da linha se estouraria a borda direita.
-  const viraEsquerda = xRef + 4 + textoReferencia.length * 6 > largura;
+  // Texto de referência (11 px); vira para a esquerda da linha se estouraria a borda direita.
+  const viraEsquerda = xRef + 4 + larguraDeTexto(textoReferencia, "referencia") > largura;
   const rotuloX = viraEsquerda ? xRef - 4 : xRef + 4;
 
   return (
     <div className="grafico grafico-faixa" ref={refRaiz}>
       <svg viewBox={`0 0 ${largura} ${altura}`} width={largura} height={altura} role="group" aria-label={rotulo}>
-        <GradeDeValor marcas={marcas} escala={escala} y1={y1} y2={y2} formatar={formatar} />
+        <GradeDeValor marcas={marcas} escala={escala} y1={y1} y2={y2} formatar={formatar} sufixo={unidadeEixo} />
         {referencia ? (
           <g>
             <text className="grafico-referencia-rotulo" x={rotuloX} y={y1 - 4} textAnchor={viraEsquerda ? "end" : "start"}>{textoReferencia}</text>

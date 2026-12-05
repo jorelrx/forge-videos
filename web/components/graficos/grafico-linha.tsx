@@ -6,7 +6,7 @@ import { cortarTexto, escalaLinear, marcasDeEixo } from "../../lib/graficos";
 import { useDica } from "./dica";
 import type { ConteudoDica } from "./dica";
 import { useLargura } from "./largura";
-import { larguraDeTexto, limpo, reservaDeTexto } from "./eixos";
+import { PX_POR_CARACTERE, larguraDeTexto, limpo, reservaDeTexto } from "./eixos";
 import type { SerieGrafico } from "./grafico-barras-empilhadas";
 
 export interface PontoLinha { x: number; y: number | null }
@@ -130,7 +130,7 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
               <rect data-faixa="" className="grafico-banda" x={a} y={y1} width={w} height={ALTURA_AREA}
                 fill={i % 2 === 0 ? "var(--surface-2)" : "transparent"} />
               {w >= FAIXA_MINIMA_ROTULO ? (
-                <text className="grafico-banda-rotulo" x={a + 6} y={y1 + 14}>{cortarTexto(f.rotulo, Math.max(3, Math.floor((w - 12) / 6)))}</text>
+                <text className="grafico-banda-rotulo" x={a + 6} y={y1 + 14}>{cortarTexto(f.rotulo, Math.max(3, Math.floor((w - 12) / PX_POR_CARACTERE.referencia)))}</text>
               ) : null}
             </g>
           );
@@ -173,7 +173,7 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
         {marcadores.map((m, i) => {
           if (m.x < lo || m.x > hi) return null;
           const x = px(m.x);
-          const larg = Math.max(larguraDeTexto(m.rotulo, 6.5), larguraDeTexto(m.detalhe ?? "", 6));
+          const larg = Math.max(larguraDeTexto(m.rotulo, "valor"), larguraDeTexto(m.detalhe ?? "", "referencia"));
           const esquerda = x + 8 + larg > x1;
           return (
             <g key={`${m.rotulo}-${i}`}>

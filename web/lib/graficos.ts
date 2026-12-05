@@ -3,7 +3,7 @@ export function escalaLinear(dominio: [number, number], faixa: [number, number])
   const [a0, a1] = faixa;
   return (v: number) => {
     if (d1 === d0) return a0;
-    const x = Number.isFinite(v) && v >= 0 ? v : d0;
+    const x = Number.isFinite(v) && v >= Math.min(0, d0, d1) ? v : d0;
     return a0 + ((x - d0) / (d1 - d0)) * (a1 - a0);
   };
 }

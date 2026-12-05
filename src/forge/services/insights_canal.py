@@ -49,16 +49,19 @@ def atividade(api, canal, inicio, fim, video=None, metricas=BASE):
     instante = datetime.now(UTC).isoformat()
     obs = [observacao(canal, video, *UNIDADES[m], total.get(UNIDADES[m][0]),
                       inicio, fim, dias, instante) for m in BASE]
-    extras = {}
+    extras, obs_metricas = {}, []
     for m in metricas[len(BASE):]:
         nome, unidade = UNIDADES[m]
         # Coluna ausente (relatório sem a métrica) é medida ausente: None, nunca zero.
         extras[nome] = total.get(nome)
-        obs.append(observacao(canal, video, nome, unidade, extras[nome], inicio, fim,
+        # Cobertura das métricas novas: dias com valor dessa métrica.
+        # Ficam em chave própria: `observacoes` segue só com views e minutos (a tela a lista toda).
+        obs_metricas.append(observacao(canal, video, nome, unidade, extras[nome], inicio, fim,
                               {r["dia"] for r in serie if r.get(nome) is not None}, instante))
     estado = "atualizado" if completo else ("atrasado" if serie or total else "sem_dados")
     return dict(views=total.get("views"), minutos=total.get("minutos"), serie=serie,
-                observacoes=obs, completo=completo, estado=estado, **extras)
+                observacoes=obs, observacoes_metricas=obs_metricas, completo=completo,
+                estado=estado, **extras)
 
 
 def resumo(api, canal, inicio, fim):
@@ -67,6 +70,7 @@ def resumo(api, canal, inicio, fim):
     if atual["completo"]:
         n = fim - inicio + timedelta(days=1)
         anterior = atividade(api, canal, inicio-n, inicio-timedelta(days=1))
+    # A comparação cobre só views e minutos, de propósito.
     atual["comparacao"] = ({k: anterior[k] for k in ("views", "minutos")}
                            if anterior and anterior["completo"] else None)
     estado_ranking = "atualizado"

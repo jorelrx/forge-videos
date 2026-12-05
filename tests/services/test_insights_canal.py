@@ -144,13 +144,13 @@ def test_resumo_traz_totais_e_colunas_diarias_novos_com_observacoes():
         assert dados[chave] == valor
         assert all(dia[chave] == 1 for dia in dados["serie"])
     assert dados["views"] == 120 and dados["minutos"] == 80
-    por_medida = {o["medida"]: o for o in dados["observacoes"]}
+    por_medida = {o["medida"]: o for o in dados["observacoes_metricas"]}
+    assert [o["medida"] for o in dados["observacoes"]] == ["views", "minutos"]
     inscritos = por_medida["inscritos_ganhos"]
     assert (inscritos["valor"], inscritos["unidade"], inscritos["origem"], inscritos["cobertura"]) == (
         5, "inscritos", "YouTube Analytics", 28)
     assert por_medida["views_engajadas"]["unidade"] == "visualizações"
     assert por_medida["curtidas"]["inicio_efetivo"] == "2026-01-01"
-    assert [o["medida"] for o in dados["observacoes"][:2]] == ["views", "minutos"]
     assert dados["comparacao"] == {"views": 120, "minutos": 80}
 
 
@@ -159,5 +159,5 @@ def test_relatorio_sem_as_colunas_novas_le_sem_erro_e_sem_inventar_zero():
     dados = resumo(Relatorios(), "A", inicio, fim)
     assert dados["views_engajadas"] is None and dados["inscritos_perdidos"] is None
     assert all("curtidas" not in dia for dia in dados["serie"])
-    assert {o["medida"]: o["cobertura"] for o in dados["observacoes"]}["curtidas"] == 0
+    assert {o["medida"]: o["cobertura"] for o in dados["observacoes_metricas"]}["curtidas"] == 0
     assert dados["completo"] is True

@@ -234,7 +234,8 @@ def test_resumo_expoe_metricas_novas_e_relatorio_antigo_em_cache_continua_valido
     assert (corpo["views_engajadas"], corpo["curtidas"], corpo["comentarios"]) == (110, 7, 2)
     assert (corpo["inscritos_ganhos"], corpo["inscritos_perdidos"]) == (4, 1)
     assert corpo["serie"][0]["inscritos_ganhos"] == 4 and corpo["serie"][0]["views"] == 120
-    assert "curtidas" in {o["medida"] for o in corpo["observacoes"]}
+    assert "curtidas" in {o["medida"] for o in corpo["observacoes_metricas"]}
+    assert [o["medida"] for o in corpo["observacoes"]] == ["views", "minutos"]
     # Relatório gravado antes da mudança: sem as chaves novas, e lido sem erro.
     with services.commands.db.transaction() as conn:
         for chave, dados in conn.execute("SELECT chave, dados FROM leituras_canal WHERE tipo='relatorio'").fetchall():
@@ -243,7 +244,7 @@ def test_resumo_expoe_metricas_novas_e_relatorio_antigo_em_cache_continua_valido
                 antigo.pop(nome, None)
                 for dia in antigo["serie"]:
                     dia.pop(nome, None)
-            antigo["observacoes"] = [o for o in antigo["observacoes"] if o["medida"] in ("views", "minutos")]
+            antigo.pop("observacoes_metricas", None)
             conn.execute("UPDATE leituras_canal SET dados=? WHERE chave=?", (json.dumps(antigo), chave))
     resposta = client.get(BASE+"/resumo", params=JANELA)
     assert resposta.status_code == 200

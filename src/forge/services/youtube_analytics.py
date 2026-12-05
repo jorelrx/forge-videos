@@ -12,8 +12,14 @@ UNIDADES = {
     "averageViewDuration": ("duracao_media", "segundos"),
     "averageViewPercentage": ("percentual_assistido", "%"),
     "audienceWatchRatio": ("proporcao", "proporção"),
+    "engagedViews": ("views_engajadas", "visualizações"), "likes": ("curtidas", "curtidas"),
+    "comments": ("comentarios", "comentários"), "shares": ("compartilhamentos", "compartilhamentos"),
+    "subscribersGained": ("inscritos_ganhos", "inscritos"),
+    "subscribersLost": ("inscritos_perdidos", "inscritos"),
+    "relativeRetentionPerformance": ("relativa", "proporção"),
 }
-DIMENSOES = {"day": "dia", "video": "video_id", "elapsedVideoTimeRatio": "posicao"}
+DIMENSOES = {"day": "dia", "video": "video_id", "elapsedVideoTimeRatio": "posicao",
+             "insightTrafficSourceType": "origem"}
 
 
 class YouTubeAnalytics:

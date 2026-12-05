@@ -72,3 +72,52 @@ def test_query_valida_contrato_e_unidades():
         headers[1]["name"] = "likes"
         with pytest.raises(ValueError, match="Colunas"):
             api.consultar(*args, video="externo", dimensao="day")
+
+
+_COLUNAS_DIA = [
+    ("day", "DIMENSION", "STRING"), ("views", "METRIC", "INTEGER"), ("engagedViews", "METRIC", "INTEGER"),
+    ("estimatedMinutesWatched", "METRIC", "INTEGER"), ("averageViewDuration", "METRIC", "INTEGER"),
+    ("averageViewPercentage", "METRIC", "FLOAT"), ("likes", "METRIC", "INTEGER"),
+    ("comments", "METRIC", "INTEGER"), ("shares", "METRIC", "INTEGER"),
+    ("subscribersGained", "METRIC", "INTEGER"), ("subscribersLost", "METRIC", "INTEGER"),
+]
+
+
+def _consultar_real(colunas, rows, *args, **kwargs):
+    headers = [dict(name=n, columnType=c, dataType=t) for n, c, t in colunas]
+    with httpx.Client(transport=httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"columnHeaders": headers, "rows": rows}))) as client:
+        return YouTubeAnalytics(lambda: "t", client=client).consultar("A", *args, **kwargs)
+
+
+def test_dez_metricas_por_dia_com_a_resposta_real():
+    metricas = tuple(n for n, c, _ in _COLUNAS_DIA if c == "METRIC")
+    linhas = _consultar_real(
+        _COLUNAS_DIA,
+        [["2026-11-25", 88, 26, 15, 32, 70.11, 3, 0, 0, 1, 0], ["2026-11-26", 9, 2, 1, 34, 74.67, 1, 0, 0, 0, 0]],
+        date(2026, 11, 25), date(2026, 12, 2), metricas, dimensao="day", video="v1")
+    assert linhas[0] == {
+        "dia": "2026-11-25", "views": 88, "views_engajadas": 26, "minutos": 15, "duracao_media": 32,
+        "percentual_assistido": 70.11, "curtidas": 3, "comentarios": 0, "compartilhamentos": 0,
+        "inscritos_ganhos": 1, "inscritos_perdidos": 0}
+    assert len(linhas) == 2
+
+
+def test_trafego_devolve_origem():
+    colunas = [("insightTrafficSourceType", "DIMENSION", "STRING"), ("views", "METRIC", "INTEGER"),
+               ("estimatedMinutesWatched", "METRIC", "INTEGER")]
+    linhas = _consultar_real(colunas, [["YT_SEARCH", 2, 0], ["SHORTS", 94, 16]],
+                             date(2026, 11, 25), date(2026, 12, 2), ("views", "estimatedMinutesWatched"),
+                             dimensao="insightTrafficSourceType", video="v1")
+    assert linhas == [{"origem": "YT_SEARCH", "views": 2, "minutos": 0},
+                      {"origem": "SHORTS", "views": 94, "minutos": 16}]
+
+
+def test_retencao_devolve_posicao_proporcao_e_relativa():
+    colunas = [("elapsedVideoTimeRatio", "DIMENSION", "FLOAT"), ("audienceWatchRatio", "METRIC", "FLOAT"),
+               ("relativeRetentionPerformance", "METRIC", "FLOAT")]
+    linhas = _consultar_real(colunas, [[0.01, 1.3571, 0.6271], [0.02, 1.3929, 0.592]],
+                             date(2026, 11, 25), date(2026, 12, 2),
+                             ("audienceWatchRatio", "relativeRetentionPerformance"),
+                             dimensao="elapsedVideoTimeRatio", video="v1")
+    assert linhas[0] == {"posicao": 0.01, "proporcao": 1.3571, "relativa": 0.6271}

@@ -1,0 +1,112 @@
+"""Métricas por vídeo guardadas do Analytics (`metricas_video_dia`, `retencao_video`, `trafego_video`, v19)."""
+from __future__ import annotations
+
+import sqlite3
+from datetime import date, datetime
+
+from forge.domain.atividade import instante
+from forge.repositories.connection import Database
+
+_COLUNAS_DIA = (
+    "views", "views_engajadas", "minutos", "duracao_media_s", "percentual_assistido", "curtidas",
+    "comentarios", "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos", "impressoes", "ctr",
+)
+# `duracao_media` é o nome da coluna do cliente do Analytics; no banco a unidade vai no nome.
+_ALIAS_DIA = {"duracao_media": "duracao_media_s"}
+_CAMPOS_COLETA = (
+    "dias_lidos_ate", "retencao_abertura", "retencao_lida_em", "trafego_lido_em", "coletado_em",
+)
+
+
+class MetricasVideoRepository:
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def gravar_dias(
+        self, conn: sqlite3.Connection, canal_id: str, video_id: str, linhas: list[dict], lido_em: datetime
+    ) -> None:
+        """UPSERT por dia. Impressões e CTR (vindos do Reporting API) sobrevivem à releitura do Analytics."""
+        lido = instante(lido_em)
+        analytics = _COLUNAS_DIA[:-2]
+        for linha in linhas:
+            valores = {_ALIAS_DIA.get(k, k): v for k, v in linha.items()}
+            conn.execute(
+                "INSERT INTO metricas_video_dia (canal_id, video_id, dia, " + ", ".join(analytics)
+                + ", lido_em) VALUES (?, ?, ?, " + ", ".join("?" for _ in analytics) + ", ?) "
+                "ON CONFLICT(canal_id, video_id, dia) DO UPDATE SET "
+                + ", ".join(f"{c}=excluded.{c}" for c in analytics) + ", lido_em=excluded.lido_em",
+                (canal_id, video_id, valores["dia"], *(valores.get(c) for c in analytics), lido),
+            )
+
+    def gravar_retencao(
+        self, conn: sqlite3.Connection, canal_id: str, video_id: str, pontos: list[dict], lido_em: datetime
+    ) -> None:
+        """Substitui a curva inteira; `posicao` (0,01 a 1,00) vira o ponto 1 a 100."""
+        conn.execute("DELETE FROM retencao_video WHERE canal_id=? AND video_id=?", (canal_id, video_id))
+        lido = instante(lido_em)
+        for p in pontos:
+            conn.execute(
+                "INSERT INTO retencao_video (canal_id, video_id, ponto, proporcao, relativa, lido_em)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
+                (canal_id, video_id, round(p["posicao"] * 100), p.get("proporcao"), p.get("relativa"), lido),
+            )
+
+    def gravar_trafego(
+        self, conn: sqlite3.Connection, canal_id: str, video_id: str, origens: list[dict],
+        inicio: date, fim: date, lido_em: datetime,
+    ) -> None:
+        conn.execute("DELETE FROM trafego_video WHERE canal_id=? AND video_id=?", (canal_id, video_id))
+        lido = instante(lido_em)
+        for o in origens:
+            conn.execute(
+                "INSERT INTO trafego_video (canal_id, video_id, origem, views, minutos, inicio, fim, lido_em)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (canal_id, video_id, o["origem"], o.get("views"), o.get("minutos"),
+                 inicio.isoformat(), fim.isoformat(), lido),
+            )
+
+    def coleta(self, canal_id: str) -> dict[str, dict]:
+        with self.db.connection() as conn:
+            linhas = conn.execute("SELECT * FROM videos_coleta WHERE canal_id=?", (canal_id,)).fetchall()
+        return {linha["video_id"]: dict(linha) for linha in linhas}
+
+    def marcar_coleta(self, conn: sqlite3.Connection, canal_id: str, video_id: str, **campos) -> None:
+        """UPSERT parcial: só os campos passados mudam."""
+        invalidos = set(campos) - set(_CAMPOS_COLETA)
+        if invalidos:
+            raise ValueError(f"campos de coleta desconhecidos: {sorted(invalidos)}")
+        conn.execute(
+            "INSERT OR IGNORE INTO videos_coleta (canal_id, video_id) VALUES (?, ?)", (canal_id, video_id)
+        )
+        if campos:
+            conn.execute(
+                "UPDATE videos_coleta SET " + ", ".join(f"{c}=?" for c in campos)
+                + " WHERE canal_id=? AND video_id=?",
+                (*campos.values(), canal_id, video_id),
+            )
+
+    def dias(
+        self, canal_id: str, video_id: str, inicio: date | None = None, fim: date | None = None
+    ) -> list[dict]:
+        sql = "SELECT * FROM metricas_video_dia WHERE canal_id=? AND video_id=?"
+        args: list = [canal_id, video_id]
+        if inicio is not None:
+            sql += " AND dia >= ?"
+            args.append(inicio.isoformat())
+        if fim is not None:
+            sql += " AND dia <= ?"
+            args.append(fim.isoformat())
+        with self.db.connection() as conn:
+            return [dict(r) for r in conn.execute(sql + " ORDER BY dia", args).fetchall()]
+
+    def retencao(self, canal_id: str, video_id: str) -> list[dict]:
+        with self.db.connection() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM retencao_video WHERE canal_id=? AND video_id=? ORDER BY ponto",
+                (canal_id, video_id)).fetchall()]
+
+    def trafego(self, canal_id: str, video_id: str) -> list[dict]:
+        with self.db.connection() as conn:
+            return [dict(r) for r in conn.execute(
+                "SELECT * FROM trafego_video WHERE canal_id=? AND video_id=? ORDER BY views DESC, origem",
+                (canal_id, video_id)).fetchall()]

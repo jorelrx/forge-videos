@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 18
+LATEST_SCHEMA_VERSION = 19
 
 SCHEMA_SQL = (
     """
@@ -573,6 +573,36 @@ def _upgrade_v17_to_v18(conn: sqlite3.Connection) -> None:
         ON producao_runs(canal_id, formato, criado_em)""")
 
 
+def _upgrade_v18_to_v19(conn: sqlite3.Connection) -> None:
+    """Métricas por vídeo: dias, retenção, origens de tráfego, estado da coleta e job de relatório."""
+    conn.execute("""CREATE TABLE metricas_video_dia (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL, dia TEXT NOT NULL,
+        views INTEGER, views_engajadas INTEGER, minutos INTEGER, duracao_media_s INTEGER,
+        percentual_assistido REAL, curtidas INTEGER, comentarios INTEGER, compartilhamentos INTEGER,
+        inscritos_ganhos INTEGER, inscritos_perdidos INTEGER,
+        impressoes INTEGER, ctr REAL, lido_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, video_id, dia))""")
+    conn.execute("""CREATE TABLE retencao_video (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL,
+        ponto INTEGER NOT NULL CHECK(ponto BETWEEN 1 AND 100),
+        proporcao REAL, relativa REAL, lido_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, video_id, ponto))""")
+    conn.execute("""CREATE TABLE trafego_video (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL, origem TEXT NOT NULL,
+        views INTEGER, minutos INTEGER, inicio TEXT NOT NULL, fim TEXT NOT NULL, lido_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, video_id, origem))""")
+    conn.execute("""CREATE TABLE videos_coleta (
+        canal_id TEXT NOT NULL, video_id TEXT NOT NULL, dias_lidos_ate TEXT, retencao_abertura REAL,
+        retencao_lida_em TEXT, trafego_lido_em TEXT, coletado_em TEXT,
+        PRIMARY KEY (canal_id, video_id))""")
+    conn.execute("""CREATE TABLE reporting_jobs (
+        canal_id TEXT PRIMARY KEY, job_id TEXT NOT NULL, tipo TEXT NOT NULL,
+        criado_em TEXT NOT NULL, ultimo_relatorio TEXT)""")
+    for coluna in ("views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
+                   "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):
+        conn.execute(f"ALTER TABLE mente_canal_janelas ADD COLUMN {coluna} INTEGER")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -591,6 +621,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     15: _upgrade_v15_to_v16,
     16: _upgrade_v16_to_v17,
     17: _upgrade_v17_to_v18,
+    18: _upgrade_v18_to_v19,
 }
 
 

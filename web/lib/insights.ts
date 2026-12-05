@@ -87,13 +87,13 @@ export function fluxosUnicos(fluxos: {id: string; nome: string}[] | undefined) {
 }
 
 const inteiro = (v: number) => Math.abs(v).toLocaleString("pt-BR", {maximumFractionDigits: 2});
-/** Percentual só com base positiva; senão a diferença absoluta. Nunca percentual de 0 ou de base negativa. */
+/** Percentual só com os dois lados positivos; se qualquer um for 0 ou negativo, a diferença absoluta com sinal. */
 export function variacaoEntre(atual: number | null | undefined, anterior: number | null | undefined):
   {texto: string; sentido: "bom" | "ruim" | "neutro"} | undefined {
   if (atual == null || anterior == null) return undefined;
   const sentido = atual > anterior ? "bom" : atual < anterior ? "ruim" : "neutro";
   if (atual === anterior) return {texto: "Sem variação contra o período anterior", sentido};
-  if (anterior > 0) {
+  if (anterior > 0 && atual > 0) {
     const pct = new Intl.NumberFormat("pt-BR", {style: "percent", signDisplay: "exceptZero", maximumFractionDigits: 1}).format((atual - anterior) / anterior);
     return {texto: pct + " contra o período anterior", sentido};
   }

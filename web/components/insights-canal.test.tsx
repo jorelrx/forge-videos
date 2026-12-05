@@ -68,6 +68,12 @@ it("inscritos líquidos negativos aparecem com sinal; base negativa dá a difere
   expect(screen.getByText("+2 contra o período anterior")).toBeTruthy();
 });
 
+it("saldo que cruza o zero mostra a diferença com sinal, nunca percentual", async () => {
+  servir({...completo, inscritos_liquidos: -4, comparacao: {...completo.comparacao, inscritos_liquidos: 3}});
+  render(<InsightsCanal canal="A" consulta=""/>);
+  expect(await screen.findByText("-7 contra o período anterior")).toBeTruthy();
+});
+
 it("relatório antigo sem inscritos líquidos mostra traço e nenhuma variação", async () => {
   const antigo: Record<string, unknown> = {...completo};
   for (const chave of ["inscritos_liquidos", "inscritos_ganhos", "inscritos_perdidos", "comentarios"]) delete antigo[chave];
@@ -83,7 +89,7 @@ it("o indicador leva o minigráfico da série diária", async () => {
   servir(completo);
   const { container } = render(<InsightsCanal canal="A" consulta=""/>);
   await screen.findByRole("group", {name: "Evolução diária"});
-  expect(container.querySelectorAll(".indicador svg").length).toBeGreaterThanOrEqual(3);
+  expect(container.querySelectorAll(".indicador svg").length).toBe(4);
 });
 
 it("ranking dos mais vistos em barras ordenadas com tabela gêmea", async () => {

@@ -64,10 +64,10 @@ export function Atualizacao({canal,consulta,estado,estadoCatalogo,ultima,atualiz
 }
 
 type MedidaDia = "views" | "views_engajadas" | "minutos" | "inscritos_liquidos" | "comentarios" | "curtidas";
-export const MEDIDAS_DIA: {id: MedidaDia; nome: string; unidade: string; singular?: string; valor: (d: Dia) => number | null | undefined}[] = [
-  {id: "views", nome: "Visualizações", unidade: "views", valor: (d) => d.views},
+export const MEDIDAS_DIA: {id: MedidaDia; nome: string; unidade: string; singular?: string; afetadaPelaMudanca?: boolean; valor: (d: Dia) => number | null | undefined}[] = [
+  {id: "views", nome: "Visualizações", unidade: "views", afetadaPelaMudanca: true, valor: (d) => d.views},
   {id: "views_engajadas", nome: "Visualizações engajadas", unidade: "views engajadas", singular: "view engajada", valor: (d) => d.views_engajadas},
-  {id: "minutos", nome: "Minutos assistidos", unidade: "min", valor: (d) => d.minutos},
+  {id: "minutos", nome: "Minutos assistidos", unidade: "min", afetadaPelaMudanca: true, valor: (d) => d.minutos},
   {id: "inscritos_liquidos", nome: "Inscritos líquidos", unidade: "inscritos", singular: "inscrito",
     valor: (d) => d.inscritos_ganhos === undefined || d.inscritos_perdidos === undefined ? undefined : inscritosLiquidosDoDia(d)},
   {id: "comentarios", nome: "Comentários", unidade: "comentários", singular: "comentário", valor: (d) => d.comentarios},
@@ -111,7 +111,7 @@ export function SerieDiaria({serie, inicio, fim}:{serie:Dia[];inicio:string;fim:
         rotulo="Evolução diária"
         unidade={medida.unidade}
         unidadeSingular={medida.singular}
-        destaque={contemMudanca ? {id: DIA_DA_MUDANCA, texto: "Contagem de views mudou"} : undefined}
+        destaque={contemMudanca && medida.afetadaPelaMudanca ? {id: DIA_DA_MUDANCA, texto: "Contagem de views mudou"} : undefined}
       /> : tabela}
     </PainelGrafico>
   </div>;

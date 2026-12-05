@@ -58,3 +58,13 @@ it("período que contém 16/11/2026 marca a coluna; fora dele, não", () => {
   const fora = render(<SerieDiaria serie={serie} inicio="2026-11-24" fim="2026-11-26"/>);
   expect(fora.container.querySelector("[data-destaque]")).toBeNull();
 });
+it("a marca de 16/11/2026 só vai às métricas afetadas pela contagem (views e minutos)", () => {
+  const dia = [{ dia: "2026-11-16", views: 10, minutos: 1, views_engajadas: 5, comentarios: 2, curtidas: 1, inscritos_ganhos: 1, inscritos_perdidos: 0 }];
+  const { container } = render(<SerieDiaria serie={dia} inicio="2026-11-14" fim="2026-11-18"/>);
+  fireEvent.click(screen.getByRole("button", { name: "Minutos assistidos" }));
+  expect(container.querySelector("[data-destaque]")).not.toBeNull();
+  for (const nome of ["Comentários", "Curtidas", "Inscritos líquidos", "Visualizações engajadas"]) {
+    fireEvent.click(screen.getByRole("button", { name: nome }));
+    expect(container.querySelector("[data-destaque]")).toBeNull();
+  }
+});

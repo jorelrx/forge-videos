@@ -26,6 +26,7 @@ from forge.domain.mente_canal_experimentos import (
     AMOSTRA_MINIMA_CANAL,
     METRICAS_PUBLICO,
     calcular_placar,
+    medianas_do_canal,
     valores_publico,
 )
 from forge.infrastructure.config import Settings
@@ -382,14 +383,7 @@ def analise_compacta(analise: dict[str, Any]) -> dict[str, Any]:
 
 def _metricas_do_canal(canal_videos: list, formato: str) -> dict[str, Any]:
     """Mediana do canal por métrica de público, no formato, sem os filtros da tela."""
-    valores = [valores_publico(v) for v in canal_videos if v.formato == formato]
-    saida = {}
-    for nome in METRICAS_PUBLICO:
-        dados = [float(x[nome]) for x in valores if x[nome] is not None]
-        saida[nome] = {
-            "mediana": mediana(dados) if len(dados) >= AMOSTRA_MINIMA_CANAL else None, "n": len(dados),
-        }
-    return saida
+    return medianas_do_canal([v for v in canal_videos if v.formato == formato])
 
 
 def _mediana_das_curvas(curvas: list[list[float | None]]) -> list[float] | None:

@@ -394,6 +394,7 @@ def test_retencao_por_fluxo_longo(client, services, settings):
     assert por[kc]["n"] == 3 and len(por[kc]["mediana"]) == 100
     assert "videos" not in por[kc]
     assert por[kc]["mediana"][0] == pytest.approx(0.799)
+    assert por[kc]["mediana"][99] == pytest.approx(0.7)
     assert por[kg]["n"] == 2 and por[kg]["mediana"] is None
     assert len(por[kg]["videos"]) == 2 and len(por[kg]["videos"][0]["pontos"]) == 100
     assert corpo["retencao"]["canal"]["n"] == 5
@@ -409,3 +410,22 @@ def test_fluxo_traz_alvo_efetivo(client, services, settings):
     assert fluxos["gancho-inicial"]["metrica_alvo_efetiva"] == "retencao_abertura"
     assert fluxos["padrao"]["metrica_alvo_efetiva"] is None
     assert "abertura" in fluxos["padrao"]["publico"]
+
+
+def test_canal_metricas_iguais_ao_placar(client, services, settings):
+    dados = ((1000, 7, 13, 3, 0.8123), (1300, 11, 17, 4, 0.7011), (900, 5, 29, 2, 0.6377))
+    for i, (views, com, cur, ins, ab) in enumerate(dados):
+        _execucao(services, settings, video_id=f"q{i}")
+        _janela_completa(services, f"q{i}", views, comentarios=com, curtidas=cur, inscritos=ins,
+                         pct=41.337 + i)
+        _abertura(services, f"q{i}", ab)
+    canal = client.get(URL).json()["canal"]["metricas"]
+    entrada = next(
+        e for v in client.get(f"/api/canais/{CANAL}/mente/experimentos").json()["versoes"]
+        for e in v["placar"] if e["formato"] == "longo"
+    )
+    assert canal["curtidas_mil"]["mediana"] not in (None, round(canal["curtidas_mil"]["mediana"], 1))
+    assert canal["views_d7"]["mediana"] == entrada["d7"]["mediana_canal"]
+    for m in ("percentual_assistido", "comentarios_mil", "curtidas_mil", "inscritos_mil"):
+        assert canal[m]["mediana"] == entrada["d7"]["metricas"][m]["mediana_canal"], m
+    assert canal["retencao_abertura"]["mediana"] == entrada["abertura"]["mediana_canal"]

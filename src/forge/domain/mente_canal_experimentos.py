@@ -121,6 +121,15 @@ def valores_publico(video: VideoJanelas) -> dict[str, float | None]:
     return {nome: LEITORES_PUBLICO[nome](video) for nome in METRICAS_PUBLICO}
 
 
+def medianas_do_canal(do_formato: list[VideoJanelas]) -> dict[str, dict]:
+    """Mediana do canal por métrica de público, pela mesma regra e arredondamento do placar."""
+    saida = {}
+    for nome in METRICAS_PUBLICO:
+        base = _valores(do_formato, LEITORES_PUBLICO[nome])
+        saida[nome] = {"mediana": _estatistica([], base)["mediana_canal"], "n": len(base)}
+    return saida
+
+
 def _bloco(grupo: list[VideoJanelas], canal: list[VideoJanelas], formato: str, janela: str) -> dict:
     def views(v: VideoJanelas) -> int | None:
         return getattr(v, f"{janela}_views")

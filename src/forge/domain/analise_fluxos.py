@@ -57,7 +57,7 @@ def tempo_por_etapa(
     inicios: dict[str, int] = {}
 
     def fechar(etapa: str, inicio: datetime, fim: datetime) -> None:
-        minutos[etapa] = minutos.get(etapa, 0.0) + (fim - inicio).total_seconds() / 60
+        minutos[etapa] = minutos.get(etapa, 0.0) + max(0.0, (fim - inicio).total_seconds() / 60)
 
     for ev in eventos:
         sr = ev.stage_run_id

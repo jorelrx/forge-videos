@@ -113,3 +113,68 @@ def test_nova_tentativa_conta_reinicio():
     ])
     assert minutos == {"roteiro": 40.0}
     assert reinicios == {"roteiro": 1}
+
+
+def test_fecho_antes_do_inicio_vale_zero():
+    minutos, _ = tempo_por_etapa([
+        _ev("stage.started", _t(10, 30), "a", "audio"),
+        _ev("stage.succeeded", _t(10, 0), "a", "audio"),
+    ])
+    assert minutos == {"audio": 0.0}
+
+
+def test_ordem_das_dimensoes_vence_a_do_rotulo():
+    assert normalizar_dimensao("pauta / story") == ("story", "pauta")
+
+
+def test_pausa_fecha_dois_abertos():
+    minutos, _ = tempo_por_etapa([
+        _ev("stage.started", _t(10, 0), "a", "audio"),
+        _ev("stage.started", _t(10, 5), "i", "imagens"),
+        _ev("run.paused", _t(10, 20)),
+    ])
+    assert minutos == {"audio": 20.0, "imagens": 15.0}
+
+
+def test_interrupcao_fecha_dois_abertos_cada_um_no_seu_ultimo_evento():
+    minutos, _ = tempo_por_etapa([
+        _ev("stage.started", _t(10, 0), "a", "audio"),
+        _ev("stage.started", _t(10, 5), "i", "imagens"),
+        _ev("outro", _t(10, 40), "a"),
+        _ev("run.interrupted", _t(15, 0)),
+    ])
+    assert minutos == {"audio": 40.0, "imagens": 0.0}
+
+
+def test_retomada_apos_interrupcao_soma_as_duas_partes():
+    minutos, reinicios = tempo_por_etapa([
+        _ev("stage.started", _t(10, 0), "a", "audio"),
+        _ev("outro", _t(10, 30), "a"),
+        _ev("run.interrupted", _t(12, 0)),
+        _ev("stage.started", _t(13, 0), "a", "audio"),
+        _ev("stage.succeeded", _t(13, 10), "a", "audio"),
+    ])
+    assert minutos == {"audio": 40.0}
+    assert reinicios == {"audio": 1}
+
+
+def test_falha_fecha_o_intervalo():
+    minutos, _ = tempo_por_etapa([
+        _ev("stage.started", _t(10, 0), "a", "audio"),
+        _ev("stage.failed", _t(10, 7), "a", "audio"),
+    ])
+    assert minutos == {"audio": 7.0}
+
+
+def test_started_sem_stage_run_id_nao_conta():
+    minutos, reinicios = tempo_por_etapa([_ev("stage.started", _t(10, 0), None, "audio")])
+    assert (minutos, reinicios) == ({}, {})
+
+
+def test_eventos_fora_de_ordem_de_tempo_nao_sao_reordenados():
+    minutos, _ = tempo_por_etapa([
+        _ev("stage.succeeded", _t(10, 40), "a", "audio"),
+        _ev("stage.started", _t(10, 0), "a", "audio"),
+        _ev("stage.succeeded", _t(10, 10), "a", "audio"),
+    ])
+    assert minutos == {"audio": 10.0}

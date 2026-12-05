@@ -484,36 +484,99 @@ def test_placar_experimentos_compacto_cabe_no_limite(tmp_path, repo, sid):
     assert "instrucoes" not in texto and "raciocinio" not in texto
 
 
+def _cenario_real(db, settings, canal, *, fluxos=6):
+    """`fluxos` versões com vídeos publicados em longo e Short, janelas com todas as métricas."""
+    import json as _json
+    import uuid
+    from datetime import UTC, datetime
+
+    from forge.domain.fluxo_geracao import FluxoGeracao
+    from forge.repositories.metricas_video import MetricasVideoRepository
+    from forge.repositories.mente_canal_experimentos import ExperimentosRepository
+    from forge.services.publicacao import EstadoPublicacao, _gravar
+
+    agora = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)
+    repo_exp = ExperimentosRepository(db)
+    n = 0
+    for i in range(fluxos):
+        fluxo = FluxoGeracao(id=f"fluxo-{i}", nome=f"Fluxo {i}", descricao="d", instrucoes=f"texto {i}")
+        for formato in ("longo", "short"):
+            n += 1
+            run_id, vid, video_id = str(uuid.uuid4()), str(uuid.uuid4()), f"vid{n:04d}"
+            with db.transaction(immediate=True) as conn:
+                conn.execute(
+                    "INSERT INTO videos (id, tema, tese, created_at, updated_at) VALUES (?,?,?,?,?)",
+                    (vid, "t", None, agora.isoformat(), agora.isoformat()),
+                )
+                conn.execute(
+                    "INSERT INTO runs (id, video_id, status, priority, queue_position,"
+                    " config_snapshot_json, workflow_version, git_commit, created_at, canal_id)"
+                    " VALUES (?,?,?,?,?,?,?,?,?,?)",
+                    (run_id, vid, "completed", 50, n,
+                     _json.dumps({"fluxo_geracao": fluxo.model_dump(), "formato": formato}),
+                     1, "t", agora.isoformat(), canal),
+                )
+            run_dir = settings.studio_runs_dir / run_id
+            (run_dir / "video").mkdir(parents=True)
+            _gravar(run_dir, EstadoPublicacao(
+                etapa="concluida", titulo="T", video_id=video_id, canal_id=canal))
+            for janela in (7, 28):
+                repo_exp.salvar_janela(
+                    canal, video_id, janela, views=1000 + 137 * n, pct=31.37 + n / 3,
+                    origem="analytics", quando=agora,
+                    extras={"comentarios": 3 + n, "curtidas": 40 + 7 * n, "inscritos_ganhos": 2 + n},
+                )
+            with db.transaction(immediate=True) as conn:
+                MetricasVideoRepository(db).marcar_coleta(
+                    conn, canal, video_id, retencao_abertura=0.5 + n / 97)
+
+
 def test_placar_compacto_leva_metricas(tmp_path, repo, sid):
     import json as _json
-    from forge.domain.mente_canal_experimentos import NovoFluxoMente
     from forge.infrastructure.config import Settings
     from forge.services.mente_canal_execucao import LIMITE_SAIDA
-    from forge.services.mente_canal_experimentos import ExperimentosMente, compactar_versao
+    from forge.services.mente_canal_experimentos import ExperimentosMente
 
     settings = Settings(_env_file=None, studio_runs_dir=tmp_path / "runs",
-                        mente_canal_estudos_dir=tmp_path / "estudos",
-                        mente_canal_max_fluxos_experimentais=20)
+                        mente_canal_estudos_dir=tmp_path / "estudos")
+    _cenario_real(repo.db, settings, "UC1")
     real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
-    for i in range(3):
-        real.criar_fluxo(NovoFluxoMente(
-            nome=f"Exp {i}", descricao="d", instrucoes=f"instrução {i}", raciocinio="r"))
-    bloco = {"amostra": 4, "mediana": 3.0, "mediana_canal": 2.0, "razao": 1.5}
-    d = {"amostra": 4, "mediana": 1.0, "mediana_canal": 1.0, "razao": 1.0, "pct_mediana": 40.0,
-         "metricas": {m: dict(bloco) for m in
-                      ("percentual_assistido", "comentarios_mil", "curtidas_mil", "inscritos_mil")}}
-    v = next(x for x in real.placar() if x["origem"] == "mente")
-    v["placar"] = [{"formato": "longo", "confianca_maxima": "media", "d7": d, "d28": d,
-                    "abertura": dict(bloco), "videos": ["x"]}]
-    c = compactar_versao(v)["placar"][0]
-    assert set(c["d7"]["metricas"]) == {
-        "percentual_assistido", "comentarios_mil", "curtidas_mil", "inscritos_mil"}
-    assert c["abertura"] == bloco and "videos" not in c
     fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
                             experimentos=real)
     executar_ferramenta(repo, sid, fs, "placar_experimentos", {})
     saida = _ultimo_passo(repo, sid)["saida"]
-    assert len(_json.dumps(saida, ensure_ascii=False)) < LIMITE_SAIDA
+    texto = _json.dumps(saida, ensure_ascii=False)
+    assert len(texto) < LIMITE_SAIDA
+    assert _json.loads(texto) == saida
+    versoes = [v for v in saida["versoes"] if v["fluxo_id"].startswith("fluxo-")]
+    assert len(versoes) == 6 and all(len(v["placar"]) == 2 for v in versoes)
+    e = versoes[0]["placar"][0]
+    assert set(e["d7"]["metricas"]) == {
+        "percentual_assistido", "comentarios_mil", "curtidas_mil", "inscritos_mil"}
+    assert len(e["d7"]["metricas"]["comentarios_mil"]) == 3  # [amostra, mediana, razao]
+    assert "metricas" not in e["d28"]
+    assert len(e["abertura"]) == 3 and e["abertura"][1] == round(e["abertura"][1], 2)
+
+
+def test_analise_compacta_do_cenario_real_cabe_no_limite(tmp_path, repo):
+    import json as _json
+    from forge.infrastructure.config import Settings
+    from forge.services.analise_fluxos import analise_compacta, analise_do_canal
+    from forge.services.mente_canal_execucao import LIMITE_SAIDA
+
+    settings = Settings(_env_file=None, studio_runs_dir=tmp_path / "runs",
+                        mente_canal_estudos_dir=tmp_path / "estudos")
+    _cenario_real(repo.db, settings, "UC1")
+    for formato in ("longo", "short"):
+        analise = analise_do_canal(repo.db, settings, "UC1", formato=formato)
+        compacta = analise_compacta(analise)
+        assert len(compacta["versoes"]) >= 6
+        texto = _json.dumps(compacta, ensure_ascii=False)
+        assert len(texto) < LIMITE_SAIDA
+        assert _json.loads(texto) == compacta
+        v = next(x for x in compacta["versoes"] if x["fluxo_id"] == "fluxo-0")
+        assert len(v["abertura"]) == 3
+        assert len(v["d7"]["metricas"]["inscritos_mil"]) == 3
 
 
 def test_criar_fluxo_valida_a_entrada(repo, sid):

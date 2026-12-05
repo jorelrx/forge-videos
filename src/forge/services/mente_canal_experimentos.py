@@ -173,11 +173,20 @@ class BasePublico:
 def compactar_versao(v: dict) -> dict:
     """Uma versão do `placar()` em forma enxuta (sem instruções, descrição, raciocínio, runs)."""
 
-    def janela(b: dict) -> dict:
-        return {
-            **{k: b[k] for k in ("amostra", "mediana", "mediana_canal", "razao", "pct_mediana")},
-            "metricas": b["metricas"],
-        }
+    def enxuta(e: dict) -> dict:
+        return {k: e[k] for k in ("amostra", "mediana", "razao")}
+
+    def trinca(e: dict) -> list:
+        """[amostra, mediana, razao]: a forma mais curta, para o placar caber no limite de saída."""
+        return [e["amostra"], e["mediana"], e["razao"]]
+
+    def janela(b: dict, com_metricas: bool = False) -> dict:
+        saida = {k: b[k] for k in ("amostra", "mediana", "mediana_canal", "razao", "pct_mediana")}
+        for k in ("mediana", "mediana_canal", "pct_mediana"):  # sem cauda de ponto flutuante
+            saida[k] = round(saida[k], 2) if saida[k] is not None else None
+        if com_metricas:
+            saida["metricas"] = {nome: trinca(m) for nome, m in b["metricas"].items()}
+        return saida
 
     return {
         **{k: v[k] for k in ("fluxo_id", "versao", "nome", "estado", "origem",
@@ -186,7 +195,8 @@ def compactar_versao(v: dict) -> dict:
         "runs_com_video": sum(1 for r in v["runs"] if r["video_id"]),
         "placar": [
             {"formato": e["formato"], "confianca_maxima": e["confianca_maxima"],
-             "d7": janela(e["d7"]), "d28": janela(e["d28"]), "abertura": e["abertura"]}
+             "d7": janela(e["d7"], True), "d28": enxuta(janela(e["d28"])),
+             "abertura": trinca(e["abertura"])}
             for e in v["placar"]
         ],
     }

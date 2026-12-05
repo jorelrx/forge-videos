@@ -336,6 +336,19 @@ def _notas_top(notas: dict[str, Any], quantas: int = 5) -> list[dict[str, Any]]:
     ]
 
 
+def _enxuta(e: dict[str, Any]) -> list[Any]:
+    """[amostra, mediana, razao], a forma curta que cabe no limite de saída da Mente."""
+    return [e["amostra"], e["mediana"], e["razao"]]
+
+
+def _d7_compacto(d7: dict[str, Any]) -> dict[str, Any]:
+    """O bloco de D+7 como era, mais as métricas novas só com amostra, mediana e razão."""
+    saida = {k: v for k, v in d7.items() if k != "metricas"}
+    if "metricas" in d7:
+        saida["metricas"] = {nome: _enxuta(m) for nome, m in d7["metricas"].items()}
+    return saida
+
+
 def analise_compacta(analise: dict[str, Any]) -> dict[str, Any]:
     """O que a Mente lê: uma linha por versão, sem instruções, pontos nem listas de execuções.
 
@@ -349,8 +362,8 @@ def analise_compacta(analise: dict[str, Any]) -> dict[str, Any]:
             "gerados": p["gerados"], "concluidos": p["concluidos"], "falhas": p["falhas"],
             "rodadas": p["rodadas"], "minutos_maquina": p["minutos_maquina"], "tokens": p["tokens"],
             "notas_top": _notas_top(p["notas"]),
-            "confianca_maxima": pub["confianca_maxima"], "d7": pub["d7"],
-            "abertura": pub.get("abertura", _ESTATISTICA_VAZIA),
+            "confianca_maxima": pub["confianca_maxima"], "d7": _d7_compacto(pub["d7"]),
+            "abertura": _enxuta(pub.get("abertura", _ESTATISTICA_VAZIA)),
         })
     return {"formato": analise["formato"], "versoes": versoes}
 

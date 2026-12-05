@@ -88,8 +88,8 @@ def _estatistica(do_grupo: list[float], base: list[float], casas: int = 2) -> di
     med_canal = mediana(base) if len(base) >= AMOSTRA_MINIMA_CANAL else None
     return {
         "amostra": len(do_grupo),
-        "mediana": med,
-        "mediana_canal": med_canal,
+        "mediana": round(med, casas) if med is not None else None,
+        "mediana_canal": round(med_canal, casas) if med_canal is not None else None,
         "razao": round(med / med_canal, casas) if med is not None and med_canal else None,
     }
 

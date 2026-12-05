@@ -28,6 +28,16 @@ def _pub(dias: float) -> str:
     return (AGORA - timedelta(days=dias)).isoformat().replace("+00:00", "Z")
 
 
+def _leitura(views=100, pct=40.0, **extras):
+    """Leitura de janela com as dez métricas, como a fonte real devolve."""
+    base = {
+        "views": views, "views_engajadas": views, "minutos": 10, "duracao_media_s": 30,
+        "percentual_assistido": pct, "curtidas": 5, "comentarios": 1, "compartilhamentos": 2,
+        "inscritos_ganhos": 3, "inscritos_perdidos": 1,
+    }
+    return {**base, **extras}
+
+
 class Fonte:
     def __init__(self, catalogo, janelas=None, duracoes=None):
         self._catalogo = catalogo
@@ -42,7 +52,7 @@ class Fonte:
     def janela(self, video_id, inicio, fim):
         n = (fim - inicio).days + 1
         self.lidas.append((video_id, n))
-        return self.janelas.get((video_id, n), {"views": 100, "percentual_assistido": 40.0})
+        return self.janelas.get((video_id, n), _leitura(100, 40.0))
 
     def videos(self, ids):
         self.lotes.append(list(ids))
@@ -254,7 +264,7 @@ def test_manual_entra_sem_analytics(db, settings):
 
     # a janela fecha: a leitura do Analytics sobrescreve a manual
     cat = [{**cat[0], "publicado_em": _pub(10)}]
-    svc.atualizar_janelas(Fonte(cat, janelas={("vM", 7): {"views": 120, "percentual_assistido": 38.0}}))
+    svc.atualizar_janelas(Fonte(cat, janelas={("vM", 7): _leitura(120, 38.0)}))
     linha = svc._repo.janelas(C)[("vM", 7)]
     assert (linha["origem"], linha["views"]) == ("analytics", 120)
     # e a manual não volta por cima
@@ -383,7 +393,11 @@ def test_fonte_real_sem_linha_de_total_grava_zero_views():
 
     from datetime import date
     r = _FonteReal(Ctx()).janela("v", date(2026, 11, 1), date(2026, 11, 7))
-    assert r == {"views": 0, "percentual_assistido": None}
+    assert r == {
+        "views": 0, "views_engajadas": 0, "minutos": 0, "duracao_media_s": None,
+        "percentual_assistido": None, "curtidas": 0, "comentarios": 0, "compartilhamentos": 0,
+        "inscritos_ganhos": 0, "inscritos_perdidos": 0,
+    }
 
 
 def test_atualizar_prazo_para_leituras_e_conta_pendentes(db, settings):
@@ -462,3 +476,124 @@ def test_base_publico_tem_as_runs_da_amostra_e_o_canal(db, settings):
     assert (b.formato, b.autor, b.video_id, b.versao) == ("short", "mente", "v2", versao_fluxo(None))
     formatos = {v.video_id: v.formato for v in base.canal}
     assert formatos["v1"] == "longo" and formatos["v2"] == "short"
+
+
+_DEZ = {
+    "views", "engagedViews", "estimatedMinutesWatched", "averageViewDuration",
+    "averageViewPercentage", "likes", "comments", "shares", "subscribersGained",
+    "subscribersLost",
+}
+
+
+def test_fonte_real_pede_as_dez_metricas_numa_consulta():
+    from datetime import date
+
+    from forge.services.mente_canal_experimentos import _FonteReal
+
+    pedidos = []
+
+    class Analytics:
+        def consultar(self, canal, inicio, fim, metricas, **kw):
+            pedidos.append(set(metricas))
+            return [{
+                "views": 90, "views_engajadas": 80, "minutos": 12, "duracao_media": 33,
+                "percentual_assistido": 41.5, "curtidas": 7, "comentarios": 2,
+                "compartilhamentos": 1, "inscritos_ganhos": 4, "inscritos_perdidos": 1,
+            }]
+
+    class Ctx:
+        analytics, canal = Analytics(), C
+
+    r = _FonteReal(Ctx()).janela("v", date(2026, 11, 1), date(2026, 11, 7))
+    assert pedidos == [_DEZ]
+    assert r == _leitura(90, 41.5, views_engajadas=80, minutos=12, duracao_media_s=33,
+                         curtidas=7, comentarios=2, compartilhamentos=1,
+                         inscritos_ganhos=4, inscritos_perdidos=1)
+
+
+def test_fonte_real_400_repete_sem_as_duas_medias():
+    from datetime import date
+
+    from forge.services.mente_canal_experimentos import _FonteReal
+
+    pedidos = []
+
+    class Analytics:
+        def consultar(self, canal, inicio, fim, metricas, **kw):
+            pedidos.append(set(metricas))
+            if "averageViewDuration" in metricas:
+                raise YouTubeError("400", status=400)
+            return [{"views": 90, "views_engajadas": 80, "minutos": 12, "curtidas": 7,
+                     "comentarios": 2, "compartilhamentos": 1, "inscritos_ganhos": 4,
+                     "inscritos_perdidos": 1}]
+
+    class Ctx:
+        analytics, canal = Analytics(), C
+
+    r = _FonteReal(Ctx()).janela("v", date(2026, 11, 1), date(2026, 11, 7))
+    assert pedidos == [_DEZ, _DEZ - {"averageViewDuration", "averageViewPercentage"}]
+    assert r["duracao_media_s"] is None and r["percentual_assistido"] is None
+    assert r["views"] == 90 and r["views_engajadas"] == 80
+
+
+def test_janela_lida_grava_as_dez_metricas(db, settings):
+    cat = _catalogo(db, [("v1", 10)])
+    svc = _svc(db, settings)
+    svc.atualizar_janelas(Fonte(cat, janelas={("v1", 7): _leitura(
+        90, 41.5, views_engajadas=80, minutos=12, duracao_media_s=33, curtidas=7,
+        comentarios=2, compartilhamentos=1, inscritos_ganhos=4, inscritos_perdidos=1)}))
+    linha = svc._repo.janelas(C)[("v1", 7)]
+    assert (linha["views"], linha["views_engajadas"], linha["minutos"], linha["duracao_media_s"],
+            linha["percentual_assistido"], linha["curtidas"], linha["comentarios"],
+            linha["compartilhamentos"], linha["inscritos_ganhos"],
+            linha["inscritos_perdidos"]) == (90, 80, 12, 33, 41.5, 7, 2, 1, 4, 1)
+
+
+def test_janela_antiga_sem_as_colunas_novas_e_relida_uma_vez(db, settings):
+    cat = _catalogo(db, [("v1", 10)])
+    svc = _svc(db, settings)
+    svc._repo.salvar_janela(C, "v1", 7, views=50, pct=None, origem="analytics", quando=AGORA)
+    fonte = Fonte(cat)
+    r = svc.atualizar_janelas(fonte)
+    assert fonte.lidas == [("v1", 7)] and r["gravadas"] == 1
+    assert svc._repo.janelas(C)[("v1", 7)]["views_engajadas"] == 100
+    fonte2 = Fonte(cat)
+    r = svc.atualizar_janelas(fonte2)
+    assert fonte2.lidas == [] and r["pendentes"] == 0
+
+
+def test_janela_manual_nao_e_candidata_de_releitura(db, settings):
+    cat = _catalogo(db, [("v1", 10)])
+    svc = _svc(db, settings)
+    svc._repo.salvar_janela(C, "v1", 7, views=50, pct=None, origem="manual", quando=AGORA)
+    fonte = Fonte(cat)
+    svc.atualizar_janelas(fonte)
+    # manual com janela fechada continua candidata como sempre (Analytics a substitui)
+    assert fonte.lidas == [("v1", 7)]
+    assert svc._repo.janelas(C)[("v1", 7)]["origem"] == "analytics"
+
+
+def test_nunca_lidas_vem_antes_das_releituras_no_teto(db, settings):
+    cat = _catalogo(db, [("antigo", 20), ("novo", 10)])
+    svc = _svc(db, settings)
+    svc.settings.mente_canal_max_janelas_atualizacao = 1
+    svc._repo.salvar_janela(C, "antigo", 7, views=50, pct=None, origem="analytics", quando=AGORA)
+    fonte = Fonte(cat)
+    r = svc.atualizar_janelas(fonte)
+    assert fonte.lidas == [("novo", 7)]
+    # a releitura de antigo D+7 e a D+28 nunca lida de antigo ficam de fora do teto
+    assert r["pendentes"] >= 1
+    fonte2 = Fonte(cat)
+    svc.atualizar_janelas(fonte2)
+    assert fonte2.lidas == [("antigo", 7)]
+
+
+def test_placar_nao_ganha_chaves_novas(db, settings):
+    svc = _svc(db, settings)
+    _run(db, settings, {"fluxo_geracao": COMENTARIOS.model_dump()}, video_id="vP")
+    _catalogo(db, [("vP", 40)])
+    svc._repo.salvar_janela(C, "vP", 7, views=10, pct=None, origem="analytics", quando=AGORA,
+                            extras={"views_engajadas": 9})
+    versao = next(v for v in svc.placar() if v["fluxo_id"] == "comentarios")
+    d7 = versao["placar"][0]["d7"]
+    assert not any(k in d7 for k in ("views_engajadas", "curtidas", "minutos"))

@@ -18,6 +18,12 @@ from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.services.atividades import registrar_marco
 
 
+COLUNAS_JANELA_EXTRAS = (
+    "views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
+    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos",
+)
+
+
 def _versao(row) -> dict:
     d = dict(row)
     d["licoes"] = json.loads(d.pop("licoes_json"))
@@ -158,17 +164,24 @@ class ExperimentosRepository:
         pct: float | None,
         origem: Literal["analytics", "manual"],
         quando: datetime,
+        extras: dict | None = None,
     ) -> None:
-        """Leitura manual nunca sobrescreve a do Analytics."""
+        """Leitura manual nunca sobrescreve a do Analytics. `extras` leva as métricas novas."""
+        extras = extras or {}
+        valores = [extras.get(c) for c in COLUNAS_JANELA_EXTRAS]
+        colunas = "".join(f", {c}" for c in COLUNAS_JANELA_EXTRAS)
+        interrog = ", ?" * len(COLUNAS_JANELA_EXTRAS)
+        atualiza = "".join(f", {c}=excluded.{c}" for c in COLUNAS_JANELA_EXTRAS)
         with self.db.transaction(immediate=True) as conn:
             conn.execute(
                 "INSERT INTO mente_canal_janelas (canal_id, video_id, janela, views, "
-                "percentual_assistido, origem, lido_em) VALUES (?, ?, ?, ?, ?, ?, ?) "
+                f"percentual_assistido, origem, lido_em{colunas}) "
+                f"VALUES (?, ?, ?, ?, ?, ?, ?{interrog}) "
                 "ON CONFLICT(canal_id, video_id, janela) DO UPDATE SET views=excluded.views, "
-                "percentual_assistido=excluded.percentual_assistido, origem=excluded.origem, "
-                "lido_em=excluded.lido_em "
+                f"percentual_assistido=excluded.percentual_assistido, origem=excluded.origem, "
+                f"lido_em=excluded.lido_em{atualiza} "
                 "WHERE excluded.origem='analytics' OR mente_canal_janelas.origem='manual'",
-                (canal, video_id, janela, views, pct, origem, _instante(quando)),
+                (canal, video_id, janela, views, pct, origem, _instante(quando), *valores),
             )
 
     def janelas(self, canal: str) -> dict[tuple[str, int], dict]:

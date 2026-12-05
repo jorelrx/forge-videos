@@ -26,7 +26,10 @@ from forge.infrastructure.config import Settings
 from forge.infrastructure.logging import get_logger
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
-from forge.repositories.mente_canal_experimentos import ExperimentosRepository
+from forge.repositories.mente_canal_experimentos import (
+    COLUNAS_JANELA_EXTRAS,
+    ExperimentosRepository,
+)
 from forge.repositories.operacao import OperacaoRepository
 from forge.services import insights_canal
 from forge.services.desempenho import ler_desempenho
@@ -60,6 +63,16 @@ def versao_da_run(snapshot: dict) -> tuple[str, str]:
     return fluxo.id, fluxo.versao
 
 
+# métrica do Analytics -> campo da leitura de janela (e coluna de `mente_canal_janelas`)
+_METRICAS_JANELA = {
+    "views": "views", "engagedViews": "views_engajadas", "estimatedMinutesWatched": "minutos",
+    "averageViewDuration": "duracao_media_s", "averageViewPercentage": "percentual_assistido",
+    "likes": "curtidas", "comments": "comentarios", "shares": "compartilhamentos",
+    "subscribersGained": "inscritos_ganhos", "subscribersLost": "inscritos_perdidos",
+}
+_MEDIAS = ("averageViewDuration", "averageViewPercentage")
+
+
 class FonteJanelas(Protocol):
     def catalogo(self) -> list[dict]: ...
     def janela(self, video_id: str, inicio: date, fim: date) -> dict | None: ...
@@ -81,20 +94,26 @@ class _FonteReal:
         return [dict(r) for r in rows]
 
     def janela(self, video_id: str, inicio: date, fim: date) -> dict | None:
-        """Totais da janela. O Analytics omite dias sem views: sem linha = 0 views."""
+        """Totais da janela, as dez métricas numa consulta. Sem linha de total, tudo vale 0
+        (o Analytics omite dias sem views), menos as duas médias, que ficam nulas."""
         ctx = self._ctx
-        total = ctx.analytics.consultar(ctx.canal, inicio, fim, ("views",), video=video_id)
-        views = next(iter(total), {}).get(UNIDADES["views"][0]) or 0
-        pct = None
+        metricas = tuple(_METRICAS_JANELA)
         try:
-            total = ctx.analytics.consultar(
-                ctx.canal, inicio, fim, ("averageViewPercentage",), video=video_id
-            )
-            pct = next(iter(total), {}).get(UNIDADES["averageViewPercentage"][0])
+            total = ctx.analytics.consultar(ctx.canal, inicio, fim, metricas, video=video_id)
         except YouTubeError as erro:
             if erro.status != 400:
                 raise
-        return {"views": views, "percentual_assistido": pct}
+            # As médias podem ser recusadas: repete sem elas e as guarda nulas.
+            total = ctx.analytics.consultar(
+                ctx.canal, inicio, fim,
+                tuple(m for m in metricas if m not in _MEDIAS), video=video_id,
+            )
+        linha = next(iter(total), {})
+        saida = {}
+        for metrica, campo in _METRICAS_JANELA.items():
+            valor = linha.get(UNIDADES[metrica][0])
+            saida[campo] = valor if metrica in _MEDIAS else (valor or 0)
+        return saida
 
     def videos(self, ids: list[str]) -> Coleta[list[dict]]:
         return coletor_real(self._ctx.youtube).videos(ids)
@@ -355,14 +374,24 @@ class ExperimentosMente:
             for n in (7, 28):
                 ultimo = primeiro + timedelta(days=n - 1)
                 existente = lidas_db.get((video["video_id"], n))
-                if ultimo < limite and (existente is None or existente["origem"] != "analytics"):
-                    candidatas.append((video["publicado_em"], n, video["video_id"], primeiro, ultimo))
+                if ultimo >= limite:
+                    continue
+                # Janela `analytics` gravada sem as colunas novas espera uma releitura (uma só).
+                reler = (
+                    existente is not None and existente["origem"] == "analytics"
+                    and existente.get("views_engajadas") is None
+                )
+                if existente is None or existente["origem"] != "analytics" or reler:
+                    candidatas.append(
+                        (video["publicado_em"], n, video["video_id"], primeiro, ultimo, reler)
+                    )
         # Vídeos de runs primeiro: são os que o placar precisa; depois o resto, do mais antigo.
         de_run = {r.video_id for r in runs if r.video_id}
-        candidatas.sort(key=lambda c: (c[2] not in de_run, _instante(c[0]), c[2], c[1]))
+        # Nunca lidas antes das releituras, para o teto não ser gasto relendo o passado.
+        candidatas.sort(key=lambda c: (c[5], c[2] not in de_run, _instante(c[0]), c[2], c[1]))
 
         lidas = gravadas = 0
-        for _, n, video_id, primeiro, ultimo in candidatas[: self.settings.mente_canal_max_janelas_atualizacao]:
+        for _, n, video_id, primeiro, ultimo, _reler in candidatas[: self.settings.mente_canal_max_janelas_atualizacao]:
             if esgotado():
                 break
             lidas += 1
@@ -381,7 +410,9 @@ class ExperimentosMente:
                 continue
             self._repo.salvar_janela(
                 self.canal, video_id, n, views=leitura["views"],
-                pct=leitura["percentual_assistido"], origem="analytics", quando=self.agora(),
+                pct=leitura.get("percentual_assistido"), origem="analytics",
+                quando=self.agora(),
+                extras={c: leitura.get(c) for c in COLUNAS_JANELA_EXTRAS},
             )
             gravadas += 1
         resultado = {

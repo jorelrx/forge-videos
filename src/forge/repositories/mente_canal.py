@@ -18,7 +18,7 @@ from forge.domain.mente_canal import (
 )
 from forge.domain.atividade import marco_mente_estado, marco_sessao_mente
 from forge.infrastructure.logging import get_logger
-from forge.services.atividades import registrar
+from forge.services.atividades import registrar_marco
 
 log = get_logger(__name__)
 
@@ -60,9 +60,9 @@ def liberar_sessoes_orfas(db) -> int:
             (agora,),
         ).rowcount
         for presa in presas:
-            marco = _marco_da_sessao(presa, "falhou", presa["ferramentas"], presa["custo_usd"], quando, "interrompida", None)
-            if marco is not None:
-                registrar(conn, marco)
+            registrar_marco(conn, lambda presa=presa: _marco_da_sessao(
+                presa, "falhou", presa["ferramentas"], presa["custo_usd"], quando, "interrompida", None,
+            ))
         return varridas
 
 
@@ -133,7 +133,7 @@ class MenteRepository:
                 (canal, conta, _agora()),
             )
             evento_id = self._evento(conn, canal, conta, "ativar")
-            registrar(conn, marco_mente_estado(str(evento_id), "ativar", canal, conta, datetime.now(UTC)))
+            registrar_marco(conn, lambda: marco_mente_estado(str(evento_id), "ativar", canal, conta, datetime.now(UTC)))
         return self.estado(canal)  # type: ignore[return-value]
 
     def _definir_pausa(self, canal: str, conta: str, pausada: bool) -> None:
@@ -145,7 +145,7 @@ class MenteRepository:
                 raise KeyError(canal)
             acao = "pausar" if pausada else "retomar"
             evento_id = self._evento(conn, canal, conta, acao)
-            registrar(conn, marco_mente_estado(str(evento_id), acao, canal, conta, datetime.now(UTC)))
+            registrar_marco(conn, lambda: marco_mente_estado(str(evento_id), acao, canal, conta, datetime.now(UTC)))
 
     def pausar(self, canal: str, conta: str) -> None:
         self._definir_pausa(canal, conta, True)
@@ -262,11 +262,9 @@ class MenteRepository:
                     erro_codigo, erro, quando.isoformat(), sessao_id,
                 ),
             )
-            marco = _marco_da_sessao(
+            registrar_marco(conn, lambda: _marco_da_sessao(
                 row, estado, row["ferramentas"] + uso.ferramentas, custo, quando, erro_codigo, erro,
-            )
-            if marco is not None:
-                registrar(conn, marco)
+            ))
         return True
 
     def adicionar_mensagem(self, sessao_id: str, papel: str, texto: str) -> None:

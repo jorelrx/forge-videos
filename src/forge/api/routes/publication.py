@@ -192,7 +192,7 @@ def get_performance(run_id: str, request: Request) -> dict:
 def _marco_do_desempenho(request: Request, run_dir: Path, estado, desempenho, payload: Medicao) -> None:
     """Marco da medição manual: o instante é o `registrado_em` que `salvar_medicao` gravou."""
     from forge.domain.atividade import ler_instante, marco_desempenho_registrado
-    from forge.services.atividades import dados_da_execucao, registrar
+    from forge.services.atividades import dados_da_execucao, registrar_marco
 
     try:
         banco = request.app.state.services.commands.db
@@ -201,7 +201,7 @@ def _marco_do_desempenho(request: Request, run_dir: Path, estado, desempenho, pa
         if dados is None:
             return
         registrada = next(m for m in desempenho.medicoes if m.janela == payload.janela)
-        registrar(banco, marco_desempenho_registrado(
+        registrar_marco(banco, lambda: marco_desempenho_registrado(
             run_dir.name, estado.canal_id or dados.canal_id, estado.video_id, estado.titulo,
             payload.janela, payload.visualizacoes, ler_instante(registrada.registrado_em),
             conta_atual(request)))

@@ -303,17 +303,16 @@ def _registrar_marco(settings, run_dir: Path, estado: EstadoPublicacao, construi
 
         from forge.domain.atividade import ler_instante
         from forge.repositories.connection import Database
-        from forge.services.atividades import dados_da_execucao, registrar
+        from forge.services.atividades import dados_da_execucao, registrar_marco
 
         banco = Database(db_path)
         with banco.connection() as conn:
             dados = dados_da_execucao(conn, Path(run_dir).name)
         if dados is None:
             return
-        marco = construir(
+        registrar_marco(banco, lambda: construir(
             dados, estado.canal_id or dados.canal_id, ler_instante(estado.atualizado_em),
-            ZoneInfo(settings.mente_canal_fuso))
-        registrar(banco, marco)
+            ZoneInfo(settings.mente_canal_fuso)))
     except Exception as erro:  # noqa: BLE001 — o diário nunca derruba a publicação
         log.warning("atividade_nao_registrada", run=Path(run_dir).name, erro=str(erro))
 

@@ -37,7 +37,7 @@ from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
-from forge.services.atividades import registrar
+from forge.services.atividades import registrar_marco
 from forge.services.board_criativo import snapshot_de_pauta
 from forge.services.acervo import Acervo, AcervoIndisponivel, Livro, Passagem
 from forge.services.control_plane import ControlPlaneService
@@ -740,7 +740,7 @@ class PlanoMente:
         detalhe = {"run_id": run_id, "video_id": publicacao.video_id, "publicar_em": publicacao.publicar_em}
         evento_id = MenteRepository(self.db).registrar_evento(
             self.canal, conta, "agendamento_cancelado", json.dumps(detalhe, ensure_ascii=False))
-        registrar(self.db, marco_agendamento_cancelado(
+        registrar_marco(self.db, lambda: marco_agendamento_cancelado(
             str(evento_id), run_id, self.canal, publicacao.video_id, publicacao.titulo,
             publicacao.publicar_em, self.agora(), conta))
         log.info("mente_canal_agendamento_cancelado", canal=self.canal, **detalhe)

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from forge.domain.atividade import Ator, marco_lote_shorts, marco_proposta_short
 from forge.domain.shorts import Descarte, PropostaShort
-from forge.services.atividades import dados_da_execucao, registrar
+from forge.services.atividades import dados_da_execucao, registrar_marco
 
 
 class LoteEmAndamento(ValueError):
@@ -52,7 +52,7 @@ def _marco_do_lote(
     """Marco do desfecho do lote, na transação do chamador; execução sem canal não grava."""
     dados = dados_da_execucao(conn, run_id)
     if dados is not None:
-        registrar(conn, marco_lote_shorts(
+        registrar_marco(conn, lambda: marco_lote_shorts(
             lote_id, run_id, dados.canal_id, dados.tema, propostas, erro, datetime.now(UTC),
         ))
 
@@ -210,7 +210,7 @@ class ShortsRepository:
             gancho = PropostaShort.model_validate_json(row["proposta_json"]).gancho
         except ValueError:  # proposta ilegível: o marco sai sem gancho, a decisão segue
             gancho = None
-        registrar(conn, marco_proposta_short(
+        registrar_marco(conn, lambda: marco_proposta_short(
             proposta_id, aprovada, lote["run_id"], dados.canal_id, gancho, datetime.now(UTC),
             ator, conta_id,
         ))

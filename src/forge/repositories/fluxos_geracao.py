@@ -4,7 +4,7 @@ from uuid import uuid4
 from forge.domain.atividade import marco_fluxo_criado
 from forge.domain.fluxo_geracao import FLUXOS_INICIAIS, FluxoGeracao, NovoFluxoGeracao
 from forge.repositories.connection import Database
-from forge.services.atividades import registrar
+from forge.services.atividades import registrar_marco
 
 
 class FluxosGeracaoRepository:
@@ -42,7 +42,7 @@ class FluxosGeracaoRepository:
             )
             # A tabela não guarda data: o instante do marco é o do INSERT.
             if canal_id:
-                registrar(conn, marco_fluxo_criado(
+                registrar_marco(conn, lambda: marco_fluxo_criado(
                     canal_id, fluxo.id, fluxo.versao, fluxo.nome, datetime.now(UTC), "criador", conta_id=conta_id,
                 ))
         return fluxo

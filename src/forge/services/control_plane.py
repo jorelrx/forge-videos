@@ -43,7 +43,7 @@ from forge.domain.atividade import (
     marco_video_editado,
 )
 from forge.infrastructure.logging import get_logger
-from forge.services.atividades import dados_da_execucao, registrar
+from forge.services.atividades import dados_da_execucao, registrar_marco
 from forge.services.maquina_estados import TransicaoInvalida, mudar_etapa, mudar_run
 
 logger = get_logger(__name__)
@@ -238,7 +238,7 @@ class ControlPlaneService:
             run_id=run.id,
         )
         if canal_id is not None:
-            registrar(conn, marco_video_criado(
+            registrar_marco(conn, lambda: marco_video_criado(
                 run.id, canal_id, tema, config_snapshot, run.created_at, conta_id,
             ))
         return video, run
@@ -485,7 +485,7 @@ class ControlPlaneService:
             )
             dados = dados_da_execucao(conn, run_id)
             if dados is not None:
-                registrar(conn, marco_etapa_refeita(
+                registrar_marco(conn, lambda: marco_etapa_refeita(
                     command.id, run_id, dados.canal_id, dados.tema, dados.snapshot,
                     stage.value, self.now(), conta_id,
                 ))
@@ -593,7 +593,7 @@ class ControlPlaneService:
             )
             dados = dados_da_execucao(conn, run_id)
             if dados is not None:
-                registrar(conn, marco_video_editado(
+                registrar_marco(conn, lambda: marco_video_editado(
                     command.id, run_id, dados.canal_id, dados.tema, dados.snapshot,
                     mudou, self.now(), conta_id,
                 ))
@@ -664,7 +664,7 @@ class ControlPlaneService:
                 )
                 dados = dados_da_execucao(conn, run.id)
                 if dados is not None:
-                    registrar(conn, marco_video_cancelado(
+                    registrar_marco(conn, lambda: marco_video_cancelado(
                         run.id, dados.canal_id, dados.tema, dados.snapshot,
                         cancelada.finished_at, conta_id,
                     ))

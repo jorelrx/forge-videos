@@ -14,7 +14,7 @@ from forge.domain.mente_canal_plano import (
     resolver as resolver_estado,
 )
 from forge.repositories.mente_canal import MenteRepository, _instante, _json
-from forge.services.atividades import registrar
+from forge.services.atividades import registrar_marco
 
 
 def _decisao(row: sqlite3.Row) -> dict:
@@ -52,7 +52,7 @@ class PlanoRepository:
             )
             if cursor.rowcount:
                 row = conn.execute("SELECT * FROM mente_canal_decisoes WHERE id=?", (novo_id,)).fetchone()
-                registrar(conn, marco_decisao_criada(
+                registrar_marco(conn, lambda: marco_decisao_criada(
                     novo_id, canal, tipo, titulo, quando, run_id, fluxo_id, versao, sessao_id,
                 ))
                 return _decisao(row), True
@@ -169,7 +169,7 @@ class PlanoRepository:
                     "fluxo_id": row["fluxo_id"], "versao": row["versao"], "motivo": motivo,
                 }),
             )
-            registrar(conn, marco_decisao_resolvida(
+            registrar_marco(conn, lambda: marco_decisao_resolvida(
                 decisao_id, canal, row["tipo"], novo, row["titulo"], motivo, conta, quando,
                 row["run_id"], row["fluxo_id"], row["versao"],
             ))

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from typing import Any
@@ -75,6 +76,28 @@ def registrar(alvo: sqlite3.Connection | Database, marco: Marco) -> bool:
     except sqlite3.Error as erro:
         log.warning("atividade_nao_registrada", chave=marco.chave, erro=str(erro))
         return False
+
+
+def registrar_marco(
+    alvo: sqlite3.Connection | Database, construir: Callable[[], Marco | None]
+) -> bool:
+    """Monta e grava o marco sob uma só proteção: nem o construtor nem a gravação levantam.
+
+    `construir` devolvendo `None` é "nada a registrar" (sem log). Exceção do construtor vira
+    o log `atividade_nao_registrada`; a transação da ação segue intacta.
+    """
+    try:
+        marco = construir()
+    except Exception as erro:  # noqa: BLE001 - registro nunca derruba a ação
+        log.warning(
+            "atividade_nao_registrada",
+            erro=str(erro),
+            construtor=getattr(construir, "__qualname__", repr(construir)),
+        )
+        return False
+    if marco is None:
+        return False
+    return registrar(alvo, marco)
 
 
 @dataclass(frozen=True)

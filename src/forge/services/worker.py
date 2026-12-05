@@ -32,7 +32,7 @@ from forge.repositories.connection import Database
 from forge.repositories.eventos import EventosRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.infrastructure.logging import get_logger
-from forge.services.atividades import dados_da_execucao, registrar
+from forge.services.atividades import dados_da_execucao, registrar_marco
 from forge.services.control_plane import ControlPlaneService
 from forge.services.maquina_estados import mudar_etapa, mudar_run
 from forge.services.redacao import Redactor
@@ -656,7 +656,7 @@ class StudioWorker:
             )
             dados = dados_da_execucao(conn, run.id)
             if dados is not None:
-                registrar(conn, marco_video_falhou(
+                registrar_marco(conn, lambda: marco_video_falhou(
                     run.id, dados.canal_id, dados.tema, dados.snapshot,
                     falha[0].stage_run.stage.value, result.failure_code,
                     result.failure_message, now,
@@ -725,7 +725,7 @@ class StudioWorker:
                 )
                 dados = dados_da_execucao(conn, run.id)
                 if dados is not None:
-                    registrar(conn, marco_video_concluido(
+                    registrar_marco(conn, lambda: marco_video_concluido(
                         run.id, dados.canal_id, dados.tema, dados.snapshot, now,
                     ))
                 return finished_run

@@ -15,7 +15,7 @@ from forge.domain.mente_canal_experimentos import (
 )
 from forge.repositories.mente_canal import MenteRepository, _instante, _json
 from forge.repositories.mente_canal_estudos import EstudosRepository
-from forge.services.atividades import registrar
+from forge.services.atividades import registrar_marco
 
 
 def _versao(row) -> dict:
@@ -80,7 +80,7 @@ class ExperimentosRepository:
                      "sessao_id": sessao_id, "em": _instante(quando)},
                     conn=conn,
                 )
-            registrar(conn, marco_fluxo_criado(
+            registrar_marco(conn, lambda: marco_fluxo_criado(
                 canal, fluxo.id, fluxo.versao, fluxo.nome, quando, "mente", sessao_id=sessao_id,
             ))
 
@@ -124,7 +124,7 @@ class ExperimentosRepository:
             linha = conn.execute(
                 "SELECT nome FROM fluxos_geracao WHERE id=? AND canal_id=?", (fluxo_id, canal)
             ).fetchone()
-            registrar(conn, marco_fluxo_decidido(
+            registrar_marco(conn, lambda: marco_fluxo_decidido(
                 str(evento_id), canal, fluxo_id, versao, linha["nome"] if linha else None,
                 acao == "aprovar", motivo, conta, quando,
             ))

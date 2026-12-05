@@ -7,7 +7,7 @@ from uuid import uuid4
 
 from forge.domain.atividade import marco_pauta_aprovada
 from forge.domain.board_criativo import Pauta, RascunhoBoard
-from forge.services.atividades import registrar
+from forge.services.atividades import registrar_marco
 
 
 class ConflitoBoard(ValueError):
@@ -128,7 +128,7 @@ class BoardRepository:
                 (id,conta_id,canal_id,revisao,pauta,fluxo_id,run_id,criada_em) VALUES (?,?,?,?,?,?,?,?)""",
                          (aprovacao["id"], *self.chave, revisao, json.dumps(aprovacao["pauta"], ensure_ascii=False),
                           aprovacao["fluxo_id"], run_id, aprovacao["criada_em"]))
-            registrar(conn, marco_pauta_aprovada(
+            registrar_marco(conn, lambda: marco_pauta_aprovada(
                 aprovacao_id, run_id, self.chave[1], board.pauta.titulo or board.pauta.tema,
                 aprovacao["fluxo_id"], datetime.now(UTC), "criador", self.chave[0],
             ))
@@ -168,7 +168,7 @@ def aprovar_pela_mente(db, conta: str, canal: str, pauta: Pauta, fluxo_id: str, 
             VALUES (?,?,?,0,?,?,?,?,'mente',?)""",
                      (aprovacao_id, conta, canal, json.dumps(pauta.model_dump(), ensure_ascii=False),
                       fluxo_id, run_id, criada_em, sessao_id))
-        registrar(conn, marco_pauta_aprovada(
+        registrar_marco(conn, lambda: marco_pauta_aprovada(
             aprovacao_id, run_id, canal, pauta.titulo or pauta.tema, fluxo_id,
             datetime.now(UTC), "mente", sessao_id=sessao_id,
         ))

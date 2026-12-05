@@ -8,7 +8,7 @@ import pytest
 from structlog.testing import capture_logs
 
 from forge.domain.atividade import Marco
-from forge.services.atividades import dados_da_execucao, registrar
+from forge.services.atividades import dados_da_execucao, registrar, registrar_marco
 from forge.services.control_plane import ControlPlaneService
 
 
@@ -152,3 +152,39 @@ def test_dados_da_execucao_ilegivel_devolve_none_e_loga(db, campos):
         assert dados_da_execucao(conn, "ruim") is None
     [aviso] = [e for e in logs if e["event"] == "atividade_execucao_ilegivel"]
     assert aviso["run_id"] == "ruim" and aviso["log_level"] == "warning" and aviso["erro"]
+
+
+def _construtor_que_levanta():
+    raise ValueError("titulo vazio")
+
+
+def test_registrar_marco_construtor_que_levanta_loga_e_a_transacao_segue(db):
+    with db.transaction(immediate=True) as conn:
+        with capture_logs() as logs:
+            assert registrar_marco(conn, _construtor_que_levanta) is False
+        conn.execute("CREATE TABLE prova (x)")
+        conn.execute("INSERT INTO prova VALUES (1)")
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM prova").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM atividades").fetchone()[0] == 0
+    eventos = [e for e in logs if e["event"] == "atividade_nao_registrada"]
+    assert len(eventos) == 1
+    assert "titulo vazio" in eventos[0]["erro"]
+    assert eventos[0]["construtor"].endswith("_construtor_que_levanta")
+
+
+def test_registrar_marco_construtor_none_nao_grava_nem_loga(db):
+    with capture_logs() as logs:
+        assert registrar_marco(db, lambda: None) is False
+    assert not [e for e in logs if e["event"] == "atividade_nao_registrada"]
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM atividades").fetchone()[0] == 0
+
+
+def test_registrar_marco_normal_igual_a_registrar(db):
+    assert registrar_marco(db, lambda: _marco(ator="mente")) is True
+    assert registrar_marco(db, lambda: _marco(ator="criador")) is False
+    with db.transaction(immediate=True) as conn:
+        assert registrar_marco(conn, lambda: _marco(id="r2")) is True
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM atividades").fetchone()[0] == 2

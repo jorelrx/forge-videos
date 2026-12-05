@@ -25,7 +25,7 @@ from forge.domain.mente_canal_demanda import (
 from forge.domain.atividade import marco_referencia
 from forge.repositories.demanda import DemandaRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
-from forge.services.atividades import registrar
+from forge.services.atividades import registrar_marco
 from forge.services.catalogo_canal import ContextoCanal
 from forge.services.mente_canal_coleta import coletor_real
 from forge.services.mente_canal_coleta_aberta import caminho_estado, ler_estado_disjuntor
@@ -110,7 +110,7 @@ def _marcar_referencia(
     request: Request, evento_id: int, acao: str, canal_id: str, ref: str, titulo: str | None, conta: str,
 ) -> None:
     """Marco do diário depois de a ação fechar a transação dela; só ações do criador chegam aqui."""
-    registrar(request.app.state.services.commands.db, marco_referencia(
+    registrar_marco(request.app.state.services.commands.db, lambda: marco_referencia(
         str(evento_id), acao, canal_id, ref, titulo, conta, datetime.now(UTC),
     ))
 

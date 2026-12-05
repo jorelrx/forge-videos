@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from forge.domain.atividade import marco_licao
 from forge.repositories.mente_canal import _agora, _instante, _json
-from forge.services.atividades import registrar
+from forge.services.atividades import registrar_marco
 
 _CAMPOS_CANAL = (
     "titulo", "handle", "link", "inscritos", "total_videos", "frequencia_dias", "mediana_views",
@@ -437,7 +437,7 @@ class EstudosRepository:
                 "videos_json, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
                 (canal, sessao_id, regra, confianca, amostra, _json(videos), agora),
             ).lastrowid
-            registrar(conn, marco_licao(
+            registrar_marco(conn, lambda: marco_licao(
                 str(licao_id), canal, sessao_id, regra, confianca, amostra, datetime.fromisoformat(agora),
             ))
             return licao_id

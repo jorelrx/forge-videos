@@ -623,3 +623,11 @@ def test_base_publico_le_extras_e_abertura(db, settings):
     d7 = versao["placar"][0]["d7"]["metricas"]
     assert d7["comentarios_mil"]["amostra"] == 1 and d7["comentarios_mil"]["mediana"] == 7.0
     assert d7["percentual_assistido"]["amostra"] == 2
+
+
+def test_placar_runs_trazem_titulo_e_da_mente(db, settings):
+    _run(db, settings, {"mente_canal": {"sessao_id": "s"}, "pauta_aprovada": {"titulo": "Título da pauta"}})
+    _run(db, settings, {})
+    versao = next(v for v in _svc(db, settings).placar() if v["fluxo_id"] == "padrao")
+    por_titulo = {r["titulo"]: r["da_mente"] for r in versao["runs"]}
+    assert por_titulo == {"Título da pauta": True, "t": False}

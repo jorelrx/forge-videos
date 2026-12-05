@@ -29,6 +29,8 @@ from forge.services.mente_canal import (
 from forge.services.mente_canal_porque import (
     MAX_REFERENCIAS,
     porque_da_execucao,
+    video_recente,
+    videos_das_sessoes,
     resolver_referencias,
 )
 
@@ -95,6 +97,7 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "uso_semana": None,
         "decisoes_pendentes": 0,
         "conexao_dono": None,
+        "video_recente": None,
     }
     from forge.repositories.mente_canal_plano import PlanoRepository
     from forge.services.mente_canal_plano import PlanoMente
@@ -102,6 +105,7 @@ def _corpo(request: Request, canal_id: str) -> dict:
     db = request.app.state.services.commands.db
     base["decisoes_pendentes"] = PlanoRepository(db).pendentes(canal_id)
     base["uso_semana"] = PlanoMente(db, settings, canal_id, dono=estado.dono if estado else "").uso_semana()
+    base["video_recente"] = video_recente(db, settings.studio_runs_dir, canal_id, datetime.now(UTC))
     if estado is None:
         return base
     fuso = ZoneInfo(settings.mente_canal_fuso)
@@ -280,7 +284,10 @@ def sessoes(request: Request, canal_id: str,
     linhas = _repo(request).sessoes(canal_id, tipo, limite + 1, antes)
     pagina = linhas[:limite]
     proximo = pagina[-1]["iniciada_em"] if len(linhas) > limite else None
-    return {"sessoes": pagina, "proximo": proximo}
+    services = request.app.state.services
+    videos = videos_das_sessoes(
+        services.commands.db, services.settings.studio_runs_dir, canal_id, [s["id"] for s in pagina])
+    return {"sessoes": [{**s, "videos": videos[s["id"]]} for s in pagina], "proximo": proximo}
 
 
 @mente_canal_router.get("/sessoes/{sessao_id}")

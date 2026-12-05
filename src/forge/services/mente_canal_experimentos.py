@@ -313,10 +313,14 @@ class ExperimentosMente:
         return self._agrupar(self._varrer())
 
     @staticmethod
-    def _agrupar(runs: list[_RunLida]) -> dict[tuple[str, str], list[dict]]:
+    def _agrupar(runs: list[_RunLida], titulos: dict[str, str] | None = None) -> dict[tuple[str, str], list[dict]]:
         saida: dict[tuple[str, str], list[dict]] = {}
         for run in runs:
-            saida.setdefault((run.fluxo_id, run.versao), []).append(run.publico())
+            item = run.publico()
+            if titulos is not None:
+                # `autor` vem de `ator_da_execucao`: a marca da Mente no snapshot.
+                item = {**item, "titulo": titulos.get(run.run_id), "da_mente": run.autor == "mente"}
+            saida.setdefault((run.fluxo_id, run.versao), []).append(item)
         return saida
 
     # --- janelas ----------------------------------------------------------
@@ -513,7 +517,11 @@ class ExperimentosMente:
     def placar(self) -> list[dict]:
         runs = self._varrer()
         versoes = self._montar_versoes(runs)
-        por_run = self._agrupar(runs)
+        # Import tardio: mente_canal_porque importa mente_canal_plano, que importa este módulo.
+        from forge.services.mente_canal_porque import titulos_das_execucoes
+
+        titulos = titulos_das_execucoes(self.db, self._raiz, self.canal, [r.run_id for r in runs])
+        por_run = self._agrupar(runs, titulos)
         janelas = self._repo.janelas(self.canal)
         canal = self._base_publico(runs).canal
         videos = {

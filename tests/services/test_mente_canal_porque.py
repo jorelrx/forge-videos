@@ -220,3 +220,85 @@ def test_porque_run_do_criador_ou_outro_canal_e_none(db, runs_dir):
     assert porque_da_execucao(db, runs_dir, C, outro) is None
     assert porque_da_execucao(db, runs_dir, C, "naoexiste") is None
     assert ROTULO_SINAL["verificar_tema"] == "Acervo"
+
+
+# --- Task 3: vídeo recente, vídeos das sessões, prompt ------------------------------------------
+
+from datetime import UTC, datetime, timedelta  # noqa: E402
+
+from forge.services.mente_canal_porque import video_recente, videos_das_sessoes  # noqa: E402
+
+AGORA = datetime.now(UTC)
+MENTE = {"mente_canal": {"sessao_id": "s"}}
+
+
+def _status(db, run_id, status):
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE runs SET status = ? WHERE id = ?", (status, run_id))
+
+
+def _criado(db, run_id, quando):
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE runs SET created_at = ? WHERE id = ?", (quando.isoformat(), run_id))
+
+
+def _pub_estado(runs_dir, run_id, publicar_em=None):
+    gravar_modelo(runs_dir / run_id / "video" / "publicacao.json", EstadoPublicacao(
+        etapa="concluida", titulo="x", video_id=VIDEO, canal_id=C, publicar_em=publicar_em))
+
+
+@pytest.mark.parametrize("status,publicacao,esperado", [
+    ("queued", None, "produzindo"),
+    ("running", None, "produzindo"),
+    ("completed", None, "pronto"),
+    ("completed", "futuro", "agendado"),
+    ("completed", "sem_data", "publicado"),
+    ("completed", "passado", "publicado"),
+    ("failed", None, "falhou"),
+    ("cancelled", None, "cancelado"),
+])
+def test_video_recente_situacoes(db, runs_dir, status, publicacao, esperado):
+    run = _run(db, snapshot=dict(MENTE))
+    _status(db, run, status)
+    if publicacao == "futuro":
+        _pub_estado(runs_dir, run, (AGORA + timedelta(days=2)).isoformat())
+    elif publicacao == "passado":
+        _pub_estado(runs_dir, run, (AGORA - timedelta(days=2)).isoformat())
+    elif publicacao == "sem_data":
+        _pub_estado(runs_dir, run)
+    r = video_recente(db, runs_dir, C, AGORA)
+    assert r["situacao"] == esperado and r["run_id"] == run
+    assert r["fluxo"]["id"] == "padrao"
+
+
+def test_video_recente_ignora_short_criador_e_antigo(db, runs_dir):
+    _run(db, snapshot={**MENTE, "formato": "short"})
+    _run(db)
+    velho = _run(db, snapshot=dict(MENTE))
+    _criado(db, velho, AGORA - timedelta(days=8))
+    assert video_recente(db, runs_dir, C, AGORA) is None
+
+
+def test_video_recente_pega_o_mais_novo(db, runs_dir):
+    a = _run(db, snapshot=dict(MENTE), tema="a")
+    b = _run(db, snapshot=dict(MENTE), tema="b")
+    _criado(db, a, AGORA - timedelta(days=2))
+    _criado(db, b, AGORA - timedelta(days=1))
+    r = video_recente(db, runs_dir, C, AGORA)
+    assert r["run_id"] == b and r["titulo"] == "b"
+
+
+def test_videos_das_sessoes_em_lote(db, runs_dir):
+    sid = MenteRepository(db).abrir_sessao(C, "ciclo_diario", None, "m")
+    vazio = "sem-passos"
+    run = _run(db, tema="t")
+    MenteRepository(db).adicionar_passo(sid, "gerar_video", {}, {"run_id": run}, "ok", 1)
+    MenteRepository(db).adicionar_passo(sid, "gerar_video", {}, {"run_id": "x"}, "erro", 1)
+    assert videos_das_sessoes(db, runs_dir, C, [sid, vazio]) == {
+        sid: [{"run_id": run, "titulo": "t"}], vazio: []}
+
+
+def test_prompt_sistema_pede_relatorio_para_o_criador():
+    from forge.prompts.loader import load_prompt
+    texto = load_prompt("mente_canal_sistema")
+    assert "Não cite nomes de ferramentas" in texto and "conclusão em uma frase" in texto

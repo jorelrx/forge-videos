@@ -61,3 +61,25 @@ def test_porque_run_do_criador_404(client, services):
     run_id = _run(services)
     r = client.get(f"{BASE}/execucoes/{run_id}/porque")
     assert r.status_code == 404 and r.json()["error"]["code"] == "run_desconhecida"
+
+
+def test_estado_traz_video_recente(client, services):
+    assert client.get(BASE).json()["video_recente"] is None
+    from forge.repositories.mente_canal import MenteRepository
+    sid = MenteRepository(services.commands.db).abrir_sessao(CANAL, "ciclo_diario", None, "m")
+    with services.commands.db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema="t", tese=None, priority=50, workflow_version=1, git_commit="x", canal_id=CANAL,
+            config_snapshot={"mente_canal": {"sessao_id": sid}})
+    r = client.get(BASE).json()["video_recente"]
+    assert r["run_id"] == run.id and r["situacao"] == "produzindo"
+
+
+def test_sessoes_trazem_videos(client, services):
+    from forge.repositories.mente_canal import MenteRepository
+    repo = MenteRepository(services.commands.db)
+    sid = repo.abrir_sessao(CANAL, "ciclo_diario", None, "m")
+    run = _run(services, tema="t")
+    repo.adicionar_passo(sid, "gerar_video", {}, {"run_id": run}, "ok", 1)
+    sessoes = client.get(f"{BASE}/sessoes").json()["sessoes"]
+    assert sessoes[0]["videos"] == [{"run_id": run, "titulo": "t"}]

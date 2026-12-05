@@ -7,8 +7,10 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 from pathlib import Path
 
+from forge.domain.formato import formato_da_run
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, FLUXOS_INICIAIS, FluxoGeracao
 from forge.domain.mente_canal_experimentos import alvo_efetivo
 from forge.infrastructure.logging import get_logger
@@ -295,3 +297,100 @@ def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) ->
         "tese": {"texto": tese_texto, "eixo": eixo} if tese_texto else None,
         "short": _short(snapshot, titulos) if derivado else None,
     }
+
+
+_PRODUZINDO = {"queued", "preparing", "running", "pausing", "paused", "validating", "interrupted"}
+JANELA_VIDEO_RECENTE = timedelta(days=7)
+
+
+def _instante(texto: str) -> datetime | None:
+    try:
+        quando = datetime.fromisoformat(str(texto).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return quando
+
+
+def _situacao(status: str, runs_dir: Path, run_id: str, agora: datetime) -> str:
+    if status in _PRODUZINDO:
+        return "produzindo"
+    if status == "failed":
+        return "falhou"
+    if status == "cancelled":
+        return "cancelado"
+    try:
+        estado = ler_estado(runs_dir / run_id)
+    except (ValueError, OSError):
+        log.warning("mente_porque_publicacao_ilegivel", run_id=run_id)
+        estado = None
+    if estado is None or estado.etapa != "concluida":
+        return "pronto"
+    if estado.publicar_em:
+        quando = _instante(estado.publicar_em)
+        if quando is not None and quando.tzinfo is not None and quando > agora:
+            return "agendado"
+    return "publicado"
+
+
+def video_recente(db: Database, runs_dir: Path, canal: str, agora: datetime) -> dict | None:
+    """O vídeo longo mais recente da Mente nos últimos 7 dias, ou `None`."""
+    corte = agora - JANELA_VIDEO_RECENTE
+    with db.connection() as conn:
+        linhas = conn.execute(
+            "SELECT id, status, created_at, config_snapshot_json AS snap FROM runs "
+            "WHERE canal_id = ? AND config_snapshot_json LIKE ?", (canal, f'%"{MARCA_MENTE}"%')).fetchall()
+    candidatos = []
+    for r in linhas:
+        criado = _instante(r["created_at"])
+        if criado is None:
+            continue
+        if criado.tzinfo is None:
+            criado = criado.replace(tzinfo=agora.tzinfo)
+        try:
+            snapshot = json.loads(r["snap"] or "{}")
+            if not isinstance(snapshot, dict) or MARCA_MENTE not in snapshot:
+                continue
+            if formato_da_run(snapshot) != "longo":
+                continue
+        except ValueError:
+            continue
+        if criado >= corte:
+            candidatos.append((criado, r, snapshot))
+    if not candidatos:
+        return None
+    criado, r, snapshot = max(candidatos, key=lambda c: c[0])
+    fluxo = _fluxo_da_run(db, canal, snapshot)
+    return {
+        "run_id": r["id"],
+        "titulo": titulos_das_execucoes(db, runs_dir, canal, [r["id"]]).get(r["id"]),
+        "criado_em": r["created_at"],
+        "situacao": _situacao(r["status"], runs_dir, r["id"], agora),
+        "fluxo": {"id": fluxo["id"], "nome": fluxo["nome"], "estado": fluxo["estado"]},
+    }
+
+
+def videos_das_sessoes(db: Database, runs_dir: Path, canal: str,
+                       sessao_ids: list[str]) -> dict[str, list[dict]]:
+    """Vídeos que cada sessão gerou (`gerar_video` e `aprovar_short` ok), com título, em lote."""
+    saida: dict[str, list[dict]] = {i: [] for i in sessao_ids}
+    if not sessao_ids:
+        return saida
+    with db.connection() as conn:
+        linhas = conn.execute(
+            f"SELECT sessao_id, saida_json FROM mente_canal_passos WHERE estado = 'ok' "
+            f"AND ferramenta IN ('gerar_video', 'aprovar_short') "
+            f"AND sessao_id IN ({_marcas(len(sessao_ids))}) ORDER BY ordem",
+            tuple(sessao_ids)).fetchall()
+    achados: list[tuple[str, str]] = []
+    for r in linhas:
+        try:
+            run_id = _dict(json.loads(r["saida_json"] or "{}")).get("run_id")
+        except ValueError:
+            continue
+        if isinstance(run_id, str) and run_id:
+            achados.append((r["sessao_id"], run_id))
+    titulos = titulos_das_execucoes(db, runs_dir, canal, [run for _, run in achados])
+    for sessao_id, run_id in achados:
+        if run_id in titulos and all(v["run_id"] != run_id for v in saida[sessao_id]):
+            saida[sessao_id].append({"run_id": run_id, "titulo": titulos[run_id]})
+    return saida

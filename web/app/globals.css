@@ -3057,3 +3057,31 @@ button.nav-item {
   .linha-tempo-lado { grid-column: 3; justify-content: flex-start; padding-top: var(--s-2); }
   .linha-tempo-dia-cabecalho { flex-direction: column; align-items: flex-start; }
 }
+
+/* Fluxos */
+.fluxos-page { width: min(100%, 80rem); }
+.fluxos-cabecalho { align-items: flex-start; }
+.fluxos-titulo { display: flex; align-items: flex-start; gap: var(--s-3); min-width: 0; }
+.fluxos-marca {
+  display: grid; place-items: center; flex: none; width: 40px; height: 40px; margin-top: 2px;
+  border: 1px solid var(--border-strong); border-radius: var(--radius);
+  background: var(--surface-2); color: var(--accent);
+}
+.fluxos-lido { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); color: var(--text-2); font-size: var(--text-sm); }
+.fluxos-secao { display: grid; gap: var(--s-4); min-width: 0; }
+/* Trilhas com minmax(0, 1fr), nunca auto: o gráfico mede a largura do próprio pai. */
+.fluxos-grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); min-width: 0; }
+.fluxos-grade > * { min-width: 0; }
+.fluxos-notas { display: grid; gap: var(--s-3); min-width: 0; }
+.fluxos-notas-seletor { justify-self: start; }
+.fluxos-nome { display: grid; gap: 2px; justify-items: start; }
+.fluxos-nome small, .fluxos-celula-n small { color: var(--muted); font-size: var(--text-xs); }
+.fluxos-nome-botao {
+  padding: 0; border: 0; background: none; color: var(--text); font: inherit; font-weight: 600; text-align: left; cursor: pointer;
+}
+.fluxos-nome-botao:hover { text-decoration: underline; }
+.fluxos-nome-botao:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.fluxos-celula-n { white-space: nowrap; }
+@media (max-width: 900px) {
+  .fluxos-grade { grid-template-columns: minmax(0, 1fr); }
+}

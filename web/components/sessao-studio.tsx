@@ -166,7 +166,8 @@ function Entrada({ canalId, children }: {canalId?: string; children?: ReactNode}
       <button type="button" className="btn btn-sm" onClick={() => setAviso(null)}>Fechar</button></p>}
     {atual && base ? <DashboardProvider key={atual.id}><div className={producao ? "channel-production" : "channel-body"}>
       {producao ? null : <Sidebar channelBase={base} boardAtivo={pathname === base + "/proximo-video"} mapaAtivo={pathname === base + "/mapa"}
-        menteAtivo={pathname === base + "/mente"} linhaDoTempoAtiva={pathname === base + "/linha-do-tempo"}/>}
+        menteAtivo={pathname === base + "/mente"} linhaDoTempoAtiva={pathname === base + "/linha-do-tempo"}
+        fluxosAtivo={pathname === base + "/fluxos"}/>}
       <div className="channel-content">
         {!atual.conectado && <aside className="channel-notice">Conexão do YouTube expirada ou incompleta. <LinkVinculo canalId={atual.id} primario>Reconectar</LinkVinculo></aside>}
         {children}

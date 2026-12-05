@@ -26,6 +26,7 @@ from forge.services.mente_canal import (
     preparar_conversa,
     preparar_pedido_video,
 )
+from forge.services.mente_canal_porque import MAX_REFERENCIAS, resolver_referencias
 
 mente_canal_router = APIRouter(prefix="/canais/{canal_id}/mente")
 
@@ -238,6 +239,19 @@ def continuar_conversa(request: Request, canal_id: str, sessao_id: str, corpo: P
                        tarefas: BackgroundTasks):
     exigir_canal(request, canal_id)
     return _conversar(request, canal_id, tarefas, corpo.pergunta, sessao_id)
+
+
+@mente_canal_router.get("/referencias")
+def referencias(request: Request, canal_id: str, ids: list[str] = Query(default=[])):
+    """Títulos dos ids de execução e de vídeo citados no texto da Mente."""
+    exigir_canal(request, canal_id)
+    if len(ids) > MAX_REFERENCIAS:
+        return JSONResponse(status_code=422, content={"error": {
+            "code": "muitas_referencias",
+            "message": f"No máximo {MAX_REFERENCIAS} referências por pedido."}})
+    services = request.app.state.services
+    return {"referencias": resolver_referencias(
+        services.commands.db, services.settings.studio_runs_dir, canal_id, ids)}
 
 
 @mente_canal_router.get("/sessoes")

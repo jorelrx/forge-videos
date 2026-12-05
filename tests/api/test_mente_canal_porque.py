@@ -1,0 +1,45 @@
+"""Rota de referências da Mente: ids citados no texto viram título, sem rede."""
+from __future__ import annotations
+
+from fastapi.testclient import TestClient
+
+from forge.services.control_plane import ControlPlaneService
+
+from .conftest import autenticar
+
+CANAL = "UC1"
+BASE = f"/api/canais/{CANAL}/mente"
+
+
+def _run(services, canal=CANAL, tema="tema da run"):
+    with services.commands.db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema=tema, tese=None, priority=50, config_snapshot={},
+            workflow_version=1, git_commit="x", canal_id=canal)
+    return run.id
+
+
+def test_referencias_resolve_e_omite(client, services):
+    run_id = _run(services)
+    r = client.get(f"{BASE}/referencias", params={"ids": [run_id[:8], "deadbeef"]})
+    assert r.status_code == 200, r.text
+    assert [x["id_completo"] for x in r.json()["referencias"]] == [run_id]
+    assert r.json()["referencias"][0]["titulo"] == "tema da run"
+
+
+def test_referencias_sem_ids_devolve_lista_vazia(client):
+    r = client.get(f"{BASE}/referencias")
+    assert r.status_code == 200 and r.json() == {"referencias": []}
+
+
+def test_referencias_acima_do_teto_422(client):
+    r = client.get(f"{BASE}/referencias", params={"ids": [f"{i:08x}" for i in range(51)]})
+    assert r.status_code == 422 and r.json()["error"]["code"] == "muitas_referencias"
+
+
+def test_referencias_de_canal_sem_acesso_recusa(api_factory, services):
+    client = autenticar(TestClient(api_factory(services)), services, canais=("UC1",))
+    run_id = _run(services, canal="UC2")
+    r = client.get(f"/api/canais/UC2/mente/referencias", params={"ids": [run_id]})
+    assert r.status_code in (403, 404)
+    assert "referencias" not in r.json()

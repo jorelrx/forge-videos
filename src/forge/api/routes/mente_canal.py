@@ -26,7 +26,11 @@ from forge.services.mente_canal import (
     preparar_conversa,
     preparar_pedido_video,
 )
-from forge.services.mente_canal_porque import MAX_REFERENCIAS, resolver_referencias
+from forge.services.mente_canal_porque import (
+    MAX_REFERENCIAS,
+    porque_da_execucao,
+    resolver_referencias,
+)
 
 mente_canal_router = APIRouter(prefix="/canais/{canal_id}/mente")
 
@@ -252,6 +256,19 @@ def referencias(request: Request, canal_id: str, ids: list[str] = Query(default=
     services = request.app.state.services
     return {"referencias": resolver_referencias(
         services.commands.db, services.settings.studio_runs_dir, canal_id, ids)}
+
+
+@mente_canal_router.get("/execucoes/{run_id}/porque")
+def porque(request: Request, canal_id: str, run_id: str):
+    """O que está gravado sobre por que a Mente escolheu esta execução."""
+    exigir_canal(request, canal_id)
+    services = request.app.state.services
+    resultado = porque_da_execucao(
+        services.commands.db, services.settings.studio_runs_dir, canal_id, run_id)
+    if resultado is None:
+        return JSONResponse(status_code=404, content={"error": {
+            "code": "run_desconhecida", "message": "Execução desconhecida neste canal."}})
+    return resultado
 
 
 @mente_canal_router.get("/sessoes")

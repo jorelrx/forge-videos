@@ -43,3 +43,21 @@ def test_referencias_de_canal_sem_acesso_recusa(api_factory, services):
     r = client.get(f"/api/canais/UC2/mente/referencias", params={"ids": [run_id]})
     assert r.status_code in (403, 404)
     assert "referencias" not in r.json()
+
+
+def test_porque_200_traz_pauta(client, services):
+    from forge.repositories.mente_canal import MenteRepository
+    sid = MenteRepository(services.commands.db).abrir_sessao(CANAL, "ciclo_diario", None, "m")
+    with services.commands.db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema="t", tese=None, priority=50, workflow_version=1, git_commit="x", canal_id=CANAL,
+            config_snapshot={"mente_canal": {"sessao_id": sid}, "pauta_aprovada": {"tema": "Tema X"}})
+    r = client.get(f"{BASE}/execucoes/{run.id}/porque")
+    assert r.status_code == 200, r.text
+    assert r.json()["pauta"]["tema"] == "Tema X"
+
+
+def test_porque_run_do_criador_404(client, services):
+    run_id = _run(services)
+    r = client.get(f"{BASE}/execucoes/{run_id}/porque")
+    assert r.status_code == 404 and r.json()["error"]["code"] == "run_desconhecida"

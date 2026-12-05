@@ -8,7 +8,13 @@ from forge.infrastructure.config import Settings
 from forge.repositories.connection import Database
 from forge.repositories.schema import init_db
 from forge.services.control_plane import ControlPlaneService
-from forge.services.mente_canal_porque import resolver_referencias, titulos_das_execucoes
+from forge.repositories.mente_canal import MenteRepository
+from forge.services.mente_canal_porque import (
+    ROTULO_SINAL,
+    porque_da_execucao,
+    resolver_referencias,
+    titulos_das_execucoes,
+)
 from forge.services.persistencia import gravar_modelo
 from forge.services.publicacao import EstadoPublicacao
 
@@ -101,3 +107,116 @@ def test_referencia_de_outro_canal_fica_de_fora(db, runs_dir):
     _catalogo(db, canal="UC2")
     outra = _run(db, canal="UC2")
     assert resolver_referencias(db, runs_dir, C, [outra[:8], outra, VIDEO]) == []
+
+
+# --- porquê de uma execução -------------------------------------------------
+
+PAUTA = {"tema": "Desmarcar compromisso", "titulo": "Como desmarcar", "promessa": "Mostrar como avisar cedo.",
+         "aprovacao_id": "a1", "revisao": 0}
+
+
+def _sessao(db, tipo="ciclo_diario"):
+    return MenteRepository(db).abrir_sessao(C, tipo, None, "m")
+
+
+def _snap(sessao, **extra):
+    return {"mente_canal": {"sessao_id": sessao}, "pauta_aprovada": dict(PAUTA), **extra}
+
+
+def _passo(db, sid, ferramenta, entrada, saida, estado="ok"):
+    MenteRepository(db).adicionar_passo(sid, ferramenta, entrada, saida, estado, 1)
+
+
+def _verificacao(consultas):
+    return {"tema": "Desmarcar compromisso", "consultas": consultas, "recebidas": 12, "aprovadas": 9,
+            "juiz": "aplicado", "sustentado": True, "livros": ["Livro A"],
+            "passagens": [{"path": f"l/{i}", "livro": "Livro A", "trecho": "x"} for i in range(20)],
+            "demanda": {"termo": "x", "rotulo": "r"}}
+
+
+def test_porque_monta_a_cadeia_completa(db, runs_dir):
+    sid = _sessao(db)
+    run = _run(db, tema="Desmarcar compromisso", snapshot=_snap(sid))
+    _passo(db, sid, "resumo_canal", {}, {})
+    _passo(db, sid, "pesquisar_demanda", {"termo": "desmarcar compromisso"},
+           {"termo": "desmarcar compromisso", "sugestoes": ["a", "b"]})
+    _passo(db, sid, "verificar_tema", {"tema": "desmarcar COMPROMISSO", "consultas": ["c1"]},
+           _verificacao(["c1"]))
+    _passo(db, sid, "gerar_video", {"justificativa": "Porque sim.", "licoes": []}, {"run_id": run})
+    (runs_dir / run).mkdir(parents=True)
+    (runs_dir / run / "02-plan-r1.md").write_text("---\nx: 1\n---\n## Tese\n\nA tese.\n", encoding="utf-8")
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["justificativa"] == "Porque sim."
+    assert p["sinais"] == ["Resumo do canal", "Demanda", "Acervo"]
+    assert p["acervo"]["aprovadas"] == 9 and len(p["acervo"]["passagens"]) <= 15
+    assert p["acervo"]["livros"] == ["Livro A"]
+    assert p["demanda"]["pesquisas"][0]["termo"] == "desmarcar compromisso"
+    assert p["demanda"]["verificacao"] == {"termo": "x", "rotulo": "r"}
+    assert p["tese"] == {"texto": "A tese.", "eixo": None}
+    assert p["pauta"]["promessa"] == "Mostrar como avisar cedo."
+    assert "aprovacao_id" not in p["pauta"]
+    assert p["sessao"]["id"] == sid and p["fluxo"]["id"] == "padrao" and p["fluxo"]["nome"] == "Padrão"
+    assert p["titulo"] == "Como desmarcar" and p["short"] is None and p["licoes"] == []
+
+
+def test_porque_ignora_gerar_video_recusado_e_passos_depois(db, runs_dir):
+    sid = _sessao(db)
+    run = _run(db, snapshot=_snap(sid))
+    _passo(db, sid, "verificar_tema", {"tema": "Desmarcar compromisso", "consultas": ["primeira"]},
+           _verificacao(["primeira"]))
+    _passo(db, sid, "gerar_video", {"justificativa": "recusado"}, {"erro": "x"}, estado="recusado")
+    _passo(db, sid, "gerar_video", {"justificativa": "ok"}, {"run_id": run})
+    _passo(db, sid, "verificar_tema", {"tema": "Desmarcar compromisso", "consultas": ["depois"]},
+           _verificacao(["depois"]))
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["acervo"]["consultas"] == ["primeira"] and p["justificativa"] == "ok"
+
+
+def test_porque_sem_passo_e_sem_plano(db, runs_dir):
+    sid = _sessao(db)
+    run = _run(db, snapshot=_snap(sid))
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["justificativa"] is None and p["acervo"] is None and p["tese"] is None
+    assert p["demanda"] is None and p["sinais"] == [] and p["pauta"] is not None
+
+
+def test_porque_licoes_e_pedido(db, runs_dir):
+    sid = _sessao(db, "pedido_video")
+    MenteRepository(db).adicionar_mensagem(sid, "criador", "Pedido de vídeo: x")
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO mente_canal_licoes (canal_id, sessao_id, regra, confianca, amostra, "
+                     "videos_json, criada_em) VALUES (?, ?, 'Regra X', 'baixa', 1, '[]', '2026-01-01')",
+                     (C, sid))
+        lid = conn.execute("SELECT id FROM mente_canal_licoes").fetchone()[0]
+    run = _run(db, snapshot=_snap(sid))
+    _passo(db, sid, "gerar_video", {"justificativa": "j", "licoes": [lid]}, {"run_id": run})
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["licoes"] == [{"id": lid, "texto": "Regra X"}]
+    assert p["sessao"]["pedido"] == "Pedido de vídeo: x"
+
+
+def test_porque_do_short_derivado(db, runs_dir):
+    sid = _sessao(db)
+    origem = _run(db, tema="longo")
+    run = _run(db, snapshot={
+        "mente_canal": {"sessao_id": sid}, "formato": "short", "origem_run_id": origem,
+        "proposta_short": {"gancho": "G", "ideia": "I", "trecho_base": {"secao": "Gancho", "trecho": "T"},
+                           "fontes": ["l/1"]}})
+    _passo(db, sid, "resumo_canal", {}, {})
+    _passo(db, sid, "aprovar_short", {"proposta_id": "p"}, {"run_id": run})
+    _passo(db, sid, "listar_videos", {}, {})
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["short"] == {"gancho": "G", "ideia": "I", "trecho": "T", "origem_run_id": origem,
+                          "origem_titulo": "longo"}
+    assert p["pauta"] is None and p["acervo"] is None and p["justificativa"] is None
+    assert p["sinais"] == ["Resumo do canal"]
+
+
+def test_porque_run_do_criador_ou_outro_canal_e_none(db, runs_dir):
+    sid = _sessao(db)
+    sem_marca = _run(db, snapshot={})
+    outro = _run(db, canal="UC2", snapshot=_snap(sid))
+    assert porque_da_execucao(db, runs_dir, C, sem_marca) is None
+    assert porque_da_execucao(db, runs_dir, C, outro) is None
+    assert porque_da_execucao(db, runs_dir, C, "naoexiste") is None
+    assert ROTULO_SINAL["verificar_tema"] == "Acervo"

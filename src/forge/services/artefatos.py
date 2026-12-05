@@ -194,6 +194,21 @@ def ler_eixo(texto: str) -> str | None:
     return None
 
 
+def ler_tese(run_dir: Path) -> tuple[str | None, str | None]:
+    """Tese e eixo do último plano da execução; `(None, None)` sem arquivo ou sem tese."""
+    caminho = _ultimo(run_dir, "plan")
+    if caminho is None:
+        return None, None
+    try:
+        texto = caminho.read_text(encoding="utf-8")
+    except OSError:
+        return None, None
+    tese = _parse_blocos(_corpo(texto), {"Tese"}).get("Tese", "")
+    if not tese:
+        return None, None
+    return tese, ler_eixo(texto)
+
+
 def _ultimo(run_dir: Path, agente: str) -> Path | None:
     """Última passagem do agente, por número de rodada — não por ordem alfabética.
 

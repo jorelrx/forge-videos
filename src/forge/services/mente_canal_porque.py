@@ -9,8 +9,14 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from forge.domain.fluxo_geracao import FLUXO_PADRAO, FLUXOS_INICIAIS, FluxoGeracao
+from forge.domain.mente_canal_experimentos import alvo_efetivo
 from forge.infrastructure.logging import get_logger
 from forge.repositories.connection import Database
+from forge.repositories.mente_canal import MenteRepository
+from forge.repositories.mente_canal_experimentos import ExperimentosRepository
+from forge.services.artefatos import ler_tese
+from forge.services.mente_canal_plano import MARCA_MENTE
 from forge.services.publicacao import ler_estado
 
 log = get_logger(__name__)
@@ -116,3 +122,176 @@ def resolver_referencias(db: Database, runs_dir: Path, canal: str, ids: list[str
             continue
         saida.append({"id": bruto, "tipo": tipo, "id_completo": completo, "titulo": titulo})
     return saida
+
+
+ROTULO_SINAL: dict[str, str] = {
+    "resumo_canal": "Resumo do canal",
+    "listar_videos": "Vídeos do canal",
+    "detalhe_video": "Detalhe de vídeo",
+    "listar_execucoes": "Execuções",
+    "publicacoes_agendadas": "Publicações agendadas",
+    "listar_decisoes": "Fila de decisões",
+    "calendario": "Calendário",
+    "estado_board": "Board",
+    "listar_fluxos": "Fluxos",
+    "placar_experimentos": "Placar dos experimentos",
+    "analise_fluxos": "Análise por fluxo",
+    "atualizar_placar": "Números do YouTube",
+    "catalogo_acervo": "Catálogo do acervo",
+    "ler_notas": "Notas da Mente",
+    "linha_do_tempo": "Linha do tempo",
+    "listar_referencias": "Referências",
+    "listar_estudos": "Estudos",
+    "ler_comentarios": "Comentários",
+    "pesquisar_demanda": "Demanda",
+    "buscar_videos": "Busca de vídeos",
+    "verificar_tema": "Acervo",
+}
+
+# Passos que são a própria ação ou memória da Mente, não sinais que a levaram à escolha.
+_NAO_SINAL = {"gerar_video", "gravar_nota", "emitir_relatorio", "aprovar_short"}
+_MAX_PASSAGENS = 15
+_TRECHO = 300
+
+
+def _normalizar(texto: object) -> str:
+    return " ".join(str(texto or "").split()).casefold()
+
+
+def _dict(valor: object) -> dict:
+    return valor if isinstance(valor, dict) else {}
+
+
+def _fluxo_da_run(db: Database, canal: str, snapshot: dict) -> dict:
+    bruto = snapshot.get("fluxo_geracao")
+    if bruto is None:
+        fluxo_id = FLUXO_PADRAO
+        padrao = next(f for f in FLUXOS_INICIAIS if f.id == FLUXO_PADRAO)
+        nome, versao = padrao.nome, padrao.versao
+    else:
+        try:
+            fluxo = FluxoGeracao.model_validate(bruto)
+        except ValueError:
+            log.warning("mente_porque_fluxo_ilegivel")
+            return {"id": None, "nome": None, "versao": None, "estado": None,
+                    "metrica_alvo_efetiva": None}
+        fluxo_id, nome, versao = fluxo.id, fluxo.nome, fluxo.versao
+    linha = ExperimentosRepository(db).versao(canal, fluxo_id, versao)
+    return {"id": fluxo_id, "nome": nome, "versao": versao,
+            "estado": linha["estado"] if linha else "experimental",
+            "metrica_alvo_efetiva": alvo_efetivo(fluxo_id, linha.get("metrica_alvo") if linha else None)}
+
+
+def _acervo(verificacao: dict | None, entrada: dict) -> dict | None:
+    if verificacao is None:
+        return None
+    saida, e = verificacao["saida"], verificacao["entrada"]
+    passagens = [p for p in saida.get("passagens") or [] if isinstance(p, dict)]
+    livros = saida.get("livros")
+    if not isinstance(livros, list):
+        # Caminho canônico do acervo começa pelo livro.
+        livros = sorted({str(p.get("path", "")).split("/", 1)[0] for p in passagens if p.get("path")})
+    consultas = saida.get("consultas") or e.get("consultas") or []
+    return {
+        "consultas": consultas, "sustentado": saida.get("sustentado"),
+        "recebidas": saida.get("recebidas"), "aprovadas": saida.get("aprovadas"),
+        "livros": [str(x) for x in livros],
+        "passagens": [{"path": p.get("path"), "trecho": str(p.get("trecho") or "")[:_TRECHO]}
+                      for p in passagens[:_MAX_PASSAGENS]],
+    }
+
+
+def _licoes(db: Database, canal: str, ids: object) -> list[dict]:
+    validos = [i for i in ids if isinstance(i, int) and not isinstance(i, bool)] if isinstance(ids, list) else []
+    if not validos:
+        return []
+    with db.connection() as conn:
+        linhas = conn.execute(
+            f"SELECT id, regra FROM mente_canal_licoes WHERE canal_id = ? AND id IN ({_marcas(len(validos))})",
+            (canal, *validos)).fetchall()
+    por_id = {r["id"]: r["regra"] for r in linhas}
+    return [{"id": i, "texto": por_id[i]} for i in dict.fromkeys(validos) if i in por_id]
+
+
+def _sinais(passos: list[dict]) -> list[str]:
+    nomes = [p["ferramenta"] for p in passos if p["estado"] == "ok" and p["ferramenta"] not in _NAO_SINAL]
+    return list(dict.fromkeys(ROTULO_SINAL.get(n, n) for n in nomes))
+
+
+def _short(snapshot: dict, titulos: dict[str, str]) -> dict | None:
+    proposta = _dict(snapshot.get("proposta_short"))
+    if not proposta:
+        return None
+    origem = snapshot.get("origem_run_id")
+    return {"gancho": proposta.get("gancho"), "ideia": proposta.get("ideia"),
+            "trecho": _dict(proposta.get("trecho_base")).get("trecho"),
+            "origem_run_id": origem, "origem_titulo": titulos.get(origem) if origem else None}
+
+
+def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) -> dict | None:
+    """O que está gravado sobre por que a Mente escolheu esta execução; parte sem dado é `None`."""
+    with db.connection() as conn:
+        linha = conn.execute("SELECT config_snapshot_json AS snap FROM runs WHERE id = ? AND canal_id = ?",
+                             (run_id, canal)).fetchone()
+    if linha is None:
+        return None
+    try:
+        snapshot = json.loads(linha["snap"] or "{}")
+    except ValueError:
+        log.warning("mente_porque_snapshot_ilegivel", run_id=run_id)
+        return None
+    marca = _dict(snapshot.get(MARCA_MENTE)) if isinstance(snapshot, dict) else {}
+    sessao_id = marca.get("sessao_id")
+    if not marca or not isinstance(sessao_id, str):
+        return None
+    sessao = MenteRepository(db).sessao(canal, sessao_id)
+    passos = sessao["passos"] if sessao else []
+    mensagens = sessao["mensagens"] if sessao else []
+    derivado = bool(snapshot.get("proposta_short"))
+    ferramenta_origem = "aprovar_short" if derivado else "gerar_video"
+    origem = next((p for p in passos if p["ferramenta"] == ferramenta_origem and p["estado"] == "ok"
+                   and _dict(p["saida"]).get("run_id") == run_id), None)
+    antes = [p for p in passos if origem is not None and p["ordem"] < origem["ordem"]]
+    ids_titulo = [run_id] + ([snapshot["origem_run_id"]] if derivado and snapshot.get("origem_run_id") else [])
+    titulos = titulos_das_execucoes(db, runs_dir, canal, ids_titulo)
+
+    pauta_bruta = _dict(snapshot.get("pauta_aprovada"))
+    pauta = ({k: v for k, v in pauta_bruta.items() if k not in ("aprovacao_id", "revisao")}
+             if pauta_bruta and not derivado else None)
+    entrada = _dict(origem["entrada"]) if origem and not derivado else {}
+    verificacao = None
+    if pauta and origem is not None:
+        alvo = _normalizar(pauta.get("tema"))
+        verificacao = next((p for p in reversed(antes) if p["ferramenta"] == "verificar_tema"
+                            and p["estado"] == "ok" and _normalizar(_dict(p["entrada"]).get("tema")) == alvo
+                            ), None)
+    if verificacao is not None:
+        verificacao = {"entrada": _dict(verificacao["entrada"]), "saida": _dict(verificacao["saida"])}
+    pesquisas = [{"termo": _dict(p["saida"]).get("termo") or _dict(p["entrada"]).get("termo"),
+                  "sugestoes": _dict(p["saida"]).get("sugestoes") or []}
+                 for p in antes if p["ferramenta"] == "pesquisar_demanda" and p["estado"] == "ok"
+                 ] if not derivado else []
+    bloco_demanda = verificacao["saida"].get("demanda") if verificacao else None
+    demanda = ({"verificacao": bloco_demanda, "pesquisas": pesquisas}
+               if bloco_demanda or pesquisas else None)
+    tese_texto, eixo = ler_tese(runs_dir / run_id) if (runs_dir / run_id).is_dir() else (None, None)
+    justificativa = entrada.get("justificativa")
+    pedido = None
+    if sessao and sessao["tipo"] == "pedido_video" and mensagens:
+        pedido = mensagens[0]["texto"]
+    return {
+        "run_id": run_id,
+        "titulo": titulos.get(run_id),
+        "formato": snapshot.get("formato") or "longo",
+        "sessao": ({"id": sessao["id"], "tipo": sessao["tipo"], "iniciada_em": sessao["iniciada_em"],
+                    "pedido": pedido} if sessao else None),
+        "pauta": pauta,
+        "justificativa": justificativa if isinstance(justificativa, str) and justificativa.strip() else None,
+        "licoes": _licoes(db, canal, entrada.get("licoes")),
+        "fluxo": _fluxo_da_run(db, canal, snapshot),
+        "acervo": _acervo(verificacao, entrada),
+        "demanda": demanda,
+        "sinais": _sinais(antes),
+        "tese": {"texto": tese_texto, "eixo": eixo} if tese_texto else None,
+        "short": _short(snapshot, titulos) if derivado else None,
+    }

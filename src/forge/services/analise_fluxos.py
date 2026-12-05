@@ -7,21 +7,29 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from forge.domain.analise_fluxos import (
     CALCULO,
     EventoEtapa,
     ResumoExecucao,
+    _agregar_grupo,
+    agregar,
+    mediana_com_n,
     normalizar_dimensao,
     tempo_por_etapa,
 )
-from forge.domain.atividade import ator_da_execucao, ler_instante
+from forge.domain.atividade import ator_da_execucao, instante, ler_instante
 from forge.domain.formato import formato_da_run
+from forge.domain.mente_canal_estudos import mediana
+from forge.domain.mente_canal_experimentos import AMOSTRA_MINIMA_CANAL, calcular_placar
+from forge.infrastructure.config import Settings
 from forge.infrastructure.logging import get_logger
 from forge.repositories.connection import Database
 from forge.repositories.producao_runs import ProducaoRunsRepository
 from forge.services.chamadas_modelo import ChamadaIlegivel, ler_chamada, listar_chamadas
-from forge.services.mente_canal_experimentos import versao_da_run
+from forge.services.atividades import faixa_de_dias_locais
+from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
 
 log = get_logger(__name__)
 
@@ -271,3 +279,116 @@ def _guardar(db: Database, novos: list[ResumoExecucao]) -> None:
     except sqlite3.Error as erro:  # o worker pode estar segurando a trava: a próxima leitura tenta
         log.warning("analise_fluxos_resumo_nao_gravado", canal_id=novos[0].canal_id,
                     execucoes=len(novos), erro=str(erro))
+
+
+_BLOCO_VAZIO = {"amostra": 0, "mediana": None, "mediana_canal": None, "razao": None, "pct_mediana": None}
+
+
+def _publicado_em(db: Database, canal_id: str, video_ids: set[str]) -> dict[str, str | None]:
+    """Data de publicação do catálogo gravado; vídeo fora dele fica sem data (nunca vai ao YouTube)."""
+    if not video_ids:
+        return {}
+    marcas = ",".join("?" for _ in video_ids)
+    with db.connection() as conn:
+        linhas = conn.execute(
+            "SELECT video_id, publicado_em FROM catalogo_canal WHERE canal_id = ? "
+            "AND video_id IN (" + marcas + ")", (canal_id, *video_ids),
+        ).fetchall()
+    saida: dict[str, str | None] = {}
+    for linha in linhas:
+        try:
+            saida[linha["video_id"]] = instante(ler_instante(linha["publicado_em"]))
+        except (ValueError, TypeError):
+            saida[linha["video_id"]] = None
+    return saida
+
+
+def _publico(chave, runs, placar, videos, datas) -> dict[str, Any]:
+    entrada = placar.get(chave)
+    pontos = [
+        {"run_id": r.run_id, "video_id": r.video_id, "views_d7": videos[r.video_id].d7_views,
+         "publicado_em": datas.get(r.video_id)}
+        for r in sorted(runs, key=lambda r: (r.criado_em, r.run_id))
+        if r.video_id in videos and videos[r.video_id].d7_views is not None
+    ]
+    return {
+        "d7": entrada["d7"] if entrada else dict(_BLOCO_VAZIO),
+        "d28": entrada["d28"] if entrada else dict(_BLOCO_VAZIO),
+        "confianca_maxima": entrada["confianca_maxima"] if entrada else "baixa",
+        "pontos": pontos,
+    }
+
+
+def analise_do_canal(
+    db: Database, settings: Settings, canal: str, *, formato: str,
+    de=None, ate=None, autor: str | None = None,
+) -> dict[str, Any]:
+    """Produção (execuções terminadas) e público (vídeos publicados) por fluxo; só lê o banco e as pastas."""
+    fuso = ZoneInfo(settings.mente_canal_fuso)
+    inicio, fim = faixa_de_dias_locais(de, ate, fuso)
+
+    def no_filtro(criado_em: datetime, autor_da_run: str, formato_da_run_: str) -> bool:
+        return (
+            formato_da_run_ == formato
+            and (autor is None or autor_da_run == autor)
+            and (inicio is None or criado_em >= inicio)
+            and (fim is None or criado_em < fim)
+        )
+
+    resumos = [
+        r for r in resumos_do_canal(db, canal, Path(settings.studio_runs_dir))
+        if no_filtro(r.criado_em, r.autor, r.formato)
+    ]
+    grupos = {(g["fluxo_id"], g["versao"]): g for g in agregar(resumos)}
+
+    experimentos = ExperimentosMente(db, settings, canal)  # só banco e pastas: nenhum cliente do YouTube
+    versoes = {(v["fluxo_id"], v["versao"]): v for v in experimentos.versoes()}
+    base = experimentos.base_publico()
+    runs_publicas = [r for r in base.runs if no_filtro(r.criado_em, r.autor, r.formato)]
+    por_versao: dict[tuple[str, str | None], list] = {}
+    for r in runs_publicas:
+        por_versao.setdefault((r.fluxo_id, r.versao), []).append(r)
+    placar = {
+        (e["fluxo_id"], e["versao"]): e
+        for e in calcular_placar(base.canal, {k: [r.video_id for r in v] for k, v in por_versao.items()})
+        if e["formato"] == formato
+    }
+    videos = {v.video_id: v for v in base.canal}
+    datas = _publicado_em(db, canal, {r.video_id for r in runs_publicas})
+
+    de_resumos: dict[tuple[str, str | None], list[ResumoExecucao]] = {}
+    for r in resumos:
+        de_resumos.setdefault((r.fluxo_id, r.versao), []).append(r)
+
+    fluxos = []
+    for chave in {*grupos, *por_versao}:
+        grupo = grupos.get(chave) or _agregar_grupo((chave[0], chave[1], formato), [])
+        producao = {k: v for k, v in grupo.items() if k != "pontos"}
+        pontos = [{**p, "criado_em": instante(p["criado_em"])} for p in grupo["pontos"]]
+        info = versoes.get(chave) or {}
+        fluxos.append({
+            "fluxo_id": chave[0], "versao": chave[1],
+            "nome": info.get("nome") or chave[0], "descricao": info.get("descricao"),
+            "instrucoes": info.get("instrucoes"), "estado": info.get("estado", "experimental"),
+            "origem": info.get("origem", "criador"), "atual": bool(info.get("atual", False)),
+            "producao": producao, "pontos": pontos,
+            "publico": _publico(chave, por_versao.get(chave, []), placar, videos, datas),
+        })
+    for f in fluxos:
+        f["versoes_do_fluxo"] = sum(1 for o in fluxos if o["fluxo_id"] == f["fluxo_id"])
+    fluxos.sort(key=lambda f: (-f["producao"]["gerados"], f["fluxo_id"], f["versao"] or ""))
+
+    concluidos = [r for r in resumos if r.dados.get("status") == "completed"]
+    d7 = [float(v.d7_views) for v in base.canal if v.formato == formato and v.d7_views is not None]
+    return {
+        "formato": formato, "fuso": settings.mente_canal_fuso, "lido_em": instante(datetime.now(UTC)),
+        "resumo": {
+            "gerados": len(resumos), "concluidos": len(concluidos),
+            "falhas": sum(1 for r in resumos if r.dados.get("status") == "failed"),
+            "fluxos_em_uso": len({r.fluxo_id for r in resumos}),
+            "rodadas": mediana_com_n(r.dados.get("rodadas_revisao") for r in concluidos),
+            "minutos_maquina": mediana_com_n(r.dados.get("minutos_maquina") for r in concluidos),
+        },
+        "canal": {"mediana_d7": mediana(d7) if len(d7) >= AMOSTRA_MINIMA_CANAL else None, "n_d7": len(d7)},
+        "fluxos": fluxos,
+    }

@@ -50,6 +50,53 @@ export const SENTIDO_DA_ORDEM: Record<Ordem, "asc" | "desc"> = {
 };
 export const ordemValida = (v: string | null): Ordem => v && v in SENTIDO_DA_ORDEM ? v as Ordem : "data";
 
+export type PeriodoVideo = "d7" | "d28" | "tudo";
+export interface DiaVideo {
+  dia: string; views: number | null; minutos: number | null;
+  views_engajadas?: number | null; curtidas?: number | null; comentarios?: number | null;
+}
+export interface HistoricoVideo {
+  video_id: string; formato: "longo" | "short" | null; duracao_s: number | null; publicado_em: string | null;
+  periodo: PeriodoVideo; inicio: string; fim: string | null; fechado: boolean;
+  totais: {
+    views: number | null; views_engajadas: number | null; minutos: number | null; duracao_media_s: number | null;
+    percentual_assistido: number | null; comentarios: number | null; curtidas: number | null;
+    compartilhamentos: number | null; inscritos_ganhos: number | null; inscritos_perdidos: number | null;
+    origem: "janela" | "dias" | "misto";
+  };
+  mediana_formato: {valor: number | null; n: number};
+  razao: number | null;
+  dias: DiaVideo[];
+  retencao: null | {
+    pontos: {ponto: number; proporcao: number | null; relativa: number | null}[];
+    abertura: number | null; abertura_segundos: number; lida_em: string | null;
+  };
+  trafego: {origem: string; rotulo: string; views: number; minutos: number | null}[];
+  trafego_periodo: {inicio: string; fim: string} | null;
+  secoes: {secao: string; titulo: string; inicio_s: number; fim_s: number}[];
+  coleta: {coletado_em: string | null; dias_lidos_ate: string | null};
+}
+
+export const PERIODOS_VIDEO: {valor: PeriodoVideo; rotulo: string}[] = [
+  {valor: "d7", rotulo: "7 primeiros dias"}, {valor: "d28", rotulo: "28 primeiros dias"}, {valor: "tudo", rotulo: "Desde a publicação"},
+];
+export function periodoDaConsulta(consulta: string): PeriodoVideo {
+  const p = new URLSearchParams(consulta).get("periodo");
+  return p === "d28" || p === "tudo" ? p : "d7";
+}
+export function comPeriodo(consulta: string, periodo: PeriodoVideo) {
+  const p = new URLSearchParams(consulta);
+  p.set("periodo", periodo);
+  return p.toString();
+}
+/** "24/11 a 30/11"; com anos diferentes inclui o ano; sem fim, "desde 24/11". */
+export function intervaloCurto(inicio: string, fim: string | null) {
+  const [ai, mi, di] = inicio.slice(0, 10).split("-");
+  if (!fim) return `desde ${di}/${mi}`;
+  const [af, mf, df] = fim.slice(0, 10).split("-");
+  return ai === af ? `${di}/${mi} a ${df}/${mf}` : `${di}/${mi}/${ai} a ${df}/${mf}/${af}`;
+}
+
 export const numero = (v: number | null | undefined) => v == null ? "Indisponível" : v.toLocaleString("pt-BR",{maximumFractionDigits:2});
 export const dataCivil = (v: string | null) => v ? v.slice(0,10).split("-").reverse().join("/") : "Data indisponível";
 export function dataPublicacao(data: string | null) {

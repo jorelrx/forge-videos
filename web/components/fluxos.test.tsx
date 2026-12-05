@@ -267,7 +267,7 @@ describe("Fluxos", () => {
     const user = userEvent.setup();
     render(<Fluxos canal="c1" fontes={fontesCom(analise())} agora={AGORA} />);
     const painel = await screen.findByRole("region", { name: "Notas do revisor por dimensão" });
-    const seletor = within(painel).getByLabelText("Fluxo") as HTMLSelectElement;
+    const seletor = within(painel).getByLabelText("Fluxo das notas do revisor") as HTMLSelectElement;
     expect(seletor.selectedOptions[0].textContent).toBe("Padrão");
     expect(painel.textContent).toContain("História");
     expect(painel.textContent).toContain("5 vídeos no fluxo");
@@ -489,7 +489,7 @@ describe("Fluxos: retenção por fluxo", () => {
     const user = userEvent.setup();
     render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]))} agora={AGORA} />);
     const painel = await screen.findByRole("region", { name: "Retenção por fluxo" });
-    await user.selectOptions(within(painel).getByLabelText("Fluxo"), "sem:e3b0c44298fc");
+    await user.selectOptions(within(painel).getByLabelText("Fluxo da retenção"), "sem:e3b0c44298fc");
     const finas = Array.from(painel.querySelectorAll("path[data-serie]"));
     expect(finas.map((c) => c.getAttribute("data-serie"))).toEqual(["canal", "video:z1", "video:z2"]);
     expect(finas.filter((c) => c.getAttribute("stroke-width") === "1")).toHaveLength(2);

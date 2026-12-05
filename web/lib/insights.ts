@@ -56,17 +56,18 @@ export interface DiaVideo {
   views_engajadas?: number | null; curtidas?: number | null; comentarios?: number | null;
 }
 export interface HistoricoVideo {
-  video_id: string; formato: "longo" | "short" | null; duracao_s: number | null; publicado_em: string | null;
+  video_id: string; fluxo_id: string | null; fluxo_nome: string | null;
+  formato: "longo" | "short" | null; duracao_s: number | null; publicado_em: string | null;
   periodo: PeriodoVideo; inicio: string; fim: string | null; fechado: boolean;
   totais: {
     views: number | null; views_engajadas: number | null; minutos: number | null; duracao_media_s: number | null;
     percentual_assistido: number | null; comentarios: number | null; curtidas: number | null;
     compartilhamentos: number | null; inscritos_ganhos: number | null; inscritos_perdidos: number | null;
-    origem: "janela" | "dias" | "misto";
+    origem: "janela" | "dias" | "misto"; janela_origem: "analytics" | "manual" | null;
   };
   mediana_formato: {valor: number | null; n: number};
   razao: number | null;
-  dias: DiaVideo[];
+  dias: DiaVideo[]; dias_gravados: number;
   retencao: null | {
     pontos: {ponto: number; proporcao: number | null; relativa: number | null}[];
     abertura: number | null; abertura_segundos: number; lida_em: string | null;

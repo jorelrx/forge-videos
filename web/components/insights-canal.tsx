@@ -124,7 +124,7 @@ export function InsightsCanal({canal, consulta}:{canal:string;consulta:string}) 
                 celula: v => <Link href={linkDoVideo(v.video_id)}>{v.titulo || "Vídeo " + v.video_id}</Link>},
               {id: "views", titulo: "Visualizações", numerica: true, valor: v => v.views},
             ]}/>}>
-            <GraficoBarrasOrdenadas rotulo="Mais vistos do período" unidade="views"
+            <GraficoBarrasOrdenadas rotulo="Mais vistos do período" unidade="views" unidadeSingular="view"
               itens={top.map(v => ({id: v.video_id, rotulo: v.titulo || "Vídeo " + v.video_id, valor: v.views!}))}/>
           </PainelGrafico>
         </div>}

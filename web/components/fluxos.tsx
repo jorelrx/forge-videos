@@ -255,10 +255,10 @@ function fluxoEscolhido(fluxos: FluxoAnalise[], escolhido: string | null): Fluxo
   return fluxos.find((f) => chaveDe(f) === escolhido) ?? maisVideos;
 }
 
-function SeletorFluxo({ fluxos, fluxo, aoEscolher }: { fluxos: FluxoAnalise[]; fluxo: FluxoAnalise | null; aoEscolher: (chave: string) => void }) {
+function SeletorFluxo({ fluxos, fluxo, aoEscolher, rotulo }: { fluxos: FluxoAnalise[]; fluxo: FluxoAnalise | null; aoEscolher: (chave: string) => void; rotulo: string }) {
   return <label className="filtro-painel fluxos-notas-seletor">
     <span className="filtro-rotulo">Fluxo</span>
-    <select value={fluxo ? chaveDe(fluxo) : ""} onChange={(e) => aoEscolher(e.target.value)}>
+    <select aria-label={rotulo} value={fluxo ? chaveDe(fluxo) : ""} onChange={(e) => aoEscolher(e.target.value)}>
       {fluxos.map((f) => <option key={chaveDe(f)} value={chaveDe(f)}>{nomeDoFluxo(f)}</option>)}
     </select>
   </label>;
@@ -279,7 +279,7 @@ function PainelNotas({ fluxos, vazio, escolhido, aoEscolher }: {
     nota={fluxo ? `${plural(fluxo.producao.gerados, "vídeo", "vídeos")} no fluxo` : undefined}
     tabela={<TabelaDados colunas={colunas} linhas={itens} chave={(i) => i.id} legenda={titulo} vazio="Nenhuma nota registrada neste fluxo."/>}>
     <div className="fluxos-notas">
-      <SeletorFluxo fluxos={fluxos} fluxo={fluxo} aoEscolher={aoEscolher}/>
+      <SeletorFluxo fluxos={fluxos} fluxo={fluxo} aoEscolher={aoEscolher} rotulo="Fluxo das notas do revisor"/>
       {itens.length === 0 ? <p className="empty-state">Nenhuma nota registrada neste fluxo.</p>
         : <GraficoBarrasOrdenadas itens={itens} rotulo={`Notas do revisor por dimensão, ${fluxo ? nomeDoFluxo(fluxo) : ""}`} unidade="notas"/>}
     </div>
@@ -359,7 +359,7 @@ function PainelRetencao({ dados, escolhido, aoEscolher }: { dados: AnaliseFluxos
     fonte="YouTube Analytics, curva de retenção guardada de cada vídeo longo (audienceWatchRatio)" nota={nota}
     vazio={series.length === 0 ? "Nenhum vídeo com curva de retenção lida." : null}
     tabela={<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => String(l.x)} legenda={titulo}/>}>
-    <SeletorFluxo fluxos={dados.fluxos} fluxo={escolhido} aoEscolher={aoEscolher}/>
+    <SeletorFluxo fluxos={dados.fluxos} fluxo={escolhido} aoEscolher={aoEscolher} rotulo="Fluxo da retenção"/>
     <GraficoLinha series={series} rotulo={`Retenção ao longo do vídeo, ${nomeDoFluxo(escolhido)} contra o canal`}
       dominioX={[1, 100]} maxY={1} marcasX={[1, 25, 50, 75, 100]} formatarX={(x) => `${x}%`} formatarY={pct}/>
   </PainelGrafico>;

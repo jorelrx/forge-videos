@@ -12,8 +12,8 @@ const ESPESSURA = 14;
 const TOPO = 4;
 
 
-export function GraficoBarrasOrdenadas({ itens, rotulo, unidade, formatar = numeroCompacto, cor = "var(--mark)", limite = 8 }: {
-  itens: ItemOrdenado[]; rotulo: string; unidade: string;
+export function GraficoBarrasOrdenadas({ itens, rotulo, unidade, unidadeSingular, formatar = numeroCompacto, cor = "var(--mark)", limite = 8 }: {
+  itens: ItemOrdenado[]; rotulo: string; unidade: string; unidadeSingular?: string;
   formatar?: (v: number) => string; cor?: string; limite?: number;
 }) {
   const { refRaiz, alvo, dica } = useDica();
@@ -41,7 +41,7 @@ export function GraficoBarrasOrdenadas({ itens, rotulo, unidade, formatar = nume
             <g
               key={item.id}
               data-item={item.id}
-              {...alvo({ valor: `${formatar(item.valor)} ${unidade}`, linhas: [item.rotulo, item.detalhe ?? ""].filter(Boolean) })}
+              {...alvo({ valor: `${formatar(item.valor)} ${item.valor === 1 && unidadeSingular ? unidadeSingular : unidade}`, linhas: [item.rotulo, item.detalhe ?? ""].filter(Boolean) })}
             >
               <RotuloDeLinha nome={item.rotulo} y={cy + 4} largura={coluna} max={24} />
               {item.valor > 0 ? (

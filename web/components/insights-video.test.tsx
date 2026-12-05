@@ -15,12 +15,12 @@ const detalhe = {
 
 const curva = Array.from({length: 100}, (_, i) => ({ponto: i + 1, proporcao: Math.max(0.03, 1 - i / 50), relativa: null}));
 const historico = {
-  video_id: "ext", formato: "longo", duracao_s: 700, publicado_em: "2026-11-24", periodo: "d7",
+  video_id: "ext", fluxo_id: "padrao", fluxo_nome: "Padrão", formato: "longo", duracao_s: 700, publicado_em: "2026-11-24", periodo: "d7",
   inicio: "2026-11-24", fim: "2026-11-30", fechado: true,
   totais: {views: 43, views_engajadas: 40, minutos: 42, duracao_media_s: 82, percentual_assistido: 11.7, comentarios: 0, curtidas: 1,
-    compartilhamentos: 0, inscritos_ganhos: 0, inscritos_perdidos: 0, origem: "janela"},
+    compartilhamentos: 0, inscritos_ganhos: 0, inscritos_perdidos: 0, origem: "janela", janela_origem: "analytics"},
   mediana_formato: {valor: 16, n: 5}, razao: 2.7,
-  dias: [{dia: "2026-11-24", views: 31, minutos: 30}, {dia: "2026-11-25", views: 4, minutos: 5}],
+  dias: [{dia: "2026-11-24", views: 31, minutos: 30}, {dia: "2026-11-25", views: 4, minutos: 5}], dias_gravados: 2,
   retencao: {pontos: curva, abertura: 0.391, abertura_segundos: 30, lida_em: "2026-12-01T10:00:00Z"},
   trafego: [{origem: "YT_SEARCH", rotulo: "Pesquisa do YouTube", views: 16, minutos: 10}, {origem: "SHORTS", rotulo: "Feed de Shorts", views: 5, minutos: 2}],
   trafego_periodo: {inicio: "2026-11-24", fim: "2026-11-30"},
@@ -174,4 +174,19 @@ it("mais de 93 dias não repete a tabela e 'tudo' não mostra janela aberta", as
   expect(within(painel).getAllByRole("table").length).toBe(1);
   expect(within(painel).queryByRole("button", {name: "Ver como tabela"})).toBeNull();
   expect(screen.queryByText("Janela ainda aberta")).toBeNull();
+});
+
+it("o selo de fluxo vem do histórico e a fonte diz Medição manual", async () => {
+  servir({...historico, fluxo_nome: "Fluxo do canal", totais: {...historico.totais, janela_origem: "manual"}});
+  render(<InsightsVideo canal="A" videoId="ext" consulta=""/>);
+  expect(await screen.findByText("Fluxo Fluxo do canal")).toBeTruthy();
+  expect(screen.getByText(/Fonte: Medição manual, janela fechada de 7 dias/)).toBeTruthy();
+  expect(screen.queryByText(/Fonte: YouTube Analytics, janela/)).toBeNull();
+});
+
+it("a nota de dias conta só os gravados, não os preenchidos com zero", async () => {
+  servir({...historico, dias_gravados: 0,
+    dias: ["2026-11-24", "2026-11-25", "2026-11-26"].map(dia => ({dia, views: 0, minutos: 0}))});
+  render(<InsightsVideo canal="A" videoId="ext" consulta=""/>);
+  expect(await screen.findByText(/0 dias com registro/)).toBeTruthy();
 });

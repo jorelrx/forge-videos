@@ -45,9 +45,12 @@ function Indicadores_({h}: {h: HistoricoVideo}) {
 function fonteDosTotais(h: HistoricoVideo) {
   const dias = h.periodo === "d7" ? 7 : h.periodo === "d28" ? 28 : null;
   const o = h.totais.origem;
+  const manual = h.totais.janela_origem === "manual";
+  const janela = `janela ${h.fechado ? "fechada " : ""}${dias ? `de ${dias} dias` : "da publicação"}`;
   const base = o === "janela"
-    ? `Fonte: YouTube Analytics, janela ${h.fechado ? "fechada " : ""}${dias ? `de ${dias} dias` : "da publicação"}`
-    : o === "dias" ? "Fonte: YouTube Analytics, soma dos dias lidos" : "Fonte: YouTube Analytics, janela e soma dos dias";
+    ? (manual ? `Fonte: Medição manual, ${janela}` : `Fonte: YouTube Analytics, ${janela}`)
+    : o === "dias" ? "Fonte: YouTube Analytics, soma dos dias lidos"
+      : manual ? "Fonte: Medição manual e soma dos dias do YouTube Analytics" : "Fonte: YouTube Analytics, janela e soma dos dias";
   const quando = h.coleta.coletado_em ? new Date(h.coleta.coletado_em) : null;
   const lido = quando && !Number.isNaN(quando.getTime())
     ? ` · lido em ${quando.toLocaleString("pt-BR", {dateStyle: "short", timeStyle: "short"})}` : "";
@@ -111,7 +114,7 @@ function ViewsPorDia({h}: {h: HistoricoVideo}) {
   const marca = MEDIDA_VIEWS.afetadaPelaMudanca && dias.includes(DIA_DA_MUDANCA);
   return <PainelGrafico titulo="Views por dia" subtitulo={PERIODOS_VIDEO.find(p => p.valor === h.periodo)?.rotulo}
     fonte="YouTube Analytics, views por dia do fuso do Analytics"
-    nota={`${h.dias.length} ${h.dias.length === 1 ? "dia" : "dias"} com registro`}
+    nota={`${h.dias_gravados} ${h.dias_gravados === 1 ? "dia" : "dias"} com registro`}
     lidoEm={h.coleta.coletado_em}
     vazio={h.dias.length === 0 ? "Dias ainda não coletados" : null}
     tabela={desenhar ? tabela : undefined}>
@@ -167,7 +170,7 @@ export function InsightsVideo({canal,videoId,consulta}:{canal:string;videoId:str
           <div className="video-badges">
             {formatoRotulo && <span className="badge badge-neutral">{formatoRotulo}{h?.duracao_s ? ` · ${tempoDeVideo(h.duracao_s)}` : ""}</span>}
             <span className="badge badge-neutral">Publicado em {dataPublicacao(dados.video.publicado_em)}</span>
-            {dados.video.fluxo_nome && <span className="badge badge-neutral">Fluxo {dados.video.fluxo_nome}</span>}
+            {h?.fluxo_nome && <span className="badge badge-neutral">Fluxo {h.fluxo_nome}</span>}
           </div>
           <p>Totais no YouTube, desde a publicação: {numero(dados.video.views_total)} visualizações · {numero(dados.video.comentarios_total)} comentários · {numero(dados.video.curtidas_total)} curtidas</p>
           <a className="btn" href={"https://www.youtube.com/watch?v=" + encodeURIComponent(videoId)} target="_blank" rel="noreferrer">Ver no YouTube</a>

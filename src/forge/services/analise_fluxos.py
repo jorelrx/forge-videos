@@ -22,10 +22,16 @@ from forge.domain.analise_fluxos import (
 from forge.domain.atividade import ator_da_execucao, instante, ler_instante
 from forge.domain.formato import formato_da_run
 from forge.domain.mente_canal_estudos import mediana
-from forge.domain.mente_canal_experimentos import AMOSTRA_MINIMA_CANAL, calcular_placar
+from forge.domain.mente_canal_experimentos import (
+    AMOSTRA_MINIMA_CANAL,
+    METRICAS_PUBLICO,
+    calcular_placar,
+    valores_publico,
+)
 from forge.infrastructure.config import Settings
 from forge.infrastructure.logging import get_logger
 from forge.repositories.connection import Database
+from forge.repositories.metricas_video import MetricasVideoRepository
 from forge.repositories.producao_runs import ProducaoRunsRepository
 from forge.services.chamadas_modelo import ChamadaIlegivel, ler_chamada, listar_chamadas
 from forge.services.atividades import faixa_de_dias_locais
@@ -312,12 +318,17 @@ def _publicado_em(db: Database, canal_id: str, video_ids: set[str]) -> dict[str,
 
 def _publico(chave, runs, placar, videos, datas) -> dict[str, Any]:
     entrada = placar.get(chave)
-    pontos = [
-        {"run_id": r.run_id, "video_id": r.video_id, "views_d7": videos[r.video_id].d7_views,
-         "publicado_em": datas.get(r.video_id)}
-        for r in sorted(runs, key=lambda r: (r.criado_em, r.run_id))
-        if r.video_id in videos and videos[r.video_id].d7_views is not None
-    ]
+    pontos = []
+    for r in sorted(runs, key=lambda r: (r.criado_em, r.run_id)):
+        if r.video_id not in videos:
+            continue
+        valores = valores_publico(videos[r.video_id])
+        if all(x is None for x in valores.values()):
+            continue
+        pontos.append({
+            "run_id": r.run_id, "video_id": r.video_id, "views_d7": valores["views_d7"],
+            "valores": valores, "publicado_em": datas.get(r.video_id),
+        })
     return {
         "d7": entrada["d7"] if entrada else dict(_BLOCO_VAZIO),
         "d28": entrada["d28"] if entrada else dict(_BLOCO_VAZIO),
@@ -359,6 +370,7 @@ def analise_compacta(analise: dict[str, Any]) -> dict[str, Any]:
         p, pub = f["producao"], f["publico"]
         versoes.append({
             "fluxo_id": f["fluxo_id"], "versao": f["versao"], "nome": f["nome"], "estado": f["estado"],
+            "metrica_alvo_efetiva": f.get("metrica_alvo_efetiva"),
             "gerados": p["gerados"], "concluidos": p["concluidos"], "falhas": p["falhas"],
             "rodadas": p["rodadas"], "minutos_maquina": p["minutos_maquina"], "tokens": p["tokens"],
             "notas_top": _notas_top(p["notas"]),
@@ -366,6 +378,44 @@ def analise_compacta(analise: dict[str, Any]) -> dict[str, Any]:
             "abertura": _enxuta(pub.get("abertura", _ESTATISTICA_VAZIA)),
         })
     return {"formato": analise["formato"], "versoes": versoes}
+
+
+def _metricas_do_canal(canal_videos: list, formato: str) -> dict[str, Any]:
+    """Mediana do canal por métrica de público, no formato, sem os filtros da tela."""
+    valores = [valores_publico(v) for v in canal_videos if v.formato == formato]
+    saida = {}
+    for nome in METRICAS_PUBLICO:
+        dados = [float(x[nome]) for x in valores if x[nome] is not None]
+        saida[nome] = {
+            "mediana": mediana(dados) if len(dados) >= AMOSTRA_MINIMA_CANAL else None, "n": len(dados),
+        }
+    return saida
+
+
+def _mediana_das_curvas(curvas: list[list[float | None]]) -> list[float] | None:
+    """Mediana por ponto sobre os vídeos que o têm; só com 3 ou mais curvas."""
+    if len(curvas) < AMOSTRA_MINIMA_CANAL:
+        return None
+    return [mediana([c[i] for c in curvas if c[i] is not None]) for i in range(100)]
+
+
+def _retencao(db: Database, canal: str, base, por_versao) -> dict[str, Any]:
+    """Curva de retenção do canal e de cada versão de fluxo (só o longo); lê só o banco."""
+    ids_canal = [v.video_id for v in base.canal if v.formato == "longo"]
+    ids_fluxos = {r.video_id for runs in por_versao.values() for r in runs}
+    curvas = MetricasVideoRepository(db).curvas(canal, list({*ids_canal, *ids_fluxos}))
+    do_canal = [curvas[i] for i in ids_canal if i in curvas]
+    fluxos: dict[str, Any] = {}
+    for (fluxo_id, versao), runs in por_versao.items():
+        ids = list(dict.fromkeys(r.video_id for r in sorted(runs, key=lambda r: (r.criado_em, r.run_id))))
+        dele = [(i, curvas[i]) for i in ids if i in curvas]
+        entrada: dict[str, Any] = {
+            "n": len(dele), "mediana": _mediana_das_curvas([c for _, c in dele]),
+        }
+        if len(dele) < AMOSTRA_MINIMA_CANAL:
+            entrada["videos"] = [{"video_id": i, "pontos": c} for i, c in dele]
+        fluxos[f"{fluxo_id}:{versao}"] = entrada
+    return {"canal": {"n": len(do_canal), "mediana": _mediana_das_curvas(do_canal)}, "fluxos": fluxos}
 
 
 def analise_do_canal(
@@ -420,6 +470,8 @@ def analise_do_canal(
             "nome": info.get("nome") or chave[0], "descricao": info.get("descricao"),
             "instrucoes": info.get("instrucoes"), "estado": info.get("estado", "experimental"),
             "origem": info.get("origem", "criador"), "atual": bool(info.get("atual", False)),
+            "metrica_alvo": info.get("metrica_alvo"),
+            "metrica_alvo_efetiva": info.get("metrica_alvo_efetiva"),
             "producao": producao, "pontos": pontos,
             "publico": _publico(chave, por_versao.get(chave, []), placar, videos, datas),
         })
@@ -438,6 +490,10 @@ def analise_do_canal(
             "rodadas": mediana_com_n(r.dados.get("rodadas_revisao") for r in concluidos),
             "minutos_maquina": mediana_com_n(r.dados.get("minutos_maquina") for r in concluidos),
         },
-        "canal": {"mediana_d7": mediana(d7) if len(d7) >= AMOSTRA_MINIMA_CANAL else None, "n_d7": len(d7)},
+        "canal": {
+            "mediana_d7": mediana(d7) if len(d7) >= AMOSTRA_MINIMA_CANAL else None, "n_d7": len(d7),
+            "metricas": _metricas_do_canal(base.canal, formato),
+        },
+        "retencao": _retencao(db, canal, base, por_versao) if formato == "longo" else None,
         "fluxos": fluxos,
     }

@@ -109,6 +109,28 @@ class MetricasVideoRepository:
                 "SELECT * FROM retencao_video WHERE canal_id=? AND video_id=? ORDER BY ponto",
                 (canal_id, video_id)).fetchall()]
 
+    def curvas(self, canal_id: str, video_ids: list[str]) -> dict[str, list[float | None]]:
+        """Curva de retenção (100 posições, pontos 1 a 100) de vários vídeos numa consulta só.
+
+        Vídeo sem nenhum ponto gravado fica fora do resultado.
+        """
+        ids = list(dict.fromkeys(video_ids))
+        if not ids:
+            return {}
+        curvas: dict[str, list[float | None]] = {}
+        with self.db.connection() as conn:
+            for i in range(0, len(ids), 500):  # abaixo do limite de variáveis do SQLite
+                lote = ids[i:i + 500]
+                linhas = conn.execute(
+                    "SELECT video_id, ponto, proporcao FROM retencao_video WHERE canal_id=? "
+                    "AND video_id IN (" + ",".join("?" for _ in lote) + ")",
+                    (canal_id, *lote),
+                ).fetchall()
+                for linha in linhas:
+                    curva = curvas.setdefault(linha["video_id"], [None] * 100)
+                    curva[linha["ponto"] - 1] = linha["proporcao"]
+        return curvas
+
     def trafego(self, canal_id: str, video_id: str) -> list[dict]:
         with self.db.connection() as conn:
             return [dict(r) for r in conn.execute(

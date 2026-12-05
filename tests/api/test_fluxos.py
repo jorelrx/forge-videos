@@ -5,6 +5,8 @@ import json
 import uuid
 from datetime import UTC, datetime, timedelta
 
+import pytest
+
 from forge.domain.fluxo_geracao import FLUXOS_INICIAIS
 from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.services.publicacao import EstadoPublicacao, _gravar
@@ -87,7 +89,7 @@ def test_analise_com_tres_fluxos(client, services, settings):
     assert corpo["resumo"]["gerados"] == 5
     assert corpo["resumo"]["concluidos"] == 4 and corpo["resumo"]["falhas"] == 1
     assert corpo["resumo"]["fluxos_em_uso"] == 3
-    assert corpo["canal"] == {"mediana_d7": 30, "n_d7": 3}
+    assert {k: corpo["canal"][k] for k in ("mediana_d7", "n_d7")} == {"mediana_d7": 30, "n_d7": 3}
     fluxos = _por_fluxo(corpo)
     assert set(fluxos) == {"padrao", "comentarios", "gancho-inicial"}
     assert [f["fluxo_id"] for f in corpo["fluxos"]] == ["padrao", "comentarios", "gancho-inicial"]
@@ -101,8 +103,10 @@ def test_analise_com_tres_fluxos(client, services, settings):
     assert padrao["publico"]["confianca_maxima"] == "baixa"
     pontos = {p["run_id"]: p for p in padrao["publico"]["pontos"]}
     assert set(pontos) == {p1, p2}
-    assert pontos[p1] == {"run_id": p1, "video_id": "vp1", "views_d7": 10,
-                          "publicado_em": "2026-11-20T12:00:00.000000+00:00"}
+    assert {k: v for k, v in pontos[p1].items() if k != "valores"} == {
+        "run_id": p1, "video_id": "vp1", "views_d7": 10,
+        "publicado_em": "2026-11-20T12:00:00.000000+00:00"}
+    assert pontos[p1]["valores"]["views_d7"] == 10
     assert pontos[p2]["publicado_em"] is None  # fora do catálogo
     com = fluxos["comentarios"]
     assert com["versao"] == COMENTARIOS.versao and com["nome"] == COMENTARIOS.nome
@@ -121,7 +125,7 @@ def test_filtro_de_formato_nunca_mistura(client, services, settings):
     assert corpo["resumo"]["gerados"] == 1
     assert [f["fluxo_id"] for f in corpo["fluxos"]] == ["padrao"]
     assert [p["run_id"] for p in corpo["fluxos"][0]["publico"]["pontos"]] == [s]
-    assert corpo["canal"] == {"mediana_d7": None, "n_d7": 1}
+    assert {k: corpo["canal"][k] for k in ("mediana_d7", "n_d7")} == {"mediana_d7": None, "n_d7": 1}
     longo = client.get(URL).json()
     assert longo["resumo"]["gerados"] == 5
     assert all(p["views_d7"] != 7 for f in longo["fluxos"] for p in f["publico"]["pontos"])
@@ -193,7 +197,7 @@ def test_filtro_vazio_devolve_zeros_e_lista_vazia(client, services):
     vazio = {"mediana": None, "n": 0}
     assert corpo["resumo"] == {"gerados": 0, "concluidos": 0, "falhas": 0, "fluxos_em_uso": 0,
                                "rodadas": vazio, "minutos_maquina": vazio}
-    assert corpo["canal"] == {"mediana_d7": None, "n_d7": 0}
+    assert {k: corpo["canal"][k] for k in ("mediana_d7", "n_d7")} == {"mediana_d7": None, "n_d7": 0}
     assert corpo["lido_em"].endswith("+00:00")
 
 
@@ -299,3 +303,109 @@ def test_trava_do_banco_nao_derruba_a_analise(client, services, settings, tmp_pa
     corpo = r.json()
     assert corpo["resumo"]["gerados"] == 5
     assert corpo["coleta_metricas"] == {"estado": "falha_temporaria", "lida_em": None}
+
+
+def _janela_completa(services, video_id, views, *, comentarios=None, curtidas=None, inscritos=None, pct=40.0):
+    repo = ExperimentosRepository(services.commands.db)
+    agora = datetime.now(UTC)
+    repo.salvar_formato(CANAL, video_id, 600, "longo", agora)
+    repo.salvar_janela(
+        CANAL, video_id, 7, views=views, pct=pct, origem="analytics", quando=agora,
+        extras={"comentarios": comentarios, "curtidas": curtidas, "inscritos_ganhos": inscritos},
+    )
+    if not _no_catalogo(services, video_id):
+        _catalogo(services, video_id)
+
+
+def _no_catalogo(services, video_id):
+    with services.commands.db.connection() as conn:
+        return conn.execute(
+            "SELECT 1 FROM catalogo_canal WHERE canal_id=? AND video_id=?", (CANAL, video_id)
+        ).fetchone() is not None
+
+
+def _abertura(services, video_id, valor):
+    from forge.repositories.metricas_video import MetricasVideoRepository
+
+    db = services.commands.db
+    with db.transaction(immediate=True) as conn:
+        MetricasVideoRepository(db).marcar_coleta(conn, CANAL, video_id, retencao_abertura=valor)
+
+
+def _curva(services, video_id, base):
+    with services.commands.db.transaction(immediate=True) as conn:
+        for ponto in range(1, 101):
+            conn.execute(
+                "INSERT INTO retencao_video (canal_id, video_id, ponto, proporcao, relativa, lido_em)"
+                " VALUES (?, ?, ?, ?, NULL, '2026-12-05T00:00:00+00:00')",
+                (CANAL, video_id, ponto, base - ponto / 1000),
+            )
+
+
+def test_publico_pontos_tem_todas_as_metricas(client, services, settings):
+    _execucao(services, settings, video_id="va")
+    _execucao(services, settings, video_id="vb")
+    _janela_completa(services, "va", 1000, comentarios=5, curtidas=20, inscritos=10)
+    _abertura(services, "va", 0.8)
+    repo = ExperimentosRepository(services.commands.db)
+    repo.salvar_formato(CANAL, "vb", 600, "longo", datetime.now(UTC))
+    _abertura(services, "vb", 0.7)
+    padrao = _por_fluxo(client.get(URL).json())["padrao"]
+    pontos = {p["video_id"]: p for p in padrao["publico"]["pontos"]}
+    assert pontos["va"]["valores"] == {
+        "views_d7": 1000, "percentual_assistido": 40.0, "retencao_abertura": 0.8,
+        "comentarios_mil": 5.0, "curtidas_mil": 20.0, "inscritos_mil": 10.0,
+    }
+    assert pontos["va"]["views_d7"] == 1000
+    assert pontos["vb"]["views_d7"] is None
+    assert pontos["vb"]["valores"]["retencao_abertura"] == 0.7
+    assert pontos["vb"]["valores"]["views_d7"] is None
+
+
+def test_canal_metricas_mediana_so_com_3(client, services, settings):
+    for i, c in enumerate((10, 20), start=1):
+        _janela_completa(services, f"c{i}", 1000, comentarios=c)
+    canal = client.get(URL).json()["canal"]
+    assert canal["metricas"]["comentarios_mil"] == {"mediana": None, "n": 2}
+    _janela_completa(services, "c3", 1000, comentarios=30)
+    canal = client.get(URL).json()["canal"]
+    assert canal["metricas"]["comentarios_mil"] == {"mediana": 20.0, "n": 3}
+    assert set(canal["metricas"]) == {
+        "views_d7", "percentual_assistido", "retencao_abertura",
+        "comentarios_mil", "curtidas_mil", "inscritos_mil",
+    }
+    assert canal["mediana_d7"] == 1000
+
+
+def test_retencao_por_fluxo_longo(client, services, settings):
+    for i in range(3):
+        _execucao(services, settings, fluxo=COMENTARIOS, video_id=f"k{i}")
+        _janela(services, f"k{i}", 100)
+        _curva(services, f"k{i}", 0.9 - i * 0.1)
+    for i in range(2):
+        _execucao(services, settings, fluxo=GANCHO, video_id=f"g{i}")
+        _janela(services, f"g{i}", 100)
+        _curva(services, f"g{i}", 0.5)
+    corpo = client.get(URL).json()
+    fluxos = {f["fluxo_id"]: f for f in corpo["fluxos"]}
+    por = corpo["retencao"]["fluxos"]
+    kc = f"comentarios:{fluxos['comentarios']['versao']}"
+    kg = f"gancho-inicial:{fluxos['gancho-inicial']['versao']}"
+    assert por[kc]["n"] == 3 and len(por[kc]["mediana"]) == 100
+    assert "videos" not in por[kc]
+    assert por[kc]["mediana"][0] == pytest.approx(0.799)
+    assert por[kg]["n"] == 2 and por[kg]["mediana"] is None
+    assert len(por[kg]["videos"]) == 2 and len(por[kg]["videos"][0]["pontos"]) == 100
+    assert corpo["retencao"]["canal"]["n"] == 5
+    assert len(corpo["retencao"]["canal"]["mediana"]) == 100
+    assert client.get(URL, params={"formato": "short"}).json()["retencao"] is None
+
+
+def test_fluxo_traz_alvo_efetivo(client, services, settings):
+    _cenario(services, settings)
+    fluxos = _por_fluxo(client.get(URL).json())
+    assert fluxos["comentarios"]["metrica_alvo_efetiva"] == "comentarios_mil"
+    assert fluxos["comentarios"]["metrica_alvo"] is None
+    assert fluxos["gancho-inicial"]["metrica_alvo_efetiva"] == "retencao_abertura"
+    assert fluxos["padrao"]["metrica_alvo_efetiva"] is None
+    assert "abertura" in fluxos["padrao"]["publico"]

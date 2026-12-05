@@ -105,6 +105,22 @@ def _taxa(janela: str, campo: str):
     return ler
 
 
+# Como cada métrica de público sai de um vídeo (D+7); o placar e a tela Fluxos leem daqui.
+LEITORES_PUBLICO = {
+    "views_d7": lambda v: v.d7_views,
+    "percentual_assistido": lambda v: v.d7_pct,
+    "retencao_abertura": lambda v: v.abertura,
+    "comentarios_mil": _taxa("d7", "comentarios"),
+    "curtidas_mil": _taxa("d7", "curtidas"),
+    "inscritos_mil": _taxa("d7", "inscritos"),
+}
+
+
+def valores_publico(video: VideoJanelas) -> dict[str, float | None]:
+    """Os seis valores de público de um vídeo, na ordem de `METRICAS_PUBLICO`."""
+    return {nome: LEITORES_PUBLICO[nome](video) for nome in METRICAS_PUBLICO}
+
+
 def _bloco(grupo: list[VideoJanelas], canal: list[VideoJanelas], formato: str, janela: str) -> dict:
     def views(v: VideoJanelas) -> int | None:
         return getattr(v, f"{janela}_views")

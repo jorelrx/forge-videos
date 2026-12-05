@@ -42,6 +42,18 @@ function Indicadores_({h}: {h: HistoricoVideo}) {
   </Indicadores>;
 }
 
+function fonteDosTotais(h: HistoricoVideo) {
+  const dias = h.periodo === "d7" ? 7 : h.periodo === "d28" ? 28 : null;
+  const o = h.totais.origem;
+  const base = o === "janela"
+    ? `Fonte: YouTube Analytics, janela ${h.fechado ? "fechada " : ""}${dias ? `de ${dias} dias` : "da publicação"}`
+    : o === "dias" ? "Fonte: YouTube Analytics, soma dos dias lidos" : "Fonte: YouTube Analytics, janela e soma dos dias";
+  const quando = h.coleta.coletado_em ? new Date(h.coleta.coletado_em) : null;
+  const lido = quando && !Number.isNaN(quando.getTime())
+    ? ` · lido em ${quando.toLocaleString("pt-BR", {dateStyle: "short", timeStyle: "short"})}` : "";
+  return base + lido;
+}
+
 function Retencao({h}: {h: HistoricoVideo}) {
   const r = h.retencao;
   const duracao = h.duracao_s && h.duracao_s > 0 ? h.duracao_s : null;
@@ -102,7 +114,7 @@ function ViewsPorDia({h}: {h: HistoricoVideo}) {
     nota={`${h.dias.length} ${h.dias.length === 1 ? "dia" : "dias"} com registro`}
     lidoEm={h.coleta.coletado_em}
     vazio={h.dias.length === 0 ? "Dias ainda não coletados" : null}
-    tabela={h.dias.length > 0 ? tabela : undefined}>
+    tabela={desenhar ? tabela : undefined}>
     {desenhar ? <GraficoColunas rotulo="Views por dia" unidade="views" unidadeSingular="view"
       series={[{id: "views", rotulo: "Views", cor: "var(--mark)"}]}
       colunas={dias.map(dia => ({id: dia, rotulo: dia.slice(8, 10) + "/" + dia.slice(5, 7), valores: {views: valores.get(dia) ?? null}}))}
@@ -157,7 +169,7 @@ export function InsightsVideo({canal,videoId,consulta}:{canal:string;videoId:str
             <span className="badge badge-neutral">Publicado em {dataPublicacao(dados.video.publicado_em)}</span>
             {dados.video.fluxo_nome && <span className="badge badge-neutral">Fluxo {dados.video.fluxo_nome}</span>}
           </div>
-          <p>{numero(dados.video.views_total)} visualizações totais · {numero(dados.video.comentarios_total)} comentários · {numero(dados.video.curtidas_total)} curtidas</p>
+          <p>Totais no YouTube, desde a publicação: {numero(dados.video.views_total)} visualizações · {numero(dados.video.comentarios_total)} comentários · {numero(dados.video.curtidas_total)} curtidas</p>
           <a className="btn" href={"https://www.youtube.com/watch?v=" + encodeURIComponent(videoId)} target="_blank" rel="noreferrer">Ver no YouTube</a>
         </div>
       </header>
@@ -171,13 +183,14 @@ export function InsightsVideo({canal,videoId,consulta}:{canal:string;videoId:str
         aoMudar={(_, v) => router.push(comConsulta(caminho, comPeriodo(consulta, v as PeriodoVideo)))}/>
       {h && <>
         <span className="video-intervalo">{intervaloCurto(h.inicio, h.fim)}</span>
-        {h.fechado ? h.periodo !== "tudo" && <span className="badge badge-ok">{h.periodo === "d7" ? "7" : "28"} dias fechados</span>
-          : <span className="badge badge-warn">Janela ainda aberta</span>}
+        {h.periodo !== "tudo" && (h.fechado ? <span className="badge badge-ok">{h.periodo === "d7" ? "7" : "28"} dias fechados</span>
+          : <span className="badge badge-warn">Janela ainda aberta</span>)}
         {h.totais.origem !== "janela" && <span className="video-nota">Soma dos dias lidos</span>}
       </>}
     </div>
     {h ? <>
-      <section className="insight-resumo" aria-label="Indicadores do vídeo"><Indicadores_ h={h}/></section>
+      <section className="insight-resumo" aria-label="Indicadores do vídeo"><Indicadores_ h={h}/>
+        <p className="video-nota video-fonte">{fonteDosTotais(h)}</p></section>
       <div className="video-bloco"><Retencao h={h}/></div>
       <div className="video-grade"><ViewsPorDia h={h}/><Trafego h={h}/></div>
     </> : !hist.erro && <p role="status">Carregando histórico…</p>}

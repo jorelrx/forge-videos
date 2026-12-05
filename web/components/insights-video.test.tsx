@@ -150,3 +150,28 @@ it("mantém pauta de origem e medições manuais", async () => {
   expect(screen.getByText("Medições manuais")).toBeTruthy();
   expect(screen.getByText(/Visualizações · 12/)).toBeTruthy();
 });
+
+it("diz a fonte e a data de leitura dos indicadores e rotula os totais do cabeçalho", async () => {
+  servir();
+  render(<InsightsVideo canal="A" videoId="ext" consulta=""/>);
+  await screen.findByRole("group", {name: "Curva de retenção do vídeo"});
+  expect(screen.getByText(/Fonte: YouTube Analytics, janela fechada de 7 dias · lido em /)).toBeTruthy();
+  expect(screen.getByText(/Totais no YouTube, desde a publicação/)).toBeTruthy();
+});
+
+it("origem em dias muda a fonte; sem data de leitura omite o 'lido em'", async () => {
+  servir({...historico, totais: {...historico.totais, origem: "dias"}, coleta: {coletado_em: null, dias_lidos_ate: null}});
+  render(<InsightsVideo canal="A" videoId="ext" consulta=""/>);
+  const linha = await screen.findByText("Fonte: YouTube Analytics, soma dos dias lidos");
+  expect(linha.textContent).not.toContain("lido em");
+});
+
+it("mais de 93 dias não repete a tabela e 'tudo' não mostra janela aberta", async () => {
+  const dias = Array.from({length: 100}, (_, i) => ({dia: new Date(Date.UTC(2026, 5, 1 + i)).toISOString().slice(0, 10), views: 1, minutos: 1}));
+  servir({...historico, periodo: "tudo", fechado: false, inicio: "2026-06-01", fim: dias[99].dia, dias});
+  render(<InsightsVideo canal="A" videoId="ext" consulta="periodo=tudo"/>);
+  const painel = await screen.findByRole("region", {name: "Views por dia"});
+  expect(within(painel).getAllByRole("table").length).toBe(1);
+  expect(within(painel).queryByRole("button", {name: "Ver como tabela"})).toBeNull();
+  expect(screen.queryByText("Janela ainda aberta")).toBeNull();
+});

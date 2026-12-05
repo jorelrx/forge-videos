@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from forge.domain.fluxo_geracao import DescricaoFluxo, FluxoId, InstrucoesFluxo, NomeFluxo
 from forge.domain.mente_canal import limitar_confianca
 from forge.domain.mente_canal_estudos import mediana
+from forge.domain.metricas_video import taxa_por_mil
 
 EstadoFluxo = Literal["experimental", "aprovado", "rebaixado"]
 OrigemFluxo = Literal["embutido", "criador", "mente"]
@@ -72,6 +73,36 @@ class VideoJanelas(BaseModel):
     d7_pct: float | None = None
     d28_views: int | None = None
     d28_pct: float | None = None
+    d7_comentarios: int | None = None
+    d7_curtidas: int | None = None
+    d7_inscritos: int | None = None
+    d28_comentarios: int | None = None
+    d28_curtidas: int | None = None
+    d28_inscritos: int | None = None
+    abertura: float | None = None
+
+
+def _estatistica(do_grupo: list[float], base: list[float], casas: int = 2) -> dict:
+    """Mediana do grupo contra a do canal no mesmo formato (só com 3 ou mais no canal)."""
+    med = mediana(do_grupo)
+    med_canal = mediana(base) if len(base) >= AMOSTRA_MINIMA_CANAL else None
+    return {
+        "amostra": len(do_grupo),
+        "mediana": med,
+        "mediana_canal": med_canal,
+        "razao": round(med / med_canal, casas) if med is not None and med_canal else None,
+    }
+
+
+def _valores(videos: list[VideoJanelas], leitor) -> list[float]:
+    return [float(x) for x in map(leitor, videos) if x is not None]
+
+
+def _taxa(janela: str, campo: str):
+    def ler(v: VideoJanelas) -> float | None:
+        return taxa_por_mil(getattr(v, f"{janela}_{campo}"), getattr(v, f"{janela}_views"))
+
+    return ler
 
 
 def _bloco(grupo: list[VideoJanelas], canal: list[VideoJanelas], formato: str, janela: str) -> dict:
@@ -89,6 +120,21 @@ def _bloco(grupo: list[VideoJanelas], canal: list[VideoJanelas], formato: str, j
         "mediana_canal": med_canal,
         "razao": round(med / med_canal, 2) if med is not None and med_canal else None,
         "pct_mediana": mediana([float(p) for p in pcts]),
+        "metricas": _metricas(grupo, canal, formato, janela),
+    }
+
+
+def _metricas(grupo: list[VideoJanelas], canal: list[VideoJanelas], formato: str, janela: str) -> dict:
+    do_formato = [v for v in canal if v.formato == formato]
+    leitores = {
+        "percentual_assistido": lambda v: getattr(v, f"{janela}_pct"),
+        "comentarios_mil": _taxa(janela, "comentarios"),
+        "curtidas_mil": _taxa(janela, "curtidas"),
+        "inscritos_mil": _taxa(janela, "inscritos"),
+    }
+    return {
+        nome: _estatistica(_valores(grupo, ler), _valores(do_formato, ler))
+        for nome, ler in leitores.items()
     }
 
 
@@ -112,6 +158,10 @@ def calcular_placar(
                 "videos": [v.video_id for v in grupo],
                 "d7": d7,
                 "d28": d28,
+                "abertura": _estatistica(
+                    _valores(grupo, lambda v: v.abertura),
+                    _valores([v for v in canal if v.formato == formato], lambda v: v.abertura),
+                ),
                 "confianca_maxima": limitar_confianca("alta", d7["amostra"]),
             })
     return placar

@@ -36,6 +36,7 @@ from forge.repositories.mente_canal_experimentos import (
     COLUNAS_JANELA_EXTRAS,
     ExperimentosRepository,
 )
+from forge.repositories.metricas_video import MetricasVideoRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.services import insights_canal
 from forge.services.desempenho import ler_desempenho
@@ -173,7 +174,10 @@ def compactar_versao(v: dict) -> dict:
     """Uma versão do `placar()` em forma enxuta (sem instruções, descrição, raciocínio, runs)."""
 
     def janela(b: dict) -> dict:
-        return {k: b[k] for k in ("amostra", "mediana", "mediana_canal", "razao", "pct_mediana")}
+        return {
+            **{k: b[k] for k in ("amostra", "mediana", "mediana_canal", "razao", "pct_mediana")},
+            "metricas": b["metricas"],
+        }
 
     return {
         **{k: v[k] for k in ("fluxo_id", "versao", "nome", "estado", "origem",
@@ -182,7 +186,7 @@ def compactar_versao(v: dict) -> dict:
         "runs_com_video": sum(1 for r in v["runs"] if r["video_id"]),
         "placar": [
             {"formato": e["formato"], "confianca_maxima": e["confianca_maxima"],
-             "d7": janela(e["d7"]), "d28": janela(e["d28"])}
+             "d7": janela(e["d7"]), "d28": janela(e["d28"]), "abertura": e["abertura"]}
             for e in v["placar"]
         ],
     }
@@ -445,6 +449,10 @@ class ExperimentosMente:
                 )
             }
         ids = (catalogados | {r.video_id for r in runs if r.video_id}) & set(formatos)
+        aberturas = {
+            v: c.get("retencao_abertura")
+            for v, c in MetricasVideoRepository(self.db).coleta(self.canal).items()
+        }
         canal = []
         for vid in sorted(ids):
             d7, d28 = janelas.get((vid, 7)), janelas.get((vid, 28))
@@ -453,6 +461,13 @@ class ExperimentosMente:
                 d7_views=d7["views"] if d7 else None, d7_pct=d7["percentual_assistido"] if d7 else None,
                 d28_views=d28["views"] if d28 else None,
                 d28_pct=d28["percentual_assistido"] if d28 else None,
+                d7_comentarios=d7["comentarios"] if d7 else None,
+                d7_curtidas=d7["curtidas"] if d7 else None,
+                d7_inscritos=d7["inscritos_ganhos"] if d7 else None,
+                d28_comentarios=d28["comentarios"] if d28 else None,
+                d28_curtidas=d28["curtidas"] if d28 else None,
+                d28_inscritos=d28["inscritos_ganhos"] if d28 else None,
+                abertura=aberturas.get(vid),
             ))
         publicadas = [
             RunPublicada(r.run_id, r.fluxo_id, r.versao, r.formato, r.autor, r.criado_em, r.video_id)

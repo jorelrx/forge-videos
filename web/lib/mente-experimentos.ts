@@ -13,6 +13,20 @@ export interface BlocoPlacar {
   mediana_canal: number | null;
   razao: number | null;
   pct_mediana: number | null;
+  metricas?: Record<MetricaDoBloco, EstatisticaPlacar>;
+}
+
+export type MetricaDoBloco =
+  | "percentual_assistido"
+  | "comentarios_mil"
+  | "curtidas_mil"
+  | "inscritos_mil";
+
+export interface EstatisticaPlacar {
+  amostra: number;
+  mediana: number | null;
+  mediana_canal: number | null;
+  razao: number | null;
 }
 
 export interface PlacarFormato {
@@ -22,6 +36,7 @@ export interface PlacarFormato {
   videos: string[];
   d7: BlocoPlacar;
   d28: BlocoPlacar;
+  abertura?: EstatisticaPlacar;
   confianca_maxima: Confianca;
 }
 

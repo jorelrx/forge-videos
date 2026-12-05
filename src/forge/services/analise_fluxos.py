@@ -281,7 +281,14 @@ def _guardar(db: Database, novos: list[ResumoExecucao]) -> None:
                     execucoes=len(novos), erro=str(erro))
 
 
-_BLOCO_VAZIO = {"amostra": 0, "mediana": None, "mediana_canal": None, "razao": None, "pct_mediana": None}
+_ESTATISTICA_VAZIA = {"amostra": 0, "mediana": None, "mediana_canal": None, "razao": None}
+_BLOCO_VAZIO = {
+    "amostra": 0, "mediana": None, "mediana_canal": None, "razao": None, "pct_mediana": None,
+    "metricas": {
+        nome: dict(_ESTATISTICA_VAZIA)
+        for nome in ("percentual_assistido", "comentarios_mil", "curtidas_mil", "inscritos_mil")
+    },
+}
 
 
 def _publicado_em(db: Database, canal_id: str, video_ids: set[str]) -> dict[str, str | None]:
@@ -314,6 +321,7 @@ def _publico(chave, runs, placar, videos, datas) -> dict[str, Any]:
     return {
         "d7": entrada["d7"] if entrada else dict(_BLOCO_VAZIO),
         "d28": entrada["d28"] if entrada else dict(_BLOCO_VAZIO),
+        "abertura": entrada["abertura"] if entrada else dict(_ESTATISTICA_VAZIA),
         "confianca_maxima": entrada["confianca_maxima"] if entrada else "baixa",
         "pontos": pontos,
     }
@@ -342,6 +350,7 @@ def analise_compacta(analise: dict[str, Any]) -> dict[str, Any]:
             "rodadas": p["rodadas"], "minutos_maquina": p["minutos_maquina"], "tokens": p["tokens"],
             "notas_top": _notas_top(p["notas"]),
             "confianca_maxima": pub["confianca_maxima"], "d7": pub["d7"],
+            "abertura": pub.get("abertura", _ESTATISTICA_VAZIA),
         })
     return {"formato": analise["formato"], "versoes": versoes}
 

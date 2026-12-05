@@ -597,3 +597,29 @@ def test_placar_nao_ganha_chaves_novas(db, settings):
     versao = next(v for v in svc.placar() if v["fluxo_id"] == "comentarios")
     d7 = versao["placar"][0]["d7"]
     assert not any(k in d7 for k in ("views_engajadas", "curtidas", "minutos"))
+
+
+def test_base_publico_le_extras_e_abertura(db, settings):
+    from forge.repositories.metricas_video import MetricasVideoRepository
+
+    svc = _svc(db, settings)
+    _run(db, settings, {"fluxo_geracao": COMENTARIOS.model_dump(), "formato": "longo"}, video_id="vA")
+    _run(db, settings, {"fluxo_geracao": COMENTARIOS.model_dump(), "formato": "longo"}, video_id="vM")
+    _catalogo(db, [("vA", 40), ("vM", 40)])
+    svc._repo.salvar_janela(
+        C, "vA", 7, views=1000, pct=42.0, origem="analytics", quando=AGORA,
+        extras={"comentarios": 7, "curtidas": 30, "inscritos_ganhos": 4},
+    )
+    svc._repo.salvar_janela(C, "vM", 7, views=500, pct=30.0, origem="manual", quando=AGORA)
+    with db.transaction(immediate=True) as conn:
+        MetricasVideoRepository(db).marcar_coleta(conn, C, "vA", retencao_abertura=0.71)
+    por_id = {v.video_id: v for v in svc.base_publico().canal}
+    assert por_id["vA"].d7_comentarios == 7
+    assert por_id["vA"].d7_curtidas == 30
+    assert por_id["vA"].d7_inscritos == 4
+    assert por_id["vA"].abertura == 0.71
+    assert por_id["vM"].d7_comentarios is None and por_id["vM"].abertura is None
+    versao = next(v for v in svc.placar() if v["fluxo_id"] == "comentarios")
+    d7 = versao["placar"][0]["d7"]["metricas"]
+    assert d7["comentarios_mil"]["amostra"] == 1 and d7["comentarios_mil"]["mediana"] == 7.0
+    assert d7["percentual_assistido"]["amostra"] == 2

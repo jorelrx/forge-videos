@@ -43,7 +43,7 @@ def test_gravar_dias_e_upsert_nao_duplica(repo):
         r.gravar_dias(conn, "UC1", "v1", [{"dia": "2026-11-25", "views": 90}], OUTRA)
     dias = r.dias("UC1", "v1")
     assert [d["dia"] for d in dias] == ["2026-11-25", "2026-11-26"]
-    assert dias[0]["views"] == 90 and dias[0]["views_engajadas"] is None
+    assert dias[0]["views"] == 90 and dias[0]["views_engajadas"] == 26 and dias[0]["duracao_media_s"] == 32
     assert dias[1]["views"] == 9
     assert [d["dia"] for d in r.dias("UC1", "v1", date(2026, 11, 26), date(2026, 11, 30))] == ["2026-11-26"]
     assert r.dias("UC1", "outro") == []
@@ -81,3 +81,16 @@ def test_marcar_coleta_parcial_preserva_o_resto(repo):
     with pytest.raises(ValueError):
         with db.transaction(immediate=True) as conn:
             r.marcar_coleta(conn, "UC1", "v1", inexistente=1)
+
+
+def test_listas_vazias_mantem_o_gravado(repo):
+    r, db = repo
+    with db.transaction(immediate=True) as conn:
+        r.gravar_retencao(conn, "UC1", "v1", [{"posicao": 0.01, "proporcao": 1.3, "relativa": 0.6}], AGORA)
+        r.gravar_trafego(conn, "UC1", "v1", [{"origem": "SHORTS", "views": 94, "minutos": 16}],
+                         date(2026, 11, 25), date(2026, 12, 2), AGORA)
+    with db.transaction(immediate=True) as conn:
+        r.gravar_retencao(conn, "UC1", "v1", [], OUTRA)
+        r.gravar_trafego(conn, "UC1", "v1", [], date(2026, 11, 25), date(2026, 12, 3), OUTRA)
+    assert len(r.retencao("UC1", "v1")) == 1
+    assert r.trafego("UC1", "v1")[0]["fim"] == "2026-12-02"

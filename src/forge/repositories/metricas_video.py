@@ -25,7 +25,7 @@ class MetricasVideoRepository:
     def gravar_dias(
         self, conn: sqlite3.Connection, canal_id: str, video_id: str, linhas: list[dict], lido_em: datetime
     ) -> None:
-        """UPSERT por dia. Impressões e CTR (vindos do Reporting API) sobrevivem à releitura do Analytics."""
+        """UPSERT por dia; coluna ausente (nula) na releitura mantém o valor gravado. Impressões e CTR (vindos do Reporting API) sobrevivem à releitura do Analytics."""
         lido = instante(lido_em)
         analytics = _COLUNAS_DIA[:-2]
         for linha in linhas:
@@ -34,14 +34,16 @@ class MetricasVideoRepository:
                 "INSERT INTO metricas_video_dia (canal_id, video_id, dia, " + ", ".join(analytics)
                 + ", lido_em) VALUES (?, ?, ?, " + ", ".join("?" for _ in analytics) + ", ?) "
                 "ON CONFLICT(canal_id, video_id, dia) DO UPDATE SET "
-                + ", ".join(f"{c}=excluded.{c}" for c in analytics) + ", lido_em=excluded.lido_em",
+                + ", ".join(f"{c}=COALESCE(excluded.{c}, {c})" for c in analytics) + ", lido_em=excluded.lido_em",
                 (canal_id, video_id, valores["dia"], *(valores.get(c) for c in analytics), lido),
             )
 
     def gravar_retencao(
         self, conn: sqlite3.Connection, canal_id: str, video_id: str, pontos: list[dict], lido_em: datetime
     ) -> None:
-        """Substitui a curva inteira; `posicao` (0,01 a 1,00) vira o ponto 1 a 100."""
+        """Substitui a curva inteira; `posicao` (0,01 a 1,00) vira o ponto 1 a 100. Lista vazia mantém o gravado."""
+        if not pontos:
+            return
         conn.execute("DELETE FROM retencao_video WHERE canal_id=? AND video_id=?", (canal_id, video_id))
         lido = instante(lido_em)
         for p in pontos:
@@ -55,6 +57,8 @@ class MetricasVideoRepository:
         self, conn: sqlite3.Connection, canal_id: str, video_id: str, origens: list[dict],
         inicio: date, fim: date, lido_em: datetime,
     ) -> None:
+        if not origens:
+            return
         conn.execute("DELETE FROM trafego_video WHERE canal_id=? AND video_id=?", (canal_id, video_id))
         lido = instante(lido_em)
         for o in origens:

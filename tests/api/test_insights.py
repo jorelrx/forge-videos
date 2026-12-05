@@ -59,6 +59,8 @@ def coletas(monkeypatch):
     chamadas = []
     monkeypatch.setattr("forge.services.coleta_metricas.coletar",
                         lambda *a, **k: chamadas.append(a) or {"videos": 1})
+    monkeypatch.setattr("forge.services.mente_canal_experimentos.ExperimentosMente.completar_formatos",
+                        lambda *a, **k: 0)
     return chamadas
 
 
@@ -251,3 +253,74 @@ def test_resumo_expoe_metricas_novas_e_relatorio_antigo_em_cache_continua_valido
     antigo = resposta.json()
     assert antigo["views"] == 120 and "curtidas" not in antigo
     assert antigo["serie"] == [{"dia": JANELA["inicio"], "views": 120, "minutos": 0}]
+
+
+
+class FonteFormatos:
+    """Fonte de janelas falsa: só o catálogo e a Data API de `videos`."""
+
+    def __init__(self, erro=None):
+        self.erro = erro
+        self.pedidos = []
+
+    def catalogo(self):
+        return [dict(video_id="a", titulo="a", publicado_em="2026-11-20T12:00:00Z", run_id=None)]
+
+    def videos(self, ids):
+        from forge.services.mente_canal_coleta import Coleta
+
+        self.pedidos.append(list(ids))
+        if self.erro:
+            raise self.erro
+        return Coleta([dict(video_id="a", duracao_iso="PT45S")], 1, [("videos", 1)])
+
+
+def _agendar_e_rodar(client, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    guardadas = []
+    monkeypatch.setattr(BackgroundTasks, "add_task", lambda self, f, *a, **k: guardadas.append(f))
+    client.get(BASE+"/resumo", params=JANELA)
+    for tarefa in guardadas:
+        tarefa()
+
+
+def test_coleta_das_telas_completa_formatos_antes(client, services, fonte, monkeypatch):
+    origem = FonteFormatos()
+    monkeypatch.setattr("forge.services.mente_canal_experimentos.fonte_real", lambda ctx: origem)
+    vistos = []
+
+    def coletar(db, settings, canal, f):
+        with db.connection() as conn:
+            vistos.append(conn.execute("SELECT formato, duracao_s FROM mente_canal_formatos_video "
+                                       "WHERE video_id='a'").fetchone())
+        return {"videos": 1}
+
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar", coletar)
+    _agendar_e_rodar(client, monkeypatch)
+    assert origem.pedidos == [["a"]]
+    assert len(vistos) == 1 and vistos[0]["formato"] == "short" and vistos[0]["duracao_s"] == 45
+    with services.commands.db.connection() as conn:
+        cota = conn.execute("SELECT SUM(unidades) FROM mente_canal_cota WHERE operacao='videos'").fetchone()[0]
+    assert cota == 1
+
+
+def test_falha_nos_formatos_nao_impede_a_coleta(client, fonte, monkeypatch):
+    origem = FonteFormatos(erro=YouTubeError("falha", status=500))
+    monkeypatch.setattr("forge.services.mente_canal_experimentos.fonte_real", lambda ctx: origem)
+    chamadas = []
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar",
+                        lambda *a, **k: chamadas.append(a) or {"videos": 1})
+    _agendar_e_rodar(client, monkeypatch)
+    assert origem.pedidos == [["a"]] and len(chamadas) == 1
+
+
+def test_erro_fatal_nos_formatos_sobe_ao_leitura(client, fonte, monkeypatch):
+    monkeypatch.setattr("forge.services.mente_canal_experimentos.fonte_real",
+                        lambda ctx: FonteFormatos(erro=YouTubeAuthError("revogado")))
+    chamadas = []
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar",
+                        lambda *a, **k: chamadas.append(a) or {"videos": 1})
+    _agendar_e_rodar(client, monkeypatch)
+    assert chamadas == []
+    assert client.get(BASE+"/resumo", params=JANELA).json()["coleta_metricas"]["estado"] == "reconectar"

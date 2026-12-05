@@ -151,12 +151,12 @@ def coletar(
             continue
         coletado = estado.get("coletado_em")
         chave = (coletado is not None, coletado or "", 0 if item.get("run_id") else 1, -publicado.toordinal())
-        fila.append((chave, item, publicado, intervalo, curva_devida, trafego_devido))
-    fila.sort(key=lambda f: f[0])
+        fila.append((chave, item, publicado, intervalo, curva_devida, trafego_devido, jovem))
+    fila = _ordenar(fila, settings.metricas_max_videos_por_coleta)
 
     resultado = {"videos": 0, "dias": 0, "retencoes": 0, "trafegos": 0, "pendentes": 0, "falhas": 0}
     feitos = 0
-    for _chave, item, publicado, intervalo, curva_devida, trafego_devido in fila:
+    for _chave, item, publicado, intervalo, curva_devida, trafego_devido, _jovem in fila:
         if feitos >= settings.metricas_max_videos_por_coleta:
             break
         if relogio() - inicio_relogio >= settings.metricas_prazo_s:
@@ -178,6 +178,20 @@ def coletar(
             _ir_para_o_fim_da_fila(db, repo, canal, item["video_id"], instante)
     resultado["pendentes"] = len(fila) - feitos
     return resultado
+
+
+def _ordenar(fila: list, teto: int) -> list:
+    """Nunca coletados primeiro; depois até `teto // 2` jovens (< 35 dias) pela rotação de
+    `coletado_em`; o resto do teto segue a rotação do P4 sobre o que sobrou, jovem ou não.
+    Sem a metade reservada, vídeo velho nunca teria vez enquanto houvesse jovem na frente."""
+    fila = sorted(fila, key=lambda f: f[0])
+    novos = [f for f in fila if not f[0][0]]
+    coletados = [f for f in fila if f[0][0]]
+    vagas = max(0, teto - len(novos))
+    jovens = [f for f in coletados if f[6]][: min(teto // 2, vagas)]
+    escolhidos = {id(f) for f in jovens}
+    resto = [f for f in coletados if id(f) not in escolhidos]
+    return novos + jovens + resto
 
 
 def _ir_para_o_fim_da_fila(db, repo, canal, video_id, instante) -> None:

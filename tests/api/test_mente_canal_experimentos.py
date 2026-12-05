@@ -32,6 +32,8 @@ class FonteVazia:
 def _sem_coleta_real(monkeypatch):
     """A coleta de métricas roda em fundo e nunca pode ir à rede nestes testes."""
     monkeypatch.setattr("forge.services.coleta_metricas.coletar", lambda *a, **k: {"videos": 0})
+    monkeypatch.setattr("forge.services.mente_canal_experimentos.ExperimentosMente.completar_formatos",
+                        lambda *a, **k: 0)
 
 
 def _codigo(r):

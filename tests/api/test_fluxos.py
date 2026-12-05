@@ -259,6 +259,8 @@ def test_com_escopos_a_rota_agenda_a_coleta_e_nao_chama_o_analytics(
     chamadas = []
     monkeypatch.setattr("forge.services.coleta_metricas.coletar",
                         lambda *a, **k: chamadas.append(a) or {"videos": 0})
+    monkeypatch.setattr("forge.services.mente_canal_experimentos.ExperimentosMente.completar_formatos",
+                        lambda *a, **k: 0)
     client.app.state.clientes_insights = lambda cred: (Proibido(), Proibido())
     _conectar_com_escopos(services, tmp_path, [LEITURA, ANALYTICS])
     _cenario(services, settings)

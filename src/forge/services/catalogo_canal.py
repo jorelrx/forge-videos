@@ -1,12 +1,18 @@
+import sqlite3
 from functools import partial
 from pathlib import Path
 
+from httpx import RequestError
+
+from forge.infrastructure.logging import get_logger
 from forge.repositories.catalogo_canal import confirmar
 from forge.repositories.observacoes_canal import consultar_cache, leitura
 from forge.services import insights_canal
-from forge.services.youtube import YouTubeAuthError, YouTubeClient
+from forge.services.youtube import YouTubeAuthError, YouTubeClient, YouTubeError
 from forge.services.youtube_analytics import YouTubeAnalytics
 from forge.services.youtube_auth import credenciais_google
+
+log = get_logger(__name__)
 
 PREFIXO = "https://www.googleapis.com/auth/"
 LEITURA = PREFIXO + "youtube.readonly"
@@ -72,11 +78,25 @@ class ContextoCanal:
         if not {LEITURA, ANALYTICS} <= self.escopos:
             return "sem_autorizacao", None
         from forge.services.coleta_metricas import coletar, fonte_real  # evita o ciclo de importação
+        def rodar():
+            self._completar_formatos()
+            return coletar(self.db, self.settings, self.canal, fonte_real(self))
+
         estado, data, _ = leitura(
-            self.db, self.canal, "metricas", [sorted(self.escopos)],
-            lambda: coletar(self.db, self.settings, self.canal, fonte_real(self)), self.agendar,
+            self.db, self.canal, "metricas", [sorted(self.escopos)], rodar, self.agendar,
             forcar=forcar, credencial=self.identidade[:2])
         return estado, data
+
+    def _completar_formatos(self):
+        """Formato e duração antes de coletar: a abertura da retenção precisa da duração.
+        Falha que não é de acesso só loga; erro fatal (auth, cota, API) sobe ao `leitura()`."""
+        from forge.services.mente_canal_experimentos import _FATAIS, ExperimentosMente, fonte_real
+        try:
+            ExperimentosMente(self.db, self.settings, self.canal).completar_formatos(fonte_real(self))
+        except _FATAIS:
+            raise
+        except (YouTubeError, RequestError, sqlite3.Error, ValueError, KeyError, TypeError) as erro:
+            log.warning("metricas_formatos_falhou", canal=self.canal, erro=str(erro))
 
     def relatorio(self, inicio, fim, video=None, forcar=False, *, somente_cache=False):
         dados = dict(views=None, minutos=None, serie=[], observacoes=[], contribuicoes=[], amostra=0,

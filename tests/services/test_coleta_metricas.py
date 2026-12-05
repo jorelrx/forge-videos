@@ -284,9 +284,14 @@ def test_dia_do_analytics_e_o_de_los_angeles(db, settings):
     assert diaria["inicio"] == date(2026, 11, 29) and diaria["fim"] == date(2026, 12, 2)
 
 
+def _quarenta_velhos():
+    # todos com 35 dias ou mais: a rotação pura do P4, sem a cota dos jovens
+    return [_item(f"v{i}", 40 + i, run_id=f"r{i}" if i in (30, 31, 32) else None) for i in range(40)]
+
+
 def test_terceira_coleta_comeca_pelos_de_coleta_mais_antiga(db, tmp_path):
     settings = _settings(tmp_path, metricas_max_videos_por_coleta=30)
-    fonte = FakeAnalytics(_quarenta())
+    fonte = FakeAnalytics(_quarenta_velhos())
     coletar(db, settings, C, fonte, agora=lambda: AGORA)
     coletar(db, settings, C, fonte, agora=lambda: AGORA + timedelta(hours=1))
     fonte.consultas.clear()
@@ -353,3 +358,41 @@ def test_abertura_nula_e_calculada_quando_a_duracao_chega_depois(db, settings):
     coletar(db, settings, C, fonte, agora=lambda: AGORA + timedelta(days=8))
     assert repo.coleta(C)["v"]["retencao_abertura"] == pytest.approx(0.975)
     assert {c["dimensao"] for c in fonte.consultas} == {"day"}
+
+
+
+def _coletado_ha(db, video_id, dias):
+    quando = (AGORA - timedelta(days=dias)).isoformat().replace("+00:00", "Z")
+    repo = MetricasVideoRepository(db)
+    with db.transaction(immediate=True) as conn:
+        repo.marcar_coleta(conn, C, video_id, coletado_em=quando, dias_lidos_ate="2026-11-30",
+                           retencao_lida_em=quando, trafego_lido_em=quando)
+
+
+def test_jovem_vem_antes_dos_velhos_ja_coletados(db, tmp_path):
+    settings = _settings(tmp_path, metricas_max_videos_por_coleta=2)
+    catalogo = [_item("velho1", 60), _item("velho2", 70), _item("jovem", 10)]
+    fonte = FakeAnalytics(catalogo)
+    _coletado_ha(db, "velho1", 3)
+    _coletado_ha(db, "velho2", 4)
+    _coletado_ha(db, "jovem", 1)
+    r = coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    assert [c["video"] for c in fonte.de("day")] == ["jovem", "velho2"]
+    assert r["videos"] == 2 and r["pendentes"] == 1
+
+
+def test_jovens_nao_tomam_o_teto_inteiro(db, tmp_path):
+    settings = _settings(tmp_path, metricas_max_videos_por_coleta=30)
+    catalogo = [_item(f"j{i:02d}", 5 + i % 20) for i in range(40)] + [_item(f"v{i}", 60 + i) for i in range(10)]
+    for item in catalogo:
+        _coletado_ha(db, item["video_id"], 3 if item["video_id"].startswith("j") else 2)
+    fonte = FakeAnalytics(catalogo)
+    coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    lidos = [c["video"] for c in fonte.de("day")]
+    assert len(lidos) == 30 and all(v.startswith("j") for v in lidos)
+    velhos = set()
+    for hora in range(1, 4):
+        fonte.consultas.clear()
+        coletar(db, settings, C, fonte, agora=lambda h=hora: AGORA + timedelta(hours=h))
+        velhos |= {c["video"] for c in fonte.de("day") if c["video"].startswith("v")}
+    assert velhos == {f"v{i}" for i in range(10)}

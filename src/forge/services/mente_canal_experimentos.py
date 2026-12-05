@@ -349,6 +349,17 @@ class ExperimentosMente:
                 )
         return unidades
 
+    def completar_formatos(
+        self, fonte: FonteJanelas, *, prazo_s: float | None = None,
+        relogio: Callable[[], float] = time.monotonic,
+    ) -> int:
+        """Grava formato e duração dos vídeos do catálogo sem linha; devolve as unidades gastas."""
+        inicio = relogio()
+        return self._completar_formatos(
+            fonte, fonte.catalogo(),
+            lambda: prazo_s is not None and relogio() - inicio >= prazo_s,
+        )
+
     def _gravar_manuais(self, runs: list[_RunLida]) -> None:
         existentes = self._repo.janelas(self.canal)
         for run in runs:

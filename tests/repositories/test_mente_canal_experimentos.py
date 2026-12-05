@@ -112,6 +112,23 @@ def test_janela_manual_nao_sobrescreve_analytics(repo):
     assert j["views"] == 100 and j["origem"] == "analytics"
 
 
+def test_releitura_sem_medias_do_analytics_mantem_as_guardadas(repo):
+    repo.salvar_janela(C, "v", 7, views=100, pct=42.0, origem="analytics", quando=AGORA,
+                       extras={"duracao_media_s": 31})
+    repo.salvar_janela(C, "v", 7, views=110, pct=None, origem="analytics", quando=AGORA)
+    j = repo.janelas(C)[("v", 7)]
+    assert j["views"] == 110 and j["percentual_assistido"] == 42.0 and j["duracao_media_s"] == 31
+
+
+def test_analytics_sobre_manual_nao_herda_o_percentual_manual(repo):
+    repo.salvar_janela(C, "v", 7, views=50, pct=80.0, origem="manual", quando=AGORA,
+                       extras={"duracao_media_s": 99})
+    repo.salvar_janela(C, "v", 7, views=100, pct=None, origem="analytics", quando=AGORA)
+    j = repo.janelas(C)[("v", 7)]
+    assert j["origem"] == "analytics" and j["percentual_assistido"] is None
+    assert j["duracao_media_s"] is None
+
+
 def test_formatos(repo):
     repo.salvar_formato(C, "v", 30, "short", AGORA)
     repo.salvar_formato(C, "v", 600, "longo", AGORA)

@@ -202,7 +202,7 @@ def _montar_estudos(
                     canal, sessao_id, operacao, 0, quando=agora()),
             )
             formatos = ExperimentosRepository(db)
-            # Leitura local: só os vídeos que o canal já mediu no placar; nada de rede.
+            # Leitura local: todo vídeo do catálogo com formato lido (os de execução também); nada de rede.
             no_catalogo = lambda video_id: video_id in formatos.formatos(canal)  # noqa: E731
         except Exception as e:  # noqa: BLE001 - sem coletor aberto, a sessão segue sem as ferramentas abertas
             log.warning("mente_canal_coleta_aberta_indisponivel", canal=canal, sessao_id=sessao_id,

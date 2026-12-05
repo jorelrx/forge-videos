@@ -277,3 +277,25 @@ def test_so_com_leitura_a_rota_nao_agenda(client, services, settings, tmp_path, 
     r = client.get(URL)
     assert r.json()["coleta_metricas"] == {"estado": "sem_autorizacao", "lida_em": None}
     assert chamadas == []
+
+
+def test_trava_do_banco_nao_derruba_a_analise(client, services, settings, tmp_path):
+    import sqlite3
+
+    from forge.services.catalogo_canal import ANALYTICS, LEITURA
+
+    _conectar_com_escopos(services, tmp_path, [LEITURA, ANALYTICS])
+    _cenario(services, settings)
+    db = services.commands.db
+    db.busy_timeout_ms = 100
+    trava = sqlite3.connect(db.path, timeout=0.1)
+    trava.execute("BEGIN IMMEDIATE")
+    try:
+        r = client.get(URL)
+    finally:
+        trava.rollback()
+        trava.close()
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["resumo"]["gerados"] == 5
+    assert corpo["coleta_metricas"] == {"estado": "falha_temporaria", "lida_em": None}

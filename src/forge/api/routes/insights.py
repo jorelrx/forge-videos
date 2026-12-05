@@ -1,3 +1,4 @@
+import sqlite3
 from datetime import date
 from typing import Literal
 
@@ -6,11 +7,13 @@ from fastapi.responses import JSONResponse
 
 from forge.api.errors import not_found, validation_error
 from forge.api.routes.sessao import conta_atual, exigir_canal
+from forge.infrastructure.logging import get_logger
 from forge.repositories.catalogo_canal import CursorDesatualizado, obter, pagina
 from forge.services.catalogo_canal import ContextoCanal
 from forge.services.episodios_board import pauta_de_origem
 from forge.services.insights_canal import incluir_manuais, periodo
 
+log = get_logger(__name__)
 insights_router = APIRouter(prefix="/canais/{canal_id}")
 
 
@@ -23,7 +26,12 @@ def contexto(request, canal_id, tarefas):
 
 def coleta(ctx, forcar=False):
     """Agenda a coleta das métricas por vídeo e devolve só o estado guardado."""
-    estado, lida_em = ctx.metricas(forcar=forcar)
+    try:
+        estado, lida_em = ctx.metricas(forcar=forcar)
+    except sqlite3.Error as erro:
+        # Trava de escrita do worker: a leitura não pode cair por causa de um agendamento.
+        log.warning("coleta_metricas_nao_agendada", canal=ctx.canal, erro=str(erro))
+        return {"estado": "falha_temporaria", "lida_em": None}
     return {"estado": estado, "lida_em": lida_em}
 
 

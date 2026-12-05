@@ -302,7 +302,7 @@ class ExperimentosMente:
             self.orcamento.registrar_cota(coleta.unidades)
 
     def _completar_formatos(
-        self, fonte: FonteJanelas, catalogo: list[dict], runs: list[_RunLida],
+        self, fonte: FonteJanelas, catalogo: list[dict],
         esgotado: Callable[[], bool] = lambda: False,
     ) -> int:
         # todo vídeo do catálogo sem linha, inclusive os de execução: a duração serve à
@@ -360,7 +360,7 @@ class ExperimentosMente:
 
         runs = self._varrer()
         catalogo = fonte.catalogo()
-        unidades = self._completar_formatos(fonte, catalogo, runs, esgotado)
+        unidades = self._completar_formatos(fonte, catalogo, esgotado)
         self._gravar_manuais(runs)
 
         hoje = self.agora().astimezone(insights_canal.FUSO).date()

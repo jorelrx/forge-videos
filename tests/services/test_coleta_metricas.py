@@ -188,7 +188,8 @@ def test_falha_de_um_video_nao_para_a_coleta(db, settings, erro):
     fonte = FakeAnalytics([_item("a", 10), _item("b", 11), _item("c", 12)], erros={"b": erro})
     r = coletar(db, settings, C, fonte, agora=lambda: AGORA)
     assert r["videos"] == 2 and r["falhas"] == 1
-    assert "b" not in MetricasVideoRepository(db).coleta(C)
+    b = MetricasVideoRepository(db).coleta(C)["b"]
+    assert b["coletado_em"] and b["dias_lidos_ate"] is None  # vai para o fim da fila, segue pendente
     assert MetricasVideoRepository(db).dias(C, "c")
 
 
@@ -318,3 +319,37 @@ def test_parar_para_antes_do_proximo_video_e_conta_como_pendente(db, settings):
     assert r["videos"] == 1 and r["pendentes"] == 2
     assert len(MetricasVideoRepository(db).dias(C, "a")) == 8
     assert MetricasVideoRepository(db).dias(C, "b") == []
+
+
+def test_dado_inesperado_de_um_video_nao_para_as_outras(db, settings):
+    fonte = FakeAnalytics(
+        [_item("a", 10), _item("b", 11), _item("c", 12)], erros={"b": KeyError("posicao")}
+    )
+    r = coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    assert r["videos"] == 2 and r["falhas"] == 1
+    assert MetricasVideoRepository(db).dias(C, "c")
+
+
+def test_video_que_falha_vai_para_o_fim_da_fila(db, settings):
+    fonte = FakeAnalytics([_item("b", 11)], erros={"b": KeyError("x")})
+    coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    assert MetricasVideoRepository(db).coleta(C)["b"]["coletado_em"]
+    fonte = FakeAnalytics([_item("a", 10), _item("b", 11), _item("c", 12)])
+    coletar(db, settings, C, fonte, agora=lambda: AGORA + timedelta(days=1))
+    assert [c["video"] for c in fonte.de("day")] == ["a", "c", "b"]
+
+
+def test_abertura_nula_e_calculada_quando_a_duracao_chega_depois(db, settings):
+    curva = [{"posicao": i / 100, "proporcao": 1 - i / 200, "relativa": 0.5} for i in range(1, 101)]
+    fonte = FakeAnalytics([_item("v", 60)], curva=curva, origens=[])
+    coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    repo = MetricasVideoRepository(db)
+    assert repo.coleta(C)["v"]["retencao_abertura"] is None
+    with db.transaction(immediate=True) as conn:
+        conn.execute(
+            "INSERT INTO mente_canal_formatos_video (canal_id, video_id, duracao_s, formato, lido_em)"
+            " VALUES (?, ?, ?, ?, ?)", (C, "v", 600, "longo", "2026-12-05T00:00:00.000000+00:00"))
+    fonte.consultas.clear()
+    coletar(db, settings, C, fonte, agora=lambda: AGORA + timedelta(days=8))
+    assert repo.coleta(C)["v"]["retencao_abertura"] == pytest.approx(0.975)
+    assert {c["dimensao"] for c in fonte.consultas} == {"day"}

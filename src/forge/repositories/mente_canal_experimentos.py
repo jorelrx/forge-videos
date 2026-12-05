@@ -24,6 +24,11 @@ COLUNAS_JANELA_EXTRAS = (
 )
 
 
+def _manter(coluna: str) -> str:
+    return (f"CASE WHEN mente_canal_janelas.origem='analytics' "
+            f"THEN COALESCE(excluded.{coluna}, mente_canal_janelas.{coluna}) ELSE excluded.{coluna} END")
+
+
 def _versao(row) -> dict:
     d = dict(row)
     d["licoes"] = json.loads(d.pop("licoes_json"))
@@ -171,14 +176,18 @@ class ExperimentosRepository:
         valores = [extras.get(c) for c in COLUNAS_JANELA_EXTRAS]
         colunas = "".join(f", {c}" for c in COLUNAS_JANELA_EXTRAS)
         interrog = ", ?" * len(COLUNAS_JANELA_EXTRAS)
-        atualiza = "".join(f", {c}=excluded.{c}" for c in COLUNAS_JANELA_EXTRAS)
+        # Releitura do Analytics sem a média (400) mantém a guardada; sobre uma linha manual não herda.
+        mantem = ("duracao_media_s",)
+        atualiza = "".join(
+            f", {c}=" + (_manter(c) if c in mantem else f"excluded.{c}") for c in COLUNAS_JANELA_EXTRAS
+        )
         with self.db.transaction(immediate=True) as conn:
             conn.execute(
                 "INSERT INTO mente_canal_janelas (canal_id, video_id, janela, views, "
                 f"percentual_assistido, origem, lido_em{colunas}) "
                 f"VALUES (?, ?, ?, ?, ?, ?, ?{interrog}) "
                 "ON CONFLICT(canal_id, video_id, janela) DO UPDATE SET views=excluded.views, "
-                f"percentual_assistido=excluded.percentual_assistido, origem=excluded.origem, "
+                f"percentual_assistido={_manter('percentual_assistido')}, origem=excluded.origem, "
                 f"lido_em=excluded.lido_em{atualiza} "
                 "WHERE excluded.origem='analytics' OR mente_canal_janelas.origem='manual'",
                 (canal, video_id, janela, views, pct, origem, _instante(quando), *valores),

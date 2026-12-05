@@ -11,6 +11,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
+from forge.api.routes.insights import coleta
 from forge.api.routes.mente_canal import _erro, _settings
 from forge.api.routes.sessao import conta_atual, exigir_canal
 from forge.domain.fluxo_geracao import FluxoId
@@ -70,8 +71,7 @@ def atualizar_experimentos(request: Request, canal_id: str, tarefas: BackgroundT
                           "Cota diária da YouTube Data API esgotada; tente de novo amanhã.")
     # As janelas são síncronas (prazo próprio); a coleta por vídeo vai para o fundo.
     ctx.agendar = tarefas.add_task
-    estado, lida_em = ctx.metricas()
-    return {**resultado, "coleta_metricas": {"estado": estado, "lida_em": lida_em}}
+    return {**resultado, "coleta_metricas": coleta(ctx)}
 
 
 def _decidir(request: Request, canal_id: str, fluxo_id: str, versao: str, acao, motivo):

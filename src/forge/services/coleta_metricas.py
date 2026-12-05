@@ -8,6 +8,7 @@ interrompe a coleta (`_FATAIS` propaga); falha de um vídeo deixa só ele penden
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -128,6 +129,7 @@ def coletar(
 
     fila = []
     for item in fonte.catalogo():
+        _completar_abertura(db, repo, canal, item, coleta.get(item.get("video_id"), {}))
         try:
             publicado = _dia_publicacao(item["publicado_em"])
         except (KeyError, ValueError, TypeError):
@@ -170,11 +172,42 @@ def coletar(
             resultado["videos"] += 1
         except _FATAIS:
             raise
-        except (YouTubeError, ValueError, RequestError) as erro:
+        except (YouTubeError, ValueError, RequestError, KeyError, TypeError, sqlite3.IntegrityError) as erro:
             log.warning("metricas_video_falhou", video_id=item["video_id"], erro=str(erro))
             resultado["falhas"] += 1
+            _ir_para_o_fim_da_fila(db, repo, canal, item["video_id"], instante)
     resultado["pendentes"] = len(fila) - feitos
     return resultado
+
+
+def _ir_para_o_fim_da_fila(db, repo, canal, video_id, instante) -> None:
+    """Um vídeo que falha não retoma o começo da fila na coleta seguinte; falhar aqui só loga."""
+    try:
+        with db.transaction(immediate=True) as conn:
+            repo.marcar_coleta(conn, canal, video_id, coletado_em=formatar_instante(instante))
+    except sqlite3.Error as erro:
+        log.warning("metricas_video_sem_marca", video_id=video_id, erro=str(erro))
+
+
+def _completar_abertura(db, repo, canal, item, estado) -> None:
+    """A duração pode chegar depois da primeira leitura da curva: recalcula a abertura do que está
+    guardado, sem chamar a API, para o vídeo que já passou dos 35 dias não ficar nulo para sempre."""
+    if not estado.get("retencao_lida_em") or estado.get("retencao_abertura") is not None:
+        return
+    video_id = item.get("video_id")
+    try:
+        formato, duracao = _formato_e_duracao(db, canal, video_id, item.get("run_id"))
+        if not duracao:
+            return
+        curva = [(p["ponto"] / 100, p["proporcao"]) for p in repo.retencao(canal, video_id)
+                 if p["proporcao"] is not None]
+        abertura = retencao_abertura(curva, duracao, formato or "")
+        if abertura is None:
+            return
+        with db.transaction(immediate=True) as conn:
+            repo.marcar_coleta(conn, canal, video_id, retencao_abertura=abertura)
+    except (sqlite3.Error, KeyError, TypeError, ValueError) as erro:
+        log.warning("metricas_abertura_nao_recalculada", video_id=video_id, erro=str(erro))
 
 
 def _coletar_video(

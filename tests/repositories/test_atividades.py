@@ -150,6 +150,7 @@ def test_migracao_de_versao_antiga_cria_o_diario(db):
     with db.transaction(immediate=True) as conn:
         conn.execute("DROP TABLE atividades")
         conn.execute("DROP TABLE atividades_retroativas")
+        conn.execute("DROP TABLE producao_runs")
         conn.execute("UPDATE schema_version SET version = 16")
     assert migrations.migrate(db) == LATEST_SCHEMA_VERSION
     with db.connection() as conn:

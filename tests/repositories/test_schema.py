@@ -25,6 +25,7 @@ APP_INDEXES = {
     "idx_atividades_canal_tempo": [("canal_id", "ASC"), ("ocorrido_em", "DESC"), ("id", "DESC")],
     "idx_atividades_canal_categoria": [("canal_id", "ASC"), ("categoria", "ASC"), ("ocorrido_em", "ASC")],
     "idx_atividades_run": [("run_id", "ASC")],
+    "idx_producao_runs_canal": [("canal_id", "ASC"), ("formato", "ASC"), ("criado_em", "ASC")],
     "idx_shorts_lotes_run":[("run_id", "ASC")],
     "idx_shorts_lotes_gerando": [("run_id", "ASC")],
     "idx_runs_canal": [("canal_id", "ASC"), ("created_at", "DESC"), ("id", "DESC")],

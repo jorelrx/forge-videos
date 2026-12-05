@@ -5,9 +5,18 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 
 DIMENSOES: tuple[str, ...] = (
     "fact_check", "story", "retention", "canal", "pauta", "fluxo", "outras",
+)
+
+# Versão do cálculo do resumo por execução: mudar a regra exige subir este número,
+# e todo resumo gravado com outra versão é recalculado na próxima leitura.
+CALCULO = 1
+
+ETAPAS: tuple[str, ...] = (
+    "preparacao", "pesquisa", "roteiro", "plano_midia", "audio", "imagens", "montagem", "validacao",
 )
 
 _SINONIMOS = {"fluxo de geração": "fluxo", "aderência à pauta": "pauta"}
@@ -82,3 +91,19 @@ def tempo_por_etapa(
             ultimo[sr] = ev.em
 
     return minutos, {etapa: max(0, n - 1) for etapa, n in inicios.items()}
+
+
+@dataclass(frozen=True)
+class ResumoExecucao:
+    """Resumo de produção de uma execução terminada (`dados` tem chaves fixas; ausência é `None`)."""
+
+    run_id: str
+    canal_id: str
+    fluxo_id: str
+    versao: str | None
+    formato: str
+    autor: str
+    tema: str | None
+    criado_em: datetime
+    terminou_em: datetime
+    dados: dict[str, Any]

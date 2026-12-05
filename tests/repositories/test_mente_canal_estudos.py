@@ -61,7 +61,7 @@ def test_migracao_v12_cria_tabelas_e_coluna_detalhe(tmp_path):
             "INSERT INTO mente_canal_eventos (canal_id, conta_id, acao, criado_em) "
             "VALUES ('UC1', 'p', 'ativar', '2026-01-01T00:00:00+00:00')"
         )
-        for _t in ("atividades", "atividades_retroativas"):
+        for _t in ("atividades", "atividades_retroativas", "producao_runs"):
             conn.execute(f"DROP TABLE {_t}")
         conn.execute("UPDATE schema_version SET version = 11")
     assert migrate(db) == LATEST_SCHEMA_VERSION
@@ -216,7 +216,7 @@ def test_v14_para_v15_preserva_transcricoes(tmp_path):
             "INSERT INTO mente_canal_transcricoes (canal_id, video_id, idioma, texto, coletada_em) "
             "VALUES ('UC1', 'v1', 'pt', 'oi', 'x')"
         )
-        for _t in ("atividades", "atividades_retroativas"):
+        for _t in ("atividades", "atividades_retroativas", "producao_runs"):
             c.execute(f"DROP TABLE {_t}")
         c.execute("UPDATE schema_version SET version = 14")
     assert migrate(db) == LATEST_SCHEMA_VERSION

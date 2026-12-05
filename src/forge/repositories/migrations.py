@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 17
+LATEST_SCHEMA_VERSION = 18
 
 SCHEMA_SQL = (
     """
@@ -556,6 +556,23 @@ def _upgrade_v16_to_v17(conn: sqlite3.Connection) -> None:
         marcos INTEGER NOT NULL)""")
 
 
+def _upgrade_v17_to_v18(conn: sqlite3.Connection) -> None:
+    """Resumo de produção por execução, calculado na leitura e guardado para a análise por fluxo."""
+    conn.execute("""CREATE TABLE producao_runs (
+        run_id TEXT PRIMARY KEY,
+        canal_id TEXT NOT NULL,
+        fluxo_id TEXT NOT NULL,
+        versao TEXT,
+        formato TEXT NOT NULL CHECK(formato IN ('longo','short')),
+        autor TEXT NOT NULL CHECK(autor IN ('criador','mente')),
+        criado_em TEXT NOT NULL,
+        terminou_em TEXT NOT NULL,
+        dados_json TEXT NOT NULL,
+        calculado_em TEXT NOT NULL)""")
+    conn.execute("""CREATE INDEX idx_producao_runs_canal
+        ON producao_runs(canal_id, formato, criado_em)""")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -573,6 +590,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     14: _upgrade_v14_to_v15,
     15: _upgrade_v15_to_v16,
     16: _upgrade_v16_to_v17,
+    17: _upgrade_v17_to_v18,
 }
 
 

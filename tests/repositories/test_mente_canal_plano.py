@@ -69,7 +69,7 @@ def test_migracao_v14_preserva_aprovacoes(tmp_path):
         conn.execute("INSERT INTO contas (id, nome) VALUES (?, 'n')", (CONTA,))
         _run(conn, "r1")
         conn.execute("INSERT INTO aprovacoes_pauta VALUES ('a1', ?, ?, 3, '{}', 'padrao', 'r1', 'x')", (CONTA, C))
-        for _t in ("atividades", "atividades_retroativas"):
+        for _t in ("atividades", "atividades_retroativas", "producao_runs"):
             conn.execute(f"DROP TABLE {_t}")
         conn.execute("UPDATE schema_version SET version = 13")
     assert migrations.migrate(db) == LATEST_SCHEMA_VERSION

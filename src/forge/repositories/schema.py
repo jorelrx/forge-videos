@@ -42,7 +42,7 @@ TABLES = {
     "contas", "sessoes", "tentativas_oidc", "acesso_canais",
     "catalogo_canal", "leituras_canal", "boards_criativos", "aprovacoes_pauta",
     "shorts_lotes", "shorts_propostas",
-    "atividades", "atividades_retroativas",
+    "atividades", "atividades_retroativas", "producao_runs",
 }
 
 

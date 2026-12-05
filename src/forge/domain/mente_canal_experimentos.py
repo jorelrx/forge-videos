@@ -130,14 +130,23 @@ def medianas_do_canal(do_formato: list[VideoJanelas]) -> dict[str, dict]:
     return saida
 
 
+def mediana_views_do_canal(canal: list[VideoJanelas], formato: str, janela: str) -> dict:
+    """Mediana das views da janela (`d7`/`d28`) do canal no formato, só com 3 ou mais: a do placar."""
+    base = [
+        float(x) for v in canal
+        if v.formato == formato and (x := getattr(v, f"{janela}_views")) is not None
+    ]
+    med = mediana(base) if len(base) >= AMOSTRA_MINIMA_CANAL else None
+    return {"mediana": med, "n": len(base)}
+
+
 def _bloco(grupo: list[VideoJanelas], canal: list[VideoJanelas], formato: str, janela: str) -> dict:
     def views(v: VideoJanelas) -> int | None:
         return getattr(v, f"{janela}_views")
 
     do_grupo = [views(v) for v in grupo if views(v) is not None]
-    base = [views(v) for v in canal if v.formato == formato and views(v) is not None]
     med = mediana([float(x) for x in do_grupo])
-    med_canal = mediana([float(x) for x in base]) if len(base) >= AMOSTRA_MINIMA_CANAL else None
+    med_canal = mediana_views_do_canal(canal, formato, janela)["mediana"]
     pcts = [getattr(v, f"{janela}_pct") for v in grupo if getattr(v, f"{janela}_pct") is not None]
     return {
         "amostra": len(do_grupo),

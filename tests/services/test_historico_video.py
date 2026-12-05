@@ -11,7 +11,9 @@ from forge.repositories.connection import Database
 from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.repositories.metricas_video import MetricasVideoRepository
 from forge.repositories.schema import init_db
+from forge.domain.mente_canal_experimentos import calcular_placar
 from forge.services.historico_video import historico_video
+from forge.services.mente_canal_experimentos import ExperimentosMente
 
 C = "UC" + "c" * 22
 HOJE = date(2026, 12, 5)
@@ -143,9 +145,17 @@ def test_razao_contra_mediana_do_formato(db, settings):
         _catalogo(db, vid)
         _formato(db, vid)
         _janela(db, vid, 7, views=views)
+        _janela(db, vid, 28, views=views * 3)
     h = _historico(db, settings, "v")
-    assert h["mediana_formato"] == {"valor": 16, "n": 3}
-    assert h["razao"] == 2.69
+    assert h["mediana_formato"] == {"valor": 18, "n": 4}
+    assert h["razao"] == 2.39
+    # a mesma mediana do canal que o placar mostra, em D+7 e D+28
+    base = ExperimentosMente(db, settings, C).base_publico()
+    entrada = calcular_placar(base.canal, {("padrao", "x"): ["a", "b", "c", "v"]})[0]
+    assert h["mediana_formato"]["valor"] == entrada["d7"]["mediana_canal"]
+    h28 = _historico(db, settings, "v", "d28")
+    assert h28["mediana_formato"]["valor"] == entrada["d28"]["mediana_canal"] == 54
+    assert h28["razao"] == round(129 / 54, 2)
 
 
 def test_mediana_so_com_tres_do_mesmo_formato(db, settings):
@@ -154,7 +164,7 @@ def test_mediana_so_com_tres_do_mesmo_formato(db, settings):
         _formato(db, vid, formato)
         _janela(db, vid, 7, views=views)
     h = _historico(db, settings, "v")
-    assert h["mediana_formato"] == {"valor": None, "n": 1}
+    assert h["mediana_formato"] == {"valor": None, "n": 2}
     assert h["razao"] is None
 
 

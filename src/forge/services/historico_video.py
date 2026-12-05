@@ -8,8 +8,7 @@ from typing import Literal
 from pydantic import ValidationError
 
 from forge.domain.embalagem import Embalagem
-from forge.domain.mente_canal_estudos import mediana
-from forge.domain.mente_canal_experimentos import AMOSTRA_MINIMA_CANAL
+from forge.domain.mente_canal_experimentos import mediana_views_do_canal
 from forge.domain.metricas_video import ABERTURA_SEGUNDOS, linhas_diarias, rotulo_origem
 from forge.infrastructure.logging import get_logger
 from forge.repositories.catalogo_canal import obter
@@ -63,17 +62,12 @@ def _totais(janela: dict | None, dias: dict) -> dict:
     return saida
 
 
-def _mediana_formato(base, video_id: str, formato: str | None, periodo: str) -> dict:
-    """Mediana das views da janela dos outros vídeos do canal no mesmo formato (3 ou mais)."""
+def _mediana_formato(base, formato: str | None, periodo: str) -> dict:
+    """Mediana das views da janela dos vídeos do canal (ele incluído, como o placar) no mesmo formato (3 ou mais)."""
     if formato is None or periodo not in _DIAS_DO_PERIODO:
         return {"valor": None, "n": 0}
-    campo = f"{periodo}_views"
-    valores = [
-        float(getattr(v, campo)) for v in base.canal
-        if v.formato == formato and v.video_id != video_id and getattr(v, campo) is not None
-    ]
-    med = mediana(valores) if len(valores) >= AMOSTRA_MINIMA_CANAL else None
-    return {"valor": round(med, 2) if med is not None else None, "n": len(valores)}
+    m = mediana_views_do_canal(base.canal, formato, periodo)
+    return {"valor": m["mediana"], "n": m["n"]}
 
 
 def _secoes(settings, run_id: str | None, duracao_s: int | None) -> list[dict]:
@@ -131,7 +125,7 @@ def historico_video(
     experimentos = ExperimentosMente(db, settings, canal)
     janela = experimentos.janelas_do_video(video_id).get(_DIAS_DO_PERIODO[periodo]) if periodo != "tudo" else None
     totais = _totais(janela, somados)
-    mediana_formato = _mediana_formato(experimentos.base_publico(), video_id, formato, periodo)
+    mediana_formato = _mediana_formato(experimentos.base_publico(), formato, periodo)
     razao = None
     views_janela = janela.get("views") if janela else None
     if views_janela is not None and mediana_formato["valor"]:

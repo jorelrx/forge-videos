@@ -309,3 +309,12 @@ def test_400_na_curva_repete_sem_a_relativa(db, settings):
     assert r["falhas"] == 0 and r["retencoes"] == 1
     ponto = MetricasVideoRepository(db).retencao(C, "a")[0]
     assert ponto["proporcao"] == 0.8 and ponto["relativa"] is None
+
+
+def test_parar_para_antes_do_proximo_video_e_conta_como_pendente(db, settings):
+    fonte = FakeAnalytics([_item("a", 10), _item("b", 11), _item("c", 12)])
+    chamadas = iter([False, True])  # confere antes de cada vídeo: o 2º já não roda
+    r = coletar(db, settings, C, fonte, agora=lambda: AGORA, parar=lambda: next(chamadas))
+    assert r["videos"] == 1 and r["pendentes"] == 2
+    assert len(MetricasVideoRepository(db).dias(C, "a")) == 8
+    assert MetricasVideoRepository(db).dias(C, "b") == []

@@ -50,6 +50,48 @@ BASE = "/api/canais/UC1"
 JANELA = {"inicio": "2026-01-01", "fim": "2026-01-01"}
 
 
+@pytest.fixture
+def coletas(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar",
+                        lambda *a, **k: chamadas.append(a) or {"videos": 1})
+    return chamadas
+
+
+def test_abrir_o_resumo_agenda_a_coleta_sem_esperar_o_analytics(client, fonte, coletas, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    guardadas = []
+    monkeypatch.setattr(BackgroundTasks, "add_task", lambda self, f, *a, **k: guardadas.append(f))
+    corpo = client.get(BASE+"/resumo", params=JANELA).json()
+    assert corpo["coleta_metricas"] == {"estado": "sincronizando", "lida_em": None}
+    assert coletas == []  # a requisição devolveu o que estava guardado
+    for tarefa in guardadas:
+        tarefa()
+    assert len(coletas) == 1
+
+
+def test_coleta_vale_um_dia_e_a_sincronizacao_forca(client, fonte, coletas):
+    client.get(BASE+"/resumo", params=JANELA)
+    assert len(coletas) == 1
+    corpo = client.get(BASE+"/resumo", params=JANELA).json()
+    assert len(coletas) == 1
+    assert corpo["coleta_metricas"]["estado"] == "atualizado" and corpo["coleta_metricas"]["lida_em"]
+    assert client.post(BASE+"/sincronizacoes", params=JANELA).status_code == 202
+    assert len(coletas) == 2
+    detalhe = client.get(BASE+"/videos/a", params=JANELA).json()
+    assert detalhe["coleta_metricas"]["estado"] == "atualizado"
+    assert len(coletas) == 2
+
+
+def test_sem_escopo_de_analytics_a_coleta_nao_e_agendada(client, services, fonte, coletas):
+    with services.commands.db.transaction() as conn:
+        conn.execute("UPDATE acesso_canais SET escopos=? WHERE canal_id='UC1'", (LEITURA,))
+    corpo = client.get(BASE+"/resumo", params=JANELA).json()
+    assert corpo["coleta_metricas"] == {"estado": "sem_autorizacao", "lida_em": None}
+    assert coletas == []
+
+
 def test_fluxo_publicado_externo_e_paginacao(client, fonte):
     r = client.post(BASE+"/sincronizacoes", params=JANELA)
     assert r.status_code == 202, r.text

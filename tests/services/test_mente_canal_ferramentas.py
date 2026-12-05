@@ -385,6 +385,35 @@ def test_atualizar_placar_usa_a_fonte_dos_leitores(repo, sid):
     assert _ultimo_passo(repo, sid)["saida"] == {"lidas": 1}
 
 
+def test_atualizar_placar_roda_a_coleta_e_para_quando_o_orcamento_esgota(repo, sid, monkeypatch):
+    from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento
+
+    recebido = {}
+
+    def coletar_falso(db, settings, canal, fonte, *, parar=None, **kw):
+        recebido.update(fonte=fonte, canal=canal, antes=parar())
+        orcamento.registrar_cota(10)  # a sessão estoura o teto no meio da coleta
+        recebido["depois"] = parar()
+        return {"videos": 2, "dias": 16, "retencoes": 0, "trafegos": 0, "pendentes": 5, "falhas": 0}
+
+    monkeypatch.setattr("forge.services.mente_canal_ferramentas.coletar", coletar_falso)
+    orcamento = Orcamento(LimitesOrcamento(
+        max_ferramentas=10, max_tokens=1000, max_custo_usd=1.0, custo_dia_restante_usd=1.0,
+        max_cota=10), "claude-sonnet-5-5")
+    exp = ExperimentosEspiao()
+    exp.db, exp.settings, exp.canal, exp.orcamento = "db", "settings", "UC1", orcamento
+    leitores = _leitores(janelas=lambda: "fonte", metricas=lambda: "fonte-metricas")
+    fs = montar_ferramentas(leitores, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+                            experimentos=exp)
+    executar_ferramenta(repo, sid, fs, "atualizar_placar", {})
+    assert recebido == {"fonte": "fonte-metricas", "canal": "UC1", "antes": False, "depois": True}
+    assert _ultimo_passo(repo, sid)["saida"] == {
+        "lidas": 1,
+        "coleta_metricas": {"videos": 2, "dias": 16, "retencoes": 0, "trafegos": 0,
+                            "pendentes": 5, "falhas": 0},
+    }
+
+
 def test_atualizar_placar_sem_conexao_recusa_com_reconectar(repo, sid):
     for estado in ("reconectar", "sem_autorizacao"):
         leitores = _leitores(janelas=lambda: "fonte", conexao=lambda e=estado: e)

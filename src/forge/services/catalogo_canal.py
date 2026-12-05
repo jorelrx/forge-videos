@@ -13,9 +13,23 @@ LEITURA = PREFIXO + "youtube.readonly"
 ANALYTICS = PREFIXO + "yt-analytics.readonly"
 
 
+def bloqueio_da_coleta(db, conta, canal) -> str | None:
+    """Estado a devolver quando a coleta de métricas não pode ser agendada; `None` = pode.
+
+    Lê só a linha de `acesso_canais`, sem construir clientes: serve a rotas que não
+    devem montar um `ContextoCanal` quando não há o que coletar.
+    """
+    with db.connection() as conn:
+        row = conn.execute("""SELECT credencial,escopos FROM acesso_canais
+                              WHERE conta_id=? AND canal_id=?""", (conta, canal)).fetchone()
+    if row is None or not (row["credencial"] and Path(row["credencial"]).is_file()):
+        return "reconectar"
+    return None if {LEITURA, ANALYTICS} <= set(row["escopos"].split()) else "sem_autorizacao"
+
+
 class ContextoCanal:
     def __init__(self, db, settings, conta, canal, agendar, *, clientes=None):
-        self.db, self.conta, self.canal = db, conta, canal
+        self.db, self.conta, self.canal, self.settings = db, conta, canal, settings
         self.agendar, self.raiz = agendar, Path(settings.studio_runs_dir)
         with db.connection() as conn:
             row = conn.execute("""SELECT credencial,escopos FROM acesso_canais
@@ -49,6 +63,19 @@ class ContextoCanal:
             lambda: list(self.youtube.catalogo_publico(self.canal)), self.agendar,
             forcar=forcar, credencial=self.identidade[:2],
             publicar=lambda conn, dados: confirmar(conn, self.raiz, self.canal, dados))
+        return estado, data
+
+    def metricas(self, forcar=False):
+        """Agenda a coleta das métricas por vídeo (validade de 1 dia) e devolve estado e data."""
+        if not self.conectado:
+            return "reconectar", None
+        if not {LEITURA, ANALYTICS} <= self.escopos:
+            return "sem_autorizacao", None
+        from forge.services.coleta_metricas import coletar, fonte_real  # evita o ciclo de importação
+        estado, data, _ = leitura(
+            self.db, self.canal, "metricas", [sorted(self.escopos)],
+            lambda: coletar(self.db, self.settings, self.canal, fonte_real(self)), self.agendar,
+            forcar=forcar, credencial=self.identidade[:2])
         return estado, data
 
     def relatorio(self, inicio, fim, video=None, forcar=False, *, somente_cache=False):

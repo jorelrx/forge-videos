@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -52,7 +52,7 @@ def listar_experimentos(request: Request, canal_id: str) -> dict:
 
 
 @mente_canal_experimentos_router.post("/experimentos/atualizar")
-def atualizar_experimentos(request: Request, canal_id: str):
+def atualizar_experimentos(request: Request, canal_id: str, tarefas: BackgroundTasks):
     exigir_canal(request, canal_id)
     ctx = ContextoCanal(
         request.app.state.services.commands.db, _settings(request), conta_atual(request),
@@ -61,13 +61,17 @@ def atualizar_experimentos(request: Request, canal_id: str):
     if not ctx.conectado or not {LEITURA, ANALYTICS} <= ctx.escopos:
         return _erro("reconectar", _RECONECTAR)
     try:
-        return _experimentos(request, canal_id).atualizar_janelas(
+        resultado = _experimentos(request, canal_id).atualizar_janelas(
             fonte_real(ctx), prazo_s=_settings(request).mente_canal_prazo_atualizacao_s)
     except (YouTubeAuthError, YouTubeSessaoExpirada):
         return _erro("reconectar", _RECONECTAR)
     except YouTubeQuotaError:
         return _erro_http(429, "cota_youtube",
                           "Cota diária da YouTube Data API esgotada; tente de novo amanhã.")
+    # As janelas são síncronas (prazo próprio); a coleta por vídeo vai para o fundo.
+    ctx.agendar = tarefas.add_task
+    estado, lida_em = ctx.metricas()
+    return {**resultado, "coleta_metricas": {"estado": estado, "lida_em": lida_em}}
 
 
 def _decidir(request: Request, canal_id: str, fluxo_id: str, versao: str, acao, motivo):

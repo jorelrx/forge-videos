@@ -11,7 +11,7 @@ import json
 import time
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from httpx import RequestError
 
@@ -25,6 +25,9 @@ from forge.repositories.metricas_video import MetricasVideoRepository
 from forge.services.insights_canal import FUSO
 from forge.services.mente_canal_experimentos import _FATAIS
 from forge.services.youtube import YouTubeError
+
+if TYPE_CHECKING:
+    from forge.services.catalogo_canal import ContextoCanal
 
 log = get_logger(__name__)
 
@@ -47,7 +50,7 @@ class FonteMetricas(Protocol):
 
 
 class _FonteReal:
-    def __init__(self, ctx) -> None:
+    def __init__(self, ctx: ContextoCanal) -> None:
         self._ctx = ctx
 
     def catalogo(self) -> list[dict]:
@@ -64,7 +67,7 @@ class _FonteReal:
         return self._ctx.analytics.consultar(canal, inicio, fim, metricas, dimensao=dimensao, video=video)
 
 
-def fonte_real(ctx) -> FonteMetricas:
+def fonte_real(ctx: ContextoCanal) -> FonteMetricas:
     return _FonteReal(ctx)
 
 
@@ -114,6 +117,7 @@ def coletar(
     db: Database, settings, canal: str, fonte: FonteMetricas, *,
     agora: Callable[[], datetime] = lambda: datetime.now(UTC),
     relogio: Callable[[], float] = time.monotonic,
+    parar: Callable[[], bool] | None = None,
 ) -> dict:
     inicio_relogio = relogio()
     instante = agora()
@@ -154,6 +158,8 @@ def coletar(
         if feitos >= settings.metricas_max_videos_por_coleta:
             break
         if relogio() - inicio_relogio >= settings.metricas_prazo_s:
+            break
+        if parar is not None and parar():  # orçamento da sessão esgotado: conta como prazo vencido
             break
         feitos += 1
         try:

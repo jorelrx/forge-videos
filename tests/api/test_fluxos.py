@@ -223,4 +223,57 @@ def test_nao_chama_o_youtube(client, services, settings, monkeypatch):
     monkeypatch.setattr(httpx.Client, "send", so_o_cliente_de_teste)
     monkeypatch.setattr(httpx.AsyncClient, "send", proibido)
     _cenario(services, settings)
-    assert client.get(URL).status_code == 200
+    r = client.get(URL)
+    assert r.status_code == 200
+    # credencial sem escopos: a rota nem constrói o contexto, só informa o estado
+    assert r.json()["coleta_metricas"] == {"estado": "reconectar", "lida_em": None}
+
+
+def _conectar_com_escopos(services, tmp_path, escopos):
+    from forge.services.catalogo_canal import ANALYTICS, LEITURA  # noqa: F401
+
+    token = tmp_path / "credencial-local"
+    token.write_text(json.dumps({"tokens": {"access_token": "t", "refresh_token": "t",
+                                            "scope": " ".join(escopos)}}))
+    with services.commands.db.transaction() as conn:
+        conn.execute("UPDATE acesso_canais SET escopos=?,credencial=? WHERE canal_id=?",
+                     (" ".join(escopos), str(token), CANAL))
+
+
+def test_com_escopos_a_rota_agenda_a_coleta_e_nao_chama_o_analytics(
+        client, services, settings, tmp_path, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    from forge.services.catalogo_canal import ANALYTICS, LEITURA
+
+    class Proibido:
+        def __getattr__(self, nome):
+            raise AssertionError("a requisição não pode falar com o YouTube")
+
+    guardadas = []
+    monkeypatch.setattr(BackgroundTasks, "add_task", lambda self, f, *a, **k: guardadas.append(f))
+    chamadas = []
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar",
+                        lambda *a, **k: chamadas.append(a) or {"videos": 0})
+    client.app.state.clientes_insights = lambda cred: (Proibido(), Proibido())
+    _conectar_com_escopos(services, tmp_path, [LEITURA, ANALYTICS])
+    _cenario(services, settings)
+    r = client.get(URL)
+    assert r.status_code == 200
+    assert r.json()["coleta_metricas"] == {"estado": "sincronizando", "lida_em": None}
+    assert chamadas == [] and len(guardadas) == 1
+    guardadas[0]()
+    assert len(chamadas) == 1
+    assert client.get(URL).json()["coleta_metricas"]["estado"] == "atualizado"
+
+
+def test_so_com_leitura_a_rota_nao_agenda(client, services, settings, tmp_path, monkeypatch):
+    from forge.services.catalogo_canal import LEITURA
+
+    chamadas = []
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar",
+                        lambda *a, **k: chamadas.append(a) or {})
+    _conectar_com_escopos(services, tmp_path, [LEITURA])
+    r = client.get(URL)
+    assert r.json()["coleta_metricas"] == {"estado": "sem_autorizacao", "lida_em": None}
+    assert chamadas == []

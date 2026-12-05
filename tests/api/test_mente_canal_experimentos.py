@@ -28,6 +28,12 @@ class FonteVazia:
         raise AssertionError("sem vídeos")
 
 
+@pytest.fixture(autouse=True)
+def _sem_coleta_real(monkeypatch):
+    """A coleta de métricas roda em fundo e nunca pode ir à rede nestes testes."""
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar", lambda *a, **k: {"videos": 0})
+
+
 def _codigo(r):
     return r.json()["error"]["code"]
 
@@ -123,7 +129,7 @@ def test_atualizar_com_fonte_falsa(client, services, tmp_path, monkeypatch):
     monkeypatch.setattr("forge.api.routes.mente_canal_experimentos.fonte_real", lambda ctx: FonteVazia())
     r = client.post(BASE + "/experimentos/atualizar")
     assert r.status_code == 200, r.text
-    assert set(r.json()) == {"lidas", "gravadas", "pendentes", "unidades"}
+    assert set(r.json()) == {"lidas", "gravadas", "pendentes", "unidades", "coleta_metricas"}
 
 
 def test_atualizar_sem_escopo_de_analytics_409(client, services, tmp_path):
@@ -142,6 +148,25 @@ def test_atualizar_erros_do_youtube(client, services, tmp_path, monkeypatch, err
                         lambda ctx: FonteVazia(erro))
     r = client.post(BASE + "/experimentos/atualizar")
     assert (r.status_code, _codigo(r)) == (status, codigo)
+
+
+def test_atualizar_agenda_a_coleta_de_metricas_sem_chamar_o_analytics(
+        client, services, tmp_path, monkeypatch):
+    from fastapi import BackgroundTasks
+
+    guardadas = []
+    monkeypatch.setattr(BackgroundTasks, "add_task", lambda self, f, *a, **k: guardadas.append(f))
+    chamadas = []
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar",
+                        lambda *a, **k: chamadas.append(a) or {"videos": 0})
+    _conectar(services, tmp_path, [LEITURA, ANALYTICS])
+    monkeypatch.setattr("forge.api.routes.mente_canal_experimentos.fonte_real", lambda ctx: FonteVazia())
+    r = client.post(BASE + "/experimentos/atualizar")
+    assert r.status_code == 200, r.text
+    assert r.json()["coleta_metricas"] == {"estado": "sincronizando", "lida_em": None}
+    assert chamadas == [] and len(guardadas) == 1  # a requisição não esperou a coleta
+    guardadas[0]()
+    assert len(chamadas) == 1
 
 
 def test_escrita_exige_origem_do_studio(client):

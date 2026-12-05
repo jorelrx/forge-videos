@@ -43,6 +43,8 @@ from forge.repositories.operacao import OperacaoRepository
 from forge.services.analise_fluxos import analise_compacta, analise_do_canal
 from forge.services.atividades import faixa_de_dias_locais
 from forge.services.catalogo_canal import ANALYTICS, LEITURA, ContextoCanal
+from forge.services.coleta_metricas import FonteMetricas, coletar
+from forge.services.coleta_metricas import fonte_real as fonte_metricas
 from forge.services.insights_canal import incluir_manuais, periodo
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import Ferramenta, RecusaRegra
@@ -86,6 +88,8 @@ class LeitoresMente:
     youtube: Callable[[], YouTubeClient] | None = None
     # Fonte das janelas de 7 e 28 dias do placar; sem ela `atualizar_placar` não existe.
     janelas: Callable[[], FonteJanelas] | None = None
+    # Fonte da coleta de métricas por vídeo, que `atualizar_placar` roda depois das janelas.
+    metricas: Callable[[], FonteMetricas] | None = None
 
 
 # --- entradas das ferramentas -------------------------------------------------
@@ -333,7 +337,21 @@ def _atualizar_placar(experimentos: ExperimentosMente, leitores: LeitoresMente) 
             "O canal não está conectado com permissão de leitura e Analytics; "
             "o criador precisa reconectar o canal.",
         )
-    return experimentos.atualizar_janelas(leitores.janelas())
+    resultado = experimentos.atualizar_janelas(leitores.janelas())
+    if leitores.metricas is None:
+        return resultado
+    orcamento = getattr(experimentos, "orcamento", None)
+    try:
+        # Orçamento esgotado entre um vídeo e outro conta como prazo vencido.
+        resultado["coleta_metricas"] = coletar(
+            experimentos.db, experimentos.settings, experimentos.canal, leitores.metricas(),
+            parar=(lambda: orcamento.esgotado() is not None) if orcamento is not None else None,
+        )
+    except Exception as erro:  # noqa: BLE001 - as janelas já foram gravadas; a coleta fica para a próxima
+        log.warning("mente_canal_coleta_metricas_falhou", canal=experimentos.canal,
+                    tipo_erro=type(erro).__name__)
+        resultado["coleta_metricas"] = {"erro": type(erro).__name__}
+    return resultado
 
 
 def _ferramentas_de_experimento(
@@ -832,4 +850,5 @@ def leitores_reais(db, settings, canal: str, dono: str) -> LeitoresMente:
         board=board,
         youtube=lambda: ctx().youtube,
         janelas=lambda: fonte_real(ctx()),
+        metricas=lambda: fonte_metricas(ctx()),
     )

@@ -21,6 +21,12 @@ def contexto(request, canal_id, tarefas):
                          canal_id, tarefas.add_task, clientes=getattr(request.app.state, "clientes_insights", None))
 
 
+def coleta(ctx, forcar=False):
+    """Agenda a coleta das métricas por vídeo e devolve só o estado guardado."""
+    estado, lida_em = ctx.metricas(forcar=forcar)
+    return {"estado": estado, "lida_em": lida_em}
+
+
 def intervalo(inicio, fim):
     try:
         return periodo(inicio, fim)
@@ -38,7 +44,8 @@ def sincronizar(request: Request, canal_id: str, tarefas: BackgroundTasks,
         not_found("vídeo", video_id)
     estado, _ = ctx.catalogo(forcar=True)
     resultado = ctx.relatorio(*datas, video=video, forcar=True)
-    return {"estado_catalogo": estado, "estado": resultado["estado"]}
+    return {"estado_catalogo": estado, "estado": resultado["estado"],
+            "coleta_metricas": coleta(ctx, forcar=True)}
 
 
 @insights_router.get("/resumo")
@@ -54,6 +61,7 @@ def resumo(request: Request, canal_id: str, tarefas: BackgroundTasks,
         estado = "canal_vazio"
     resultado["estado_catalogo"] = estado
     resultado["ultima_atualizacao_catalogo"] = data
+    resultado["coleta_metricas"] = coleta(ctx)
     resultado["contribuicoes"] = [
         {**item, "titulo": titulos[item["video_id"]]}
         for item in resultado["contribuicoes"] if item["video_id"] in titulos
@@ -105,4 +113,5 @@ def video(request: Request, canal_id: str, video_id: str, tarefas: BackgroundTas
     resultado = ctx.relatorio(*datas, video=item)
     item["views"] = resultado["views"]
     incluir_manuais(resultado, item, ctx.raiz, canal_id)
-    return {**resultado, "video": item, "episodio_board": pauta_de_origem(ctx, item.get("run_id"))}
+    return {**resultado, "video": item, "episodio_board": pauta_de_origem(ctx, item.get("run_id")),
+            "coleta_metricas": coleta(ctx)}

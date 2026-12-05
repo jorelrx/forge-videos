@@ -168,7 +168,7 @@ def test_resumo_traz_totais_e_colunas_diarias_novos_com_observacoes():
         5, "inscritos", "YouTube Analytics", 28)
     assert por_medida["views_engajadas"]["unidade"] == "visualizações"
     assert por_medida["curtidas"]["inicio_efetivo"] == "2026-01-01"
-    assert dados["comparacao"] == {"views": 120, "minutos": 80}
+    assert dados["comparacao"] == {"views": 120, "minutos": 80, "inscritos_liquidos": 4, "comentarios": 3}
 
 
 def test_relatorio_sem_as_colunas_novas_le_sem_erro_e_sem_inventar_zero():
@@ -178,3 +178,14 @@ def test_relatorio_sem_as_colunas_novas_le_sem_erro_e_sem_inventar_zero():
     assert all("curtidas" not in dia for dia in dados["serie"])
     assert {o["medida"]: o["cobertura"] for o in dados["observacoes_metricas"]}["curtidas"] == 0
     assert dados["completo"] is True
+
+
+def test_resumo_compara_inscritos_e_comentarios():
+    inicio, fim = date(2026, 1, 1), date(2026, 1, 28)
+    dados = resumo(RelatoriosCompletos(), "A", inicio, fim)
+    assert dados["inscritos_liquidos"] == 4
+    assert dados["comparacao"]["inscritos_liquidos"] == 4 and dados["comparacao"]["comentarios"] == 3
+    # Sem as colunas novas (relatório do canal sem a métrica) o líquido é desconhecido, nunca zero.
+    sem = resumo(Relatorios(), "A", inicio, fim)
+    assert sem["inscritos_liquidos"] is None
+    assert sem["comparacao"]["inscritos_liquidos"] is None and sem["comparacao"]["comentarios"] is None

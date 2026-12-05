@@ -358,3 +358,202 @@ def test_historico_fora_do_catalogo_404(client, fonte):
     assert client.get(BASE+"/videos/inexistente/historico").status_code == 404
     assert client.get("/api/canais/B/videos/a/historico").status_code == 404
     assert TestClient(client.app).get(BASE+"/videos/a/historico").status_code == 401
+
+
+# --- catálogo com formato, fluxo, D+7 e abertura (Projeto 5, tarefa 6) -----------------------------
+
+from datetime import UTC, datetime  # noqa: E402
+
+from forge.domain.fluxo_geracao import FLUXOS_INICIAIS  # noqa: E402
+from forge.repositories.mente_canal_experimentos import ExperimentosRepository  # noqa: E402
+from forge.repositories.metricas_video import MetricasVideoRepository  # noqa: E402
+
+_COMENTARIOS = next(f for f in FLUXOS_INICIAIS if f.id == "comentarios")
+_GANCHO = next(f for f in FLUXOS_INICIAIS if f.id == "gancho-inicial")
+_PADRAO = next(f for f in FLUXOS_INICIAIS if f.id == "padrao")
+_SEIS = ("v1", "v2", "v3", "v4", "v5", "v6")
+
+
+def _rodar(services, settings, video_id, *, fluxo=None, formato=None):
+    """Execução do canal com publicação concluída para `video_id` (a sincronização a liga ao catálogo)."""
+    import uuid
+
+    from forge.services.publicacao import EstadoPublicacao, _gravar
+
+    run_id = str(uuid.uuid4())
+    snapshot: dict = {}
+    if fluxo is not None:
+        snapshot["fluxo_geracao"] = fluxo.model_dump()
+    if formato:
+        snapshot["formato"] = formato
+    agora = datetime(2026, 12, 1, 13, 0, tzinfo=UTC).isoformat()
+    with services.commands.db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO videos (id, tema, created_at, updated_at) VALUES (?, 't', ?, ?)",
+                     (f"v-{run_id}", agora, agora))
+        pos = conn.execute("SELECT COALESCE(MAX(queue_position), 0) + 1 FROM runs").fetchone()[0]
+        conn.execute(
+            "INSERT INTO runs (id, video_id, status, priority, queue_position, config_snapshot_json,"
+            " workflow_version, git_commit, created_at, finished_at, is_read_only, canal_id)"
+            " VALUES (?, ?, 'completed', 50, ?, ?, 1, 'x', ?, ?, 0, 'UC1')",
+            (run_id, f"v-{run_id}", pos, json.dumps(snapshot), agora, agora))
+    (settings.studio_runs_dir / run_id / "video").mkdir(parents=True)
+    _gravar(settings.studio_runs_dir / run_id,
+            EstadoPublicacao(etapa="concluida", titulo="T", video_id=video_id, canal_id="UC1"))
+    return run_id
+
+
+def _d7(services, video_id, views, pct=None, *, formato=None, origem="analytics", **extras):
+    repo = ExperimentosRepository(services.commands.db)
+    agora = datetime.now(UTC)
+    if formato:
+        repo.salvar_formato("UC1", video_id, 600, formato, agora)
+    repo.salvar_janela("UC1", video_id, 7, views=views, pct=pct, origem=origem, quando=agora,
+                       extras=extras or None)
+
+
+def _abertura(services, video_id, valor):
+    db = services.commands.db
+    with db.transaction(immediate=True) as conn:
+        MetricasVideoRepository(db).marcar_coleta(conn, "UC1", video_id, retencao_abertura=valor)
+
+
+@pytest.fixture
+def seis(client, services, settings, fonte):
+    fonte.visiveis = _SEIS
+    _rodar(services, settings, "v1", fluxo=_COMENTARIOS, formato="short")
+    _rodar(services, settings, "v2")
+    _rodar(services, settings, "v5", fluxo=_GANCHO)
+    _d7(services, "v1", 100, 50.0)
+    _d7(services, "v2", 300, 30.0)
+    _d7(services, "v3", 200, 40.0, formato="longo")
+    _d7(services, "v6", 50, None, formato="short")
+    _abertura(services, "v1", 0.9)
+    _abertura(services, "v5", 0.5)
+    _abertura(services, "v3", 0.7)
+    client.post(BASE+"/sincronizacoes", params=JANELA)
+    with services.commands.db.transaction() as conn:
+        for vid, n in (("v1", 5), ("v2", 50), ("v3", 7), ("v6", 1)):
+            conn.execute("UPDATE catalogo_canal SET comentarios_total=? WHERE video_id=?", (n, vid))
+    return fonte
+
+
+def _ids(client, **params):
+    corpo = client.get(BASE+"/videos", params={**JANELA, **params}).json()
+    return [v["video_id"] for v in corpo["videos"]]
+
+
+def test_linha_do_catalogo_traz_formato_fluxo_d7_e_abertura(client, seis):
+    por_id = {v["video_id"]: v for v in client.get(BASE+"/videos", params=JANELA).json()["videos"]}
+    v1 = por_id["v1"]
+    assert (v1["formato"], v1["fluxo_id"], v1["fluxo_nome"]) == ("short", "comentarios", _COMENTARIOS.nome)
+    assert (v1["views_d7"], v1["percentual_assistido"], v1["retencao_abertura"]) == (100, 50.0, 0.9)
+    v2 = por_id["v2"]
+    assert (v2["formato"], v2["fluxo_id"], v2["fluxo_nome"]) == ("longo", "padrao", _PADRAO.nome)
+    v3 = por_id["v3"]
+    assert (v3["formato"], v3["fluxo_id"], v3["fluxo_nome"]) == ("longo", None, None)
+    assert por_id["v4"]["formato"] is None and por_id["v4"]["views_d7"] is None
+
+
+def test_ordem_views_d7_com_nulos_no_fim(client, seis):
+    assert _ids(client, ordem="views_d7") == ["v2", "v3", "v1", "v6", "v4", "v5"]
+
+
+def test_ordem_retencao_abertura_com_nulos_no_fim(client, seis):
+    assert _ids(client, ordem="retencao_abertura") == ["v1", "v3", "v5", "v2", "v4", "v6"]
+
+
+def test_ordem_percentual_e_comentarios(client, seis):
+    assert _ids(client, ordem="percentual_assistido")[:3] == ["v1", "v3", "v2"]
+    assert _ids(client, ordem="comentarios") == ["v2", "v3", "v1", "v6", "v4", "v5"]
+
+
+def test_filtro_formato_e_fluxo(client, seis):
+    assert sorted(_ids(client, formato="short")) == ["v1", "v6"]
+    assert sorted(_ids(client, formato="longo")) == ["v2", "v3", "v5"]  # v4 sem formato fica fora
+    assert len(_ids(client)) == 6
+    assert _ids(client, fluxo="comentarios") == ["v1"]
+    assert sorted(_ids(client, fluxo="padrao")) == ["v2"]  # só vídeo com execução
+    assert _ids(client, formato="longo", fluxo="comentarios") == []
+
+
+def test_cursor_de_outro_filtro_e_recusado(client, seis):
+    primeira = client.get(BASE+"/videos", params={**JANELA, "ordem": "views_d7", "limite": 1,
+                                                  "formato": "longo"}).json()
+    assert primeira["proximo_cursor"]
+    for outro in ({"formato": "short"}, {"fluxo": "padrao", "formato": "longo"}, {}):
+        r = client.get(BASE+"/videos", params={**JANELA, "ordem": "views_d7", "limite": 1,
+                                               "cursor": primeira["proximo_cursor"], **outro})
+        assert r.status_code in (409, 422), outro
+
+
+@pytest.mark.parametrize("ordem", ["views_d7", "percentual_assistido", "retencao_abertura", "comentarios"])
+def test_paginacao_ordem_nova_sem_buraco(client, seis, ordem):
+    esperado = _ids(client, ordem=ordem, limite=100)
+    vistos, params = [], {**JANELA, "ordem": ordem, "limite": 2}
+    for _ in range(3):
+        corpo = client.get(BASE+"/videos", params=params).json()
+        assert len(corpo["videos"]) == 2
+        vistos += [v["video_id"] for v in corpo["videos"]]
+        if corpo["proximo_cursor"]:
+            params["cursor"] = corpo["proximo_cursor"]
+    assert vistos == esperado and sorted(vistos) == sorted(_SEIS)
+
+
+def test_videos_lista_fluxos_para_o_filtro(client, seis):
+    corpo = client.get(BASE+"/videos", params=JANELA).json()
+    assert sorted(corpo["fluxos"], key=lambda f: f["id"]) == sorted(
+        [{"id": "comentarios", "nome": _COMENTARIOS.nome}, {"id": "gancho-inicial", "nome": _GANCHO.nome},
+         {"id": "padrao", "nome": _PADRAO.nome}], key=lambda f: f["id"])
+
+
+def test_cursor_sobrevive_a_coleta_em_andamento(client, services, seis):
+    params = {**JANELA, "ordem": "views_d7", "limite": 2}
+    primeira = client.get(BASE+"/videos", params=params).json()
+    db = services.commands.db
+    with db.transaction(immediate=True) as conn:  # a coleta passa por um vídeo entre as páginas
+        MetricasVideoRepository(db).marcar_coleta(conn, "UC1", "v4", coletado_em="2026-12-05T12:00:00+00:00")
+    segunda = client.get(BASE+"/videos", params={**params, "cursor": primeira["proximo_cursor"]})
+    assert segunda.status_code == 200
+    # Já o carimbo da coleta inteira muda o resultado: o cursor antigo é recusado.
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT OR REPLACE INTO leituras_canal (chave, canal_id, tipo, sucesso)"
+                     " VALUES ('m', 'UC1', 'metricas', 123.0)")
+    velha = client.get(BASE+"/videos", params={**params, "cursor": primeira["proximo_cursor"]})
+    assert velha.status_code == 409
+
+
+def test_resumo_em_cache_antigo_sem_as_chaves(client, fonte, services):
+    fonte.novas = True
+    client.post(BASE+"/sincronizacoes", params=JANELA)
+    corpo = client.get(BASE+"/resumo", params=JANELA).json()
+    assert corpo["inscritos_liquidos"] == 3
+    with services.commands.db.transaction() as conn:
+        for chave, dados in conn.execute("SELECT chave, dados FROM leituras_canal WHERE tipo='relatorio'").fetchall():
+            antigo = json.loads(dados)
+            antigo.pop("inscritos_liquidos", None)
+            if antigo.get("comparacao"):
+                antigo["comparacao"] = {"views": 1, "minutos": 0}
+            conn.execute("UPDATE leituras_canal SET dados=? WHERE chave=?", (json.dumps(antigo), chave))
+    resposta = client.get(BASE+"/resumo", params=JANELA)
+    assert resposta.status_code == 200 and "inscritos_liquidos" not in resposta.json()
+
+
+def test_mesmo_d7_em_todas_as_telas(client, services, settings, fonte, coletas):
+    fonte.visiveis = ("a1", "a2", "a3")
+    runs = {v: _rodar(services, settings, v) for v in fonte.visiveis}
+    _d7(services, "a1", 100, 40.0, formato="longo")
+    _d7(services, "a2", 200, 40.0, formato="longo", origem="manual")
+    _d7(services, "a3", 300, 40.0, formato="longo")
+    client.post(BASE+"/sincronizacoes", params=JANELA)
+    catalogo = {v["video_id"]: v for v in client.get(BASE+"/videos", params=JANELA).json()["videos"]}
+    analise = client.get(BASE+"/fluxos/analise").json()
+    pontos = {p["video_id"]: p for f in analise["fluxos"] for p in f["publico"]["pontos"]}
+    placar = next(e for v in client.get(BASE+"/mente/experimentos").json()["versoes"]
+                  for e in v["placar"] if e["formato"] == "longo")
+    medianas = set()
+    for vid, views in (("a1", 100), ("a2", 200), ("a3", 300)):
+        historico = client.get(BASE+f"/videos/{vid}/historico", params={"periodo": "d7"}).json()
+        assert catalogo[vid]["views_d7"] == historico["totais"]["views"] == views
+        assert pontos[vid]["valores"]["views_d7"] == views and pontos[vid]["run_id"] == runs[vid]
+        medianas.add(historico["mediana_formato"]["valor"])
+    assert medianas == {200} == {analise["canal"]["mediana_d7"]} == {placar["d7"]["mediana_canal"]}

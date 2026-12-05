@@ -8,7 +8,7 @@ from fastapi.responses import JSONResponse
 from forge.api.errors import not_found, validation_error
 from forge.api.routes.sessao import conta_atual, exigir_canal
 from forge.infrastructure.logging import get_logger
-from forge.repositories.catalogo_canal import CursorDesatualizado, obter, pagina
+from forge.repositories.catalogo_canal import CursorDesatualizado, fluxos_do_catalogo, obter, pagina
 from forge.services.catalogo_canal import ContextoCanal
 from forge.services.episodios_board import pauta_de_origem
 from forge.services.historico_video import historico_video
@@ -84,20 +84,23 @@ def resumo(request: Request, canal_id: str, tarefas: BackgroundTasks,
 def videos(request: Request, canal_id: str, tarefas: BackgroundTasks,
            inicio: date | None = None, fim: date | None = None, busca: str = "",
            publicado_de: date | None = None, publicado_ate: date | None = None,
-           ordem: Literal["data", "titulo", "resultado"] = "data", cursor: str | None = None,
-           limite: int = Query(default=20, ge=1, le=100)):
+           ordem: Literal["data", "titulo", "resultado", "views_d7", "percentual_assistido",
+                          "retencao_abertura", "comentarios"] = "data",
+           formato: Literal["longo", "short"] | None = None, fluxo: str | None = None,
+           cursor: str | None = None, limite: int = Query(default=20, ge=1, le=100)):
     ctx = contexto(request, canal_id, tarefas)
     datas = intervalo(inicio, fim)
     if publicado_de and publicado_ate and publicado_de > publicado_ate:
         validation_error("Intervalo de publicação inválido")
     estado, _ = ctx.catalogo()
     if estado in {"sem_autorizacao", "reconectar"}:
-        return {"videos": [], "proximo_cursor": None}
+        return {"videos": [], "proximo_cursor": None, "fluxos": []}
     resultado = ctx.relatorio(*datas)
     views = {r["video_id"]: r["views"] for r in resultado["contribuicoes"]}
     try:
-        return pagina(ctx.db, canal_id, list(map(str, datas)), views, busca, publicado_de,
-                      publicado_ate, ordem, cursor, limite)
+        lista = pagina(ctx.db, canal_id, list(map(str, datas)), views, busca, publicado_de,
+                       publicado_ate, ordem, cursor, limite, formato=formato, fluxo=fluxo)
+        return {**lista, "fluxos": fluxos_do_catalogo(ctx.db, canal_id)}
     except CursorDesatualizado:
         return JSONResponse(status_code=409, background=tarefas, content={
             "error": {"code": "cursor_desatualizado", "message": "Os resultados foram atualizados."},

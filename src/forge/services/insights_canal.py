@@ -64,15 +64,24 @@ def atividade(api, canal, inicio, fim, video=None, metricas=BASE):
                 estado=estado, **extras)
 
 
+def _liquidos(dados):
+    """Inscritos ganhos menos perdidos; desconhecido (nulo) se faltar um dos dois."""
+    ganhos, perdidos = dados.get("inscritos_ganhos"), dados.get("inscritos_perdidos")
+    return None if ganhos is None or perdidos is None else ganhos - perdidos
+
+
 def resumo(api, canal, inicio, fim):
     atual = atividade(api, canal, inicio, fim, metricas=CANAL)
+    atual["inscritos_liquidos"] = _liquidos(atual)
     anterior = None
     if atual["completo"]:
         n = fim - inicio + timedelta(days=1)
-        anterior = atividade(api, canal, inicio-n, inicio-timedelta(days=1))
-    # A comparação cobre só views e minutos, de propósito.
-    atual["comparacao"] = ({k: anterior[k] for k in ("views", "minutos")}
-                           if anterior and anterior["completo"] else None)
+        # O período anterior pede as mesmas métricas do atual, para a variação sair da mesma consulta.
+        anterior = atividade(api, canal, inicio-n, inicio-timedelta(days=1), metricas=CANAL)
+    atual["comparacao"] = (
+        {"views": anterior["views"], "minutos": anterior["minutos"],
+         "inscritos_liquidos": _liquidos(anterior), "comentarios": anterior.get("comentarios")}
+        if anterior and anterior["completo"] else None)
     estado_ranking = "atualizado"
     try:
         contribuicoes = api.consultar(canal, inicio, fim, ("views",), dimensao="video")

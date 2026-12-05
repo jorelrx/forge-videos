@@ -11,9 +11,10 @@ leitores falsos; `leitores_reais` só liga os serviços existentes.
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from functools import cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -26,6 +27,7 @@ from forge.domain.mente_canal import Relatorio, TipoSessao, relatorio_limitado
 from forge.domain.mente_canal_estudos import Analise, Licao
 from forge.domain.mente_canal_demanda import ROTULO_DEMANDA, ROTULO_HEATMAP
 from forge.domain.mente_canal_experimentos import NovoFluxoMente
+from forge.domain.metricas_video import taxa_por_mil
 from forge.domain.mente_canal_plano import (
     AgendarPublicacao,
     EstadoDecisao,
@@ -45,7 +47,8 @@ from forge.services.atividades import faixa_de_dias_locais
 from forge.services.catalogo_canal import ANALYTICS, LEITURA, ContextoCanal
 from forge.services.coleta_metricas import FonteMetricas, coletar
 from forge.services.coleta_metricas import fonte_real as fonte_metricas
-from forge.services.insights_canal import incluir_manuais, periodo
+from forge.services.historico_video import historico_video
+from forge.services.insights_canal import FUSO, incluir_manuais, periodo
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import Ferramenta, RecusaRegra
 from forge.services.mente_canal_experimentos import ExperimentosMente, FonteJanelas, fonte_real
@@ -64,6 +67,42 @@ log = get_logger(__name__)
 
 LIMITE_MAXIMO = 50
 LIMITE_JSON_TEMPO = 7000
+LIMITE_JSON_DETALHE = 7000
+# Ordem em que `detalhe_video` perde itens para caber: dias mais antigos da série, depois observações.
+_DESCARTE_DETALHE = (("serie", True), ("observacoes", False), ("observacoes_metricas", False))
+_PONTOS_CURVA = tuple(range(5, 101, 5))
+
+
+def _bloco_janela(h: dict) -> dict:
+    t = h.get("totais") or {}
+    views = t.get("views")
+    return {
+        "views": views,
+        "views_engajadas": t.get("views_engajadas"),
+        "percentual_assistido": t.get("percentual_assistido"),
+        "comentarios_mil": taxa_por_mil(t.get("comentarios"), views),
+        "curtidas_mil": taxa_por_mil(t.get("curtidas"), views),
+        "inscritos_mil": taxa_por_mil(t.get("inscritos_ganhos"), views),
+        "origem": t.get("origem"),
+    }
+
+
+def historico_compacto(d7: dict, d28: dict) -> dict:
+    """Resumo pequeno do histórico guardado do vídeo (as duas janelas de `historico_video`) para a Mente."""
+    retencao = d7.get("retencao") or {}
+    por_ponto = {p["ponto"]: p["proporcao"] for p in retencao.get("pontos") or []}
+    curva = [por_ponto.get(p) for p in _PONTOS_CURVA] if por_ponto else []
+    return {
+        "formato": d7.get("formato"),
+        "duracao_s": d7.get("duracao_s"),
+        "abertura": retencao.get("abertura"),
+        "abertura_segundos": retencao.get("abertura_segundos"),
+        "d7": _bloco_janela(d7),
+        "d28": _bloco_janela(d28),
+        "curva": curva,
+        "trafego": [{"rotulo": o["rotulo"], "views": o["views"]} for o in (d7.get("trafego") or [])[:5]],
+        "coletado_em": (d7.get("coleta") or {}).get("coletado_em"),
+    }
 
 
 def _cortar(texto: str | None, limite: int) -> str | None:
@@ -604,7 +643,18 @@ def montar_ferramentas(
                 "video_desconhecido",
                 f"O vídeo {e.video_id} não está no catálogo do canal; use listar_videos.",
             )
-        return dados
+        # A curva ao vivo de 100 pontos sai: `historico.curva` a substitui.
+        saida = {c: v for c, v in dados.items() if c != "retencao"}
+        saida["cortados"] = 0
+        # Abaixo de LIMITE_SAIDA com folga: o corte genérico quebraria o JSON no meio de uma string.
+        for campo, mais_antigo_primeiro in _DESCARTE_DETALHE:
+            lista = saida.get(campo)
+            if not isinstance(lista, list):
+                continue
+            while lista and len(json.dumps(saida, ensure_ascii=False, default=str)) > LIMITE_JSON_DETALHE:
+                lista.pop(0 if mais_antigo_primeiro else -1)
+                saida["cortados"] += 1
+        return saida
 
     def gravar_nota(e: EntradaNota) -> dict:
         repo.gravar_nota(canal, sessao_id, e.texto)
@@ -656,8 +706,10 @@ def montar_ferramentas(
         ),
         Ferramenta(
             "detalhe_video",
-            "Detalhe de um vídeo do catálogo no período: visualizações, retenção, janelas "
-            "de 7 e 28 dias e medições manuais da run que o gerou. Vídeo fora do catálogo "
+            "Detalhe de um vídeo do catálogo no período: visualizações, janelas de 7 e 28 dias, "
+            "medições manuais da run que o gerou e `historico` compacto (retenção na abertura, "
+            "D+7 e D+28 com taxas por mil, curva de retenção em 20 pontos e principais origens "
+            "de tráfego). Se `cortados` > 0, itens antigos da série foram omitidos. Vídeo fora do catálogo "
             "é recusado com video_desconhecido." + AVISO_DADOS,
             EntradaDetalhe,
             detalhe,
@@ -794,7 +846,17 @@ def leitores_reais(db, settings, canal: str, dono: str) -> LeitoresMente:
         resultado = c.relatorio(*datas, video=item)
         item["views"] = resultado["views"]
         incluir_manuais(resultado, item, c.raiz, canal)
-        return {**resultado, "video": item}
+        saida = {**resultado, "video": item}
+        hoje = datetime.now(FUSO).date()
+        try:
+            d7 = historico_video(db, settings, canal, video_id, "d7", hoje=hoje)
+            d28 = historico_video(db, settings, canal, video_id, "d28", hoje=hoje)
+        except (OSError, ValueError, KeyError, sqlite3.Error) as erro:
+            log.warning("mente_canal_historico_video_falhou", video_id=video_id, erro=type(erro).__name__)
+        else:
+            if d7 is not None and d28 is not None:
+                saida["historico"] = historico_compacto(d7, d28)
+        return saida
 
     def listar_execucoes(limite: int) -> list[dict]:
         pagina_runs = StudioQueryService(db).list_runs(limit=limite, canal_id=canal)

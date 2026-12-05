@@ -19,6 +19,7 @@ from forge.services.youtube import (
 from forge.services.mente_canal_ferramentas import (
     AVISO_DADOS,
     LeitoresMente,
+    historico_compacto,
     leitores_reais,
     montar_ferramentas,
 )
@@ -119,6 +120,70 @@ def test_detalhe_video_desconhecido_recusa(repo, sid):
     passo = _ultimo_passo(repo, sid)
     assert passo["estado"] == "recusado"
     assert passo["saida"]["recusado"] == "video_desconhecido"
+
+
+def _historico_falso(views, curva=True):
+    pontos = [{"ponto": p, "proporcao": 1 - p / 200, "relativa": 0.5} for p in range(1, 101)] if curva else []
+    return {
+        "formato": "longo", "duracao_s": 600,
+        "totais": {
+            "views": views, "views_engajadas": views - 1, "percentual_assistido": 41.5,
+            "comentarios": 5, "curtidas": 20, "inscritos_ganhos": 3, "origem": "janela",
+        },
+        "retencao": {"pontos": pontos, "abertura": 0.82, "abertura_segundos": 30, "lida_em": "x"} if curva else None,
+        "trafego": [
+            {"origem": f"O{i}", "rotulo": f"Origem {i}", "views": 100 - i, "minutos": 9} for i in range(7)
+        ],
+        "coleta": {"coletado_em": "2026-12-05T10:00:00+00:00", "dias_lidos_ate": "2026-12-01"},
+    }
+
+
+def test_detalhe_video_traz_historico_compacto():
+    h = historico_compacto(_historico_falso(1000), _historico_falso(50))
+    assert h["formato"] == "longo" and h["duracao_s"] == 600
+    assert h["abertura"] == 0.82 and h["abertura_segundos"] == 30
+    assert len(h["curva"]) == 20
+    assert h["curva"][0] == pytest.approx(1 - 5 / 200) and h["curva"][-1] == pytest.approx(0.5)
+    assert h["d7"]["views"] == 1000 and h["d7"]["comentarios_mil"] == 5.0
+    assert h["d7"]["curtidas_mil"] == 20.0 and h["d7"]["inscritos_mil"] == 3.0
+    assert h["d7"]["origem"] == "janela"
+    # abaixo de 100 views as taxas são nulas, nunca zero
+    assert h["d28"]["views"] == 50
+    assert h["d28"]["comentarios_mil"] is None and h["d28"]["curtidas_mil"] is None
+    assert h["d28"]["inscritos_mil"] is None
+    assert h["trafego"] == [{"rotulo": f"Origem {i}", "views": 100 - i} for i in range(5)]
+    assert h["coletado_em"] == "2026-12-05T10:00:00+00:00"
+
+
+def test_historico_compacto_sem_curva():
+    h = historico_compacto(_historico_falso(1000, curva=False), _historico_falso(1000, curva=False))
+    assert h["curva"] == [] and h["abertura"] is None and h["abertura_segundos"] is None
+
+
+def test_detalhe_video_cabe_sem_cortar_o_json(repo, sid):
+    serie = [{"dia": f"d{i:03d}", "views": i, "minutos": i} for i in range(400)]
+    observacoes = [{"medida": "views", "valor": i, "texto": "x" * 40} for i in range(40)]
+    retencao = [{"posicao": i / 100, "proporcao": 0.5, "observacao": {"texto": "y" * 30}} for i in range(100)]
+    dados = {
+        "video": {"video_id": "v1", "titulo": "T"}, "views": 9, "serie": serie,
+        "observacoes": observacoes, "retencao": retencao, "historico": {"formato": "longo"},
+    }
+    fs = _montar(repo, sid, leitores=_leitores(detalhe_video=lambda v, i, f: dados))
+    texto = executar_ferramenta(repo, sid, fs, "detalhe_video", {"video_id": "v1"})
+    saida = json.loads(texto)
+    assert len(texto) <= 7000
+    assert saida["cortados"] > 0
+    assert "retencao" not in saida
+    assert saida["historico"] == {"formato": "longo"}
+    # os dias mais antigos saem primeiro
+    assert saida["serie"][-1]["dia"] == "d399"
+    assert not saida["serie"] or saida["serie"][0]["dia"] != "d000"
+
+
+def test_detalhe_video_pequeno_nao_corta(repo, sid):
+    fs = _montar(repo, sid, leitores=_leitores(detalhe_video=lambda v, i, f: {"video": {"video_id": v}, "serie": [{"dia": "a"}]}))
+    saida = json.loads(executar_ferramenta(repo, sid, fs, "detalhe_video", {"video_id": "v1"}))
+    assert saida["cortados"] == 0 and saida["serie"] == [{"dia": "a"}]
 
 
 def test_detalhe_video_repassa_periodo(repo, sid):

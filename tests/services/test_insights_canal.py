@@ -103,6 +103,23 @@ def test_dez_metricas_por_dia_com_a_resposta_real():
     assert len(linhas) == 2
 
 
+def test_curtidas_e_comentarios_por_dia_aceitam_saldo_negativo():
+    metricas = tuple(n for n, c, _ in _COLUNAS_DIA if c == "METRIC")
+    linhas = _consultar_real(
+        _COLUNAS_DIA, [["2025-10-02", 0, 0, 0, 0, 0.0, -1, -2, 0, 0, 0]],
+        date(2025, 10, 1), date(2025, 10, 3), metricas, dimensao="day", video="v1")
+    assert linhas[0]["curtidas"] == -1
+    assert linhas[0]["comentarios"] == -2
+
+
+def test_negativo_fora_do_saldo_continua_recusado():
+    metricas = tuple(n for n, c, _ in _COLUNAS_DIA if c == "METRIC")
+    with pytest.raises(ValueError, match="Valor de medida inválido"):
+        _consultar_real(
+            _COLUNAS_DIA, [["2025-10-02", -1, 0, 0, 0, 0.0, 0, 0, 0, 0, 0]],
+            date(2025, 10, 1), date(2025, 10, 3), metricas, dimensao="day", video="v1")
+
+
 def test_trafego_devolve_origem():
     colunas = [("insightTrafficSourceType", "DIMENSION", "STRING"), ("views", "METRIC", "INTEGER"),
                ("estimatedMinutesWatched", "METRIC", "INTEGER")]

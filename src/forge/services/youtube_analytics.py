@@ -20,6 +20,7 @@ UNIDADES = {
 }
 DIMENSOES = {"day": "dia", "video": "video_id", "elapsedVideoTimeRatio": "posicao",
              "insightTrafficSourceType": "origem"}
+SALDO = frozenset({"likes", "comments"})  # saldo do dia: retirar uma curtida ou apagar um comentário dá negativo
 
 
 class YouTubeAnalytics:
@@ -70,7 +71,8 @@ class YouTubeAnalytics:
             linha = {}
             for campo, val in zip(campos, row, strict=True):
                 if campo in UNIDADES or campo == "elapsedVideoTimeRatio":
-                    if val is not None and (type(val) not in (float, int) or not math.isfinite(val) or val < 0):
+                    if val is not None and (type(val) not in (float, int) or not math.isfinite(val)
+                                            or (val < 0 and campo not in SALDO)):
                         raise ValueError("Valor de medida inválido")
                 elif not isinstance(val, str):
                     raise ValueError("Dimensão inválida")

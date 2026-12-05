@@ -437,6 +437,17 @@ describe("Fluxos: público por métrica", () => {
     expect(within(tabela).queryByText("60")).toBeNull();
   });
 
+  it("sem mediana do canal na métrica não desenha linha nem rótulo de referência", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO]))} agora={AGORA} />);
+    const painel = await screen.findByRole("region", { name: /^Público:/ });
+    expect(painel.querySelector("[data-referencia]")).not.toBeNull();
+    await user.selectOptions(within(painel).getByLabelText("Métrica"), "inscritos_mil");
+    const novo = screen.getByRole("region", { name: "Público: inscritos por mil views nos 7 primeiros dias" });
+    expect(novo.querySelector("[data-referencia]")).toBeNull();
+    expect(novo.querySelector(".grafico-referencia-rotulo")).toBeNull();
+  });
+
   it("abertura aparece em percentual", async () => {
     const user = userEvent.setup();
     render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO]))} agora={AGORA} />);
@@ -461,8 +472,11 @@ describe("Fluxos: retenção por fluxo", () => {
     const user = userEvent.setup();
     render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]))} agora={AGORA} />);
     const painel = await screen.findByRole("region", { name: "Retenção por fluxo" });
-    expect(painel.innerHTML).toContain("var(--mark)");
-    expect(painel.innerHTML).toContain("var(--mark-neutral)");
+    const curvas = Array.from(painel.querySelectorAll("path[data-serie]"));
+    expect(curvas.map((c) => [c.getAttribute("data-serie"), c.getAttribute("stroke")])).toEqual([
+      ["canal", "var(--mark-neutral)"], ["fluxo", "var(--mark)"],
+    ]);
+    expect(curvas.every((c) => c.getAttribute("stroke-width") === "2")).toBe(true);
     expect(painel.textContent).toContain("% do vídeo");
     await user.click(within(painel).getByRole("button", { name: "Ver como tabela" }));
     const linhas = within(within(painel).getByRole("table")).getAllByRole("row");
@@ -476,6 +490,9 @@ describe("Fluxos: retenção por fluxo", () => {
     render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]))} agora={AGORA} />);
     const painel = await screen.findByRole("region", { name: "Retenção por fluxo" });
     await user.selectOptions(within(painel).getByLabelText("Fluxo"), "sem:e3b0c44298fc");
+    const finas = Array.from(painel.querySelectorAll("path[data-serie]"));
+    expect(finas.map((c) => c.getAttribute("data-serie"))).toEqual(["canal", "video:z1", "video:z2"]);
+    expect(finas.filter((c) => c.getAttribute("stroke-width") === "1")).toHaveLength(2);
     expect(painel.textContent).toContain("2 vídeos");
     expect(painel.textContent).toContain("sem mediana");
     await user.click(within(painel).getByRole("button", { name: "Ver como tabela" }));
@@ -515,6 +532,8 @@ describe("Fluxos: métrica-alvo no detalhe", () => {
     await user.click(within(detalhe).getByRole("button", { name: "Salvar métrica-alvo" }));
     expect(definirAlvo).toHaveBeenCalledWith("c1", "comentarios", "e3b0c44298fc", "views_d7");
     await waitFor(() => expect(within(screen.getByTestId("fluxos-selecionado")).getByLabelText("Métrica-alvo")).toHaveProperty("value", "views_d7"));
+    expect(within(screen.getByTestId("fluxos-selecionado")).getByRole("status").textContent).toBe("Métrica-alvo salva.");
+    await waitFor(() => expect(document.activeElement).toBe(within(screen.getByTestId("fluxos-selecionado")).getByLabelText("Métrica-alvo")));
     expect(within(screen.getByRole("region", { name: /^Público:/ })).getByLabelText("Métrica")).toHaveProperty("value", "views_d7");
   });
 

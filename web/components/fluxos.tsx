@@ -411,14 +411,25 @@ function Detalhe({ canal, fluxo, versoes, fuso, aoFechar, focar, fontes, aoSalva
   const [valorAlvo, setValorAlvo] = useState<string>(guardado);
   const [salvando, setSalvando] = useState(false);
   const [erroAlvo, setErroAlvo] = useState<string | null>(null);
+  const [alvoSalvo, setAlvoSalvo] = useState(false);
+  const seletorAlvo = useRef<HTMLSelectElement>(null);
+  const devolverFoco = useRef(false);
   useEffect(() => { setValorAlvo(guardado); setErroAlvo(null); }, [guardado, fluxo.fluxo_id, fluxo.versao]);
+  useEffect(() => { setAlvoSalvo(false); }, [fluxo.fluxo_id, fluxo.versao]);
+  // O botão some do alcance enquanto salva: o foco volta ao seletor quando ele reabilita.
+  useEffect(() => {
+    if (!salvando && devolverFoco.current) { devolverFoco.current = false; seletorAlvo.current?.focus(); }
+  }, [salvando]);
   async function salvarAlvo() {
     if (!fluxo.versao) return;
     setSalvando(true);
     setErroAlvo(null);
+    setAlvoSalvo(false);
+    devolverFoco.current = true;
     try {
       const resposta = await fontes.definirAlvo(canal, fluxo.fluxo_id, fluxo.versao, valorAlvo === "" ? null : (valorAlvo as MetricaAlvo));
       aoSalvarAlvo(resposta);
+      setAlvoSalvo(true);
     } catch (erro) {
       setValorAlvo(guardado);
       setErroAlvo(mensagemDeErro(erro, "Não foi possível salvar a métrica-alvo."));
@@ -516,7 +527,7 @@ function Detalhe({ canal, fluxo, versoes, fuso, aoFechar, focar, fontes, aoSalva
       <div className="fluxos-detalhe-alvo">
         <label className="filtro-painel">
           <span className="filtro-rotulo">Métrica-alvo</span>
-          <select value={valorAlvo} onChange={(e) => setValorAlvo(e.target.value)} disabled={salvando || !fluxo.versao}>
+          <select ref={seletorAlvo} value={valorAlvo} onChange={(e) => { setValorAlvo(e.target.value); setAlvoSalvo(false); }} disabled={salvando || !fluxo.versao}>
             <option value="">Do código</option>
             {METRICAS_ALVO.map((m) => <option key={m} value={m}>{ROTULO_CURTO_METRICA[m]}</option>)}
           </select>
@@ -525,6 +536,7 @@ function Detalhe({ canal, fluxo, versoes, fuso, aoFechar, focar, fontes, aoSalva
           Salvar métrica-alvo</button>
       </div>
       {erroAlvo && <p className="insight-alert" role="alert">{erroAlvo}</p>}
+      <p className="fluxos-detalhe-vazio" role="status">{alvoSalvo ? "Métrica-alvo salva." : ""}</p>
       <p className="fluxos-detalhe-vazio">{`Público em ${nomeAlvo} · ${medianaAlvo.mediana === null ? "sem mediana" : `mediana ${formatarAlvo(paraExibicao(metricaAlvo, medianaAlvo.mediana))}`} · n=${medianaAlvo.amostra}`}</p>
       <TabelaDados colunas={colunasAlvo} linhas={linhasAlvo} chave={(l) => l.chave} legenda={`Público de ${nomeDoFluxo(fluxo)} na métrica-alvo`} vazio="Nenhum vídeo com a métrica lida."/>
     </div>

@@ -3095,6 +3095,7 @@ button.nav-item {
 .fluxos-detalhe-descricao { margin: 0; color: var(--text-2); }
 .fluxos-detalhe-vazio { margin: 0; color: var(--muted); font-size: var(--text-sm); }
 .fluxos-detalhe-bloco { display: grid; gap: var(--s-2); min-width: 0; }
+.fluxos-detalhe-alvo { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3); }
 .fluxos-detalhe-bloco h3 { margin: 0; font-size: var(--text-sm); color: var(--text-2); }
 .fluxos-detalhe-instrucoes summary { cursor: pointer; color: var(--text-2); font-size: var(--text-sm); }
 .fluxos-detalhe-instrucoes pre {

@@ -52,7 +52,7 @@ export function numeroCompacto(v: number | null | undefined): string {
     const modulo = numeroCompacto(-v);
     return modulo === "0" ? modulo : `-${modulo}`;
   }
-  const x = v;
+  const x = v === 0 ? 0 : v;
   // Decide a unidade pelo valor já arredondado a 1 casa: 999.950 vira "1 mi", não "1.000 mil".
   const arredondado = (n: number) => Math.round(n * 10) / 10;
   if (arredondado(x) < 10_000) return formatador(1).format(x);

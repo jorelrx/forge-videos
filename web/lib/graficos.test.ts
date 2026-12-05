@@ -77,6 +77,7 @@ describe("formatos", () => {
     expect(numeroCompacto(-2)).toBe("-2");
     expect(numeroCompacto(-12900)).toBe("-12,9 mil");
     expect(numeroCompacto(-0.04)).toBe("0");
+    expect(numeroCompacto(-0)).toBe("0");
   });
   it("numeroCompacto troca de unidade quando o arredondamento cruza a fronteira", () => {
     expect(numeroCompacto(999_949)).toBe("999,9 mil");

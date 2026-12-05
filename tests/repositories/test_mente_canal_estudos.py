@@ -221,6 +221,7 @@ def test_v14_para_v15_preserva_transcricoes(tmp_path):
         for _c in ("views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):
             c.execute(f"ALTER TABLE mente_canal_janelas DROP COLUMN {_c}")
+        c.execute("ALTER TABLE mente_canal_fluxo_versoes DROP COLUMN metrica_alvo")
         c.execute("UPDATE schema_version SET version = 14")
     assert migrate(db) == LATEST_SCHEMA_VERSION
     t = EstudosRepository(db).transcricao("UC1", "v1")

@@ -67,6 +67,7 @@ class ExperimentosRepository:
         licoes: list[int],
         base_fluxo_id: str | None,
         quando: datetime,
+        metrica_alvo: str | None = None,
     ) -> None:
         """Fluxo, versão experimental e aplicações das lições: tudo ou nada."""
         estudos = EstudosRepository(self.db)
@@ -78,10 +79,10 @@ class ExperimentosRepository:
             )
             conn.execute(
                 "INSERT INTO mente_canal_fluxo_versoes (canal_id, fluxo_id, versao, estado, origem, "
-                "sessao_id, raciocinio, licoes_json, base_fluxo_id, criada_em) "
-                "VALUES (?, ?, ?, 'experimental', 'mente', ?, ?, ?, ?, ?)",
+                "sessao_id, raciocinio, licoes_json, base_fluxo_id, criada_em, metrica_alvo) "
+                "VALUES (?, ?, ?, 'experimental', 'mente', ?, ?, ?, ?, ?, ?)",
                 (canal, fluxo.id, fluxo.versao, sessao_id, raciocinio, _json(licoes),
-                 base_fluxo_id, _instante(quando)),
+                 base_fluxo_id, _instante(quando), metrica_alvo),
             )
             for licao_id in licoes:
                 estudos.registrar_aplicacao(
@@ -140,6 +141,32 @@ class ExperimentosRepository:
                 acao == "aprovar", motivo, conta, quando,
             ))
         return novo
+
+    def definir_alvo(
+        self,
+        canal: str,
+        fluxo_id: str,
+        versao: str,
+        alvo: str | None,
+        *,
+        conta: str,
+        origem_padrao: OrigemFluxo,
+        quando: datetime,
+    ) -> None:
+        """Grava a métrica-alvo da versão (nula volta ao alvo do código); cria a linha se faltar."""
+        instante = _instante(quando)
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO mente_canal_fluxo_versoes (canal_id, fluxo_id, versao, estado, origem, "
+                "criada_em, metrica_alvo) VALUES (?, ?, ?, 'experimental', ?, ?, ?) "
+                "ON CONFLICT(canal_id, fluxo_id, versao) DO UPDATE SET metrica_alvo=excluded.metrica_alvo",
+                (canal, fluxo_id, versao, origem_padrao, instante, alvo),
+            )
+            MenteRepository._evento(
+                conn, canal, conta, "fluxo_alvo_definido",
+                json.dumps({"fluxo_id": fluxo_id, "versao": versao, "metrica_alvo": alvo},
+                           ensure_ascii=False),
+            )
 
     def experimentais_da_mente(self, canal: str) -> int:
         with self.db.connection() as conn:

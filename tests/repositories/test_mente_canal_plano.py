@@ -74,6 +74,7 @@ def test_migracao_v14_preserva_aprovacoes(tmp_path):
         for _c in ("views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):
             conn.execute(f"ALTER TABLE mente_canal_janelas DROP COLUMN {_c}")
+        conn.execute("ALTER TABLE mente_canal_fluxo_versoes DROP COLUMN metrica_alvo")
         conn.execute("UPDATE schema_version SET version = 13")
     assert migrations.migrate(db) == LATEST_SCHEMA_VERSION
     with db.connection() as conn:

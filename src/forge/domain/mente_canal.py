@@ -19,6 +19,7 @@ AcaoEvento = Literal[
     "referencia_removida",
     "fluxo_aprovado",
     "fluxo_rebaixado",
+    "fluxo_alvo_definido",
     "decisao_aprovada",
     "decisao_recusada",
     "decisao_dispensada",

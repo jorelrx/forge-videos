@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 from datetime import UTC, datetime
 
 import pytest
@@ -146,3 +147,33 @@ def test_experimentais_da_mente_conta_so_experimental_mente(db, repo):
     repo.decidir(C, "padrao", "abc", "rebaixar", conta="p", motivo=None,
                  origem_padrao="embutido", quando=AGORA)
     assert repo.experimentais_da_mente(C) == 1
+
+
+def test_migracao_v20_acrescenta_metrica_alvo(db):
+    with db.connection() as conn:
+        colunas = {r[1] for r in conn.execute("PRAGMA table_info(mente_canal_fluxo_versoes)")}
+    assert "metrica_alvo" in colunas
+    insert = ("INSERT INTO mente_canal_fluxo_versoes (canal_id, fluxo_id, versao, estado, origem, "
+              "criada_em, metrica_alvo) VALUES ('UC1', 'f', 'v', 'experimental', 'criador', 'x', ?)")
+    with db.transaction() as conn:
+        conn.execute(insert, (None,))
+    with pytest.raises(sqlite3.IntegrityError):
+        with db.transaction() as conn:
+            conn.execute(insert.replace("'v'", "'w'"), ("outra",))
+
+
+def test_definir_alvo_cria_linha_e_evento(db, repo):
+    repo.definir_alvo(C, "comentarios", "abc", "views_d7", conta="ana",
+                      origem_padrao="embutido", quando=AGORA)
+    v = repo.versao(C, "comentarios", "abc")
+    assert v["estado"] == "experimental" and v["origem"] == "embutido"
+    assert v["metrica_alvo"] == "views_d7"
+    [e] = [e for e in MenteRepository(db).eventos(C) if e["acao"] == "fluxo_alvo_definido"]
+    assert e["conta_id"] == "ana"
+    assert json.loads(e["detalhe"]) == {
+        "fluxo_id": "comentarios", "versao": "abc", "metrica_alvo": "views_d7"}
+    repo.definir_alvo(C, "comentarios", "abc", None, conta="ana",
+                      origem_padrao="embutido", quando=AGORA)
+    assert repo.versao(C, "comentarios", "abc")["metrica_alvo"] is None
+    assert len([e for e in MenteRepository(db).eventos(C)
+                if e["acao"] == "fluxo_alvo_definido"]) == 2

@@ -1011,3 +1011,20 @@ def test_linha_do_tempo_corta_texto_e_titulo_longos(repo, sid):
     m = json.loads(executar_ferramenta(repo, sid, _fs_tempo(repo, sid), "linha_do_tempo", {}))["marcos"][0]
     assert len(m["texto"]) == 300 and m["texto"].endswith("…")
     assert len(m["titulo"]) == 120 and m["titulo"].endswith("…")
+
+
+def test_criar_fluxo_grava_alvo(tmp_path, repo, sid):
+    from forge.infrastructure.config import Settings
+    from forge.domain.mente_canal_experimentos import NovoFluxoMente
+    from forge.repositories.mente_canal_experimentos import ExperimentosRepository
+    from forge.services.mente_canal_experimentos import ExperimentosMente
+
+    settings = Settings(_env_file=None, studio_runs_dir=tmp_path / "runs",
+                        mente_canal_estudos_dir=tmp_path / "estudos")
+    real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
+    base = {"descricao": "d", "raciocinio": "r"}
+    a = real.criar_fluxo(NovoFluxoMente(nome="A", instrucoes="ia", metrica_alvo="inscritos_mil", **base))
+    b = real.criar_fluxo(NovoFluxoMente(nome="B", instrucoes="ib", **base))
+    exp = ExperimentosRepository(repo.db)
+    assert exp.versao("UC1", a["fluxo_id"], a["versao"])["metrica_alvo"] == "inscritos_mil"
+    assert exp.versao("UC1", b["fluxo_id"], b["versao"])["metrica_alvo"] is None

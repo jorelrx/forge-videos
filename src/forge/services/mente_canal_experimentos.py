@@ -21,7 +21,13 @@ from forge.domain.atividade import ator_da_execucao
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, FLUXOS_INICIAIS, FluxoGeracao, versao_fluxo
 from forge.domain.formato import formato_da_run
 from forge.domain.mente_canal_estudos import duracao_segundos, formato_por_duracao
-from forge.domain.mente_canal_experimentos import AcaoFluxo, NovoFluxoMente, VideoJanelas, calcular_placar
+from forge.domain.mente_canal_experimentos import (
+    AcaoFluxo,
+    NovoFluxoMente,
+    VideoJanelas,
+    alvo_efetivo,
+    calcular_placar,
+)
 from forge.infrastructure.config import Settings
 from forge.infrastructure.logging import get_logger
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
@@ -252,6 +258,7 @@ class ExperimentosMente:
         def montar(fluxo: FluxoGeracao, atual: bool) -> dict:
             linha = tabela.get((fluxo.id, fluxo.versao))
             padrao = "embutido" if fluxo.id in _IDS_EMBUTIDOS else "criador"
+            gravado = linha["metrica_alvo"] if linha else None
             return {
                 "fluxo_id": fluxo.id,
                 "versao": fluxo.versao,
@@ -266,6 +273,8 @@ class ExperimentosMente:
                 "decidido_por": linha["decidido_por"] if linha else None,
                 "decidido_em": linha["decidido_em"] if linha else None,
                 "motivo": linha["motivo"] if linha else None,
+                "metrica_alvo": gravado,
+                "metrica_alvo_efetiva": alvo_efetivo(fluxo.id, gravado),
                 "atual": atual,
             }
 
@@ -515,6 +524,7 @@ class ExperimentosMente:
         self._repo.criar_fluxo_mente(
             self.canal, fluxo, sessao_id=self.sessao_id, raciocinio=entrada.raciocinio,
             licoes=list(entrada.licoes), base_fluxo_id=entrada.base_fluxo_id, quando=self.agora(),
+            metrica_alvo=entrada.metrica_alvo,
         )
         log.info(
             "mente_canal_fluxo_criado", canal=self.canal, fluxo_id=fluxo.id,
@@ -538,3 +548,14 @@ class ExperimentosMente:
             quando=self.agora(),
         )
         return next(v for v in self.versoes() if v["fluxo_id"] == fluxo_id and v["versao"] == versao)
+
+    def definir_alvo(self, fluxo_id: str, versao: str, alvo: str | None, *, conta: str) -> dict:
+        if not any(v["fluxo_id"] == fluxo_id and v["versao"] == versao for v in self.versoes()):
+            raise KeyError((fluxo_id, versao))
+        self._repo.definir_alvo(
+            self.canal, fluxo_id, versao, alvo, conta=conta,
+            origem_padrao="embutido" if fluxo_id in _IDS_EMBUTIDOS else "criador",
+            quando=self.agora(),
+        )
+        return {"fluxo_id": fluxo_id, "versao": versao, "metrica_alvo": alvo,
+                "metrica_alvo_efetiva": alvo_efetivo(fluxo_id, alvo)}

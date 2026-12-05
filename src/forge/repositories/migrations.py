@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 19
+LATEST_SCHEMA_VERSION = 20
 
 SCHEMA_SQL = (
     """
@@ -603,6 +603,15 @@ def _upgrade_v18_to_v19(conn: sqlite3.Connection) -> None:
         conn.execute(f"ALTER TABLE mente_canal_janelas ADD COLUMN {coluna} INTEGER")
 
 
+def _upgrade_v19_to_v20(conn: sqlite3.Connection) -> None:
+    """Métrica-alvo por versão de fluxo (nula = a do código, se houver)."""
+    conn.execute(
+        "ALTER TABLE mente_canal_fluxo_versoes ADD COLUMN metrica_alvo TEXT "
+        "CHECK(metrica_alvo IS NULL OR metrica_alvo IN "
+        "('views_d7','percentual_assistido','retencao_abertura','comentarios_mil','inscritos_mil'))"
+    )
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -622,6 +631,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     16: _upgrade_v16_to_v17,
     17: _upgrade_v17_to_v18,
     18: _upgrade_v18_to_v19,
+    19: _upgrade_v19_to_v20,
 }
 
 

@@ -13,7 +13,26 @@ EstadoFluxo = Literal["experimental", "aprovado", "rebaixado"]
 OrigemFluxo = Literal["embutido", "criador", "mente"]
 AcaoFluxo = Literal["aprovar", "rebaixar"]
 
+MetricaAlvo = Literal[
+    "views_d7", "percentual_assistido", "retencao_abertura", "comentarios_mil", "inscritos_mil"
+]
+# Ordem fixa, usada em todo seletor de métrica de público.
+METRICAS_PUBLICO: tuple[str, ...] = (
+    "views_d7", "percentual_assistido", "retencao_abertura",
+    "comentarios_mil", "curtidas_mil", "inscritos_mil",
+)
+# Alvo dos fluxos embutidos; não é campo de `FluxoGeracao` (os snapshots validam com extra=forbid).
+ALVO_EMBUTIDO: dict[str, MetricaAlvo] = {
+    "comentarios": "comentarios_mil",
+    "gancho-inicial": "retencao_abertura",
+}
+
 AMOSTRA_MINIMA_CANAL = 3
+
+def alvo_efetivo(fluxo_id: str, gravado: str | None) -> str | None:
+    """O alvo gravado na versão; sem ele, o do código para o fluxo embutido."""
+    return gravado if gravado is not None else ALVO_EMBUTIDO.get(fluxo_id)
+
 
 _TRANSICOES: dict[tuple[EstadoFluxo, AcaoFluxo], EstadoFluxo] = {
     ("experimental", "aprovar"): "aprovado",
@@ -43,6 +62,7 @@ class NovoFluxoMente(BaseModel):
     raciocinio: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     licoes: list[int] = Field(default_factory=list, max_length=10)
     base_fluxo_id: FluxoId | None = None
+    metrica_alvo: MetricaAlvo | None = None
 
 
 class VideoJanelas(BaseModel):

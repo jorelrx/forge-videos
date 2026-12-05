@@ -8,6 +8,7 @@ from forge.domain.mente_canal_experimentos import (
     NovoFluxoMente,
     TransicaoInvalida,
     VideoJanelas,
+    alvo_efetivo,
     calcular_placar,
     proximo_estado,
 )
@@ -86,3 +87,11 @@ def test_novo_fluxo_mente_valida():
         NovoFluxoMente(**base, licoes=list(range(11)))
     with pytest.raises(ValidationError):
         NovoFluxoMente(**base, extra=1)
+
+
+def test_alvo_efetivo():
+    assert alvo_efetivo("comentarios", None) == "comentarios_mil"
+    assert alvo_efetivo("gancho-inicial", None) == "retencao_abertura"
+    assert alvo_efetivo("padrao", None) is None
+    assert alvo_efetivo("comentarios", "views_d7") == "views_d7"
+    assert alvo_efetivo("personalizado-x", None) is None

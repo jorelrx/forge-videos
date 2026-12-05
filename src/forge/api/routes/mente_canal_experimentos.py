@@ -15,7 +15,7 @@ from forge.api.routes.insights import coleta
 from forge.api.routes.mente_canal import _erro, _settings
 from forge.api.routes.sessao import conta_atual, exigir_canal
 from forge.domain.fluxo_geracao import FluxoId
-from forge.domain.mente_canal_experimentos import TransicaoInvalida
+from forge.domain.mente_canal_experimentos import MetricaAlvo, TransicaoInvalida
 from forge.services.catalogo_canal import ANALYTICS, LEITURA, ContextoCanal
 from forge.services.mente_canal_experimentos import ExperimentosMente, fonte_real
 from forge.services.youtube import YouTubeAuthError, YouTubeQuotaError, YouTubeSessaoExpirada
@@ -34,6 +34,11 @@ class Aprovacao(BaseModel):
 class Rebaixamento(BaseModel):
     model_config = ConfigDict(extra="forbid")
     motivo: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class AlvoFluxo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    metrica_alvo: MetricaAlvo | None
 
 
 def _erro_http(status: int, codigo: str, mensagem: str) -> JSONResponse:
@@ -96,3 +101,13 @@ def aprovar(request: Request, canal_id: str, fluxo_id: FluxoId, versao: Versao,
 @mente_canal_experimentos_router.post("/experimentos/{fluxo_id}/{versao}/rebaixar")
 def rebaixar(request: Request, canal_id: str, fluxo_id: FluxoId, versao: Versao, corpo: Rebaixamento):
     return _decidir(request, canal_id, fluxo_id, versao, "rebaixar", corpo.motivo)
+
+
+@mente_canal_experimentos_router.put("/experimentos/{fluxo_id}/{versao}/alvo")
+def definir_alvo(request: Request, canal_id: str, fluxo_id: FluxoId, versao: Versao, corpo: AlvoFluxo):
+    exigir_canal(request, canal_id)
+    try:
+        return _experimentos(request, canal_id).definir_alvo(
+            fluxo_id, versao, corpo.metrica_alvo, conta=conta_atual(request))
+    except KeyError:
+        return _erro_http(404, "versao_nao_encontrada", "Versão de fluxo não encontrada.")

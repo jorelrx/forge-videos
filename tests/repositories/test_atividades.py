@@ -156,6 +156,7 @@ def test_migracao_de_versao_antiga_cria_o_diario(db):
         for _c in ("views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):
             conn.execute(f"ALTER TABLE mente_canal_janelas DROP COLUMN {_c}")
+        conn.execute("ALTER TABLE mente_canal_fluxo_versoes DROP COLUMN metrica_alvo")
         conn.execute("UPDATE schema_version SET version = 16")
     assert migrations.migrate(db) == LATEST_SCHEMA_VERSION
     with db.connection() as conn:

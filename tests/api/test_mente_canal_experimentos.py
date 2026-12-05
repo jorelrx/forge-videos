@@ -178,3 +178,20 @@ def test_escrita_exige_origem_do_studio(client):
 
 def test_canal_alheio_404(client):
     assert client.get("/api/canais/UCX/mente/experimentos").status_code == 404
+
+
+def test_put_alvo(client):
+    versoes = _versoes(client)
+    comentarios = next(v for v in versoes if v["fluxo_id"] == "comentarios")
+    assert comentarios["metrica_alvo"] is None
+    assert comentarios["metrica_alvo_efetiva"] == "comentarios_mil"
+    url = f"{BASE}/experimentos/comentarios/{comentarios['versao']}/alvo"
+    r = client.put(url, json={"metrica_alvo": "views_d7"})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"fluxo_id": "comentarios", "versao": comentarios["versao"],
+                        "metrica_alvo": "views_d7", "metrica_alvo_efetiva": "views_d7"}
+    r = client.put(url, json={"metrica_alvo": None})
+    assert r.status_code == 200 and r.json()["metrica_alvo_efetiva"] == "comentarios_mil"
+    r = client.put(f"{BASE}/experimentos/comentarios/{'0' * 12}/alvo", json={"metrica_alvo": None})
+    assert r.status_code == 404 and _codigo(r) == "versao_nao_encontrada"
+    assert client.put(url, json={"metrica_alvo": "outra"}).status_code == 422

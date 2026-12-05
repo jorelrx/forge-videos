@@ -194,7 +194,7 @@ def resumo_da_execucao(db: Database, run_id: str, runs_dir: Path) -> ResumoExecu
     """Resumo de uma execução terminada; `None` se ela não entra na análise ou não pôde ser lida."""
     try:
         return _resumir(db, run_id, runs_dir)
-    except (ValueError, TypeError, KeyError) as erro:  # snapshot malformado, data ilegível
+    except (ValueError, TypeError, KeyError, OSError) as erro:  # snapshot malformado, data ilegível, pasta sem acesso
         log.warning("analise_fluxos_run_ignorada", run_id=run_id, erro=str(erro))
         return None
 

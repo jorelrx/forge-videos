@@ -2,6 +2,8 @@ import type { ItemOrdenado, LinhaEmpilhada, LinhaFaixa, PontoFaixa } from "@/com
 import { studioRequest } from "./api";
 import { diaLocal } from "./atividades";
 import type { Confianca } from "./mente";
+import { stageStatus } from "./stage-map";
+import type { StageName } from "./contracts";
 import type { BlocoPlacar } from "./mente-experimentos";
 
 /**
@@ -158,7 +160,7 @@ export function linhasRodadas(fluxos: FluxoAnalise[], fuso: string = FUSO_PADRAO
       const falhou = p.status === "failed";
       const ponto: PontoFaixa = {
         id: p.run_id, valor: p.rodadas, titulo: p.tema ?? "Sem tema",
-        detalhe: falhou && p.falha_etapa ? `${data} · ${p.falha_etapa}` : data,
+        detalhe: falhou && p.falha_etapa ? `${data} · ${stageStatus(p.falha_etapa as StageName)}` : data,
       };
       if (falhou) ponto.falhou = rotuloFalha(p.falha_codigo);
       pontos.push(ponto);
@@ -178,16 +180,25 @@ function nomeId(f: FluxoAnalise): string {
   return `${f.fluxo_id}:${f.versao ?? ""}`;
 }
 
-export function linhasEtapas(fluxos: FluxoAnalise[]): LinhaEmpilhada[] {
+/** Menos que isto e a mediana do grupo não se desenha: um ou dois vídeos não formam mediana. */
+const AMOSTRA_MINIMA_ETAPA = 3;
+
+export type LinhaEtapas = LinhaEmpilhada & { tabela: Record<string, MedianaN> };
+
+export function linhasEtapas(fluxos: FluxoAnalise[]): LinhaEtapas[] {
   return fluxos.map((f) => {
     const valores: Record<string, number | null> = {};
-    let n = 0;
+    const tabela: Record<string, MedianaN> = {};
+    let menor: number | null = null;
     for (const grupo of Object.keys(ROTULO_GRUPO_ETAPA)) {
-      const m = f.producao.etapas[grupo];
-      valores[grupo] = m?.mediana ?? null;
-      n = Math.max(n, m?.n ?? 0);
+      const m = f.producao.etapas[grupo] ?? { mediana: null, n: 0 };
+      tabela[grupo] = m;
+      valores[grupo] = m.mediana !== null && m.n >= AMOSTRA_MINIMA_ETAPA ? m.mediana : null;
+      if (m.mediana !== null && m.n > 0) menor = menor === null ? m.n : Math.min(menor, m.n);
     }
-    return { id: nomeId(f), nome: nomeDoFluxo(f), nota: plural(n, "vídeo", "vídeos"), valores };
+    const n = menor ?? 0;
+    const base = plural(n, "vídeo", "vídeos");
+    return { id: nomeId(f), nome: nomeDoFluxo(f), nota: n < AMOSTRA_MINIMA_ETAPA && menor !== null ? `${base} · amostra pequena` : base, valores, tabela };
   });
 }
 
@@ -212,9 +223,9 @@ export function linhasPublico(fluxos: FluxoAnalise[], fuso: string = FUSO_PADRAO
     }
     const { mediana, amostra } = f.publico.d7;
     const comMediana = mediana !== null && (amostra ?? 0) >= 3;
-    let nota = "nenhum vídeo com 7 dias fechados";
+    let nota = "nenhum vídeo";
     if (pontos.length > 0) {
-      nota = `${plural(pontos.length, "vídeo", "vídeos")} com 7 dias fechados`;
+      nota = plural(pontos.length, "vídeo", "vídeos");
       if (comMediana) nota += ` · mediana ${numero.format(mediana)}`;
     }
     return { id: nomeId(f), nome: nomeDoFluxo(f), pontos, nota, mediana: comMediana ? mediana : null };

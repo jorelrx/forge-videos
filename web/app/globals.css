@@ -2970,7 +2970,7 @@ button.nav-item {
   position: sticky; top: 0; background: var(--surface); z-index: 1;
 }
 .tabela-dados td { padding: 10px var(--s-3); border-bottom: 1px solid var(--border); color: var(--text-2); }
-.tabela-dados th.num, .tabela-dados td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.tabela-dados th.num, .tabela-dados td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .tabela-dados tbody tr:last-child td { border-bottom: 0; }
 .tabela-dados-ordem {
   display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent;

@@ -143,6 +143,65 @@ describe("Fluxos", () => {
     }
   });
 
+  it("tempo por etapa não desenha grupo com menos de 3 vídeos; a tabela gêmea guarda o n", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(analise())} agora={AGORA} />);
+    const painel = await screen.findByRole("region", { name: "Tempo de máquina por etapa" });
+    expect(within(painel).getByText("4 vídeos")).not.toBeNull();
+    const marcas = (nome: string) => Array.from(painel.querySelectorAll("[aria-label]")).filter((e) => (e.getAttribute("aria-label") ?? "").includes(nome) && e.getAttribute("role") === "img");
+    expect(marcas("Gancho inicial").length).toBe(0);
+    expect(marcas("Padrão").length).toBeGreaterThan(0);
+    await user.click(within(painel).getByRole("button", { name: "Ver como tabela" }));
+    const tabela = within(painel).getByRole("table");
+    const linhaGancho = within(tabela).getAllByRole("row").find((r) => r.textContent?.includes("Gancho inicial"))!;
+    expect(linhaGancho.textContent).toContain("n=2");
+  });
+
+  it("o público mostra a nota curta e põe os 7 dias fechados no subtítulo", async () => {
+    render(<Fluxos canal="c1" fontes={fontesCom(analise())} agora={AGORA} />);
+    const painel = await screen.findByRole("region", { name: "Público: views nos 7 primeiros dias" });
+    expect(within(painel).getByText("com 7 dias fechados")).not.toBeNull();
+    expect(within(painel).getByText("3 vídeos · mediana 18")).not.toBeNull();
+    expect(within(painel).getAllByText("nenhum vídeo").length).toBeGreaterThan(0);
+    expect(painel.textContent).not.toContain("vídeos com 7 dias fechados");
+  });
+
+  it("produção vazia com fluxos só de público ainda mostra a tabela de resumo", async () => {
+    const soPublico = analise({
+      resumo: { gerados: 0, concluidos: 0, falhas: 0, fluxos_em_uso: 0, rodadas: NM(null, 0), minutos_maquina: NM(null, 0) },
+      fluxos: [fluxo("importado", "Importado", { producao: { gerados: 0, concluidos: 0 } })],
+    });
+    render(<Fluxos canal="c1" fontes={fontesCom(soPublico)} agora={AGORA} />);
+    const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
+    expect(within(tabela).getByText("Importado")).not.toBeNull();
+    expect(within(screen.getByRole("region", { name: "Resumo por fluxo" })).queryByText("Nenhum vídeo no filtro.")).toBeNull();
+  });
+
+  it("trocar o filtro com o detalhe aberto fecha o detalhe e mantém o foco no filtro", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(analise())} agora={AGORA} />);
+    const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
+    await user.click(within(tabela).getByRole("button", { name: "Gancho inicial" }));
+    expect(screen.getByTestId("fluxos-selecionado")).not.toBeNull();
+    const short = within(screen.getByRole("group", { name: "Formato" })).getByRole("button", { name: "Short" });
+    await user.click(short);
+    await screen.findByText("7 de 9");
+    expect(screen.queryByTestId("fluxos-selecionado")).toBeNull();
+    expect(document.activeElement?.closest("[role='group']")).toBe(screen.getByRole("group", { name: "Formato" }));
+  });
+
+  it("Tentar de novo não abre nem refoca o detalhe", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(analise(), new Error("x"), analise())} agora={AGORA} />);
+    const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
+    await user.click(within(tabela).getByRole("button", { name: "Gancho inicial" }));
+    await user.click(within(screen.getByRole("group", { name: "Formato" })).getByRole("button", { name: "Short" }));
+    const alerta = await screen.findByRole("alert");
+    await user.click(within(alerta).getByRole("button", { name: "Tentar de novo" }));
+    await screen.findByText("7 de 9");
+    expect(screen.queryByTestId("fluxos-selecionado")).toBeNull();
+  });
+
   it("trocar formato, período ou autor refaz a leitura com os parâmetros certos", async () => {
     const user = userEvent.setup();
     const fontes = fontesCom(analise());
@@ -240,7 +299,8 @@ describe("Fluxos", () => {
     expect(within(linhas[1]).getByText("20/11")).not.toBeNull();
     expect(within(linhas[1]).getByRole("link", { name: "Abrir" }).getAttribute("href")).toBe("/canais/c1/producao#/producao?run=c1");
     expect(within(linhas[2]).getByText("Falhou")).not.toBeNull();
-    expect(within(linhas[2]).getByText(/áudio incompleto/)).not.toBeNull();
+    expect(within(linhas[2]).getByText("áudio incompleto (Áudio)")).not.toBeNull();
+    expect(within(linhas[2]).queryByText(/\(audio\)/)).toBeNull();
     expect(within(detalhe).getByText("Sem instruções próprias")).not.toBeNull();
     expect(within(detalhe).getByText("Nenhuma nota registrada neste fluxo.")).not.toBeNull();
   });

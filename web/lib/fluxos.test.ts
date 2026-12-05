@@ -71,7 +71,7 @@ describe("linhasRodadas", () => {
     expect(a.pontos.map((p) => p.id)).toEqual(["r1", "r3"]);
     expect(a.pontos[0]).toMatchObject({ valor: 2, titulo: "Tema A", detalhe: "02/12" });
     expect(a.pontos[0].falhou).toBeUndefined();
-    expect(a.pontos[1]).toMatchObject({ valor: 0, falhou: "áudio incompleto", titulo: "Tema C", detalhe: "04/12 · audio" });
+    expect(a.pontos[1]).toMatchObject({ valor: 0, falhou: "áudio incompleto", titulo: "Tema C", detalhe: "04/12 · Áudio" });
   });
   it("nota conta só os pontos desenhados e a mediana vem só com n >= 3", () => {
     expect(a.nota).toBe("2 vídeos · mediana 2");
@@ -90,6 +90,23 @@ describe("linhasEtapas", () => {
     const [l] = linhasEtapas([fluxo()]);
     expect(l.valores).toEqual({ pesquisa: 10, roteiro: 30, audio: null, imagens: 20, montagem: 5 });
     expect(l.nota).toBe("3 vídeos");
+  });
+  it("grupo com menos de 3 vídeos não desenha; a nota usa o menor n e avisa amostra pequena", () => {
+    const f = fluxo();
+    f.producao.etapas = { pesquisa: mn(10, 2), roteiro: mn(30, 5), audio: mn(null, 0), imagens: mn(20, 4), montagem: mn(5, 5) };
+    const [l] = linhasEtapas([f]);
+    expect(l.valores).toEqual({ pesquisa: null, roteiro: 30, audio: null, imagens: 20, montagem: 5 });
+    expect(l.nota).toBe("2 vídeos · amostra pequena");
+    f.producao.etapas = { pesquisa: mn(10, 1) };
+    expect(linhasEtapas([f])[0].nota).toBe("1 vídeo · amostra pequena");
+    expect(linhasEtapas([f])[0].valores.pesquisa).toBeNull();
+  });
+  it("a tabela gêmea guarda todo valor com o n", () => {
+    const f = fluxo();
+    f.producao.etapas = { pesquisa: mn(10, 2), roteiro: mn(30, 5) };
+    const [l] = linhasEtapas([f]);
+    expect(l.tabela.pesquisa).toEqual({ mediana: 10, n: 2 });
+    expect(l.tabela.roteiro).toEqual({ mediana: 30, n: 5 });
   });
 });
 
@@ -110,9 +127,9 @@ describe("linhasPublico", () => {
       { id: "vid1", valor: 100, titulo: "Tema A", detalhe: "publicado 02/12" },
       { id: "vid2", valor: 140, titulo: "vid2" },
     ]);
-    expect(l.nota).toBe("2 vídeos com 7 dias fechados · mediana 120");
+    expect(l.nota).toBe("2 vídeos · mediana 120");
     expect(l.mediana).toBe(120);
-    expect(v.nota).toBe("nenhum vídeo com 7 dias fechados");
+    expect(v.nota).toBe("nenhum vídeo");
     expect(v.mediana).toBeNull();
   });
   it("mediana só com amostra >= 3", () => {
@@ -120,7 +137,16 @@ describe("linhasPublico", () => {
     f.publico.d7.amostra = 2;
     const [l] = linhasPublico([f]);
     expect(l.mediana).toBeNull();
-    expect(l.nota).toBe("2 vídeos com 7 dias fechados");
+    expect(l.nota).toBe("2 vídeos");
+  });
+});
+
+describe("linhasPublico, 1 vídeo", () => {
+  it("singular", () => {
+    const f = fluxo();
+    f.publico.pontos = f.publico.pontos.slice(0, 1);
+    f.publico.d7.amostra = 1;
+    expect(linhasPublico([f])[0].nota).toBe("1 vídeo");
   });
 });
 

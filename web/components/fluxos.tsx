@@ -9,6 +9,8 @@ import {
   nomeDoFluxo, ROTULO_DIMENSAO, ROTULO_GRUPO_ETAPA, rotuloFalha,
   type AnaliseFluxos, type FiltroFluxos, type FluxoAnalise, type FontesFluxos, type MedianaN, type PontoProducao,
 } from "../lib/fluxos";
+import type { StageName } from "../lib/contracts";
+import { stageStatus } from "../lib/stage-map";
 import { mensagemDeErro, rotuloConfianca } from "../lib/mente";
 import { ROTULO_ESTADO, ROTULO_ORIGEM, urlRun } from "../lib/mente-experimentos";
 import {
@@ -61,9 +63,18 @@ export function Fluxos({ canal, fontes = fontesFluxos, agora = () => new Date() 
   // Quem abriu o detalhe (linha ou nome): o foco volta para lá ao fechar.
   const abridor = useRef<HTMLElement | null>(null);
 
+  // O detalhe só leva o foco quando o usuário o abre; remontar (nova leitura) não rouba o foco.
+  const focarDetalhe = useRef(false);
+
   function selecionar(chave: string) {
     abridor.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    focarDetalhe.current = true;
     setSelecionado(chave);
+  }
+  function soltarDetalhe() {
+    abridor.current = null;
+    focarDetalhe.current = false;
+    setSelecionado(null);
   }
   function fechar() {
     const alvo = abridor.current;
@@ -98,6 +109,7 @@ export function Fluxos({ canal, fontes = fontesFluxos, agora = () => new Date() 
   }, [canal, filtros, tentativa, chave, fontes]);
 
   function mudarFiltro(id: string, valor: string) {
+    soltarDetalhe(); // o detalhe é de uma leitura; outro filtro o fecha sem tirar o foco do controle
     setFiltros((atual) => ({ ...atual, [id]: valor }));
   }
 
@@ -129,21 +141,22 @@ export function Fluxos({ canal, fontes = fontesFluxos, agora = () => new Date() 
 
     {lido === null ? <p className="empty-state" role="status">Carregando os fluxos…</p>
       : lido.erro ? <div className="insight-alert" role="alert">{lido.erro}
-        <button type="button" className="btn" onClick={() => setTentativa((t) => t + 1)}>Tentar de novo</button></div>
-        : dados && <Corpo canal={canal} dados={dados} filtros={filtros} selecionado={selecionado} aoSelecionar={selecionar} aoFechar={fechar}
+        <button type="button" className="btn" onClick={() => { soltarDetalhe(); setTentativa((t) => t + 1); }}>Tentar de novo</button></div>
+        : dados && <Corpo canal={canal} dados={dados} filtros={filtros} selecionado={selecionado} aoSelecionar={selecionar} aoFechar={fechar} focarDetalhe={focarDetalhe}
           fluxoDasNotas={fluxoDasNotas} aoEscolherNotas={setFluxoDasNotas}/>}
   </main>;
 }
 
 // ---------------------------------------------------------------- corpo
 
-function Corpo({ canal, dados, filtros, selecionado, aoSelecionar, aoFechar, fluxoDasNotas, aoEscolherNotas }: {
-  canal: string; aoFechar: () => void; dados: AnaliseFluxos; filtros: FiltroFluxos; selecionado: string | null; aoSelecionar: (chave: string) => void;
+function Corpo({ canal, dados, filtros, selecionado, aoSelecionar, aoFechar, focarDetalhe, fluxoDasNotas, aoEscolherNotas }: {
+  focarDetalhe: React.MutableRefObject<boolean>; canal: string; aoFechar: () => void; dados: AnaliseFluxos; filtros: FiltroFluxos; selecionado: string | null; aoSelecionar: (chave: string) => void;
   fluxoDasNotas: string | null; aoEscolherNotas: (chave: string) => void;
 }) {
   const { fluxos, resumo, fuso } = dados;
   const longo = dados.formato === "longo";
   const vazio = resumo.gerados === 0 ? SEM_EXECUCAO : null;
+  const vazioResumo = resumo.gerados === 0 && fluxos.length === 0 ? SEM_EXECUCAO : null;
   const vazioPublico = resumo.gerados === 0 && fluxos.every((f) => f.publico.pontos.length === 0) ? SEM_EXECUCAO : null;
   const emFoco = fluxos.find((f) => chaveDe(f) === selecionado) ?? null;
 
@@ -175,11 +188,11 @@ function Corpo({ canal, dados, filtros, selecionado, aoSelecionar, aoFechar, flu
 
     <section className="fluxos-secao" aria-labelledby="fluxos-h-resumo">
       <h2 id="fluxos-h-resumo" className="sr-only">Resumo</h2>
-      <PainelResumo fluxos={fluxos} filtros={filtros} longo={longo} vazio={vazio} aoSelecionar={aoSelecionar}/>
+      <PainelResumo fluxos={fluxos} filtros={filtros} longo={longo} vazio={vazioResumo} aoSelecionar={aoSelecionar}/>
     </section>
 
     {emFoco && <Detalhe canal={canal} fluxo={emFoco} versoes={fluxos.filter((f) => f.fluxo_id === emFoco.fluxo_id)}
-      fuso={fuso} aoFechar={aoFechar}/>}
+      fuso={fuso} aoFechar={aoFechar} focar={focarDetalhe}/>}
   </>;
 }
 
@@ -209,7 +222,8 @@ function PainelEtapas({ fluxos, vazio }: { fluxos: FluxoAnalise[]; vazio: string
   const linhas = linhasEtapas(fluxos);
   const colunas: ColunaTabela<(typeof linhas)[number]>[] = [
     { id: "fluxo", titulo: "Fluxo", valor: (l) => l.nome },
-    ...SERIES_ETAPA.map((s) => ({ id: s.id, titulo: `${s.rotulo} (min)`, numerica: true, valor: (l: (typeof linhas)[number]) => l.valores[s.id] ?? null })),
+    ...SERIES_ETAPA.map((s) => ({ id: s.id, titulo: `${s.rotulo} (min)`, numerica: true, valor: (l: (typeof linhas)[number]) => l.tabela[s.id]?.mediana ?? null,
+      celula: (l: (typeof linhas)[number]) => <CelulaMediana m={l.tabela[s.id] ?? { mediana: null, n: 0 }}/> })),
   ];
   return <PainelGrafico titulo={titulo} subtitulo="mediana de cada etapa, em minutos; os trechos não somam o total"
     legenda={SERIES_ETAPA.map((s) => ({ rotulo: s.rotulo, cor: s.cor }))}
@@ -268,7 +282,7 @@ function PainelPublico({ dados, vazio }: { dados: AnaliseFluxos; vazio: string |
     canal.mediana_d7 !== null ? `${rotuloCanal.toLowerCase()} calculada com ${plural(canal.n_d7, "vídeo", "vídeos")}, sem filtro de período nem de autor` : null,
     amostraPequena(fluxos) ? "Amostra pequena: nenhum fluxo passa de confiança baixa ainda" : null,
   ].filter((p): p is string => p !== null);
-  return <PainelGrafico titulo={titulo}
+  return <PainelGrafico titulo={titulo} subtitulo="com 7 dias fechados"
     legenda={[{ rotulo: "Vídeo do fluxo", cor: "var(--mark)", forma: "ponto" }, ...(canal.mediana_d7 !== null ? [{ rotulo: rotuloCanal, cor: "var(--warn)", forma: "traco" as const }] : [])]}
     fonte="YouTube Analytics, janela D+7 fechada há 3 dias ou mais" vazio={vazio} nota={partes.length ? partes.join(" · ") : undefined}
     tabela={<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.chave} legenda={titulo} vazio="Nenhum vídeo com 7 dias fechados."/>}>
@@ -316,12 +330,16 @@ function PainelResumo({ fluxos, filtros, longo, vazio, aoSelecionar }: {
 
 // ---------------------------------------------------------------- detalhe
 
-function Detalhe({ canal, fluxo, versoes, fuso, aoFechar }: {
-  canal: string; fluxo: FluxoAnalise; versoes: FluxoAnalise[]; fuso: string; aoFechar: () => void;
+function Detalhe({ canal, fluxo, versoes, fuso, aoFechar, focar }: {
+  focar: React.MutableRefObject<boolean>; canal: string; fluxo: FluxoAnalise; versoes: FluxoAnalise[]; fuso: string; aoFechar: () => void;
 }) {
   const titulo = useRef<HTMLHeadingElement>(null);
   const chave = chaveDe(fluxo);
-  useEffect(() => { titulo.current?.focus(); }, [chave]);
+  useEffect(() => {
+    if (!focar.current) return;
+    focar.current = false;
+    titulo.current?.focus();
+  }, [chave, focar]);
   // Esc com o foco dentro do detalhe fecha; listener nativo porque a seção não é um controle.
   const raiz = useRef<HTMLElement>(null);
   const fecharRef = useRef(aoFechar);
@@ -347,7 +365,7 @@ function Detalhe({ canal, fluxo, versoes, fuso, aoFechar }: {
     { id: "tema", titulo: "Tema", valor: (p) => p.tema ?? "Sem tema" },
     { id: "estado", titulo: "Estado", valor: (p) => p.status === "failed" ? "Falhou" : "Concluído" },
     { id: "falha", titulo: "Falha", valor: (p) => p.status === "failed"
-      ? `${rotuloFalha(p.falha_codigo)}${p.falha_etapa ? ` (${p.falha_etapa})` : ""}` : "—" },
+      ? `${rotuloFalha(p.falha_codigo)}${p.falha_etapa ? ` (${stageStatus(p.falha_etapa as StageName)})` : ""}` : "—" },
     { id: "rodadas", titulo: "Rodadas", numerica: true, valor: (p) => p.rodadas },
     { id: "tempo", titulo: "Tempo", numerica: true, valor: (p) => p.minutos_maquina, celula: (p) => duracaoCurta(p.minutos_maquina) },
     { id: "tokens", titulo: "Tokens", numerica: true, valor: (p) => p.tokens, celula: (p) => p.tokens === null ? "—" : numeroCompacto(p.tokens) },

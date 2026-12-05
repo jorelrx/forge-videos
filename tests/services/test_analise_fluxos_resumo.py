@@ -306,6 +306,24 @@ def test_etapa_da_falha_acompanha_o_codigo_da_run(db, runs_dir):
     assert resumo_da_execucao(db, "b", runs_dir).dados["falha_etapa"] == "audio"
 
 
+def test_oserror_de_uma_execucao_nao_derruba_as_outras(db, runs_dir, monkeypatch):
+    _run(db, "bom")
+    _run(db, "ruim")
+    _chamada(runs_dir, "ruim", 1)
+    original = analise_fluxos.listar_chamadas
+
+    def listar(pasta):
+        if pasta.name == "ruim":
+            raise PermissionError("negado")
+        return original(pasta)
+
+    monkeypatch.setattr(analise_fluxos, "listar_chamadas", listar)
+    with capture_logs() as logs:
+        resumos = resumos_do_canal(db, CANAL, runs_dir)
+    assert [r.run_id for r in resumos] == ["bom"]
+    assert any(e["event"] == "analise_fluxos_run_ignorada" and e["run_id"] == "ruim" for e in logs)
+
+
 def test_token_nao_numerico_nao_derruba_a_execucao(db, runs_dir):
     _run(db)
     _chamada(runs_dir, "r1", 1, tokens={"entrada": "muitos", "saida": 5})

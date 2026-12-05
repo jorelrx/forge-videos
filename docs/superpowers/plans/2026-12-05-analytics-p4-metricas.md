@@ -308,3 +308,40 @@ Base `https://youtubereporting.googleapis.com/v1`. O CSV do alcance traz por lin
 ### Aceite de quem conduz o plano
 
 Sobre uma cópia do banco de produção, com a credencial do canal numa **cópia** do arquivo de token — na cópia do banco, `acesso_canais.credencial` passa a apontar para a cópia do token, para nenhuma renovação gravar no arquivo da produção — e o cliente OAuth do Studio passado por variável de ambiente (a worktree não tem `.env`); a consulta real de leitura foi autorizada pelo criador em 2026-12-05; agendador da Mente desligado: rodar uma coleta com teto pequeno, conferir dias, retenção, tráfego e abertura de um longo e de um Short contra o YouTube Studio quando possível (ou contra a consulta direta), conferir que abrir Vídeos e insights e Fluxos não espera o YouTube, e registrar a cota gasta. Apagar a cópia do token e do banco ao terminar.
+
+---
+
+## Registro da execução (2026-12-05)
+
+Tarefas 1, 2, 3, 4, 5, 5b, 6 e 8 feitas (commits `4266b20`..`80d1208`); **Tarefa 7 não feita**: a YouTube Reporting API segue desativada no projeto Google Cloud do Studio, e o job `channel_reach_basic_a1` espera o criador ativá-la. Impressões e CTR ficam nulos até lá.
+
+### Decisões tomadas na execução
+
+1. `gravar_dias` regrava com `COALESCE(excluded.col, col)`: uma releitura parcial (a reserva de 400 sem as médias) não apaga o que já foi lido. `gravar_retencao`/`gravar_trafego` com lista vazia não fazem nada.
+2. A primeira leitura de retenção e tráfego não tem limite de idade; os 35 dias só limitam a releitura semanal (a primeira versão aplicava o limite também à primeira leitura, e o catálogo antigo nunca teria curva).
+3. `coletar` ganhou `parar` (o `Orcamento` da sessão em `atualizar_placar`), tratado como prazo vencido. `pendentes > 0` é o normal com catálogo maior que o teto; ninguém repete a coleta até zerar.
+4. As telas só agendam a coleta com os escopos de leitura e Analytics; `bloqueio_da_coleta` deixa a rota de Fluxos sem montar o `ContextoCanal` quando não há o que coletar. O helper `coleta()` das rotas trata `sqlite3.Error` (trava do worker) como `falha_temporaria`, para a página nunca cair por causa do agendamento.
+5. Em `atualizar_placar`, erro fatal da coleta vira `RecusaRegra` (`reconectar`, `cota_youtube`, `youtube_erro`); erro inesperado só vira log, com as janelas já gravadas.
+6. As cinco métricas novas do canal saem em `observacoes_metricas`, chave que o painel não desenha: `observacoes` segue só com views e minutos, e a tela não muda neste projeto.
+7. `salvar_janela` mantém `percentual_assistido` e `duracao_media_s` gravados quando a releitura de uma janela `analytics` volta sem eles (400); sobre uma janela manual, o Analytics substitui tudo.
+8. Vídeo que falha ganha `coletado_em` e vai para o fim da fila; a captura por vídeo inclui `KeyError`, `TypeError` e `sqlite3.IntegrityError`.
+9. A abertura nula porque a duração chegou depois da curva é recalculada da curva guardada, sem chamar a API.
+10. Achado do aceite: `likes` por dia é saldo e vem −1 quando uma curtida é retirada. O cliente aceitava só valores ≥ 0, e dois vídeos falhavam em toda coleta; agora `likes` e `comments` (`SALDO`) aceitam negativo, as outras métricas não.
+
+### Pendências (para o Projeto 5 ou depois)
+
+- A coleta disparada pelas telas não busca duração e formato; só `atualizar_janelas` (botão "Atualizar números" ou a Mente) os busca. Sem isso a abertura fica nula. O Projeto 5, que desenha a abertura, decide se a coleta passa a completar os formatos.
+- Tarefa 7 (Reporting API), quando a API for ativada.
+- Com teto de 30 por dia e catálogo de 55 vídeos, cada vídeo é relido a cada 2 dias; reavaliar prioridade para vídeos novos no Projeto 5.
+- Menores deixados: `_completar_abertura` relê a curva guardada a cada coleta enquanto não consegue valor; a Mente chama `coletar` sem passar pelo `leitura()` (pode sobrepor uma coleta das telas); a rota de Fluxos lê o catálogo antes de agendar sua renovação; a reserva de 400 numa janela só tira as duas médias.
+
+### Aceite (2026-12-05)
+
+Cópia do banco de produção (backup somente leitura) e cópia do token, com `acesso_canais.credencial` da cópia apontando para a cópia do token; API da worktree na porta 8775, agendador da Mente desligado, sem worker. Cópias apagadas ao fim.
+
+- Telas: `GET /api/canais/{canal}/resumo` respondeu em 0,03 s e `GET .../fluxos/analise` em 1,08 s (cálculo frio do P3), as duas com `coleta_metricas: sincronizando` e a coleta rodando em fundo; `POST .../mente/experimentos/atualizar` levou 21 s (janelas síncronas com prazo de 20 s, como antes).
+- Coleta das telas: 28 vídeos, 12.572 dias, 12 curvas, 28 tráfegos, 22 pendentes, 2 falhas (as duas da curtida negativa; depois da correção, os dois vídeos coletaram ~600 dias cada, com o −1 gravado).
+- Conferência contra consulta direta no mesmo período: longo `EXE3AUjKywQ` e Short `diKwcK18aNQ` com views, views engajadas, curtidas e inscritos iguais; minutos 1 a 2 abaixo (soma de minutos inteiros por dia contra o total). Abertura 0,392 no longo (30 s de 700 s) e 1,220 no Short (3 s de 59 s), coerentes com a curva guardada. Origens com nome em português.
+- Formatos: 57 depois de "Atualizar números"; 17 de 87 janelas já com as métricas novas depois de uma chamada (teto 20).
+- Cota: só leitura no Analytics (cerca de 150 consultas, incluindo as diretas de conferência) e cerca de 2 unidades da Data API (`videos.list` dos formatos). Nada foi escrito no YouTube.
+- Não conferido: comparação contra a tela do YouTube Studio (feita contra a consulta direta) e leitor de tela (o painel não mudou).

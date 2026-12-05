@@ -12,6 +12,7 @@ class CanalTeste:
     falha = False
     ranking = {"a": 70, "antigo": 50, "b": 0}
     erro_ranking = None
+    novas = False
 
     def catalogo_publico(self, canal):
         for i in self.visiveis:
@@ -28,9 +29,12 @@ class CanalTeste:
         if metricas[0] != "views":
             return []
         total = 120 if not video else 70
+        extra = {}
+        if self.novas:
+            extra = dict(views_engajadas=110, curtidas=7, comentarios=2, inscritos_ganhos=4, inscritos_perdidos=1)
         if dimensao == "day":
-            return [dict(dia=str(inicio), views=total, minutos=0)]
-        return [dict(views=total, minutos=0)]
+            return [dict(dia=str(inicio), views=total, minutos=0, **extra)]
+        return [dict(views=total, minutos=0, **extra)]
 
 
 @pytest.fixture
@@ -221,3 +225,28 @@ def test_reconciliacao_historico_com_medicao_manual(client, fonte, create_video,
     assert manual["cobertura"] is None and manual["inicio"] == "2025-01-05"
     with services.commands.db.connection() as conn:
         assert conn.execute("SELECT canal_id FROM runs WHERE id=?", (run,)).fetchone()[0] == "UC1"
+
+
+def test_resumo_expoe_metricas_novas_e_relatorio_antigo_em_cache_continua_valido(client, fonte, services):
+    fonte.novas = True
+    client.post(BASE+"/sincronizacoes", params=JANELA)
+    corpo = client.get(BASE+"/resumo", params=JANELA).json()
+    assert (corpo["views_engajadas"], corpo["curtidas"], corpo["comentarios"]) == (110, 7, 2)
+    assert (corpo["inscritos_ganhos"], corpo["inscritos_perdidos"]) == (4, 1)
+    assert corpo["serie"][0]["inscritos_ganhos"] == 4 and corpo["serie"][0]["views"] == 120
+    assert "curtidas" in {o["medida"] for o in corpo["observacoes"]}
+    # Relatório gravado antes da mudança: sem as chaves novas, e lido sem erro.
+    with services.commands.db.transaction() as conn:
+        for chave, dados in conn.execute("SELECT chave, dados FROM leituras_canal WHERE tipo='relatorio'").fetchall():
+            antigo = json.loads(dados)
+            for nome in ("views_engajadas", "curtidas", "comentarios", "inscritos_ganhos", "inscritos_perdidos"):
+                antigo.pop(nome, None)
+                for dia in antigo["serie"]:
+                    dia.pop(nome, None)
+            antigo["observacoes"] = [o for o in antigo["observacoes"] if o["medida"] in ("views", "minutos")]
+            conn.execute("UPDATE leituras_canal SET dados=? WHERE chave=?", (json.dumps(antigo), chave))
+    resposta = client.get(BASE+"/resumo", params=JANELA)
+    assert resposta.status_code == 200
+    antigo = resposta.json()
+    assert antigo["views"] == 120 and "curtidas" not in antigo
+    assert antigo["serie"] == [{"dia": JANELA["inicio"], "views": 120, "minutos": 0}]

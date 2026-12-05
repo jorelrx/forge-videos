@@ -121,3 +121,43 @@ def test_retencao_devolve_posicao_proporcao_e_relativa():
                              ("audienceWatchRatio", "relativeRetentionPerformance"),
                              dimensao="elapsedVideoTimeRatio", video="v1")
     assert linhas[0] == {"posicao": 0.01, "proporcao": 1.3571, "relativa": 0.6271}
+
+
+class RelatoriosCompletos(Relatorios):
+    """Canal real: as dez métricas vêm na mesma consulta, com e sem dia."""
+
+    NOVAS = dict(views_engajadas=90, curtidas=12, comentarios=3, inscritos_ganhos=5, inscritos_perdidos=1)
+
+    def consultar(self, canal, inicio, fim, metricas, *, dimensao=None, video=None):
+        linhas = super().consultar(canal, inicio, fim, metricas, dimensao=dimensao, video=video)
+        if dimensao in (None, "day") and "likes" in metricas:
+            assert {"engagedViews", "comments", "subscribersGained", "subscribersLost"} <= set(metricas)
+            for linha in linhas:
+                linha.update(self.NOVAS if dimensao is None else {k: 1 for k in self.NOVAS})
+        return linhas
+
+
+def test_resumo_traz_totais_e_colunas_diarias_novos_com_observacoes():
+    inicio, fim = date(2026, 1, 1), date(2026, 1, 28)
+    dados = resumo(RelatoriosCompletos(), "A", inicio, fim)
+    for chave, valor in RelatoriosCompletos.NOVAS.items():
+        assert dados[chave] == valor
+        assert all(dia[chave] == 1 for dia in dados["serie"])
+    assert dados["views"] == 120 and dados["minutos"] == 80
+    por_medida = {o["medida"]: o for o in dados["observacoes"]}
+    inscritos = por_medida["inscritos_ganhos"]
+    assert (inscritos["valor"], inscritos["unidade"], inscritos["origem"], inscritos["cobertura"]) == (
+        5, "inscritos", "YouTube Analytics", 28)
+    assert por_medida["views_engajadas"]["unidade"] == "visualizações"
+    assert por_medida["curtidas"]["inicio_efetivo"] == "2026-01-01"
+    assert [o["medida"] for o in dados["observacoes"][:2]] == ["views", "minutos"]
+    assert dados["comparacao"] == {"views": 120, "minutos": 80}
+
+
+def test_relatorio_sem_as_colunas_novas_le_sem_erro_e_sem_inventar_zero():
+    inicio, fim = date(2026, 1, 1), date(2026, 1, 28)
+    dados = resumo(Relatorios(), "A", inicio, fim)
+    assert dados["views_engajadas"] is None and dados["inscritos_perdidos"] is None
+    assert all("curtidas" not in dia for dia in dados["serie"])
+    assert {o["medida"]: o["cobertura"] for o in dados["observacoes"]}["curtidas"] == 0
+    assert dados["completo"] is True

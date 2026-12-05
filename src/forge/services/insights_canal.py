@@ -13,6 +13,8 @@ from forge.services.youtube_analytics import UNIDADES
 log = get_logger(__name__)
 FUSO = ZoneInfo("America/Los_Angeles")
 BASE = ("views", "estimatedMinutesWatched")
+# Números do canal: as cinco novas vêm na mesma consulta, com e sem dimensão.
+CANAL = BASE + ("engagedViews", "likes", "comments", "subscribersGained", "subscribersLost")
 
 
 def periodo(inicio=None, fim=None):
@@ -33,12 +35,12 @@ def observacao(canal, video, medida, unidade, valor, inicio, fim, dias, instante
                 cobertura=len(dias), lido_em=instante, evidencia=evidencia)
 
 
-def atividade(api, canal, inicio, fim, video=None):
-    totais = api.consultar(canal, inicio, fim, BASE, video=video)
+def atividade(api, canal, inicio, fim, video=None, metricas=BASE):
+    totais = api.consultar(canal, inicio, fim, metricas, video=video)
     if len(totais) > 1:
         raise ValueError("Mais de uma linha para o total")
     total = next(iter(totais), {})
-    serie = sorted(api.consultar(canal, inicio, fim, BASE, dimensao="day", video=video),
+    serie = sorted(api.consultar(canal, inicio, fim, metricas, dimensao="day", video=video),
                    key=lambda r: r["dia"])
     dias = {r["dia"] for r in serie if all(r[m] is not None for m in ("views", "minutos"))}
     if len({r["dia"] for r in serie}) != len(serie):
@@ -47,13 +49,20 @@ def atividade(api, canal, inicio, fim, video=None):
     instante = datetime.now(UTC).isoformat()
     obs = [observacao(canal, video, *UNIDADES[m], total.get(UNIDADES[m][0]),
                       inicio, fim, dias, instante) for m in BASE]
+    extras = {}
+    for m in metricas[len(BASE):]:
+        nome, unidade = UNIDADES[m]
+        # Coluna ausente (relatório sem a métrica) é medida ausente: None, nunca zero.
+        extras[nome] = total.get(nome)
+        obs.append(observacao(canal, video, nome, unidade, extras[nome], inicio, fim,
+                              {r["dia"] for r in serie if r.get(nome) is not None}, instante))
     estado = "atualizado" if completo else ("atrasado" if serie or total else "sem_dados")
     return dict(views=total.get("views"), minutos=total.get("minutos"), serie=serie,
-                observacoes=obs, completo=completo, estado=estado)
+                observacoes=obs, completo=completo, estado=estado, **extras)
 
 
 def resumo(api, canal, inicio, fim):
-    atual = atividade(api, canal, inicio, fim)
+    atual = atividade(api, canal, inicio, fim, metricas=CANAL)
     anterior = None
     if atual["completo"]:
         n = fim - inicio + timedelta(days=1)

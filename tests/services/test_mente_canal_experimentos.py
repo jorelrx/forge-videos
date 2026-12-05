@@ -211,6 +211,36 @@ def test_atualizar_conta_cota_dos_formatos(db, settings):
     assert fonte2.lotes == []
 
 
+def test_formato_e_duracao_cobrem_video_de_execucao(db, settings):
+    fluxo = {"fluxo_geracao": COMENTARIOS.model_dump()}
+    _run(db, settings, fluxo, video_id="vRUN")
+    cat = _catalogo(db, [("vRUN", 40), ("vSOLTO", 40)])
+    fonte = Fonte(cat, duracoes={"vRUN": "PT30S"})
+    svc = _svc(db, settings)
+    r = svc.atualizar_janelas(fonte)
+    assert sorted(i for lote in fonte.lotes for i in lote) == ["vRUN", "vSOLTO"]
+    assert r["unidades"] == 1
+    with db.connection() as conn:
+        dur = conn.execute(
+            "SELECT * FROM mente_canal_formatos_video WHERE canal_id=? AND video_id='vRUN'", (C,)
+        ).fetchone()
+    assert dur is not None and svc._repo.formatos(C)["vRUN"] == "short"
+    # já tem linha: não pede de novo
+    fonte2 = Fonte(cat)
+    _svc(db, settings).atualizar_janelas(fonte2)
+    assert fonte2.lotes == []
+
+
+def test_placar_de_video_de_execucao_usa_formato_do_snapshot(db, settings):
+    fluxo = {"fluxo_geracao": COMENTARIOS.model_dump(), "formato": "longo"}
+    _run(db, settings, fluxo, video_id="vRUN")
+    cat = _catalogo(db, [("vRUN", 40)])
+    svc = _svc(db, settings)
+    svc.atualizar_janelas(Fonte(cat, duracoes={"vRUN": "PT30S"}))  # tabela diz short
+    comentarios = next(v for v in svc.placar() if v["fluxo_id"] == "comentarios")
+    assert [e["formato"] for e in comentarios["placar"] if "vRUN" in e["videos"]] == ["longo"]
+
+
 def test_manual_entra_sem_analytics(db, settings):
     fluxo = {"fluxo_geracao": COMENTARIOS.model_dump()}
     _, run_dir = _run(db, settings, fluxo, video_id="vM")

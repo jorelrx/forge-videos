@@ -286,9 +286,9 @@ class ExperimentosMente:
         self, fonte: FonteJanelas, catalogo: list[dict], runs: list[_RunLida],
         esgotado: Callable[[], bool] = lambda: False,
     ) -> int:
-        conhecidos = set(self._repo.formatos(self.canal)) | {
-            r.video_id for r in runs if r.video_id
-        }
+        # todo vídeo do catálogo sem linha, inclusive os de execução: a duração serve à
+        # retenção na abertura; o formato do snapshot continua vencendo no placar
+        conhecidos = set(self._repo.formatos(self.canal))
         faltam = [v["video_id"] for v in catalogo if v["video_id"] not in conhecidos]
         unidades = 0
         for i in range(0, len(faltam), LOTE_VIDEOS):

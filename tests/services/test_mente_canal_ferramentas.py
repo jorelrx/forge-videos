@@ -10,6 +10,12 @@ from forge.repositories.connection import Database
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.schema import init_db
 from forge.services.mente_canal_execucao import executar_ferramenta
+from forge.services.youtube import (
+    YouTubeApiDesativada,
+    YouTubeAuthError,
+    YouTubeQuotaError,
+    YouTubeSessaoExpirada,
+)
 from forge.services.mente_canal_ferramentas import (
     AVISO_DADOS,
     LeitoresMente,
@@ -412,6 +418,36 @@ def test_atualizar_placar_roda_a_coleta_e_para_quando_o_orcamento_esgota(repo, s
         "coleta_metricas": {"videos": 2, "dias": 16, "retencoes": 0, "trafegos": 0,
                             "pendentes": 5, "falhas": 0},
     }
+
+
+def _placar_com_coleta_que_levanta(repo, sid, monkeypatch, erro):
+    def coletar_falso(*a, **k):
+        raise erro
+
+    monkeypatch.setattr("forge.services.mente_canal_ferramentas.coletar", coletar_falso)
+    exp = ExperimentosEspiao()
+    exp.db, exp.settings, exp.canal, exp.orcamento = "db", "settings", "UC1", None
+    leitores = _leitores(janelas=lambda: "fonte", metricas=lambda: "fonte-metricas")
+    fs = montar_ferramentas(leitores, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+                            experimentos=exp)
+    executar_ferramenta(repo, sid, fs, "atualizar_placar", {})
+    return _ultimo_passo(repo, sid)
+
+
+@pytest.mark.parametrize("erro,codigo", [
+    (YouTubeAuthError("recusada"), "reconectar"),
+    (YouTubeSessaoExpirada("expirou"), "reconectar"),
+    (YouTubeQuotaError("cota"), "cota_youtube"),
+    (YouTubeApiDesativada("desativada"), "youtube_erro"),
+])
+def test_atualizar_placar_erro_fatal_da_coleta_vira_recusa(repo, sid, monkeypatch, erro, codigo):
+    passo = _placar_com_coleta_que_levanta(repo, sid, monkeypatch, erro)
+    assert passo["estado"] == "recusado" and passo["saida"]["recusado"] == codigo
+
+
+def test_atualizar_placar_erro_inesperado_da_coleta_mantem_o_placar(repo, sid, monkeypatch):
+    passo = _placar_com_coleta_que_levanta(repo, sid, monkeypatch, RuntimeError("boom"))
+    assert passo["saida"] == {"lidas": 1, "coleta_metricas": {"erro": "RuntimeError"}}
 
 
 def test_atualizar_placar_sem_conexao_recusa_com_reconectar(repo, sid):

@@ -52,7 +52,13 @@ from forge.services.mente_canal_experimentos import ExperimentosMente, FonteJane
 from forge.services.mente_canal_plano import PlanoMente
 from forge.services.publicacao import ler_estado
 from forge.services.studio_query import StudioQueryService
-from forge.services.youtube import YouTubeClient
+from forge.services.youtube import (
+    YouTubeApiDesativada,
+    YouTubeAuthError,
+    YouTubeClient,
+    YouTubeQuotaError,
+    YouTubeSessaoExpirada,
+)
 
 log = get_logger(__name__)
 
@@ -347,6 +353,12 @@ def _atualizar_placar(experimentos: ExperimentosMente, leitores: LeitoresMente) 
             experimentos.db, experimentos.settings, experimentos.canal, leitores.metricas(),
             parar=(lambda: orcamento.esgotado() is not None) if orcamento is not None else None,
         )
+    except (YouTubeAuthError, YouTubeSessaoExpirada) as erro:
+        raise RecusaRegra("reconectar", str(erro)) from None
+    except YouTubeQuotaError as erro:
+        raise RecusaRegra("cota_youtube", str(erro)) from None
+    except YouTubeApiDesativada as erro:
+        raise RecusaRegra("youtube_erro", str(erro)) from None
     except Exception as erro:  # noqa: BLE001 - as janelas já foram gravadas; a coleta fica para a próxima
         log.warning("mente_canal_coleta_metricas_falhou", canal=experimentos.canal,
                     tipo_erro=type(erro).__name__)

@@ -69,7 +69,7 @@ LIMITE_MAXIMO = 50
 LIMITE_JSON_TEMPO = 7000
 LIMITE_JSON_DETALHE = 7000
 # Ordem em que `detalhe_video` perde itens para caber: dias mais antigos da série, depois observações.
-_DESCARTE_DETALHE = (("serie", True), ("observacoes", False), ("observacoes_metricas", False))
+_DESCARTE_DETALHE = (("serie", True), ("observacoes", False), ("observacoes_metricas", False), ("contribuicoes", False))
 _PONTOS_CURVA = tuple(range(5, 101, 5))
 
 
@@ -646,14 +646,33 @@ def montar_ferramentas(
         # A curva ao vivo de 100 pontos sai: `historico.curva` a substitui.
         saida = {c: v for c, v in dados.items() if c != "retencao"}
         saida["cortados"] = 0
+
+        def tamanho() -> int:
+            return len(json.dumps(saida, ensure_ascii=False, default=str))
+
         # Abaixo de LIMITE_SAIDA com folga: o corte genérico quebraria o JSON no meio de uma string.
+        listas: list[tuple[list, bool]] = []
         for campo, mais_antigo_primeiro in _DESCARTE_DETALHE:
-            lista = saida.get(campo)
-            if not isinstance(lista, list):
-                continue
-            while lista and len(json.dumps(saida, ensure_ascii=False, default=str)) > LIMITE_JSON_DETALHE:
+            if isinstance(saida.get(campo), list):
+                listas.append((saida[campo], mais_antigo_primeiro))
+        if isinstance(saida.get("janelas"), dict):
+            listas += [(v, False) for v in saida["janelas"].values() if isinstance(v, list)]
+        for lista, mais_antigo_primeiro in listas:
+            while lista and tamanho() > LIMITE_JSON_DETALHE:
                 lista.pop(0 if mais_antigo_primeiro else -1)
                 saida["cortados"] += 1
+        if tamanho() > LIMITE_JSON_DETALHE and isinstance(saida.get("video"), dict):
+            saida["video"] = {
+                c: (_cortar(v, 200) if isinstance(v, str) else v) for c, v in saida["video"].items()
+            }
+        if tamanho() > LIMITE_JSON_DETALHE:
+            video = saida.get("video") if isinstance(saida.get("video"), dict) else {}
+            saida = {
+                "video": {"video_id": video.get("video_id"), "titulo": _cortar(video.get("titulo"), 120)},
+                "historico": saida.get("historico"),
+                "cortados": saida["cortados"] + 1,
+                "aviso": "saída reduzida",
+            }
         return saida
 
     def gravar_nota(e: EntradaNota) -> dict:
@@ -852,7 +871,9 @@ def leitores_reais(db, settings, canal: str, dono: str) -> LeitoresMente:
             d7 = historico_video(db, settings, canal, video_id, "d7", hoje=hoje)
             d28 = historico_video(db, settings, canal, video_id, "d28", hoje=hoje)
         except (OSError, ValueError, KeyError, sqlite3.Error) as erro:
-            log.warning("mente_canal_historico_video_falhou", video_id=video_id, erro=type(erro).__name__)
+            log.warning(
+                "mente_canal_historico_video_falhou", video_id=video_id, erro=type(erro).__name__, exc_info=True,
+            )
         else:
             if d7 is not None and d28 is not None:
                 saida["historico"] = historico_compacto(d7, d28)

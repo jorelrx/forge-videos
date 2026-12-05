@@ -180,6 +180,21 @@ def test_detalhe_video_cabe_sem_cortar_o_json(repo, sid):
     assert not saida["serie"] or saida["serie"][0]["dia"] != "d000"
 
 
+def test_detalhe_video_pior_caso_cabe(repo, sid):
+    obs = [{"medida": "views", "texto": "z" * 350} for _ in range(9)]
+    dados = {
+        "video": {"video_id": "v1", "titulo": "T" * 300, "descricao": "d" * 10000},
+        "serie": [{"dia": f"d{i:03d}", "views": i, "minutos": i} for i in range(400)],
+        "janelas": {"d7": list(obs), "d28": list(obs)},
+        "historico": {"formato": "longo"},
+    }
+    fs = _montar(repo, sid, leitores=_leitores(detalhe_video=lambda v, i, f: dados))
+    texto = executar_ferramenta(repo, sid, fs, "detalhe_video", {"video_id": "v1"})
+    saida = json.loads(texto)
+    assert len(texto) <= 7000
+    assert saida["cortados"] > 0
+
+
 def test_detalhe_video_pequeno_nao_corta(repo, sid):
     fs = _montar(repo, sid, leitores=_leitores(detalhe_video=lambda v, i, f: {"video": {"video_id": v}, "serie": [{"dia": "a"}]}))
     saida = json.loads(executar_ferramenta(repo, sid, fs, "detalhe_video", {"video_id": "v1"}))

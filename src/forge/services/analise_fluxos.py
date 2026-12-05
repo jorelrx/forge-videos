@@ -57,10 +57,13 @@ def _soma_tokens(chamada: dict) -> tuple[int, int] | None:
         fontes = [chamada["tokens"]]
     if not fontes:
         return None
-    return (
-        sum(int(f.get("entrada") or 0) for f in fontes),
-        sum(int(f.get("saida") or 0) for f in fontes),
-    )
+    totais = []
+    for chave in ("entrada", "saida"):
+        valores = [f.get(chave) for f in fontes]
+        if any(v is not None and (not isinstance(v, int) or isinstance(v, bool)) for v in valores):
+            return None  # valor que não é número: a chamada não soma, e a execução segue
+        totais.append(sum(v or 0 for v in valores))
+    return totais[0], totais[1]
 
 
 def _secoes_da_chamada(pasta: Path, chamada: dict, rotulos: list[str]) -> list[str | None]:
@@ -79,10 +82,14 @@ def _secoes_da_chamada(pasta: Path, chamada: dict, rotulos: list[str]) -> list[s
 
 
 def _analisar_pasta(pasta: Path) -> dict[str, Any]:
+    if not pasta.is_dir():  # pasta ausente: o que vem dela é desconhecido, não zero
+        return {"rodadas_revisao": None, "reescritas": None, "notas": None,
+                "tokens_entrada": None, "tokens_saida": None, "chamadas": None}
     revisoes = _por_rodada(pasta, "04-review-r*.md")
     chamadas = listar_chamadas(pasta) if (pasta / "chamadas").is_dir() else None
     de_revisao = sorted(
-        (c for c in chamadas or [] if c.get("etapa") == "roteiro" and c.get("no") == "review"),
+        (c for c in chamadas or [] if c.get("etapa") == "roteiro" and c.get("no") == "review"
+         and c.get("desfecho") == "ok"),  # chamada que falhou não gera `04-review`
         key=lambda c: int(c.get("id") or 0) if str(c.get("id", "")).isdigit() else 0,
     )
     notas: list[dict[str, Any]] = []
@@ -158,8 +165,9 @@ def _ler_banco(db: Database, run_id: str) -> tuple[sqlite3.Row, list[sqlite3.Row
             "WHERE e.run_id = ? ORDER BY e.id", (run_id,),
         ).fetchall()
         falha = conn.execute(
-            "SELECT stage FROM stage_runs WHERE run_id = ? AND failure_code IS NOT NULL "
-            "ORDER BY created_at DESC, rowid DESC LIMIT 1", (run_id,),
+            "SELECT stage FROM stage_runs WHERE run_id = ?1 AND failure_code IS NOT NULL "
+            "ORDER BY failure_code = (SELECT failure_code FROM runs WHERE id = ?1) DESC, "
+            "status = 'failed' DESC, created_at DESC, rowid DESC LIMIT 1", (run_id,),
         ).fetchone()
     return run, eventos, falha["stage"] if falha else None
 

@@ -41,12 +41,12 @@ def _run(
         )
 
 
-def _stage(db, run_id, stage, sr_id, *, attempt=1, falha=None, criado=_t(0)):
+def _stage(db, run_id, stage, sr_id, *, attempt=1, falha=None, criado=_t(0), status="succeeded"):
     with db.transaction(immediate=True) as conn:
         conn.execute(
             "INSERT INTO stage_runs (id, run_id, stage, attempt, status, created_at, failure_code)"
-            " VALUES (?, ?, ?, ?, 'succeeded', ?, ?)",
-            (sr_id, run_id, stage, attempt, criado, falha),
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (sr_id, run_id, stage, attempt, status, criado, falha),
         )
 
 
@@ -72,10 +72,10 @@ def _review(runs_dir, run_id, n, rotulos):
 
 
 def _chamada(runs_dir, run_id, numero, *, no="review", etapa="roteiro", notas=None,
-             tokens=None, tentativas=None):
+             tokens=None, tentativas=None, desfecho="ok"):
     corpo = {
         "id": f"{numero:03d}", "etapa": etapa, "no": no, "subfase": "structured" if no == "review" else "Gancho",
-        "tokens": tokens, "tentativas": tentativas or [],
+        "desfecho": desfecho, "tokens": tokens, "tentativas": tentativas or [],
         "estruturado": {"aprovado": False, "notas": notas or [], "verificar": []},
     }
     _arquivo(runs_dir, run_id, f"chamadas/{numero:03d}-{etapa}-{no}.json", json.dumps(corpo))
@@ -173,7 +173,7 @@ def test_falha_traz_codigo_e_etapa(db, runs_dir):
 def test_sem_pasta_e_sem_chamadas_da_nulos(db, runs_dir):
     _run(db)
     d = resumo_da_execucao(db, "r1", runs_dir / "inexistente").dados
-    assert d["rodadas_revisao"] == 0 and d["reescritas"] == 0 and d["notas"] == []
+    assert d["rodadas_revisao"] is None and d["reescritas"] is None and d["notas"] is None
     assert d["tokens_entrada"] is None and d["tokens_saida"] is None and d["chamadas"] is None
     assert d["palavras"] is None and d["minutos_maquina"] is None
     assert d["falha_codigo"] is None and d["falha_etapa"] is None
@@ -273,3 +273,42 @@ def test_escrita_que_falha_devolve_os_resumos(db, runs_dir, monkeypatch):
     assert any(e["event"] == "analise_fluxos_resumo_nao_gravado" for e in logs)
     with db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM producao_runs").fetchone()[0] == 0
+
+
+def test_pasta_existente_sem_revisao_da_zero(db, runs_dir):
+    _run(db)
+    (runs_dir / "r1").mkdir(parents=True)
+    d = resumo_da_execucao(db, "r1", runs_dir).dados
+    assert d["rodadas_revisao"] == 0 and d["reescritas"] == 0 and d["notas"] == []
+
+
+def test_chamada_de_revisao_com_erro_nao_desloca_o_pareamento(db, runs_dir):
+    _run(db)
+    _chamada(runs_dir, "r1", 1, notas=[], desfecho="erro")
+    _chamada(runs_dir, "r1", 2, notas=[_nota("fact_check", "Gancho")])
+    _chamada(runs_dir, "r1", 3, notas=[_nota("fact_check", "Fecho")])
+    _review(runs_dir, "r1", 1, ["fact_check"])
+    _review(runs_dir, "r1", 2, ["fact_check"])
+    notas = resumo_da_execucao(db, "r1", runs_dir).dados["notas"]
+    assert [n["secao"] for n in notas] == ["Gancho", "Fecho"]
+
+
+def test_etapa_da_falha_acompanha_o_codigo_da_run(db, runs_dir):
+    _run(db, "a", status="failed", falha="audio_incomplete")
+    _stage(db, "a", "audio", "a1", attempt=1, falha="audio_incomplete", criado=_t(1), status="invalidated")
+    _stage(db, "a", "audio", "a2", attempt=2, falha="audio_incomplete", criado=_t(2), status="failed")
+    _stage(db, "a", "imagens", "a3", falha="executor_error", criado=_t(3), status="invalidated")
+    assert resumo_da_execucao(db, "a", runs_dir).dados["falha_etapa"] == "audio"
+    # grupo paralelo: imagens falhou por último, mas o código da run é o de audio
+    _run(db, "b", status="failed", falha="audio_incomplete")
+    _stage(db, "b", "audio", "b1", falha="audio_incomplete", criado=_t(1), status="failed")
+    _stage(db, "b", "imagens", "b2", falha="subprocess_failed", criado=_t(2), status="failed")
+    assert resumo_da_execucao(db, "b", runs_dir).dados["falha_etapa"] == "audio"
+
+
+def test_token_nao_numerico_nao_derruba_a_execucao(db, runs_dir):
+    _run(db)
+    _chamada(runs_dir, "r1", 1, tokens={"entrada": "muitos", "saida": 5})
+    _chamada(runs_dir, "r1", 2, no="write", tokens={"entrada": 10, "saida": 2})
+    d = resumo_da_execucao(db, "r1", runs_dir).dados
+    assert d["tokens_entrada"] == 10 and d["tokens_saida"] == 2 and d["chamadas"] == 2

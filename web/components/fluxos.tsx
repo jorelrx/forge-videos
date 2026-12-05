@@ -1,20 +1,22 @@
 "use client";
 
 import Link from "next/link";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { diaLocal } from "../lib/atividades";
 import { duracaoCurta, numeroCompacto } from "../lib/graficos";
 import {
-  amostraPequena, COR_GRUPO_ETAPA, fontesFluxos, itensNotas, linhasEtapas, linhasPublico, linhasRodadas,
-  nomeDoFluxo, ROTULO_DIMENSAO, ROTULO_GRUPO_ETAPA, rotuloFalha,
-  type AnaliseFluxos, type FiltroFluxos, type FluxoAnalise, type FontesFluxos, type MedianaN, type PontoProducao,
+  amostraPequena, canalDaMetrica, chaveDoFluxo, COR_GRUPO_ETAPA, fontesFluxos, itensNotas, linhasEtapas, linhasPublico, linhasRodadas,
+  medianaPublico, METRICAS_ALVO, METRICAS_PUBLICO, nomeDoFluxo, paraExibicao, PASSOS_RETENCAO, ROTULO_CURTO_METRICA, ROTULO_DIMENSAO,
+  ROTULO_GRUPO_ETAPA, ROTULOS_METRICA, rotuloFalha, seriesRetencao, valorDoPonto,
+  type AlvoDefinido, type AnaliseFluxos, type FiltroFluxos, type FluxoAnalise, type FontesFluxos, type MedianaN, type MetricaAlvo,
+  type MetricaPublico, type PontoProducao,
 } from "../lib/fluxos";
 import type { StageName } from "../lib/contracts";
 import { stageStatus } from "../lib/stage-map";
 import { mensagemDeErro, rotuloConfianca } from "../lib/mente";
 import { ROTULO_ESTADO, ROTULO_ORIGEM, urlRun } from "../lib/mente-experimentos";
 import {
-  FiltrosPainel, GraficoBarrasEmpilhadas, GraficoBarrasOrdenadas, GraficoFaixa, Indicador, Indicadores, PainelGrafico,
+  FiltrosPainel, GraficoBarrasEmpilhadas, GraficoBarrasOrdenadas, GraficoFaixa, GraficoLinha, Indicador, Indicadores, PainelGrafico,
   TabelaDados, type ColunaTabela, type Filtro,
 } from "./graficos";
 import { IconFluxos } from "./icons";
@@ -40,7 +42,7 @@ const LEGENDA_RODADAS = [
 const numero = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 });
 const umaCasa = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`;
-const chaveDe = (f: FluxoAnalise) => `${f.fluxo_id}:${f.versao ?? ""}`;
+const chaveDe = chaveDoFluxo;
 const somaFalhas = (f: FluxoAnalise) => Object.values(f.producao.falhas).reduce((s, n) => s + n, 0);
 
 function horaLocal(iso: string, fuso: string): string {
@@ -60,6 +62,10 @@ export function Fluxos({ canal, fontes = fontesFluxos, agora = () => new Date() 
   // Chave `fluxo_id:versao` do fluxo escolhido na tabela; o detalhe (próxima etapa) lê daqui.
   const [selecionado, setSelecionado] = useState<string | null>(null);
   const [fluxoDasNotas, setFluxoDasNotas] = useState<string | null>(null);
+  // Escolha manual de métrica do painel de público; nula = segue a métrica-alvo do fluxo escolhido.
+  const [metrica, setMetrica] = useState<MetricaPublico | null>(null);
+  // Alvos salvos nesta tela; valem sobre a leitura carregada.
+  const [alvos, setAlvos] = useState<Record<string, AlvoDefinido>>({});
   // Quem abriu o detalhe (linha ou nome): o foco volta para lá ao fechar.
   const abridor = useRef<HTMLElement | null>(null);
 
@@ -143,17 +149,26 @@ export function Fluxos({ canal, fontes = fontesFluxos, agora = () => new Date() 
       : lido.erro ? <div className="insight-alert" role="alert">{lido.erro}
         <button type="button" className="btn" onClick={() => { soltarDetalhe(); setTentativa((t) => t + 1); }}>Tentar de novo</button></div>
         : dados && <Corpo canal={canal} dados={dados} filtros={filtros} selecionado={selecionado} aoSelecionar={selecionar} aoFechar={fechar} focarDetalhe={focarDetalhe}
-          fluxoDasNotas={fluxoDasNotas} aoEscolherNotas={setFluxoDasNotas}/>}
+          fluxoDasNotas={fluxoDasNotas} aoEscolherNotas={(c) => { setFluxoDasNotas(c); setMetrica(null); }}
+          metrica={metrica} aoEscolherMetrica={setMetrica} alvos={alvos}
+          fontes={fontes} aoSalvarAlvo={(a) => setAlvos((atual) => ({ ...atual, [`${a.fluxo_id}:${a.versao}`]: a }))}/>}
   </main>;
 }
 
 // ---------------------------------------------------------------- corpo
 
-function Corpo({ canal, dados, filtros, selecionado, aoSelecionar, aoFechar, focarDetalhe, fluxoDasNotas, aoEscolherNotas }: {
+function Corpo({ canal, dados, filtros, selecionado, aoSelecionar, aoFechar, focarDetalhe, fluxoDasNotas, aoEscolherNotas, metrica, aoEscolherMetrica, alvos, fontes, aoSalvarAlvo }: {
   focarDetalhe: React.MutableRefObject<boolean>; canal: string; aoFechar: () => void; dados: AnaliseFluxos; filtros: FiltroFluxos; selecionado: string | null; aoSelecionar: (chave: string) => void;
   fluxoDasNotas: string | null; aoEscolherNotas: (chave: string) => void;
+  metrica: MetricaPublico | null; aoEscolherMetrica: (m: MetricaPublico) => void; alvos: Record<string, AlvoDefinido>;
+  fontes: FontesFluxos; aoSalvarAlvo: (a: AlvoDefinido) => void;
 }) {
-  const { fluxos, resumo, fuso } = dados;
+  const { resumo, fuso } = dados;
+  const fluxos = useMemo(() => dados.fluxos.map((f) => {
+    const a = alvos[chaveDe(f)];
+    return a ? { ...f, metrica_alvo: a.metrica_alvo, metrica_alvo_efetiva: a.metrica_alvo_efetiva } : f;
+  }), [dados.fluxos, alvos]);
+  const escolhido = fluxoEscolhido(fluxos, fluxoDasNotas);
   const longo = dados.formato === "longo";
   const vazio = resumo.gerados === 0 ? SEM_EXECUCAO : null;
   const vazioResumo = resumo.gerados === 0 && fluxos.length === 0 ? SEM_EXECUCAO : null;
@@ -183,7 +198,8 @@ function Corpo({ canal, dados, filtros, selecionado, aoSelecionar, aoFechar, foc
 
     <section className="fluxos-secao" aria-labelledby="fluxos-h-publico">
       <h2 id="fluxos-h-publico" className="sr-only">Público</h2>
-      <PainelPublico dados={dados} vazio={vazioPublico}/>
+      <PainelPublico dados={{ ...dados, fluxos }} vazio={vazioPublico} escolhido={escolhido} metrica={metrica} aoEscolherMetrica={aoEscolherMetrica}/>
+      {longo && dados.retencao && <PainelRetencao dados={{ ...dados, fluxos }} escolhido={escolhido} aoEscolher={aoEscolherNotas}/>}
     </section>
 
     <section className="fluxos-secao" aria-labelledby="fluxos-h-resumo">
@@ -192,7 +208,7 @@ function Corpo({ canal, dados, filtros, selecionado, aoSelecionar, aoFechar, foc
     </section>
 
     {emFoco && <Detalhe canal={canal} fluxo={emFoco} versoes={fluxos.filter((f) => f.fluxo_id === emFoco.fluxo_id)}
-      fuso={fuso} aoFechar={aoFechar} focar={focarDetalhe}/>}
+      fuso={fuso} aoFechar={aoFechar} focar={focarDetalhe} fontes={fontes} aoSalvarAlvo={aoSalvarAlvo}/>}
   </>;
 }
 
@@ -233,13 +249,26 @@ function PainelEtapas({ fluxos, vazio }: { fluxos: FluxoAnalise[]; vazio: string
   </PainelGrafico>;
 }
 
+/** Padrão: o fluxo com mais vídeos; escolha que saiu da leitura atual volta ao padrão. */
+function fluxoEscolhido(fluxos: FluxoAnalise[], escolhido: string | null): FluxoAnalise | null {
+  const maisVideos = [...fluxos].sort((a, b) => b.producao.gerados - a.producao.gerados)[0] ?? null;
+  return fluxos.find((f) => chaveDe(f) === escolhido) ?? maisVideos;
+}
+
+function SeletorFluxo({ fluxos, fluxo, aoEscolher }: { fluxos: FluxoAnalise[]; fluxo: FluxoAnalise | null; aoEscolher: (chave: string) => void }) {
+  return <label className="filtro-painel fluxos-notas-seletor">
+    <span className="filtro-rotulo">Fluxo</span>
+    <select value={fluxo ? chaveDe(fluxo) : ""} onChange={(e) => aoEscolher(e.target.value)}>
+      {fluxos.map((f) => <option key={chaveDe(f)} value={chaveDe(f)}>{nomeDoFluxo(f)}</option>)}
+    </select>
+  </label>;
+}
+
 function PainelNotas({ fluxos, vazio, escolhido, aoEscolher }: {
   fluxos: FluxoAnalise[]; vazio: string | null; escolhido: string | null; aoEscolher: (chave: string) => void;
 }) {
   const titulo = "Notas do revisor por dimensão";
-  // Padrão: o fluxo com mais vídeos; escolha que saiu da leitura atual volta ao padrão.
-  const maisVideos = [...fluxos].sort((a, b) => b.producao.gerados - a.producao.gerados)[0] ?? null;
-  const fluxo = fluxos.find((f) => chaveDe(f) === escolhido) ?? maisVideos;
+  const fluxo = fluxoEscolhido(fluxos, escolhido);
   const itens = fluxo ? itensNotas(fluxo) : [];
   const colunas: ColunaTabela<(typeof itens)[number]>[] = [
     { id: "dimensao", titulo: "Dimensão", valor: (i) => i.rotulo },
@@ -250,45 +279,89 @@ function PainelNotas({ fluxos, vazio, escolhido, aoEscolher }: {
     nota={fluxo ? `${plural(fluxo.producao.gerados, "vídeo", "vídeos")} no fluxo` : undefined}
     tabela={<TabelaDados colunas={colunas} linhas={itens} chave={(i) => i.id} legenda={titulo} vazio="Nenhuma nota registrada neste fluxo."/>}>
     <div className="fluxos-notas">
-      <label className="filtro-painel fluxos-notas-seletor">
-        <span className="filtro-rotulo">Fluxo</span>
-        <select value={fluxo ? chaveDe(fluxo) : ""} onChange={(e) => aoEscolher(e.target.value)}>
-          {fluxos.map((f) => <option key={chaveDe(f)} value={chaveDe(f)}>{nomeDoFluxo(f)}</option>)}
-        </select>
-      </label>
+      <SeletorFluxo fluxos={fluxos} fluxo={fluxo} aoEscolher={aoEscolher}/>
       {itens.length === 0 ? <p className="empty-state">Nenhuma nota registrada neste fluxo.</p>
         : <GraficoBarrasOrdenadas itens={itens} rotulo={`Notas do revisor por dimensão, ${fluxo ? nomeDoFluxo(fluxo) : ""}`} unidade="notas"/>}
     </div>
   </PainelGrafico>;
 }
 
-function PainelPublico({ dados, vazio }: { dados: AnaliseFluxos; vazio: string | null }) {
-  const titulo = "Público: views nos 7 primeiros dias";
+function PainelPublico({ dados, vazio, escolhido, metrica, aoEscolherMetrica }: {
+  dados: AnaliseFluxos; vazio: string | null; escolhido: FluxoAnalise | null;
+  metrica: MetricaPublico | null; aoEscolherMetrica: (m: MetricaPublico) => void;
+}) {
   const { fluxos, fuso, canal } = dados;
+  const ativa: MetricaPublico = metrica ?? escolhido?.metrica_alvo_efetiva ?? "views_d7";
+  const { nome, unidade, formatar } = ROTULOS_METRICA[ativa];
+  const titulo = `Público: ${nome}`;
   const rotuloCanal = dados.formato === "longo" ? "Mediana dos longos do canal" : "Mediana dos Shorts do canal";
-  type Linha = { chave: string; fluxo: string; video: string; views: number; publicado: string | null };
+  const exibir = (v: number) => formatar(v);
+  type Linha = { chave: string; fluxo: string; video: string; valor: number; publicado: string | null };
   const linhas: Linha[] = fluxos.flatMap((f) => {
     const temas = new Map(f.pontos.map((p) => [p.run_id, p.tema]));
-    return f.publico.pontos.filter((p) => p.views_d7 !== null).map((p) => ({
-      chave: p.video_id, fluxo: nomeDoFluxo(f), video: temas.get(p.run_id) ?? p.video_id, views: p.views_d7 as number,
-      publicado: p.publicado_em ? new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", timeZone: fuso }).format(new Date(p.publicado_em)) : null,
-    }));
+    return f.publico.pontos.flatMap((p) => {
+      const v = valorDoPonto(p, ativa);
+      if (v === null) return [];
+      return [{
+        chave: p.video_id, fluxo: nomeDoFluxo(f), video: temas.get(p.run_id) ?? p.video_id, valor: paraExibicao(ativa, v),
+        publicado: p.publicado_em ? new Intl.DateTimeFormat("pt-BR", { day: "2-digit", month: "2-digit", timeZone: fuso }).format(new Date(p.publicado_em)) : null,
+      }];
+    });
   });
   const colunas: ColunaTabela<Linha>[] = [
     { id: "fluxo", titulo: "Fluxo", valor: (l) => l.fluxo }, { id: "video", titulo: "Vídeo", valor: (l) => l.video },
-    { id: "views", titulo: "Views em 7 dias", numerica: true, valor: (l) => l.views }, { id: "publicado", titulo: "Publicado", valor: (l) => l.publicado },
+    { id: "valor", titulo: unidade, numerica: true, valor: (l) => l.valor, celula: (l) => formatar(l.valor) },
+    { id: "publicado", titulo: "Publicado", valor: (l) => l.publicado },
   ];
+  const doCanal = canalDaMetrica(canal, ativa);
   const partes = [
-    canal.mediana_d7 !== null ? `${rotuloCanal.toLowerCase()} calculada com ${plural(canal.n_d7, "vídeo", "vídeos")}, sem filtro de período nem de autor` : null,
+    doCanal ? `${rotuloCanal.toLowerCase()} calculada com ${plural(doCanal.n, "vídeo", "vídeos")}, sem filtro de período nem de autor` : null,
     amostraPequena(fluxos) ? "Amostra pequena: nenhum fluxo passa de confiança baixa ainda" : null,
   ].filter((p): p is string => p !== null);
-  return <PainelGrafico titulo={titulo} subtitulo="com 7 dias fechados"
-    legenda={[{ rotulo: "Vídeo do fluxo", cor: "var(--mark)", forma: "ponto" }, ...(canal.mediana_d7 !== null ? [{ rotulo: rotuloCanal, cor: "var(--warn)", forma: "traco" as const }] : [])]}
-    fonte="YouTube Analytics, janela D+7 fechada há 3 dias ou mais" vazio={vazio} nota={partes.length ? partes.join(" · ") : undefined}
-    tabela={<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.chave} legenda={titulo} vazio="Nenhum vídeo com 7 dias fechados."/>}>
-    <GraficoFaixa linhas={linhasPublico(fluxos, fuso)} rotulo="Views em 7 dias por vídeo, uma linha por fluxo, contra a mediana do canal"
-      unidade="views em 7 dias" unidadeEixo="views"
-      referencia={canal.mediana_d7 !== null ? { valor: canal.mediana_d7, rotulo: rotuloCanal } : undefined}/>
+  const aberturaMetrica = ativa === "retencao_abertura";
+  const filtro: Filtro = {
+    id: "metrica", rotulo: "Métrica", tipo: "selecao", valor: ativa,
+    opcoes: METRICAS_PUBLICO.map((m) => ({ valor: m, rotulo: ROTULO_CURTO_METRICA[m] })),
+  };
+  return <PainelGrafico titulo={titulo} subtitulo={aberturaMetrica ? "uma medida por vídeo, 30 s no longo e 3 s no Short" : "com 7 dias fechados"}
+    legenda={[{ rotulo: "Vídeo do fluxo", cor: "var(--mark)", forma: "ponto" }, ...(doCanal ? [{ rotulo: rotuloCanal, cor: "var(--warn)", forma: "traco" as const }] : [])]}
+    fonte={aberturaMetrica ? "YouTube Analytics, curva de retenção guardada de cada vídeo" : "YouTube Analytics, janela D+7 fechada há 3 dias ou mais"}
+    vazio={vazio} nota={partes.length ? partes.join(" · ") : undefined}
+    tabela={<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.chave} legenda={titulo} vazio="Nenhum vídeo com a métrica lida."/>}>
+    <FiltrosPainel filtros={[filtro]} aoMudar={(_, v) => aoEscolherMetrica(v as MetricaPublico)}/>
+    <GraficoFaixa linhas={linhasPublico(fluxos, fuso, ativa)} rotulo={`${nome} por vídeo, uma linha por fluxo, contra a mediana do canal`}
+      unidade={unidade} unidadeEixo={ativa === "views_d7" ? "views" : undefined} formatar={exibir}
+      referencia={doCanal && doCanal.mediana !== null ? { valor: paraExibicao(ativa, doCanal.mediana), rotulo: rotuloCanal } : undefined}/>
+  </PainelGrafico>;
+}
+
+function PainelRetencao({ dados, escolhido, aoEscolher }: { dados: AnaliseFluxos; escolhido: FluxoAnalise | null; aoEscolher: (chave: string) => void }) {
+  const titulo = "Retenção por fluxo";
+  const retencao = dados.retencao;
+  if (!retencao || !escolhido) return null;
+  const { series, nFluxo, nCanal, comMediana } = seriesRetencao(retencao, escolhido);
+  const pct = (y: number) => `${Math.round(y * 100)}%`;
+  type Linha = { x: number; valores: Record<string, number | null> };
+  const linhas: Linha[] = PASSOS_RETENCAO.map((x) => ({
+    x, valores: Object.fromEntries(series.map((s) => [s.id, s.pontos.find((p) => p.x === x)?.y ?? null])),
+  }));
+  const colunas: ColunaTabela<Linha>[] = [
+    { id: "x", titulo: "% do vídeo", valor: (l) => `${l.x}%` },
+    ...series.map((s) => ({ id: s.id, titulo: s.rotulo, numerica: true, valor: (l: Linha) => l.valores[s.id],
+      celula: (l: Linha) => l.valores[s.id] === null ? "—" : pct(l.valores[s.id] as number) })),
+  ];
+  const nota = [
+    `${plural(nFluxo, "vídeo", "vídeos")} no fluxo`, `${plural(nCanal, "vídeo", "vídeos")} no canal`,
+    nFluxo > 0 && !comMediana ? "sem mediana: menos de 3 vídeos, cada curva é um vídeo" : null,
+  ].filter(Boolean).join(" · ");
+  return <PainelGrafico titulo={titulo} subtitulo="quanto do público segue assistindo; eixo horizontal em % do vídeo"
+    legenda={series.map((s) => ({ rotulo: s.rotulo, cor: s.cor, forma: "traco" as const }))}
+    fonte="YouTube Analytics, curva de retenção guardada de cada vídeo longo (audienceWatchRatio)" nota={nota}
+    vazio={series.length === 0 ? "Nenhum vídeo com curva de retenção lida." : null}
+    tabela={<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => String(l.x)} legenda={titulo}/>}>
+    <SeletorFluxo fluxos={dados.fluxos} fluxo={escolhido} aoEscolher={aoEscolher}/>
+    <GraficoLinha series={series} rotulo={`Retenção ao longo do vídeo, ${nomeDoFluxo(escolhido)} contra o canal`}
+      dominioX={[1, 100]} maxY={1} marcasX={[1, 25, 50, 75, 100]} formatarX={(x) => `${x}%`} formatarY={pct}/>
   </PainelGrafico>;
 }
 
@@ -330,9 +403,42 @@ function PainelResumo({ fluxos, filtros, longo, vazio, aoSelecionar }: {
 
 // ---------------------------------------------------------------- detalhe
 
-function Detalhe({ canal, fluxo, versoes, fuso, aoFechar, focar }: {
+function Detalhe({ canal, fluxo, versoes, fuso, aoFechar, focar, fontes, aoSalvarAlvo }: {
   focar: React.MutableRefObject<boolean>; canal: string; fluxo: FluxoAnalise; versoes: FluxoAnalise[]; fuso: string; aoFechar: () => void;
+  fontes: FontesFluxos; aoSalvarAlvo: (a: AlvoDefinido) => void;
 }) {
+  const guardado = fluxo.metrica_alvo ?? "";
+  const [valorAlvo, setValorAlvo] = useState<string>(guardado);
+  const [salvando, setSalvando] = useState(false);
+  const [erroAlvo, setErroAlvo] = useState<string | null>(null);
+  useEffect(() => { setValorAlvo(guardado); setErroAlvo(null); }, [guardado, fluxo.fluxo_id, fluxo.versao]);
+  async function salvarAlvo() {
+    if (!fluxo.versao) return;
+    setSalvando(true);
+    setErroAlvo(null);
+    try {
+      const resposta = await fontes.definirAlvo(canal, fluxo.fluxo_id, fluxo.versao, valorAlvo === "" ? null : (valorAlvo as MetricaAlvo));
+      aoSalvarAlvo(resposta);
+    } catch (erro) {
+      setValorAlvo(guardado);
+      setErroAlvo(mensagemDeErro(erro, "Não foi possível salvar a métrica-alvo."));
+    } finally {
+      setSalvando(false);
+    }
+  }
+  const metricaAlvo: MetricaPublico = fluxo.metrica_alvo_efetiva ?? "views_d7";
+  const { nome: nomeAlvo, unidade: unidadeAlvo, formatar: formatarAlvo } = ROTULOS_METRICA[metricaAlvo];
+  const medianaAlvo = medianaPublico(fluxo, metricaAlvo);
+  type LinhaPublico = { chave: string; video: string; valor: number };
+  const temasAlvo = new Map(fluxo.pontos.map((p) => [p.run_id, p.tema]));
+  const linhasAlvo: LinhaPublico[] = fluxo.publico.pontos.flatMap((p) => {
+    const v = valorDoPonto(p, metricaAlvo);
+    return v === null ? [] : [{ chave: p.video_id, video: temasAlvo.get(p.run_id) ?? p.video_id, valor: paraExibicao(metricaAlvo, v) }];
+  });
+  const colunasAlvo: ColunaTabela<LinhaPublico>[] = [
+    { id: "video", titulo: "Vídeo", valor: (l) => l.video },
+    { id: "valor", titulo: unidadeAlvo, numerica: true, valor: (l) => l.valor, celula: (l) => formatarAlvo(l.valor) },
+  ];
   const titulo = useRef<HTMLHeadingElement>(null);
   const chave = chaveDe(fluxo);
   useEffect(() => {
@@ -403,6 +509,24 @@ function Detalhe({ canal, fluxo, versoes, fuso, aoFechar, focar }: {
           <span>{ROTULO_ORIGEM[v.origem]}</span>
         </li>)}
       </ul>
+    </div>
+
+    <div className="fluxos-detalhe-bloco">
+      <h3>Métrica-alvo</h3>
+      <div className="fluxos-detalhe-alvo">
+        <label className="filtro-painel">
+          <span className="filtro-rotulo">Métrica-alvo</span>
+          <select value={valorAlvo} onChange={(e) => setValorAlvo(e.target.value)} disabled={salvando || !fluxo.versao}>
+            <option value="">Do código</option>
+            {METRICAS_ALVO.map((m) => <option key={m} value={m}>{ROTULO_CURTO_METRICA[m]}</option>)}
+          </select>
+        </label>
+        <button type="button" className="btn btn-sm" disabled={salvando || !fluxo.versao || valorAlvo === guardado} onClick={() => void salvarAlvo()}>
+          Salvar métrica-alvo</button>
+      </div>
+      {erroAlvo && <p className="insight-alert" role="alert">{erroAlvo}</p>}
+      <p className="fluxos-detalhe-vazio">{`Público em ${nomeAlvo} · ${medianaAlvo.mediana === null ? "sem mediana" : `mediana ${formatarAlvo(paraExibicao(metricaAlvo, medianaAlvo.mediana))}`} · n=${medianaAlvo.amostra}`}</p>
+      <TabelaDados colunas={colunasAlvo} linhas={linhasAlvo} chave={(l) => l.chave} legenda={`Público de ${nomeDoFluxo(fluxo)} na métrica-alvo`} vazio="Nenhum vídeo com a métrica lida."/>
     </div>
 
     <div className="fluxos-detalhe-bloco">

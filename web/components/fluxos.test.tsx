@@ -361,3 +361,170 @@ describe("Fluxos", () => {
     expect(icone("fluxos")).not.toBe(icone("fila"));
   });
 });
+
+
+// ---------------------------------------------------------------- Projeto 5: público por métrica, retenção e alvo
+
+const VALS = (v: Partial<Record<string, number | null>>) => ({
+  views_d7: null, percentual_assistido: null, retencao_abertura: null, comentarios_mil: null, curtidas_mil: null, inscritos_mil: null, ...v,
+});
+const MET = (amostra: number, mediana: number | null) => ({ amostra, mediana, mediana_canal: 2, razao: null });
+const curva = (de: number, ate: number) => Array.from({ length: 100 }, (_, i) => de + ((ate - de) * i) / 99);
+
+const ALVO = fluxo("comentarios", "Comentários", {
+  versoes_do_fluxo: 1, metrica_alvo: null, metrica_alvo_efetiva: "comentarios_mil",
+  producao: { gerados: 9, concluidos: 9 },
+  pontos: [ponto("a1"), ponto("a2"), ponto("a3")],
+  publico: {
+    d7: {
+      amostra: 3, mediana: 50, mediana_canal: 40, razao: 1.25, pct_mediana: null,
+      metricas: {
+        percentual_assistido: MET(3, 41), comentarios_mil: MET(3, 3.0), curtidas_mil: MET(3, 9), inscritos_mil: MET(3, 1),
+      },
+    },
+    d28: BLOCO_VAZIO, confianca_maxima: "media",
+    abertura: MET(3, 0.8),
+    pontos: [
+      { run_id: "a1", video_id: "w1", views_d7: 40, publicado_em: "2026-11-20T12:00:00Z", valores: VALS({ views_d7: 40, percentual_assistido: 40, comentarios_mil: 2.5, retencao_abertura: 0.7 }) },
+      { run_id: "a2", video_id: "w2", views_d7: 50, publicado_em: "2026-11-21T12:00:00Z", valores: VALS({ views_d7: 50, percentual_assistido: 41, comentarios_mil: 3, retencao_abertura: 0.8 }) },
+      { run_id: "a3", video_id: "w3", views_d7: 60, publicado_em: "2026-11-22T12:00:00Z", valores: VALS({ views_d7: 60, percentual_assistido: 42, comentarios_mil: 3.5, retencao_abertura: 0.9 }) },
+    ],
+  },
+});
+const SEM_VALOR = fluxo("sem", "Sem valor", {
+  producao: { gerados: 2, concluidos: 2 },
+  publico: {
+    d7: { ...BLOCO_VAZIO, metricas: {} }, d28: BLOCO_VAZIO, confianca_maxima: "baixa", abertura: MET(0, null),
+    pontos: [{ run_id: "s1", video_id: "z1", views_d7: 10, publicado_em: null, valores: VALS({ views_d7: 10 }) }],
+  },
+});
+const CANAL_M = {
+  mediana_d7: 40, n_d7: 9,
+  metricas: {
+    views_d7: NM(40, 9), percentual_assistido: NM(38, 9), retencao_abertura: NM(0.75, 9),
+    comentarios_mil: NM(2, 9), curtidas_mil: NM(8, 9), inscritos_mil: NM(null, 2),
+  },
+};
+const COM_RETENCAO = (fluxos: FluxoAnalise[], extra: Partial<AnaliseFluxos> = {}) => analise({
+  fluxos, canal: CANAL_M,
+  retencao: {
+    canal: { n: 9, mediana: curva(1, 0.4) },
+    fluxos: {
+      "comentarios:e3b0c44298fc": { n: 3, mediana: curva(1, 0.5) },
+      "sem:e3b0c44298fc": { n: 2, mediana: null, videos: [{ video_id: "z1", pontos: curva(1, 0.3) }, { video_id: "z2", pontos: curva(1, 0.6) }] },
+    },
+  },
+  ...extra,
+});
+
+describe("Fluxos: público por métrica", () => {
+  it("o seletor começa na métrica-alvo efetiva do fluxo escolhido e troca título, pontos, referência e tabela", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]))} agora={AGORA} />);
+    const painel = await screen.findByRole("region", { name: "Público: comentários por mil views nos 7 primeiros dias" });
+    const seletor = within(painel).getByLabelText("Métrica") as HTMLSelectElement;
+    expect(seletor.value).toBe("comentarios_mil");
+    expect(Array.from(seletor.options).map((o) => o.value)).toEqual(
+      ["views_d7", "percentual_assistido", "retencao_abertura", "comentarios_mil", "curtidas_mil", "inscritos_mil"]);
+    expect(painel.textContent).toContain("Mediana: 3,0 por mil");
+    await user.selectOptions(seletor, "percentual_assistido");
+    const outro = screen.getByRole("region", { name: "Público: % assistido nos 7 primeiros dias" });
+    expect(outro.textContent).toContain("mediana 41%");
+    expect(outro.textContent).toContain("mediana dos longos do canal");
+    await user.click(within(outro).getByRole("button", { name: "Ver como tabela" }));
+    const tabela = within(outro).getByRole("table");
+    expect(within(tabela).getByText("42%")).not.toBeNull();
+    expect(within(tabela).queryByText("60")).toBeNull();
+  });
+
+  it("abertura aparece em percentual", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO]))} agora={AGORA} />);
+    const painel = await screen.findByRole("region", { name: /^Público:/ });
+    await user.selectOptions(within(painel).getByLabelText("Métrica"), "retencao_abertura");
+    const novo = screen.getByRole("region", { name: "Público: retenção na abertura" });
+    expect(novo.textContent).toContain("mediana 80%");
+  });
+
+  it("fluxo sem valor na métrica aparece com sem dados e sem ponto", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]))} agora={AGORA} />);
+    const painel = await screen.findByRole("region", { name: /^Público:/ });
+    await user.selectOptions(within(painel).getByLabelText("Métrica"), "percentual_assistido");
+    const novo = screen.getByRole("region", { name: "Público: % assistido nos 7 primeiros dias" });
+    expect(within(novo).getByText("sem dados")).not.toBeNull();
+  });
+});
+
+describe("Fluxos: retenção por fluxo", () => {
+  it("fluxo com mediana: série em destaque e a do canal em neutro; tabela com passos de 10", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]))} agora={AGORA} />);
+    const painel = await screen.findByRole("region", { name: "Retenção por fluxo" });
+    expect(painel.innerHTML).toContain("var(--mark)");
+    expect(painel.innerHTML).toContain("var(--mark-neutral)");
+    expect(painel.textContent).toContain("% do vídeo");
+    await user.click(within(painel).getByRole("button", { name: "Ver como tabela" }));
+    const linhas = within(within(painel).getByRole("table")).getAllByRole("row");
+    expect(linhas).toHaveLength(11);
+    expect(linhas[1].textContent).toContain("10%");
+    expect(linhas[10].textContent).toContain("100%");
+  });
+
+  it("fluxo com 2 vídeos: duas curvas finas e nenhuma mediana", async () => {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]))} agora={AGORA} />);
+    const painel = await screen.findByRole("region", { name: "Retenção por fluxo" });
+    await user.selectOptions(within(painel).getByLabelText("Fluxo"), "sem:e3b0c44298fc");
+    expect(painel.textContent).toContain("2 vídeos");
+    expect(painel.textContent).toContain("sem mediana");
+    await user.click(within(painel).getByRole("button", { name: "Ver como tabela" }));
+    const cab = within(within(painel).getByRole("table")).getAllByRole("columnheader").map((c) => c.textContent);
+    expect(cab.some((c) => c?.includes("z1"))).toBe(true);
+    expect(cab.some((c) => c?.includes("z2"))).toBe(true);
+    expect(cab.some((c) => /Mediana do fluxo/.test(c ?? ""))).toBe(false);
+  });
+
+  it("não existe no Short", async () => {
+    render(<Fluxos canal="c1" fontes={fontesCom(analise({ formato: "short", retencao: null }))} agora={AGORA} />);
+    await screen.findByText("Shorts gerados");
+    expect(screen.queryByRole("region", { name: "Retenção por fluxo" })).toBeNull();
+  });
+});
+
+describe("Fluxos: métrica-alvo no detalhe", () => {
+  async function abrir(fontes: ReturnType<typeof fontesCom>) {
+    const user = userEvent.setup();
+    render(<Fluxos canal="c1" fontes={fontes} agora={AGORA} />);
+    const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
+    await user.click(within(tabela).getByRole("button", { name: "Comentários" }));
+    return { user, detalhe: screen.getByTestId("fluxos-selecionado") };
+  }
+
+  it("salvar chama definirAlvo, atualiza a tela e o público do detalhe abre na métrica-alvo", async () => {
+    const fontes = fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]));
+    const definirAlvo = vi.fn().mockResolvedValue({ fluxo_id: "comentarios", versao: "e3b0c44298fc", metrica_alvo: "views_d7", metrica_alvo_efetiva: "views_d7" });
+    (fontes as unknown as { definirAlvo: unknown }).definirAlvo = definirAlvo;
+    const { user, detalhe } = await abrir(fontes);
+    const alvo = within(detalhe).getByLabelText("Métrica-alvo") as HTMLSelectElement;
+    expect(alvo.value).toBe("");
+    expect(Array.from(alvo.options).map((o) => o.textContent)).toContain("Do código");
+    expect(Array.from(alvo.options)).toHaveLength(6);
+    expect(within(detalhe).getByText(/comentários por mil views nos 7 primeiros dias/)).not.toBeNull();
+    await user.selectOptions(alvo, "views_d7");
+    await user.click(within(detalhe).getByRole("button", { name: "Salvar métrica-alvo" }));
+    expect(definirAlvo).toHaveBeenCalledWith("c1", "comentarios", "e3b0c44298fc", "views_d7");
+    await waitFor(() => expect(within(screen.getByTestId("fluxos-selecionado")).getByLabelText("Métrica-alvo")).toHaveProperty("value", "views_d7"));
+    expect(within(screen.getByRole("region", { name: /^Público:/ })).getByLabelText("Métrica")).toHaveProperty("value", "views_d7");
+  });
+
+  it("falha mostra a mensagem e mantém o valor anterior", async () => {
+    const fontes = fontesCom(COM_RETENCAO([ALVO, SEM_VALOR]));
+    (fontes as unknown as { definirAlvo: unknown }).definirAlvo = vi.fn().mockRejectedValue(new Error("rede caiu"));
+    const { user, detalhe } = await abrir(fontes);
+    await user.selectOptions(within(detalhe).getByLabelText("Métrica-alvo"), "views_d7");
+    await user.click(within(detalhe).getByRole("button", { name: "Salvar métrica-alvo" }));
+    expect((await within(detalhe).findByRole("alert")).textContent).toContain("Não foi possível salvar a métrica-alvo");
+    expect((within(detalhe).getByLabelText("Métrica-alvo") as HTMLSelectElement).value).toBe("");
+  });
+});

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  METRICAS_PUBLICO, ROTULOS_METRICA, seriesRetencao, medianaPublico, canalDaMetrica,
   amostraPequena, COR_GRUPO_ETAPA, fontesFluxos, itensNotas, linhasEtapas, linhasPublico, linhasRodadas,
   nomeDoFluxo, ROTULO_DIMENSAO, ROTULO_GRUPO_ETAPA, rotuloFalha, type FluxoAnalise,
 } from "./fluxos";
@@ -197,5 +198,74 @@ describe("fontesFluxos.analise", () => {
     expect(p.get("ate")).toBe("2026-12-04");
     expect(p.get("de")).toBe("2026-11-05");
     expect(p.get("autor")).toBe("mente");
+  });
+});
+
+
+describe("métricas de público", () => {
+  const vals = (v: object) => ({ views_d7: null, percentual_assistido: null, retencao_abertura: null, comentarios_mil: null, curtidas_mil: null, inscritos_mil: null, ...v });
+  const m = (amostra: number, mediana: number | null) => ({ amostra, mediana, mediana_canal: null, razao: null });
+  const comValores = fluxo({
+    publico: {
+      d7: { ...D_VAZIO, amostra: 3, mediana: 120, metricas: { percentual_assistido: m(3, 40), comentarios_mil: m(3, 3), curtidas_mil: m(0, null), inscritos_mil: m(0, null) } },
+      d28: D_VAZIO, confianca_maxima: "media", abertura: m(3, 1.22),
+      pontos: [
+        { run_id: "r1", video_id: "vid1", views_d7: 100, publicado_em: null, valores: vals({ views_d7: 100, comentarios_mil: 3, retencao_abertura: 1.22 }) },
+        { run_id: "r2", video_id: "vid2", views_d7: 140, publicado_em: null, valores: vals({ views_d7: 140 }) },
+      ],
+    },
+  });
+
+  it("a lista e os rótulos seguem a ordem fixa", () => {
+    expect([...METRICAS_PUBLICO]).toEqual(["views_d7", "percentual_assistido", "retencao_abertura", "comentarios_mil", "curtidas_mil", "inscritos_mil"]);
+    expect(ROTULOS_METRICA.comentarios_mil.formatar(3)).toBe("3,0 por mil");
+    expect(ROTULOS_METRICA.retencao_abertura.formatar(122)).toBe("122%");
+  });
+
+  it("linhasPublico usa valores[metrica], ignora ponto nulo e põe a mediana da métrica", () => {
+    const [l] = linhasPublico([comValores], "America/Sao_Paulo", "comentarios_mil");
+    expect(l.pontos.map((p) => p.valor)).toEqual([3]);
+    expect(l.mediana).toBe(3);
+    const [a] = linhasPublico([comValores], "America/Sao_Paulo", "retencao_abertura");
+    expect(a.pontos[0].valor).toBe(122);
+    expect(a.mediana).toBe(122);
+  });
+
+  it("sem valor na métrica: sem ponto, sem mediana e nota sem dados", () => {
+    const [l] = linhasPublico([comValores], "America/Sao_Paulo", "inscritos_mil");
+    expect(l.pontos).toEqual([]);
+    expect(l.mediana).toBeNull();
+    expect(l.nota).toBe("sem dados");
+  });
+
+  it("amostra abaixo de 3 nunca vira mediana", () => {
+    expect(medianaPublico(comValores, "curtidas_mil")).toEqual({ mediana: null, amostra: 0 });
+    const dois = fluxo({ publico: { ...comValores.publico, d7: { ...comValores.publico.d7, metricas: { comentarios_mil: m(2, 3) } } } });
+    const [l] = linhasPublico([dois], "America/Sao_Paulo", "comentarios_mil");
+    expect(l.mediana).toBeNull();
+  });
+
+  it("a referência do canal só vale com mediana", () => {
+    const canal = { mediana_d7: 5, n_d7: 3, metricas: { views_d7: { mediana: 7, n: 4 }, inscritos_mil: { mediana: null, n: 2 } } } as never;
+    expect(canalDaMetrica(canal, "views_d7")).toEqual({ mediana: 7, n: 4 });
+    expect(canalDaMetrica(canal, "inscritos_mil")).toBeNull();
+  });
+});
+
+describe("seriesRetencao", () => {
+  const curva = (v: number) => Array.from({ length: 100 }, () => v);
+  const f = fluxo();
+  it("mediana do fluxo em destaque e a do canal em neutro", () => {
+    const r = seriesRetencao({ canal: { n: 9, mediana: curva(0.4) }, fluxos: { "padrao:abcdef1234567890": { n: 3, mediana: curva(0.5) } } }, f);
+    expect(r.series.map((s) => [s.id, s.cor, !!s.fina])).toEqual([["canal", "var(--mark-neutral)", false], ["fluxo", "var(--mark)", false]]);
+  });
+  it("com menos de 3 vídeos desenha as curvas finas e nenhuma mediana", () => {
+    const r = seriesRetencao({ canal: { n: 2, mediana: null }, fluxos: { "padrao:abcdef1234567890": { n: 2, mediana: curva(0.5), videos: [{ video_id: "a", pontos: curva(0.3) }, { video_id: "b", pontos: curva(0.6) }] } } }, f);
+    expect(r.series.map((s) => [s.id, !!s.fina])).toEqual([["video:a", true], ["video:b", true]]);
+  });
+  it("fluxo sem chave é n=0 e sem séries do fluxo", () => {
+    const r = seriesRetencao({ canal: { n: 9, mediana: curva(0.4) }, fluxos: {} }, f);
+    expect(r.nFluxo).toBe(0);
+    expect(r.series.map((s) => s.id)).toEqual(["canal"]);
   });
 });

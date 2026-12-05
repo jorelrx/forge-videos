@@ -338,6 +338,26 @@ def embalar(
     justifica derrubar a etapa, mas um modelo que erra duas vezes não vai
     acertar na terceira — e cada tentativa gasta cota.
     """
+    embalagem, _tentativa, _avisos = embalar_com_relatorio(
+        model, roteiro, citacoes, aviso_ia=aviso_ia, run_dir=run_dir,
+        diretrizes_editoriais=diretrizes_editoriais, termos_publico=termos_publico,
+        perfil=perfil,
+    )
+    return embalagem
+
+
+def embalar_com_relatorio(
+    model,
+    roteiro: Roteiro,
+    citacoes: list[Citacao],
+    *,
+    aviso_ia: bool = True,
+    run_dir: Path | None = None,
+    diretrizes_editoriais: str = "",
+    termos_publico: list[str] | None = None,
+    perfil: PerfilFormato = PERFIL_LONGO,
+) -> tuple[Embalagem, int, dict[str, int]]:
+    """Como `embalar`, e devolve também a tentativa que passou e os avisos por código."""
     fontes = fontes_da_descricao(citacoes)
     # Sem thumbnail, capítulos e comentário fixado no perfil, a proposta é a curta.
     curta = not (perfil.thumbnail or perfil.capitulos or perfil.comentario_fixado)
@@ -368,7 +388,11 @@ def embalar(
                 "Embalagem aprovada", tentativa=tentativa,
                 avisos=len(report.findings), capitulos=len(embalagem.capitulos),
             )
-            return embalagem
+            avisos: dict[str, int] = {}
+            for achado in report.findings:
+                if not achado.serious:
+                    avisos[achado.code] = avisos.get(achado.code, 0) + 1
+            return embalagem, tentativa, avisos
         logger.warning(
             "Embalagem reprovada", tentativa=tentativa, achados=sorted(report.codes),
         )
@@ -416,5 +440,5 @@ def gravar_embalagem(run_dir: Path, embalagem: Embalagem) -> tuple[Path, Path]:
 
 __all__ = [
     "AVISO_IA", "EmbalagemReprovada", "aplicar_musica", "aplicar_tempos_reais", "comentario_fixado", "embalar",
-    "estimar_capitulos", "fontes_da_descricao", "gravar_embalagem", "montar_descricao",
+    "embalar_com_relatorio", "estimar_capitulos", "fontes_da_descricao", "gravar_embalagem", "montar_descricao",
 ]

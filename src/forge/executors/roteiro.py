@@ -315,13 +315,20 @@ class ScriptExecutor(StageImplementation):
             for finding in report.findings
             if finding.serious
         ]
+        # Os avisos não bloqueiam e não entram em `findings`; ficam só nas
+        # métricas, por código, para a análise por fluxo contá-los depois.
+        avisos: dict[str, int] = {}
+        for finding in report.findings:
+            if not finding.serious:
+                avisos[finding.code] = avisos.get(finding.code, 0) + 1
+        metrics = {**report.metrics, "avisos": avisos}
         if not report.approved:
             return GateResult(
                 approved=False, code="script_gate_failed", findings=findings,
-                metrics=report.metrics,
+                metrics=metrics,
             )
         return GateResult(
-            approved=True, code="script_approved", metrics=report.metrics,
+            approved=True, code="script_approved", metrics=metrics,
         )
 
 

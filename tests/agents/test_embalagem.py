@@ -508,3 +508,19 @@ def test_termos_do_publico_dedup_e_limite():
     assert termos_do_publico(resumo) == ["Estoicismo", "calma", "paz", "foco"]
     assert termos_do_publico(resumo, maximo=2) == ["Estoicismo", "calma"]
     assert termos_do_publico({}) == []
+
+
+def test_embalar_com_relatorio_devolve_tentativa_e_avisos(monkeypatch, roteiro_longo):
+    from forge.agents import embalagem
+    from forge.agents.embalagem import embalar_com_relatorio
+
+    longo = _proposta().titulos[:2] + [TituloProposto(texto="x" * 80, angulo="a")]
+    limite = _proposta().titulos[:2] + [TituloProposto(texto="Y" + "y" * 64, angulo="a")]
+    respostas = [_proposta(titulos=longo), _proposta(titulos=limite)]
+    monkeypatch.setattr(embalagem, "invoke_structured", lambda *a, **k: respostas.pop(0))
+
+    pronta, tentativa, avisos = embalar_com_relatorio(object(), roteiro_longo(), CITACOES)
+
+    assert tentativa == 2
+    assert avisos == {"titulo_longo_aviso": 1}
+    assert pronta.titulos

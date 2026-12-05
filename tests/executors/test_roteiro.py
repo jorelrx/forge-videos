@@ -301,3 +301,63 @@ def test_execute_do_derivado_repassa_proposta_e_tema_de_origem(tmp_path, monkeyp
     executor.execute(context, executor.prepare(context), lambda **event: None)
     assert captured["proposta_short"] == proposta
     assert captured["origem_tema"] == "Medo"
+
+
+def _relatorio_com_avisos(aprovado: bool):
+    from forge.services.qualidade_roteiro import GateFinding as Achado, ScriptGateReport
+
+    achados = [
+        Achado(code="aberturas_parecidas_aviso", message="a", severity="aviso"),
+        Achado(code="aberturas_parecidas_aviso", message="b", severity="aviso"),
+        Achado(code="frase_longa_aviso", message="c", severity="aviso"),
+    ]
+    if not aprovado:
+        achados.append(Achado(code="frase_longa", message="g", section="Fecho"))
+    return ScriptGateReport(
+        approved=aprovado, serious_count=0 if aprovado else 1, findings=achados,
+        metrics={"sections_ok": 9},
+    )
+
+
+def _validar_com_relatorio(tmp_path, monkeypatch, relatorio):
+    monkeypatch.setattr("forge.executors.roteiro.conferir_roteiro", lambda *a, **k: relatorio)
+    executor = ScriptExecutor(settings=Settings(_env_file=None))
+    executor._roteiro = Roteiro(tema="Tema", tese="Tese", secoes=[Secao(nome="Gancho", conteudo="x")])
+    context = _snapshot(tmp_path)
+    result = StageExecutionResult(current_items=1, total_items=1)
+    return executor.validate(context, executor.prepare(context), result)
+
+
+def test_validate_aprovado_guarda_avisos_por_codigo_nas_metricas(tmp_path, monkeypatch):
+    gate = _validar_com_relatorio(tmp_path, monkeypatch, _relatorio_com_avisos(True))
+    assert gate.approved
+    assert gate.metrics["avisos"] == {"aberturas_parecidas_aviso": 2, "frase_longa_aviso": 1}
+    assert gate.metrics["sections_ok"] == 9
+    assert gate.findings == []
+
+
+def test_validate_reprovado_mantem_graves_em_findings_e_avisos_nas_metricas(tmp_path, monkeypatch):
+    gate = _validar_com_relatorio(tmp_path, monkeypatch, _relatorio_com_avisos(False))
+    assert not gate.approved
+    assert [f.code for f in gate.findings] == ["frase_longa"]
+    assert gate.metrics["avisos"] == {"aberturas_parecidas_aviso": 2, "frase_longa_aviso": 1}
+
+
+def test_validate_sem_aviso_leva_avisos_vazio(tmp_path, monkeypatch):
+    from forge.services.qualidade_roteiro import ScriptGateReport
+
+    relatorio = ScriptGateReport(approved=True, serious_count=0, findings=[], metrics={})
+    gate = _validar_com_relatorio(tmp_path, monkeypatch, relatorio)
+    assert gate.metrics["avisos"] == {}
+
+
+def test_resultado_do_roteiro_atravessa_o_processo_filho_sem_invalid_event(tmp_path, monkeypatch):
+    import json
+
+    from forge.domain.execucao import StageChildResult
+
+    gate = _validar_com_relatorio(tmp_path, monkeypatch, _relatorio_com_avisos(True))
+    resultado = StageChildResult(current_items=1, total_items=1, gate=gate)
+    linha = json.dumps(resultado.model_dump(mode="json"))
+    lido = StageChildResult.model_validate(json.loads(linha))
+    assert lido.gate.metrics["avisos"] == {"aberturas_parecidas_aviso": 2, "frase_longa_aviso": 1}

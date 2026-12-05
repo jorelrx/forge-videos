@@ -268,7 +268,7 @@ def test_run_short_repassa_perfil_e_alvo_aos_agentes(tmp_path, scripted, monkeyp
         vistos["embalar"] = kwargs
         raise RuntimeError("parar aqui")
 
-    monkeypatch.setattr("forge.executors.plano_midia.embalar", embalar_falso)
+    monkeypatch.setattr("forge.executors.plano_midia.embalar_com_relatorio", embalar_falso)
     with pytest.raises(RuntimeError, match="parar aqui"):
         _executor(scripted(), midia_alvo_segundos=15).run(snapshot, lambda **event: None)
     assert vistos["embalar"]["perfil"] is PERFIL_SHORT
@@ -280,8 +280,8 @@ def test_run_short_repassa_perfil_e_alvo_aos_agentes(tmp_path, scripted, monkeyp
         return PlanoMidia(blocos=[], beats=[])
 
     monkeypatch.setattr(
-        "forge.executors.plano_midia.embalar", lambda *a, **k: Embalagem(
-            formato="short", titulos=[], descricao="d",
+        "forge.executors.plano_midia.embalar_com_relatorio", lambda *a, **k: (
+            Embalagem(formato="short", titulos=[], descricao="d"), 1, {},
         ),
     )
     monkeypatch.setattr("forge.executors.plano_midia.planejar_midia", planejar_falso)
@@ -331,11 +331,11 @@ def test_short_com_revisao_editorial_nunca_renderiza_previa_da_abertura(
 
     def embalar_espiao(model, roteiro, citacoes, **kwargs):
         vistos["embalar"] = kwargs.get("diretrizes_editoriais", "")
-        from forge.agents.embalagem import embalar
-        return embalar(model, roteiro, citacoes, **kwargs)
+        from forge.agents.embalagem import embalar_com_relatorio
+        return embalar_com_relatorio(model, roteiro, citacoes, **kwargs)
 
     monkeypatch.setattr("forge.executors.plano_midia.renderizar_abertura", renderizar)
-    monkeypatch.setattr("forge.executors.plano_midia.embalar", embalar_espiao)
+    monkeypatch.setattr("forge.executors.plano_midia.embalar_com_relatorio", embalar_espiao)
     model = scripted(structured=[
         _proposta_short(),
         *(BeatsDaSecao(beats=[BeatProposto(bloco_id=f"b00{n}", prompt=f"scene {n}")])
@@ -372,3 +372,49 @@ def test_longo_com_revisao_editorial_continua_renderizando_a_previa(
     assert result.gate.approved, result.gate
     assert len(chamadas) == 1
     assert (snapshot.run_dir / "video" / "midia-abertura-base.json").is_file()
+
+
+def test_gate_aprovado_leva_tentativa_e_avisos_da_embalagem(tmp_path, scripted):
+    snapshot = _snapshot(tmp_path)
+    limite = _proposta("Y" + "y" * 64)
+    model = scripted(structured=[_proposta("x" * 80), limite, *_beats()])
+
+    result = _executor(model).run(snapshot, lambda **event: None)
+
+    assert result.gate.approved, result.gate
+    assert result.gate.metrics["embalagem_tentativas"] == 2
+    assert result.gate.metrics["embalagem_avisos"] == {"titulo_longo_aviso": 1, "comentario_sem_pergunta": 1}
+    assert result.gate.findings == []
+
+
+def test_resultado_do_plano_atravessa_o_processo_filho_sem_invalid_event(tmp_path, scripted):
+    from forge.domain.execucao import StageChildResult
+
+    snapshot = _snapshot(tmp_path)
+    model = scripted(structured=[_proposta("Y" + "y" * 64), *_beats()])
+
+    result = _executor(model).run(snapshot, lambda **event: None)
+
+    filho = StageChildResult(
+        current_items=result.current_items, total_items=result.total_items, gate=result.gate,
+    )
+    lido = StageChildResult.model_validate(json.loads(json.dumps(filho.model_dump(mode="json"))))
+    assert lido.gate.metrics["embalagem_avisos"] == {"titulo_longo_aviso": 1, "comentario_sem_pergunta": 1}
+
+
+def test_plano_reaproveitado_nao_leva_metricas_de_embalagem(tmp_path, scripted, monkeypatch):
+    monkeypatch.setattr(
+        "forge.executors.plano_midia.renderizar_abertura", lambda *a, **k: [],
+    )
+    snapshot = _com_revisao(_snapshot(tmp_path))
+    primeiro = _executor(scripted(structured=[_proposta(), *_beats()]))
+    primeiro.run(snapshot, lambda **event: None)
+    reaproveitando = snapshot.model_copy(update={
+        "config_snapshot": {**snapshot.config_snapshot, "reusar_plano_abertura": True},
+    })
+
+    result = _executor(scripted()).run(reaproveitando, lambda **event: None)
+
+    assert result.gate.approved, result.gate
+    assert "embalagem_tentativas" not in result.gate.metrics
+    assert "embalagem_avisos" not in result.gate.metrics

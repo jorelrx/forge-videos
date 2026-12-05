@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from forge.agents.embalagem import (
-    EmbalagemReprovada, embalar, gravar_embalagem, termos_do_publico,
+    EmbalagemReprovada, embalar_com_relatorio, gravar_embalagem, termos_do_publico,
 )
 from forge.agents.midia import (
     CoberturaInsuficiente,
@@ -196,6 +196,8 @@ class MediaPlanExecutor(StageImplementation):
         self._work_item_plans: list[WorkItemPlan] = []
         self._pre_gate: GateResult | None = None
         self._estado_demanda = "desligada"
+        self._embalagem_tentativa: int | None = None
+        self._embalagem_avisos: dict[str, int] = {}
 
     @property
     def work_item_plans(self) -> list[WorkItemPlan]:
@@ -275,6 +277,8 @@ class MediaPlanExecutor(StageImplementation):
         self._work_item_plans = []
         self._pre_gate = None
         self._estado_demanda = "desligada"
+        self._embalagem_tentativa = None
+        self._embalagem_avisos = {}
         # Tudo daqui em diante lê as settings do perfil da run: no Short, o alvo
         # de mídia e as dimensões da imagem mudam; no longo, ficam como estão.
         settings = context.perfil.aplicar(self.settings)
@@ -425,7 +429,7 @@ class MediaPlanExecutor(StageImplementation):
         termos, self._estado_demanda = demanda_da_run(context.run_dir, roteiro.tema, settings)
         if termos:
             diretrizes["termos_publico"] = termos
-        embalagem = embalar(
+        embalagem, self._embalagem_tentativa, self._embalagem_avisos = embalar_com_relatorio(
             model, roteiro, citacoes_da_run(context.run_dir, roteiro),
             aviso_ia=settings.aviso_ia, run_dir=context.run_dir, perfil=perfil, **diretrizes,
         )
@@ -544,11 +548,17 @@ class MediaPlanExecutor(StageImplementation):
                     ),
                 )
             )
+        metrics: dict = {"blocks": len(plano.blocos), "beats": len(plano.beats)}
+        # Só quando a embalagem rodou nesta execução: o plano reaproveitado
+        # não passa por ela, e a ausência da chave diz isso.
+        if self._embalagem_tentativa is not None:
+            metrics["embalagem_tentativas"] = self._embalagem_tentativa
+            metrics["embalagem_avisos"] = dict(self._embalagem_avisos)
         return GateResult(
             approved=True,
             code="media_plan_approved",
             findings=avisos,
-            metrics={"blocks": len(plano.blocos), "beats": len(plano.beats)},
+            metrics=metrics,
         )
 
 

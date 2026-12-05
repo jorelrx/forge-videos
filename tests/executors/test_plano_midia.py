@@ -37,7 +37,8 @@ def embalagem_pronta(monkeypatch):
         fontes=["Obra"],
     )
     monkeypatch.setattr(
-        "forge.executors.plano_midia.embalar", lambda *args, **kwargs: pronta,
+        "forge.executors.plano_midia.embalar_com_relatorio",
+        lambda *args, **kwargs: (pronta, 1, {}),
     )
     return pronta
 
@@ -205,8 +206,8 @@ def test_plano_midia_grava_e_reusa_demanda_json(tmp_path, monkeypatch, scripted,
     settings = _com_demanda(monkeypatch, tmp_path, resumo, chamadas)
     termos_vistos = []
     monkeypatch.setattr(
-        "forge.executors.plano_midia.embalar",
-        lambda *a, **k: termos_vistos.append(k.get("termos_publico")) or embalagem_pronta,
+        "forge.executors.plano_midia.embalar_com_relatorio",
+        lambda *a, **k: termos_vistos.append(k.get("termos_publico")) or (embalagem_pronta, 1, {}),
     )
 
     snapshot, result = _rodar(tmp_path, scripted, settings)

@@ -1,4 +1,5 @@
 import React from "react";
+import { hrefReferencia, regexIds, type Referencia } from "../lib/mente-porque";
 
 /**
  * Texto da Mente com o markdown mínimo que ela escreve: parágrafos, quebras de
@@ -8,11 +9,31 @@ import React from "react";
 
 const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
 
-function inline(texto: string): React.ReactNode[] {
+interface Refs { canal: string; mapa: Map<string, Referencia> }
+
+/** Troca os ids resolvidos por link com o título; o resto segue texto. */
+function comLinks(texto: string, refs: Refs | undefined): React.ReactNode {
+  if (!refs || refs.mapa.size === 0) return texto;
+  const saida: React.ReactNode[] = [];
+  let fim = 0;
+  for (const m of texto.matchAll(regexIds())) {
+    const r = refs.mapa.get(m[0]);
+    if (!r) continue;
+    const ini = m.index ?? 0;
+    if (ini > fim) saida.push(texto.slice(fim, ini));
+    saida.push(<a key={ini} href={hrefReferencia(refs.canal, r)} title={r.id}>{r.titulo}</a>);
+    fim = ini + m[0].length;
+  }
+  if (saida.length === 0) return texto;
+  if (fim < texto.length) saida.push(texto.slice(fim));
+  return saida;
+}
+
+function inline(texto: string, refs?: Refs): React.ReactNode[] {
   return texto.split(INLINE).map((parte, i) => {
-    if (parte.startsWith("**") && parte.endsWith("**") && parte.length > 4) return <strong key={i}>{parte.slice(2, -2)}</strong>;
-    if (parte.startsWith("`") && parte.endsWith("`") && parte.length > 2) return <code key={i}>{parte.slice(1, -1)}</code>;
-    return parte;
+    if (parte.startsWith("**") && parte.endsWith("**") && parte.length > 4) return <strong key={i}>{comLinks(parte.slice(2, -2), refs)}</strong>;
+    if (parte.startsWith("`") && parte.endsWith("`") && parte.length > 2) return <code key={i}>{comLinks(parte.slice(1, -1), refs)}</code>;
+    return <React.Fragment key={i}>{comLinks(parte, refs)}</React.Fragment>;
   });
 }
 
@@ -46,14 +67,20 @@ function blocos(texto: string): Bloco[] {
   return saida;
 }
 
-export function TextoMente({ texto, className }: { texto: string; className?: string }) {
+export function TextoMente({ texto, className, referencias, canal }: {
+  texto: string;
+  className?: string;
+  referencias?: Map<string, Referencia>;
+  canal?: string;
+}) {
+  const refs = referencias && canal ? { canal, mapa: referencias } : undefined;
   return <div className={className ?? "mente-texto"}>
     {blocos(texto).map((b, i) => {
       if (b.tipo === "p") {
-        return <p key={i}>{b.linhas.map((l, j) => <React.Fragment key={j}>{j > 0 && <br/>}{inline(l)}</React.Fragment>)}</p>;
+        return <p key={i}>{b.linhas.map((l, j) => <React.Fragment key={j}>{j > 0 && <br/>}{inline(l, refs)}</React.Fragment>)}</p>;
       }
       const Lista = b.tipo === "ul" ? "ul" : "ol";
-      return <Lista key={i}>{b.itens.map((item, j) => <li key={j}>{inline(item)}</li>)}</Lista>;
+      return <Lista key={i}>{b.itens.map((item, j) => <li key={j}>{inline(item, refs)}</li>)}</Lista>;
     })}
   </div>;
 }

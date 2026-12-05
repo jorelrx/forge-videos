@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { TextoMente } from "./texto-mente";
 
 function html(texto: string) {
@@ -55,6 +55,19 @@ describe("TextoMente", () => {
 
   it("asteriscos soltos continuam texto", () => {
     expect(html("2 * 3 = 6 e a ** b").textContent).toBe("2 * 3 = 6 e a ** b");
+  });
+});
+
+describe("TextoMente com referências", () => {
+  const mapa = new Map([["9eca060c", { id: "9eca060c", tipo: "run" as const, id_completo: "9eca060c-7017-40b4-9d1a-253c4f496c3c", titulo: "Convite" }]]);
+  it("troca id resolvido por link com título e deixa o resto", () => {
+    render(<TextoMente canal="UC1" texto="Veja run 9eca060c e deadbeef." referencias={mapa}/>);
+    expect(screen.getByRole("link", { name: "Convite" }).getAttribute("title")).toBe("9eca060c");
+    expect(screen.getByText(/deadbeef/)).toBeTruthy();
+  });
+  it("sem as props o id fica texto", () => {
+    render(<TextoMente texto="run 9eca060c"/>);
+    expect(screen.queryByRole("link")).toBeNull();
   });
 });
 

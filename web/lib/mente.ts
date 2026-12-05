@@ -62,6 +62,8 @@ export interface EstadoMente {
   decisoes_pendentes?: number;
   /** Vínculo do dono (o que os ciclos usam) agora: "ok" esconde aviso de conexão antigo. */
   conexao_dono?: "ok" | "reconectar" | "sem_vinculo" | null;
+  /** Vídeo longo mais recente da Mente nos últimos 7 dias; espelha `video_recente` do backend. */
+  video_recente?: import("./mente-porque").VideoRecente | null;
 }
 
 export interface SessaoResumo {
@@ -80,6 +82,8 @@ export interface SessaoResumo {
   erro: string | null;
   iniciada_em: string;
   terminada_em: string | null;
+  /** Vídeos que a sessão gerou, com título. */
+  videos?: { run_id: string; titulo: string }[];
 }
 
 export interface MensagemMente {

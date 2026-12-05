@@ -45,6 +45,8 @@ export interface RunVersao {
   formato: FormatoVideo;
   status: string;
   video_id: string | null;
+  titulo?: string | null;
+  da_mente?: boolean;
 }
 
 export interface VersaoFluxo {

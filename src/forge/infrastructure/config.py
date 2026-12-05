@@ -135,6 +135,9 @@ class Settings(BaseSettings):
     mente_canal_max_fluxos_experimentais: int = Field(3, ge=1)
     mente_canal_max_janelas_atualizacao: int = Field(20, ge=1)
     mente_canal_prazo_atualizacao_s: float = Field(20, gt=0)
+    # Coleta das métricas por vídeo do Analytics: vídeos por coleta e prazo de relógio (segundos).
+    metricas_max_videos_por_coleta: int = Field(30, ge=1)
+    metricas_prazo_s: float = Field(120, gt=0)
     mente_canal_antecedencia_horas: int = Field(12, ge=1)
     # Vídeos longos que a Mente gera por dia local (0 desliga a meta); o ciclo
     # diário que fecha sem o vídeo do dia falha com `sem_video_do_dia`.

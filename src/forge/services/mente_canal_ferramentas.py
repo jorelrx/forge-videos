@@ -40,6 +40,7 @@ from forge.repositories.catalogo_canal import obter, pagina
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.operacao import OperacaoRepository
+from forge.services.analise_fluxos import analise_compacta, analise_do_canal
 from forge.services.atividades import faixa_de_dias_locais
 from forge.services.catalogo_canal import ANALYTICS, LEITURA, ContextoCanal
 from forge.services.insights_canal import incluir_manuais, periodo
@@ -156,6 +157,10 @@ class EntradaLinhaDoTempo(_Entrada):
 class EntradaDecisoes(_Entrada):
     estado: EstadoDecisao | None = None
     limite: int = Field(default=20, ge=1, le=LIMITE_MAXIMO)
+
+
+class EntradaAnaliseFluxos(_Entrada):
+    formato: Literal["longo", "short"] = "longo"
 
 
 class EntradaRun(_Entrada):
@@ -343,6 +348,19 @@ def _ferramentas_de_experimento(
         "Não gasta cota." + AVISO_DADOS,
         EntradaVazia,
         lambda e: {"versoes": experimentos.placar_compacto()},
+    ), Ferramenta(
+        "analise_fluxos",
+        "Análise compacta por versão de fluxo, num formato (longo ou short, padrão longo): "
+        "quantos vídeos gerou, concluiu e falhou (por código), mediana de rodadas de revisão, "
+        "de minutos de máquina e de tokens (cada uma com o n), as 5 dimensões que o revisor mais "
+        "cobrou (total e por vídeo) e, no público, a janela de 7 dias (amostra, mediana, mediana "
+        "do canal, razão) com a confiança máxima da amostra. Mostra onde cada fluxo falha e o "
+        "que o revisor mais pede. Sem instruções nem listas de execuções. "
+        "Não gasta cota." + AVISO_DADOS,
+        EntradaAnaliseFluxos,
+        lambda e: analise_compacta(
+            analise_do_canal(experimentos.db, experimentos.settings, experimentos.canal, formato=e.formato)
+        ),
     )]
     if pausada:
         return lista
@@ -491,7 +509,7 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
 PEDIDO_VIDEO = frozenset({
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
-    "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
+    "analise_fluxos", "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
     "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
 })
 

@@ -319,6 +319,33 @@ def _publico(chave, runs, placar, videos, datas) -> dict[str, Any]:
     }
 
 
+def _notas_top(notas: dict[str, Any], quantas: int = 5) -> list[dict[str, Any]]:
+    """As dimensões que o revisor mais cobrou; as que nunca apareceram ficam de fora."""
+    cobradas = [(d, n) for d, n in notas.items() if n.get("total", 0) > 0]
+    cobradas.sort(key=lambda par: (-par[1]["total"], par[0]))
+    return [
+        {"dimensao": d, "total": n["total"], "por_video": n["por_video"]} for d, n in cobradas[:quantas]
+    ]
+
+
+def analise_compacta(analise: dict[str, Any]) -> dict[str, Any]:
+    """O que a Mente lê: uma linha por versão, sem instruções, pontos nem listas de execuções.
+
+    Mediana sempre com o `n` (`{"mediana", "n"}`), para nunca ser lida sem a amostra.
+    """
+    versoes = []
+    for f in analise["fluxos"]:
+        p, pub = f["producao"], f["publico"]
+        versoes.append({
+            "fluxo_id": f["fluxo_id"], "versao": f["versao"], "nome": f["nome"], "estado": f["estado"],
+            "gerados": p["gerados"], "concluidos": p["concluidos"], "falhas": p["falhas"],
+            "rodadas": p["rodadas"], "minutos_maquina": p["minutos_maquina"], "tokens": p["tokens"],
+            "notas_top": _notas_top(p["notas"]),
+            "confianca_maxima": pub["confianca_maxima"], "d7": pub["d7"],
+        })
+    return {"formato": analise["formato"], "versoes": versoes}
+
+
 def analise_do_canal(
     db: Database, settings: Settings, canal: str, *, formato: str,
     de=None, ate=None, autor: str | None = None,

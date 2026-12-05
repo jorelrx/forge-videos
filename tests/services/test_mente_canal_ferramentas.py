@@ -331,7 +331,7 @@ def test_ferramentas_de_estudo_validam_e_repassam(repo, sid):
 
 # --- experimentos (Fase 3) ----------------------------------------------------
 
-EXPERIMENTO = {"placar_experimentos", "atualizar_placar", "criar_fluxo"}
+EXPERIMENTO = {"placar_experimentos", "analise_fluxos", "atualizar_placar", "criar_fluxo"}
 
 
 class ExperimentosEspiao:
@@ -370,7 +370,8 @@ def _montar_exp(repo, sid, *, tipo="ciclo_manual", pausada=False, leitores=None,
 
 def test_ferramentas_de_experimento_por_estado(repo, sid):
     assert EXPERIMENTO <= set(_montar_exp(repo, sid))
-    assert set(_montar_exp(repo, sid, pausada=True)) & EXPERIMENTO == {"placar_experimentos"}
+    assert set(_montar_exp(repo, sid, pausada=True)) & EXPERIMENTO == {
+        "placar_experimentos", "analise_fluxos"}
     assert "criar_fluxo" in _montar_exp(repo, sid, tipo="conversa")
     assert not set(_montar_exp(repo, sid, experimentos=False)) & EXPERIMENTO
     # sem fonte de janelas não há atualizar_placar
@@ -575,8 +576,8 @@ def test_pedido_video_nao_oferece_relatorio_mas_oferece_o_plano(repo, sid):
 PEDIDO_VIDEO_FERRAMENTAS = {
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
-    "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
-    "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
+    "analise_fluxos", "listar_decisoes", "calendario", "verificar_tema", "gerar_video",
+    "catalogo_acervo", "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
 }
 
 
@@ -602,6 +603,108 @@ def test_catalogo_acervo_em_todos_os_tipos_inclusive_pausada(repo, sid):
     for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
         for pausada in (False, True):
             assert "catalogo_acervo" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
+
+
+# --- analise_fluxos (Projeto 3) -------------------------------------------------
+
+
+def _analise_sintetica(n: int) -> dict:
+    dimensoes = ["gancho", "fontes", "tom", "estrutura", "ritmo", "clareza", "citacao"]
+    fluxos = []
+    for i in range(n):
+        fluxos.append({
+            "fluxo_id": f"f{i}", "versao": f"v{i:011d}", "nome": f"Fluxo {i}", "descricao": "d" * 300,
+            "instrucoes": "instrução longa " * 200, "estado": "experimental", "origem": "mente",
+            "atual": False, "versoes_do_fluxo": 1,
+            "producao": {
+                "fluxo_id": f"f{i}", "versao": f"v{i:011d}", "formato": "longo", "gerados": 5,
+                "concluidos": 4, "falhas": {"llm_output_truncated": 1},
+                "rodadas": {"mediana": 3, "n": 4}, "minutos_maquina": {"mediana": 100.5, "n": 4},
+                "minutos_parede": {"mediana": 90, "n": 4}, "tokens": {"mediana": 90000, "n": 4},
+                "etapas": {"roteiro": {"mediana": 1, "n": 4}},
+                "etapas_tabela": {"write": {"mediana": 1, "n": 4}},
+                "notas": {d: {"total": (j if j != 6 else 0), "por_video": j / 4}
+                          for j, d in enumerate(dimensoes)},
+            },
+            "pontos": [{"run_id": "x"}],
+            "publico": {
+                "d7": {"amostra": 4, "mediana": 18, "mediana_canal": 16, "razao": 1.1},
+                "d28": {"amostra": 2, "mediana": 40, "mediana_canal": 30, "razao": 1.3},
+                "confianca_maxima": "baixa",
+                "pontos": [{"run_id": "x", "video_id": "v", "views_d7": 1, "publicado_em": "t"}] * 5,
+            },
+        })
+    return {"formato": "longo", "fuso": "America/Sao_Paulo", "lido_em": "t", "resumo": {},
+            "canal": {}, "fluxos": fluxos}
+
+
+def _chaves(valor, achadas=None):
+    achadas = set() if achadas is None else achadas
+    if isinstance(valor, dict):
+        for k, v in valor.items():
+            achadas.add(k)
+            _chaves(v, achadas)
+    elif isinstance(valor, list):
+        for v in valor:
+            _chaves(v, achadas)
+    return achadas
+
+
+def test_analise_compacta_cabe_no_limite_e_sem_instrucoes_nem_pontos():
+    import json as _json
+    from forge.services.analise_fluxos import analise_compacta
+    from forge.services.mente_canal_execucao import LIMITE_SAIDA
+
+    saida = analise_compacta(_analise_sintetica(10))
+    assert len(_json.dumps(saida, ensure_ascii=False)) <= LIMITE_SAIDA
+    assert not {"instrucoes", "pontos", "descricao"} & _chaves(saida)
+    assert saida["formato"] == "longo" and len(saida["versoes"]) == 10
+    v = saida["versoes"][0]
+    assert [n["dimensao"] for n in v["notas_top"]] == ["clareza", "ritmo", "estrutura", "tom", "fontes"]
+    assert set(v["notas_top"][0]) == {"dimensao", "total", "por_video"}
+    assert v["rodadas"] == {"mediana": 3, "n": 4}
+    assert v["d7"] == {"amostra": 4, "mediana": 18, "mediana_canal": 16, "razao": 1.1}
+    assert v["confianca_maxima"] == "baixa"
+
+
+def test_analise_compacta_ignora_dimensao_zerada():
+    from forge.services.analise_fluxos import analise_compacta
+
+    a = _analise_sintetica(1)
+    for n in a["fluxos"][0]["producao"]["notas"].values():
+        n["total"] = 0
+    assert analise_compacta(a)["versoes"][0]["notas_top"] == []
+
+
+def test_analise_fluxos_e_leitura_em_pedido_e_pausada(repo, sid):
+    from forge.services.mente_canal_ferramentas import ESCRITA, PEDIDO_VIDEO
+
+    assert "analise_fluxos" not in ESCRITA and "analise_fluxos" in PEDIDO_VIDEO
+    assert "analise_fluxos" in _montar_exp(repo, sid, pausada=True)
+    assert "Não gasta cota." in _montar_exp(repo, sid)["analise_fluxos"].descricao
+
+
+def test_analise_fluxos_chama_o_servico_com_o_formato(tmp_path, repo, sid, monkeypatch):
+    from forge.infrastructure.config import Settings
+    from forge.services import mente_canal_ferramentas as mod
+    from forge.services.mente_canal_experimentos import ExperimentosMente
+
+    settings = Settings(_env_file=None, studio_runs_dir=tmp_path / "runs",
+                        mente_canal_estudos_dir=tmp_path / "estudos")
+    real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
+    pedidos = []
+
+    def falso(db, s, canal, *, formato, **kw):
+        pedidos.append((canal, formato))
+        return _analise_sintetica(1) | {"formato": formato}
+
+    monkeypatch.setattr(mod, "analise_do_canal", falso)
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False, experimentos=real)
+    executar_ferramenta(repo, sid, fs, "analise_fluxos", {"formato": "short"})
+    assert pedidos == [("UC1", "short")]
+    assert _ultimo_passo(repo, sid)["saida"]["formato"] == "short"
+    executar_ferramenta(repo, sid, fs, "analise_fluxos", {})
+    assert pedidos[-1] == ("UC1", "longo")
     fs = _montar_plano(repo, sid)
     assert AVISO_DADOS in fs["catalogo_acervo"].descricao
     executar_ferramenta(repo, sid, fs, "catalogo_acervo", {})

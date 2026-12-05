@@ -658,6 +658,7 @@ def test_prompts_falam_de_experimentos():
     assert "atualizar_placar" in load_prompt("mente_canal_ciclo_diario")
     semanal = load_prompt("mente_canal_ciclo_semanal")
     assert "no máximo um fluxo por semana" in semanal and "rebaixou" in semanal
+    assert semanal.index("analise_fluxos") < semanal.index("criar_fluxo")
 
 
 # --- plano e execução (Fase 4) ---------------------------------------------

@@ -374,7 +374,8 @@ def _ferramentas_de_experimento(
         "placar_experimentos",
         "Placar compacto dos fluxos de geração por versão e formato: estado, origem, número de "
         "runs, janelas de 7 e 28 dias (amostra, mediana, mediana do canal, razão, % assistido) "
-        "e a confiança máxima permitida pela amostra. Sem instruções: use listar_fluxos. "
+        "e a confiança máxima permitida pela amostra. "
+        "Métricas novas e abertura vêm como [amostra, mediana, razão contra a mediana do canal]; razão nula = sem base no canal (menos de 3 vídeos). Sem instruções: use listar_fluxos. "
         "Não gasta cota." + AVISO_DADOS,
         EntradaVazia,
         lambda e: {"versoes": experimentos.placar_compacto()},
@@ -385,7 +386,7 @@ def _ferramentas_de_experimento(
         "de minutos de máquina e de tokens (cada uma com o n), as 5 dimensões que o revisor mais "
         "cobrou (total e por vídeo) e, no público, a janela de 7 dias (amostra, mediana, mediana "
         "do canal, razão) com a confiança máxima da amostra. Mostra onde cada fluxo falha e o "
-        "que o revisor mais pede. Sem instruções nem listas de execuções. "
+        "que o revisor mais pede. Métricas novas e abertura vêm como [amostra, mediana, razão contra a mediana do canal]; razão nula = sem base no canal (menos de 3 vídeos). Sem instruções nem listas de execuções. "
         "Não gasta cota." + AVISO_DADOS,
         EntradaAnaliseFluxos,
         lambda e: analise_compacta(

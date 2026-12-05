@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request
@@ -11,7 +11,8 @@ from forge.infrastructure.logging import get_logger
 from forge.repositories.catalogo_canal import CursorDesatualizado, obter, pagina
 from forge.services.catalogo_canal import ContextoCanal
 from forge.services.episodios_board import pauta_de_origem
-from forge.services.insights_canal import incluir_manuais, periodo
+from forge.services.historico_video import historico_video
+from forge.services.insights_canal import FUSO, incluir_manuais, periodo
 
 log = get_logger(__name__)
 insights_router = APIRouter(prefix="/canais/{canal_id}")
@@ -103,6 +104,20 @@ def videos(request: Request, canal_id: str, tarefas: BackgroundTasks,
         })
     except ValueError as erro:
         validation_error(str(erro))
+
+
+@insights_router.get("/videos/{video_id}/historico")
+def historico(request: Request, canal_id: str, video_id: str,
+              periodo: Literal["d7", "d28", "tudo"] = "d7"):
+    """Só banco e pastas das execuções: nenhum cliente do YouTube e nenhuma coleta agendada."""
+    exigir_canal(request, canal_id)
+    services = request.app.state.services
+    hoje = datetime.now(UTC).astimezone(FUSO).date()
+    resultado = historico_video(services.commands.db, services.settings, canal_id, video_id,
+                                periodo, hoje=hoje)
+    if resultado is None:
+        not_found("vídeo", video_id)
+    return resultado
 
 
 @insights_router.get("/videos/{video_id}")

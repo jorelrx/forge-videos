@@ -496,6 +496,10 @@ class ExperimentosMente:
         ]
         return BasePublico(canal, publicadas)
 
+    def janelas_do_video(self, video_id: str) -> dict[int, dict]:
+        """As linhas de janela (7 e 28) que `base_publico` leu para o vídeo, com todas as colunas."""
+        return {n: linha for (vid, n), linha in self._repo.janelas(self.canal).items() if vid == video_id}
+
     def base_publico(self) -> BasePublico:
         """Vídeos do canal com janelas e as execuções que a aba Experimentos conta como amostra."""
         return self._base_publico(self._varrer())

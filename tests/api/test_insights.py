@@ -324,3 +324,37 @@ def test_erro_fatal_nos_formatos_sobe_ao_leitura(client, fonte, monkeypatch):
     _agendar_e_rodar(client, monkeypatch)
     assert chamadas == []
     assert client.get(BASE+"/resumo", params=JANELA).json()["coleta_metricas"]["estado"] == "reconectar"
+
+
+class FonteQueFalha:
+    def __getattr__(self, nome):
+        def chamar(*args, **kwargs):
+            raise AssertionError("o histórico não pode chamar o YouTube: " + nome)
+
+        return chamar
+
+
+def test_historico_nao_chama_o_youtube(client, services, fonte, monkeypatch):
+    with services.commands.db.transaction() as conn:
+        conn.execute(
+            "INSERT INTO catalogo_canal (canal_id, video_id, titulo, thumbnail, publicado_em, run_id)"
+            " VALUES ('UC1', 'a', 'Externo a', '', '2026-11-20T18:00:00+00:00', NULL)")
+    client.app.state.clientes_insights = lambda cred: (FonteQueFalha(), FonteQueFalha())
+
+    def proibida(*a, **k):
+        raise AssertionError("o histórico não agenda coleta")
+
+    monkeypatch.setattr("forge.services.coleta_metricas.coletar", proibida)
+    resposta = client.get(BASE+"/videos/a/historico")
+    assert resposta.status_code == 200, resposta.text
+    corpo = resposta.json()
+    assert (corpo["video_id"], corpo["periodo"], corpo["inicio"], corpo["fim"]) == (
+        "a", "d7", "2026-11-20", "2026-11-26")
+    assert client.get(BASE+"/videos/a/historico", params={"periodo": "tudo"}).json()["periodo"] == "tudo"
+    assert client.get(BASE+"/videos/a/historico", params={"periodo": "x"}).status_code == 422
+
+
+def test_historico_fora_do_catalogo_404(client, fonte):
+    assert client.get(BASE+"/videos/inexistente/historico").status_code == 404
+    assert client.get("/api/canais/B/videos/a/historico").status_code == 404
+    assert TestClient(client.app).get(BASE+"/videos/a/historico").status_code == 401

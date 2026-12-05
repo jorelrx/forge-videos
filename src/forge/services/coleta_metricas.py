@@ -131,9 +131,16 @@ def coletar(
             continue
         estado = coleta.get(item["video_id"], {})
         intervalo = intervalo_de_leitura(publicado, _data(estado.get("dias_lidos_ate")), hoje, ATRASO_DIAS)
-        novo = publicado <= limite and (hoje - publicado).days < IDADE_MAXIMA_DIAS
-        curva_devida = novo and _vencida(estado.get("retencao_lida_em"), instante)
-        trafego_devido = novo and _vencida(estado.get("trafego_lido_em"), instante)
+        # A primeira leitura é incondicional; só a releitura semanal para aos 35 dias.
+        jovem = (hoje - publicado).days < IDADE_MAXIMA_DIAS
+        curva_devida = publicado <= limite and (
+            estado.get("retencao_lida_em") is None
+            or (jovem and _vencida(estado.get("retencao_lida_em"), instante))
+        )
+        trafego_devido = publicado <= limite and (
+            estado.get("trafego_lido_em") is None
+            or (jovem and _vencida(estado.get("trafego_lido_em"), instante))
+        )
         if intervalo is None and not curva_devida and not trafego_devido:
             continue
         coletado = estado.get("coletado_em")

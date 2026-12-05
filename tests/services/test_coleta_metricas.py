@@ -4,6 +4,7 @@ import json
 import uuid
 from datetime import UTC, date, datetime, timedelta
 
+import httpx
 import pytest
 
 from forge.infrastructure.config import Settings
@@ -28,7 +29,9 @@ def _item(video_id: str, dias: int, run_id: str | None = None) -> dict:
 class FakeAnalytics:
     """Registra cada consulta; responde por dimensão, com falhas programáveis por vídeo."""
 
-    def __init__(self, catalogo, *, dias=None, curva=None, origens=None, erros=None, erro_400_medias=False):
+    def __init__(self, catalogo, *, dias=None, curva=None, origens=None, erros=None, erro_400_medias=False,
+                 erro_400_relativa=False):
+        self.erro_400_relativa = erro_400_relativa
         self._catalogo = catalogo
         self.dias = dias or {}
         self.curva = curva
@@ -51,7 +54,12 @@ class FakeAnalytics:
                 raise YouTubeError("falha", status=400)
             return [dict(linha) for linha in self.dias.get(video, [])]
         if dimensao == "elapsedVideoTimeRatio":
-            return self.curva if self.curva is not None else []
+            if self.erro_400_relativa and "relativeRetentionPerformance" in metricas:
+                raise YouTubeError("falha", status=400)
+            return [
+                {k: v for k, v in p.items() if k != "relativa" or "relativeRetentionPerformance" in metricas}
+                for p in (self.curva or [])
+            ]
         return self.origens if self.origens is not None else []
 
     def de(self, dimensao):
@@ -173,10 +181,11 @@ def test_prazo_vencido_para_e_guarda_o_que_leu(db, tmp_path):
     assert MetricasVideoRepository(db).dias(C, "b") == []
 
 
-def test_falha_de_um_video_nao_para_a_coleta(db, settings):
-    fonte = FakeAnalytics(
-        [_item("a", 10), _item("b", 11), _item("c", 12)], erros={"b": ValueError("coluna inesperada")}
-    )
+@pytest.mark.parametrize("erro", [
+    ValueError("coluna inesperada"), YouTubeError("falha", status=500), httpx.ConnectError("rede"),
+])
+def test_falha_de_um_video_nao_para_a_coleta(db, settings, erro):
+    fonte = FakeAnalytics([_item("a", 10), _item("b", 11), _item("c", 12)], erros={"b": erro})
     r = coletar(db, settings, C, fonte, agora=lambda: AGORA)
     assert r["videos"] == 2 and r["falhas"] == 1
     assert "b" not in MetricasVideoRepository(db).coleta(C)
@@ -252,3 +261,51 @@ def test_retencao_na_abertura_do_short_em_3_segundos(db, settings):
     coleta = MetricasVideoRepository(db).coleta(C)
     assert coleta["short1"]["retencao_abertura"] == pytest.approx(0.95)  # 3 s de 30 s = 0,10
     assert coleta["longo1"]["retencao_abertura"] == pytest.approx(0.5)  # longo: 30 s de 30 s = fim da curva
+
+
+def test_primeira_leitura_de_curva_e_origens_nao_tem_limite_de_idade(db, settings):
+    curva = [{"posicao": 0.5, "proporcao": 0.8, "relativa": 0.4}]
+    fonte = FakeAnalytics(
+        [_item("velho", 40)], curva=curva, origens=[{"origem": "YT_SEARCH", "views": 3, "minutos": 5}]
+    )
+    coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    assert len(fonte.de("elapsedVideoTimeRatio")) == 1 and len(fonte.de("insightTrafficSourceType")) == 1
+    coletar(db, settings, C, fonte, agora=lambda: AGORA + timedelta(days=8))
+    assert len(fonte.de("elapsedVideoTimeRatio")) == 1 and len(fonte.de("insightTrafficSourceType")) == 1
+
+
+def test_dia_do_analytics_e_o_de_los_angeles(db, settings):
+    agora = datetime(2026, 12, 6, 3, 0, tzinfo=UTC)  # 19:00 do dia 5 em Los Angeles
+    item = {"video_id": "v", "titulo": "v", "publicado_em": "2026-11-30T02:00:00Z", "run_id": None}  # 29/11 em LA
+    fonte = FakeAnalytics([item])
+    coletar(db, settings, C, fonte, agora=lambda: agora)
+    diaria = fonte.de("day")[0]
+    assert diaria["inicio"] == date(2026, 11, 29) and diaria["fim"] == date(2026, 12, 2)
+
+
+def test_terceira_coleta_comeca_pelos_de_coleta_mais_antiga(db, tmp_path):
+    settings = _settings(tmp_path, metricas_max_videos_por_coleta=30)
+    fonte = FakeAnalytics(_quarenta())
+    coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    coletar(db, settings, C, fonte, agora=lambda: AGORA + timedelta(hours=1))
+    fonte.consultas.clear()
+    coletar(db, settings, C, fonte, agora=lambda: AGORA + timedelta(hours=2))
+    primeiros = [c["video"] for c in fonte.de("day")[:10]]
+    assert primeiros == [f"v{i}" for i in range(17, 27)]
+
+
+def test_erro_500_na_diaria_nao_repete(db, settings):
+    fonte = FakeAnalytics([_item("a", 10)], erros={"a": YouTubeError("falha", status=500)})
+    r = coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    assert len(fonte.de("day")) == 1 and r["falhas"] == 1 and r["videos"] == 0
+
+
+def test_400_na_curva_repete_sem_a_relativa(db, settings):
+    curva = [{"posicao": 0.5, "proporcao": 0.8, "relativa": 0.4}]
+    fonte = FakeAnalytics([_item("a", 10)], curva=curva, erro_400_relativa=True)
+    r = coletar(db, settings, C, fonte, agora=lambda: AGORA)
+    consultas = fonte.de("elapsedVideoTimeRatio")
+    assert len(consultas) == 2 and consultas[1]["metricas"] == ("audienceWatchRatio",)
+    assert r["falhas"] == 0 and r["retencoes"] == 1
+    ponto = MetricasVideoRepository(db).retencao(C, "a")[0]
+    assert ponto["proporcao"] == 0.8 and ponto["relativa"] is None

@@ -68,6 +68,7 @@ log = get_logger(__name__)
 LIMITE_MAXIMO = 50
 LIMITE_JSON_TEMPO = 7000
 LIMITE_JSON_DETALHE = 7000
+LIMITE_JSON_VERSOES = 7000
 # Ordem em que `detalhe_video` perde itens para caber: dias mais antigos da série, depois observações.
 _DESCARTE_DETALHE = (("serie", True), ("observacoes", False), ("observacoes_metricas", False), ("contribuicoes", False))
 _PONTOS_CURVA = tuple(range(5, 101, 5))
@@ -76,13 +77,19 @@ _PONTOS_CURVA = tuple(range(5, 101, 5))
 def _bloco_janela(h: dict) -> dict:
     t = h.get("totais") or {}
     views = t.get("views")
+    # Taxa só quando o numerador e as views vêm da mesma origem: no "misto" um vem da janela e o outro da soma dos dias.
+    mesma_origem = t.get("origem") != "misto"
+
+    def taxa(campo: str) -> float | None:
+        return taxa_por_mil(t.get(campo), views) if mesma_origem else None
+
     return {
         "views": views,
         "views_engajadas": t.get("views_engajadas"),
         "percentual_assistido": t.get("percentual_assistido"),
-        "comentarios_mil": taxa_por_mil(t.get("comentarios"), views),
-        "curtidas_mil": taxa_por_mil(t.get("curtidas"), views),
-        "inscritos_mil": taxa_por_mil(t.get("inscritos_ganhos"), views),
+        "comentarios_mil": taxa("comentarios"),
+        "curtidas_mil": taxa("curtidas"),
+        "inscritos_mil": taxa("inscritos_ganhos"),
         "origem": t.get("origem"),
     }
 
@@ -103,6 +110,28 @@ def historico_compacto(d7: dict, d28: dict) -> dict:
         "trafego": [{"rotulo": o["rotulo"], "views": o["views"]} for o in (d7.get("trafego") or [])[:5]],
         "coletado_em": (d7.get("coleta") or {}).get("coletado_em"),
     }
+
+
+def _prioridade_de_descarte(v: dict, atuais: dict[tuple[str, str], bool]) -> tuple[int, int]:
+    """Quem sai primeiro (menor): versão que não é a atual e não tem runs, depois as rebaixadas, as outras não atuais e, por fim, as atuais."""
+    runs = v.get("runs", v.get("gerados")) or 0
+    atual = atuais.get((v.get("fluxo_id"), v.get("versao")), True)
+    if not atual and runs == 0:
+        return (0, runs)
+    if v.get("estado") == "rebaixado":
+        return (1, runs)
+    return (2 if not atual else 3, runs)
+
+
+def limitar_versoes(saida: dict, atuais: dict[tuple[str, str], bool]) -> dict:
+    """Mantém o JSON de `versoes` abaixo de `LIMITE_JSON_VERSOES`, descartando versões inteiras (nunca no meio de uma string)."""
+    versoes = saida["versoes"]
+    saida["cortados"] = 0
+    while versoes and len(json.dumps(saida, ensure_ascii=False)) > LIMITE_JSON_VERSOES:
+        i = min(range(len(versoes)), key=lambda k: (_prioridade_de_descarte(versoes[k], atuais), -k))
+        versoes.pop(i)
+        saida["cortados"] += 1
+    return saida
 
 
 def _cortar(texto: str | None, limite: int) -> str | None:
@@ -405,6 +434,19 @@ def _atualizar_placar(experimentos: ExperimentosMente, leitores: LeitoresMente) 
     return resultado
 
 
+def _placar_limitado(experimentos: ExperimentosMente) -> dict:
+    """O placar compacto da Mente: cabe em `LIMITE_JSON_VERSOES`; `placar_compacto()` em si segue inteiro para quem decide promoção."""
+    versoes = experimentos.placar_compacto()
+    atuais = {(v["fluxo_id"], v["versao"]): v["atual"] for v in versoes if "atual" in v}
+    return limitar_versoes({"versoes": versoes}, atuais)
+
+
+def _analise_limitada(experimentos: ExperimentosMente, formato: str) -> dict:
+    analise = analise_do_canal(experimentos.db, experimentos.settings, experimentos.canal, formato=formato)
+    atuais = {(f["fluxo_id"], f["versao"]): f["atual"] for f in analise["fluxos"] if "atual" in f}
+    return limitar_versoes(analise_compacta(analise), atuais)
+
+
 def _ferramentas_de_experimento(
     experimentos: ExperimentosMente, leitores: LeitoresMente, *, pausada: bool
 ) -> list[Ferramenta]:
@@ -412,25 +454,26 @@ def _ferramentas_de_experimento(
     lista = [Ferramenta(
         "placar_experimentos",
         "Placar compacto dos fluxos de geração por versão e formato: estado, origem, número de "
-        "runs, janelas de 7 e 28 dias (amostra, mediana, mediana do canal, razão, % assistido) "
+        "runs, janela de 7 dias (amostra, mediana, mediana do canal, razão, % assistido e métricas por mil), "
+        "janela de 28 dias (amostra, mediana, razão) "
         "e a confiança máxima permitida pela amostra. "
-        "Métricas novas e abertura vêm como [amostra, mediana, razão contra a mediana do canal]; razão nula = sem base no canal (menos de 3 vídeos). Sem instruções: use listar_fluxos. "
+        "Métricas novas e abertura vêm como [amostra, mediana, razão contra a mediana do canal]; razão nula = sem base no canal (menos de 3 vídeos). "
+        "Unidades: % assistido vai de 0 a 100; abertura é uma proporção (0 a 1, pode passar de 1 em Shorts). "
+        "Se `cortados` > 0, versões menos relevantes (sem runs, rebaixadas) foram omitidas para caber. Sem instruções: use listar_fluxos. "
         "Não gasta cota." + AVISO_DADOS,
         EntradaVazia,
-        lambda e: {"versoes": experimentos.placar_compacto()},
+        lambda e: _placar_limitado(experimentos),
     ), Ferramenta(
         "analise_fluxos",
         "Análise compacta por versão de fluxo, num formato (longo ou short, padrão longo): "
         "quantos vídeos gerou, concluiu e falhou (por código), mediana de rodadas de revisão, "
         "de minutos de máquina e de tokens (cada uma com o n), as 5 dimensões que o revisor mais "
         "cobrou (total e por vídeo) e, no público, a janela de 7 dias (amostra, mediana, mediana "
-        "do canal, razão) com a confiança máxima da amostra. Mostra onde cada fluxo falha e o "
+        "do canal, razão) com a confiança máxima da amostra. Se `cortados` > 0, versões menos relevantes foram omitidas para caber. Mostra onde cada fluxo falha e o "
         "que o revisor mais pede. Métricas novas e abertura vêm como [amostra, mediana, razão contra a mediana do canal]; razão nula = sem base no canal (menos de 3 vídeos). Sem instruções nem listas de execuções. "
         "Não gasta cota." + AVISO_DADOS,
         EntradaAnaliseFluxos,
-        lambda e: analise_compacta(
-            analise_do_canal(experimentos.db, experimentos.settings, experimentos.canal, formato=e.formato)
-        ),
+        lambda e: _analise_limitada(experimentos, e.formato),
     )]
     if pausada:
         return lista
@@ -646,6 +689,13 @@ def montar_ferramentas(
         # A curva ao vivo de 100 pontos sai: `historico.curva` a substitui.
         saida = {c: v for c, v in dados.items() if c != "retencao"}
         saida["cortados"] = 0
+        # D+7 e D+28 vêm de `historico` (janelas guardadas); aqui ficam só as medições manuais, como na página do vídeo.
+        if isinstance(saida.get("janelas"), dict):
+            saida["janelas"] = {
+                c: [o for o in v if isinstance(o, dict) and o.get("origem") == "Medição manual"]
+                if isinstance(v, list) else v
+                for c, v in saida["janelas"].items()
+            }
 
         def tamanho() -> int:
             return len(json.dumps(saida, ensure_ascii=False, default=str))
@@ -725,10 +775,11 @@ def montar_ferramentas(
         ),
         Ferramenta(
             "detalhe_video",
-            "Detalhe de um vídeo do catálogo no período: visualizações, janelas de 7 e 28 dias, "
-            "medições manuais da run que o gerou e `historico` compacto (retenção na abertura, "
+            "Detalhe de um vídeo do catálogo no período: visualizações, medições manuais da run que o gerou "
+            "(em `janelas`, só as manuais) e `historico` compacto (retenção na abertura, "
             "D+7 e D+28 com taxas por mil, curva de retenção em 20 pontos e principais origens "
-            "de tráfego). Se `cortados` > 0, itens antigos da série foram omitidos. Vídeo fora do catálogo "
+            "de tráfego). Os números de D+7 e D+28 vêm só de `historico`. Unidades: `historico.abertura` é uma "
+            "proporção (0 a 1, pode passar de 1 em Shorts) e % assistido vai de 0 a 100. Se `cortados` > 0, itens antigos da série foram omitidos. Vídeo fora do catálogo "
             "é recusado com video_desconhecido." + AVISO_DADOS,
             EntradaDetalhe,
             detalhe,

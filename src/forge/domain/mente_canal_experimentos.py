@@ -82,6 +82,10 @@ class VideoJanelas(BaseModel):
     abertura: float | None = None
 
 
+# A abertura é uma proporção (62,3% = 0,623): com 2 casas a tela mostraria 62,0%.
+CASAS_ABERTURA = 4
+
+
 def _estatistica(do_grupo: list[float], base: list[float], casas: int = 2) -> dict:
     """Mediana do grupo contra a do canal no mesmo formato (só com 3 ou mais no canal)."""
     med = mediana(do_grupo)
@@ -90,7 +94,7 @@ def _estatistica(do_grupo: list[float], base: list[float], casas: int = 2) -> di
         "amostra": len(do_grupo),
         "mediana": round(med, casas) if med is not None else None,
         "mediana_canal": round(med_canal, casas) if med_canal is not None else None,
-        "razao": round(med / med_canal, casas) if med is not None and med_canal else None,
+        "razao": round(med / med_canal, 2) if med is not None and med_canal else None,
     }
 
 
@@ -105,7 +109,8 @@ def _taxa(janela: str, campo: str):
     return ler
 
 
-# Como cada métrica de público sai de um vídeo (D+7); o placar e a tela Fluxos leem daqui.
+# Como cada métrica de público sai de um vídeo (D+7); a tela Fluxos e as medianas do canal leem daqui.
+# O placar usa leitores próprios por janela (D+7 e D+28) em `_metricas`.
 LEITORES_PUBLICO = {
     "views_d7": lambda v: v.d7_views,
     "percentual_assistido": lambda v: v.d7_pct,
@@ -126,7 +131,8 @@ def medianas_do_canal(do_formato: list[VideoJanelas]) -> dict[str, dict]:
     saida = {}
     for nome in METRICAS_PUBLICO:
         base = _valores(do_formato, LEITORES_PUBLICO[nome])
-        saida[nome] = {"mediana": _estatistica([], base)["mediana_canal"], "n": len(base)}
+        casas = CASAS_ABERTURA if nome == "retencao_abertura" else 2
+        saida[nome] = {"mediana": _estatistica([], base, casas)["mediana_canal"], "n": len(base)}
     return saida
 
 
@@ -195,6 +201,7 @@ def calcular_placar(
                 "abertura": _estatistica(
                     _valores(grupo, lambda v: v.abertura),
                     _valores([v for v in canal if v.formato == formato], lambda v: v.abertura),
+                    CASAS_ABERTURA,
                 ),
                 "confianca_maxima": limitar_confianca("alta", d7["amostra"]),
             })

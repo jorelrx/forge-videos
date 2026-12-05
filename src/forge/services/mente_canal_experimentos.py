@@ -170,6 +170,11 @@ class BasePublico:
     runs: list[RunPublicada]
 
 
+def _duas_casas(valor: float | None) -> float | None:
+    """A abertura guarda 4 casas para as telas; a forma enxuta da Mente fica com 2."""
+    return round(valor, 2) if valor is not None else None
+
+
 def compactar_versao(v: dict) -> dict:
     """Uma versão do `placar()` em forma enxuta (sem instruções, descrição, raciocínio, runs)."""
 
@@ -196,7 +201,7 @@ def compactar_versao(v: dict) -> dict:
         "placar": [
             {"formato": e["formato"], "confianca_maxima": e["confianca_maxima"],
              "d7": janela(e["d7"], True), "d28": enxuta(janela(e["d28"])),
-             "abertura": trinca(e["abertura"])}
+             "abertura": [e["abertura"]["amostra"], _duas_casas(e["abertura"]["mediana"]), e["abertura"]["razao"]]}
             for e in v["placar"]
         ],
     }

@@ -1203,3 +1203,107 @@ def test_criar_fluxo_grava_alvo(tmp_path, repo, sid):
     exp = ExperimentosRepository(repo.db)
     assert exp.versao("UC1", a["fluxo_id"], a["versao"])["metrica_alvo"] == "inscritos_mil"
     assert exp.versao("UC1", b["fluxo_id"], b["versao"])["metrica_alvo"] is None
+
+
+# --- limite de tamanho do placar e da análise, janelas do detalhe, taxa do histórico ----------
+
+def _id_real(i: int) -> str:
+    return f"personalizado-{i:032x}"
+
+
+def _versao_do_placar(i: int, *, atual: bool, estado: str, runs: int) -> dict:
+    trinca = [3, 41.123456, 1.1]
+    return {
+        "fluxo_id": _id_real(i), "versao": f"{i:012x}", "nome": f"Fluxo experimental número {i}",
+        "estado": estado, "origem": "mente", "base_fluxo_id": _id_real(i + 100), "licoes": [i, i + 1],
+        "atual": atual, "runs": runs, "runs_com_video": runs,
+        "placar": [
+            {"formato": f, "confianca_maxima": "media",
+             "d7": {"amostra": 3, "mediana": 100.5, "mediana_canal": 90.5, "razao": 1.11, "pct_mediana": 40.5,
+                    "metricas": {n: trinca for n in ("percentual_assistido", "comentarios_mil",
+                                                     "curtidas_mil", "inscritos_mil")}},
+             "d28": {"amostra": 3, "mediana": 300.5, "razao": 1.2}, "abertura": [3, 0.6234, 1.0]}
+            for f in ("longo", "short")
+        ],
+    }
+
+
+def _doze_versoes():
+    versoes = [_versao_do_placar(i, atual=True, estado="experimental", runs=2) for i in range(4)]
+    versoes += [_versao_do_placar(4, atual=True, estado="aprovado", runs=5)]
+    versoes += [_versao_do_placar(i, atual=False, estado="experimental", runs=0) for i in range(5, 8)]
+    versoes += [_versao_do_placar(i, atual=False, estado="rebaixado", runs=1) for i in range(8, 12)]
+    return versoes
+
+
+def test_placar_experimentos_cabe_no_limite_e_derruba_as_versoes_menos_relevantes(repo, sid):
+    versoes = _doze_versoes()
+    assert len(json.dumps({"versoes": versoes}, ensure_ascii=False)) > 7000
+
+    class Exp(ExperimentosEspiao):
+        def placar_compacto(self):
+            return [dict(v) for v in versoes]
+
+    fs = montar_ferramentas(_leitores(janelas=lambda: "f"), repo, "UC1", sid, tipo="ciclo_manual",
+                            pausada=False, experimentos=Exp())
+    texto = executar_ferramenta(repo, sid, fs, "placar_experimentos", {})
+    saida = json.loads(texto)
+    assert len(texto) <= 7000 and saida["cortados"] > 0
+    assert len(saida["versoes"]) + saida["cortados"] == 12
+    mantidas = {v["fluxo_id"] for v in saida["versoes"]}
+    # as atuais (aprovada e experimentais) sobrevivem; os não atuais sem runs saem primeiro
+    assert {_id_real(i) for i in range(5)} <= mantidas
+    assert not {_id_real(i) for i in (5, 6, 7)} & mantidas
+
+
+def _analise_com_ids_reais(n: int, formato: str) -> dict:
+    a = _analise_sintetica(n)
+    a["formato"] = formato
+    for i, f in enumerate(a["fluxos"]):
+        f["fluxo_id"] = f["producao"]["fluxo_id"] = _id_real(i)
+        f["atual"] = i < 4
+        f["estado"] = "rebaixado" if i >= 8 else "experimental"
+        f["producao"]["gerados"] = 0 if 4 <= i < 8 else 5
+    return a
+
+
+@pytest.mark.parametrize("formato", ["longo", "short"])
+def test_analise_fluxos_cabe_no_limite(repo, sid, monkeypatch, formato):
+    from forge.infrastructure.config import Settings
+    from forge.services import mente_canal_ferramentas as mod
+    from forge.services.mente_canal_experimentos import ExperimentosMente
+
+    settings = Settings(_env_file=None)
+    real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
+    monkeypatch.setattr(mod, "analise_do_canal", lambda *a, formato, **k: _analise_com_ids_reais(12, formato))
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False, experimentos=real)
+    texto = executar_ferramenta(repo, sid, fs, "analise_fluxos", {"formato": formato})
+    saida = json.loads(texto)
+    assert len(texto) <= 7000 and saida["cortados"] > 0
+    mantidas = {v["fluxo_id"] for v in saida["versoes"]}
+    caidas = {_id_real(i) for i in range(12)} - mantidas
+    assert {_id_real(i) for i in range(4)} <= mantidas  # as atuais sobrevivem
+    assert caidas & {_id_real(i) for i in range(4, 8)}  # as não atuais sem vídeos saem primeiro
+    if caidas & {_id_real(i) for i in range(8, 12)}:  # rebaixadas só depois de todas essas
+        assert {_id_real(i) for i in range(4, 8)} <= caidas
+
+
+def test_detalhe_video_so_mantem_medicoes_manuais_nas_janelas(repo, sid):
+    manual = {"medida": "views", "valor": 12, "origem": "Medição manual"}
+    ao_vivo = {"medida": "views", "valor": 99, "origem": "YouTube Analytics"}
+    dados = {"video": {"video_id": "v1"}, "janelas": {"d7": [ao_vivo, manual], "d28": [ao_vivo]},
+             "historico": {"d7": {"views": 43}}}
+    fs = _montar(repo, sid, leitores=_leitores(detalhe_video=lambda v, i, f: dados))
+    saida = json.loads(executar_ferramenta(repo, sid, fs, "detalhe_video", {"video_id": "v1"}))
+    assert saida["janelas"] == {"d7": [manual], "d28": []}
+    assert saida["historico"] == {"d7": {"views": 43}}
+    assert "vêm só de `historico`" in fs["detalhe_video"].descricao
+
+
+def test_historico_compacto_sem_taxa_quando_a_origem_e_mista():
+    misto = _historico_falso(1000)
+    misto["totais"] = {**misto["totais"], "origem": "misto"}
+    h = historico_compacto(misto, _historico_falso(1000))
+    assert h["d7"]["comentarios_mil"] is None and h["d7"]["curtidas_mil"] is None
+    assert h["d7"]["inscritos_mil"] is None and h["d7"]["views"] == 1000
+    assert h["d28"]["comentarios_mil"] == 5.0

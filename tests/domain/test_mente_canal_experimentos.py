@@ -151,6 +151,16 @@ def test_placar_abertura_por_versao():
     assert por["short"]["abertura"]["mediana_canal"] is None
 
 
+def test_abertura_mantem_quatro_casas_no_placar_e_na_mediana_do_canal():
+    from forge.domain.mente_canal_experimentos import medianas_do_canal
+
+    canal = [_w("a", "longo", 10, abertura=0.6234), _w("b", "longo", 10, abertura=0.6234),
+             _w("c", "longo", 10, abertura=0.6234)]
+    [p] = calcular_placar(canal, {("f", "v1"): ["a"]})
+    assert p["abertura"]["mediana"] == 0.6234 and p["abertura"]["mediana_canal"] == 0.6234
+    assert medianas_do_canal(canal)["retencao_abertura"]["mediana"] == 0.6234
+
+
 def test_placar_chaves_antigas_intactas():
     canal = [_v("a", "longo", 100, 500, 40.0, 55.0), _v("b", "longo", 200), _v("c", "longo", 300)]
     [p] = calcular_placar(canal, {("f", "v1"): ["a", "b"]})

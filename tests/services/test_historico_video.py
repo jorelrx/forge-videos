@@ -106,6 +106,48 @@ def test_d7_usa_a_janela_quando_existe(db, settings):
     assert sum(d["views"] for d in h["dias"]) == 43
 
 
+def test_fluxo_vem_do_snapshot_da_execucao(db, settings):
+    _run(db, "r1")
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE runs SET config_snapshot_json=? WHERE id='r1'",
+                     (json.dumps({"fluxo_geracao": {"id": "meu", "nome": "Meu fluxo"}}),))
+    _run(db, "r2")
+    _catalogo(db, "v", run_id="r1")
+    _catalogo(db, "w", run_id="r2")
+    _catalogo(db, "x")
+    h = _historico(db, settings, "v")
+    assert (h["fluxo_id"], h["fluxo_nome"]) == ("meu", "Meu fluxo")
+    h2 = _historico(db, settings, "w")  # snapshot sem fluxo: o padrão
+    assert h2["fluxo_id"] == "padrao" and h2["fluxo_nome"]
+    h3 = _historico(db, settings, "x")  # sem execução
+    assert (h3["fluxo_id"], h3["fluxo_nome"]) == (None, None)
+
+
+def test_janela_manual_diz_a_origem(db, settings):
+    _catalogo(db, "v")
+    ExperimentosRepository(db).salvar_janela(C, "v", 7, views=30, pct=None, origem="manual", quando=AGORA)
+    assert _historico(db, settings, "v")["totais"]["janela_origem"] == "manual"
+    _janela(db, "v", 7, views=43)
+    assert _historico(db, settings, "v")["totais"]["janela_origem"] == "analytics"
+    _catalogo(db, "w")
+    assert _historico(db, settings, "w")["totais"]["janela_origem"] is None
+
+
+def test_periodo_lido_sem_linhas_tem_contagens_zero_e_nenhum_dia_gravado(db, settings):
+    _catalogo(db, "v")
+    _coleta(db, "v", dias_lidos_ate="2026-12-02")
+    h = _historico(db, settings, "v")
+    assert h["totais"]["views"] == 0 and h["totais"]["comentarios"] == 0
+    assert h["totais"]["duracao_media_s"] is None and h["totais"]["percentual_assistido"] is None
+    assert len(h["dias"]) == 7 and h["dias_gravados"] == 0
+    _dias(db, "v", [_dia("2026-11-20", 5)])
+    assert _historico(db, settings, "v")["dias_gravados"] == 1
+    # sem leitura nenhuma o valor segue desconhecido
+    _catalogo(db, "w")
+    hw = _historico(db, settings, "w")
+    assert hw["totais"]["views"] is None and hw["dias_gravados"] == 0
+
+
 def test_d7_sem_janela_soma_os_dias(db, settings):
     _catalogo(db, "v")
     _formato(db, "v")

@@ -409,3 +409,26 @@ def test_atualizar_le_primeiro_janelas_de_videos_de_run(db, settings):
     # daRun tem 10 dias: só D+7 fechou; vem antes de antigo e meio, que são mais velhos (D+28 ainda aberta)
     assert fonte.lidas == [
         ("daRun", 7), ("antigo", 7), ("meio", 7)]
+
+
+def test_base_publico_tem_as_runs_da_amostra_e_o_canal(db, settings):
+    mente = {"mente_canal": {"sessao_id": "s1"}}
+    r1, _ = _run(db, settings, {"fluxo_geracao": COMENTARIOS.model_dump()}, video_id="v1")
+    r2, _ = _run(db, settings, {**mente, "formato": "short"}, video_id="v2")
+    _run(db, settings, None)  # sem publicacao.json
+    _run(db, settings, None, video_id="vX", etapa="enviando")  # nao concluida
+    _run(db, settings, None, video_id="vY", pub_canal="UC" + "z" * 22)  # outro canal
+    _run(db, settings, None, video_id="vZ", canal="UC" + "d" * 22)  # run de outro canal
+    _catalogo(db, [("v1", 40), ("v9", 30)])
+    base = _svc(db, settings).base_publico()
+
+    por_id = {r.run_id: r for r in base.runs}
+    assert set(por_id) == {r1, r2}
+    a = por_id[r1]
+    assert (a.fluxo_id, a.versao, a.formato, a.autor, a.video_id) == (
+        "comentarios", COMENTARIOS.versao, "longo", "criador", "v1")
+    assert a.criado_em == AGORA
+    b = por_id[r2]
+    assert (b.formato, b.autor, b.video_id, b.versao) == ("short", "mente", "v2", versao_fluxo(None))
+    formatos = {v.video_id: v.formato for v in base.canal}
+    assert formatos["v1"] == "longo" and formatos["v2"] == "short"

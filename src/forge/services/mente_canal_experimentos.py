@@ -17,6 +17,7 @@ from uuid import uuid4
 from httpx import RequestError
 from pydantic import ValidationError
 
+from forge.domain.atividade import ator_da_execucao
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, FLUXOS_INICIAIS, FluxoGeracao, versao_fluxo
 from forge.domain.formato import formato_da_run
 from forge.domain.mente_canal_estudos import duracao_segundos, formato_por_duracao
@@ -114,12 +115,33 @@ class _RunLida:
     video_id: str | None = None
     estado: Any = None
     run_dir: Path | None = None
+    autor: str = "criador"
+    criado_em: datetime | None = None
 
     def publico(self) -> dict:
         return {
             "run_id": self.run_id, "formato": self.formato,
             "status": self.status, "video_id": self.video_id,
         }
+
+
+@dataclass(frozen=True)
+class RunPublicada:
+    """Execução do canal com vídeo publicado: a amostra de público de um fluxo."""
+
+    run_id: str
+    fluxo_id: str
+    versao: str | None
+    formato: str
+    autor: str
+    criado_em: datetime
+    video_id: str
+
+
+@dataclass(frozen=True)
+class BasePublico:
+    canal: list[VideoJanelas]
+    runs: list[RunPublicada]
 
 
 def compactar_versao(v: dict) -> dict:
@@ -185,7 +207,10 @@ class ExperimentosMente:
             except (ValueError, ValidationError, TypeError, AttributeError):
                 log.warning("mente_canal_run_ilegivel", run_id=run.id)
                 continue
-            lida = _RunLida(run.id, formato, run.status.value, fluxo_id, versao, fluxo)
+            lida = _RunLida(
+                run.id, formato, run.status.value, fluxo_id, versao, fluxo,
+                autor=ator_da_execucao(run.config_snapshot), criado_em=run.created_at,
+            )
             run_dir = self._raiz / run.id
             try:
                 estado = ler_estado(run_dir)
@@ -366,13 +391,8 @@ class ExperimentosMente:
         log.info("mente_canal_janelas_atualizadas", canal=self.canal, **resultado)
         return resultado
 
-    # --- placar -----------------------------------------------------------
-    def placar(self) -> list[dict]:
-        runs = self._varrer()
-        versoes = self._montar_versoes(runs)
-        por_run = self._agrupar(runs)
+    def _base_publico(self, runs: list[_RunLida]) -> BasePublico:
         janelas = self._repo.janelas(self.canal)
-
         formatos = dict(self._repo.formatos(self.canal))
         for r in runs:  # o snapshot vence a tabela
             if r.video_id:
@@ -394,6 +414,23 @@ class ExperimentosMente:
                 d28_views=d28["views"] if d28 else None,
                 d28_pct=d28["percentual_assistido"] if d28 else None,
             ))
+        publicadas = [
+            RunPublicada(r.run_id, r.fluxo_id, r.versao, r.formato, r.autor, r.criado_em, r.video_id)
+            for r in runs if r.video_id and r.criado_em is not None
+        ]
+        return BasePublico(canal, publicadas)
+
+    def base_publico(self) -> BasePublico:
+        """Vídeos do canal com janelas e as execuções que a aba Experimentos conta como amostra."""
+        return self._base_publico(self._varrer())
+
+    # --- placar -----------------------------------------------------------
+    def placar(self) -> list[dict]:
+        runs = self._varrer()
+        versoes = self._montar_versoes(runs)
+        por_run = self._agrupar(runs)
+        janelas = self._repo.janelas(self.canal)
+        canal = self._base_publico(runs).canal
         videos = {
             chave: [r["video_id"] for r in lista if r["video_id"]]
             for chave, lista in por_run.items()

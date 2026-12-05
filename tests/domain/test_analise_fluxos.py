@@ -2,7 +2,15 @@ from datetime import UTC, datetime
 
 import pytest
 
-from forge.domain.analise_fluxos import EventoEtapa, normalizar_dimensao, tempo_por_etapa
+from forge.domain.analise_fluxos import (
+    ETAPAS,
+    EventoEtapa,
+    ResumoExecucao,
+    agregar,
+    mediana_com_n,
+    normalizar_dimensao,
+    tempo_por_etapa,
+)
 
 ROTULOS_REAIS = {
     "fact_check": ("fact_check",), "story": ("story",), "retention": ("retention",),
@@ -178,3 +186,98 @@ def test_eventos_fora_de_ordem_de_tempo_nao_sao_reordenados():
         _ev("stage.succeeded", _t(10, 10), "a", "audio"),
     ])
     assert minutos == {"audio": 10.0}
+
+
+# --- agregação por fluxo ---------------------------------------------------
+
+def _resumo(n, *, status="completed", fluxo="padrao", versao="v1", formato="longo",
+            rodadas=1, notas=None, maquina=60.0, parede=90.0, entrada=100, saida=50,
+            etapas=None, falha=None, falha_etapa=None):
+    dados = {
+        "calculo": 1, "status": status, "falha_codigo": falha, "falha_etapa": falha_etapa,
+        "rodadas_revisao": rodadas, "reescritas": rodadas, "notas": notas, "palavras": 1800,
+        "achados": {}, "avisos": {}, "reinicios": {}, "minutos_por_etapa": etapas or {},
+        "minutos_maquina": maquina, "minutos_parede": parede,
+        "tokens_entrada": entrada, "tokens_saida": saida, "chamadas": 3,
+    }
+    quando = datetime(2026, 12, n, tzinfo=UTC)
+    return ResumoExecucao(f"r{n}", "UC1", fluxo, versao, formato, "criador", f"tema {n}",
+                          quando, quando, dados)
+
+
+def test_mediana_com_n_ignora_none():
+    assert mediana_com_n([1, None, 3, 5]) == {"mediana": 3, "n": 3}
+    assert mediana_com_n([None]) == {"mediana": None, "n": 0}
+    assert mediana_com_n([]) == {"mediana": None, "n": 0}
+
+
+def test_agregar_vazio():
+    assert agregar([]) == []
+
+
+def test_amostra_abaixo_de_3_traz_mediana_com_n():
+    g = agregar([_resumo(1, maquina=10.0), _resumo(2, maquina=20.0)])[0]
+    assert g["concluidos"] == 2
+    assert g["minutos_maquina"] == {"mediana": 15.0, "n": 2}
+
+
+def test_falha_fica_fora_das_medianas_e_dentro_de_falhas():
+    g = agregar([
+        _resumo(1, maquina=10.0), _resumo(2, maquina=30.0),
+        _resumo(3, status="failed", maquina=999.0, falha="llm_output_truncated", falha_etapa="roteiro"),
+        _resumo(4, status="failed", maquina=999.0, falha="llm_output_truncated", falha_etapa="roteiro"),
+        _resumo(5, status="failed", maquina=999.0, falha=None),
+    ])[0]
+    assert (g["gerados"], g["concluidos"]) == (5, 2)
+    assert g["falhas"] == {"llm_output_truncated": 2, "desconhecido": 1}
+    assert g["minutos_maquina"] == {"mediana": 20.0, "n": 2}
+
+
+def test_roteiro_soma_roteiro_e_plano_de_midia():
+    g = agregar([
+        _resumo(1, etapas={"roteiro": 10.0, "plano_midia": 5.0, "audio": 7.0, "preparacao": 1.0}),
+        _resumo(2, etapas={"roteiro": 20.0}),
+        _resumo(3, etapas={"audio": 9.0}),
+    ])[0]
+    assert g["etapas"]["roteiro"] == {"mediana": 17.5, "n": 2}
+    assert g["etapas"]["audio"] == {"mediana": 8.0, "n": 2}
+    assert g["etapas"]["imagens"] == {"mediana": None, "n": 0}
+    assert g["etapas_tabela"]["plano_midia"] == {"mediana": 5.0, "n": 1}
+    assert g["etapas_tabela"]["preparacao"] == {"mediana": 1.0, "n": 1}
+    assert set(g["etapas_tabela"]) == set(ETAPAS)
+
+
+def test_notas_por_dimensao_com_por_video():
+    g = agregar([
+        _resumo(1, rodadas=2, notas=[{"dimensoes": ["story", "retention"], "secao": None},
+                                    {"dimensoes": ["story"], "secao": "Gancho"}]),
+        _resumo(2, rodadas=1, notas=[{"dimensoes": ["story"], "secao": None}]),
+        _resumo(3, rodadas=0, notas=[]),
+        _resumo(4, rodadas=None, notas=None),
+    ])[0]
+    assert g["notas"]["story"] == {"total": 3, "por_video": 1.5}
+    assert g["notas"]["retention"] == {"total": 1, "por_video": 0.5}
+    assert g["notas"]["canal"] == {"total": 0, "por_video": 0.0}
+
+
+def test_tokens_e_rodadas_ignoram_none():
+    g = agregar([_resumo(1, entrada=None, saida=None, rodadas=None), _resumo(2, entrada=10, saida=5, rodadas=3)])[0]
+    assert g["tokens"] == {"mediana": 15, "n": 1}
+    assert g["rodadas"] == {"mediana": 3, "n": 1}
+
+
+def test_grupos_por_fluxo_versao_formato_e_ordem_por_gerados():
+    gs = agregar([
+        _resumo(1, fluxo="a"), _resumo(2, fluxo="b"), _resumo(3, fluxo="b"),
+        _resumo(4, fluxo="b", formato="short"),
+    ])
+    assert [(g["fluxo_id"], g["formato"], g["gerados"]) for g in gs] == [
+        ("b", "longo", 2), ("a", "longo", 1), ("b", "short", 1)]
+
+
+def test_pontos_do_mais_antigo_ao_mais_novo():
+    g = agregar([_resumo(3), _resumo(1, status="failed", falha="x", falha_etapa="audio"), _resumo(2)])[0]
+    assert [p["run_id"] for p in g["pontos"]] == ["r1", "r2", "r3"]
+    p = g["pontos"][0]
+    assert p["status"] == "failed" and p["falha_codigo"] == "x" and p["falha_etapa"] == "audio"
+    assert p["tokens"] == 150 and p["tema"] == "tema 1" and p["minutos_maquina"] == 60.0

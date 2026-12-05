@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { GraficoLinha } from "./grafico-linha";
+import { larguraDeTexto } from "./eixos";
 
 const pct = (v: number) => Math.round(v * 100) + "%";
 const seg = (x: number) => Math.round(x * 700) + " s";
@@ -146,5 +147,36 @@ describe("GraficoLinha", () => {
     expect(container.innerHTML).not.toContain("NaN");
     rerender(<GraficoLinha series={[{ ...curva, pontos: [] }]} rotulo="r" dominioX={[0, 0]} formatarX={seg} formatarY={pct}/>);
     expect(container.innerHTML).not.toContain("NaN");
+  });
+  it("rótulos do eixo X não se sobrepõem em 240 px e o último está presente", () => {
+    class FalsoObservador { observe() {} disconnect() {} unobserve() {} }
+    vi.stubGlobal("ResizeObserver", FalsoObservador);
+    const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 240 });
+    try {
+      const longo = (x: number) => `${Math.round(x * 100)}/12/2026`;
+      const pontos = Array.from({ length: 11 }, (_, i) => ({ x: i / 10, y: 0.5 }));
+      const serie = { id: "s", rotulo: "S", cor: "var(--mark)", pontos };
+      for (const marcasX of [undefined, [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1]]) {
+        const { container, unmount } = render(<GraficoLinha series={[serie]} rotulo="r" dominioX={[0, 1]} formatarX={longo} formatarY={pct} marcasX={marcasX}/>);
+        expect(container.querySelector("svg")!.getAttribute("width")).toBe("240");
+        const rot = [...container.querySelectorAll("[data-rotulo-x]")];
+        expect(rot[0].textContent).toBe("0/12/2026");
+        expect(rot.at(-1)!.textContent).toBe("100/12/2026");
+        const caixas = rot.map((t) => {
+          const x = Number(t.getAttribute("x"));
+          const w = larguraDeTexto(t.textContent ?? "", "referencia");
+          const a = t.getAttribute("text-anchor");
+          return a === "end" ? [x - w, x] : a === "start" ? [x, x + w] : [x - w / 2, x + w / 2];
+        });
+        for (let i = 1; i < caixas.length; i++) expect(caixas[i][0] - caixas[i - 1][1]).toBeGreaterThanOrEqual(4);
+        expect(rot.length).toBeGreaterThanOrEqual(2);
+        unmount();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      if (desc) Object.defineProperty(HTMLElement.prototype, "clientWidth", desc);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
+    }
   });
 });

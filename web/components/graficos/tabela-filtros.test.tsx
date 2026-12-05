@@ -51,16 +51,60 @@ describe("TabelaDados", () => {
     expect(aoOrdenar).toHaveBeenCalledWith("views", "desc");
     expect(nomes()).toEqual(["Padrão", "Comentários", "Gancho inicial"]);
   });
-  it("linha clicável por mouse e Enter; lista vazia mostra o texto", async () => {
+  it("linha clicável é alcançável por um botão e Enter nele abre", async () => {
     const aoClicar = vi.fn();
     const { rerender } = render(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t" aoClicarLinha={aoClicar}/>);
+    for (const tr of screen.getAllByRole("row")) expect(tr.hasAttribute("tabindex")).toBe(false);
     await userEvent.click(screen.getByText("Padrão"));
+    expect(aoClicar).toHaveBeenCalledTimes(1);
     expect(aoClicar).toHaveBeenCalledWith(linhas[0]);
-    screen.getAllByRole("row")[3].focus();
+    // clique em outra célula da linha continua valendo
+    await userEvent.click(screen.getByText("1.200"));
+    expect(aoClicar).toHaveBeenLastCalledWith(linhas[2]);
+    const botao = screen.getByRole("button", { name: "Gancho inicial" });
+    expect(botao.closest("td")).toBe(screen.getAllByRole("row")[3].querySelector("td"));
+    botao.focus();
     await userEvent.keyboard("{Enter}");
+    expect(aoClicar).toHaveBeenCalledTimes(3);
     expect(aoClicar).toHaveBeenLastCalledWith(linhas[2]);
     rerender(<TabelaDados colunas={colunas} linhas={[]} chave={(l) => l.id} legenda="t" vazio="Nenhum fluxo no período."/>);
     expect(screen.getByText("Nenhum fluxo no período.")).toBeTruthy();
+  });
+  it("célula com link própria não ganha botão em volta", async () => {
+    const aoClicar = vi.fn();
+    const comLink: ColunaTabela<L>[] = [
+      { id: "nome", titulo: "Vídeo", valor: (l) => l.nome, celula: (l) => <a href={`/v/${l.id}`}>{l.nome}</a> },
+      colunas[1],
+    ];
+    render(<TabelaDados colunas={comLink} linhas={linhas} chave={(l) => l.id} legenda="t" aoClicarLinha={aoClicar}/>);
+    const linha = screen.getAllByRole("row")[1];
+    expect(linha.querySelectorAll("a, button, [tabindex]")).toHaveLength(1);
+    expect(within(linha).getByRole("link", { name: "Padrão" })).toBeTruthy();
+    await userEvent.click(screen.getByText("1.200"));
+    expect(aoClicar).toHaveBeenCalledWith(linhas[2]);
+  });
+  it("ordem controlada não reordena localmente e mostra a seta da prop", async () => {
+    const aoOrdenar = vi.fn();
+    const { rerender } = render(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t"
+      ordem={{ coluna: "views", sentido: "desc" }} aoOrdenar={aoOrdenar}/>);
+    const th = (nome: string) => screen.getByRole("button", { name: nome }).closest("th")!;
+    expect(th("Views D+7").getAttribute("aria-sort")).toBe("descending");
+    expect(th("Views D+7").textContent).toContain("▼");
+    expect(th("Fluxo").getAttribute("aria-sort")).toBe("none");
+    expect(nomes()).toEqual(["Padrão", "Comentários", "Gancho inicial"]);
+    // clique só avisa: a seta e as linhas seguem a prop
+    await userEvent.click(screen.getByRole("button", { name: "Views D+7" }));
+    expect(aoOrdenar).toHaveBeenCalledWith("views", "asc");
+    expect(th("Views D+7").getAttribute("aria-sort")).toBe("descending");
+    expect(nomes()).toEqual(["Padrão", "Comentários", "Gancho inicial"]);
+    await userEvent.click(screen.getByRole("button", { name: "Fluxo" }));
+    expect(aoOrdenar).toHaveBeenLastCalledWith("nome", "asc");
+    rerender(<TabelaDados colunas={colunas} linhas={linhas} chave={(l) => l.id} legenda="t"
+      ordem={{ coluna: "nome", sentido: "asc" }} aoOrdenar={aoOrdenar}/>);
+    expect(th("Fluxo").getAttribute("aria-sort")).toBe("ascending");
+    expect(th("Fluxo").textContent).toContain("▲");
+    expect(th("Views D+7").getAttribute("aria-sort")).toBe("none");
+    expect(nomes()).toEqual(["Padrão", "Comentários", "Gancho inicial"]);
   });
 });
 

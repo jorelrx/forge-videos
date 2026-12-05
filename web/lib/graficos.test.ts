@@ -73,6 +73,11 @@ describe("formatos", () => {
     expect(numeroCompacto(4200000)).toBe("4,2 mi");
     expect(numeroCompacto(2.5)).toBe("2,5");
   });
+  it("numeroCompacto mantém o sinal do negativo e não escreve -0", () => {
+    expect(numeroCompacto(-2)).toBe("-2");
+    expect(numeroCompacto(-12900)).toBe("-12,9 mil");
+    expect(numeroCompacto(-0.04)).toBe("0");
+  });
   it("numeroCompacto troca de unidade quando o arredondamento cruza a fronteira", () => {
     expect(numeroCompacto(999_949)).toBe("999,9 mil");
     expect(numeroCompacto(999_950)).toBe("1 mi");

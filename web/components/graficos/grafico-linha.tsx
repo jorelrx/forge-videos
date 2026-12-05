@@ -6,7 +6,7 @@ import { cortarTexto, escalaLinear, marcasDeEixo } from "../../lib/graficos";
 import { useDica } from "./dica";
 import type { ConteudoDica } from "./dica";
 import { useLargura } from "./largura";
-import { PX_POR_CARACTERE, larguraDeTexto, limpo, reservaDeTexto } from "./eixos";
+import { PX_POR_CARACTERE, larguraDeTexto, limpo, reservaDeTexto, rotulosSemColisao } from "./eixos";
 import type { SerieGrafico } from "./grafico-barras-empilhadas";
 
 export interface PontoLinha { x: number; y: number | null }
@@ -62,6 +62,8 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
   const py = (y: number | null) => escalaY(limpo(y));
 
   const ticksX = marcasX ?? Array.from({ length: MARCAS_X_PADRAO }, (_, i) => d0 + ((d1 - d0) * i) / (MARCAS_X_PADRAO - 1));
+  const ancoraX = (x: number) => (x > x1 - 20 ? "end" : x < x0 + 20 ? "start" : "middle") as "start" | "middle" | "end";
+  const mostrarTick = rotulosSemColisao(ticksX.map((t) => ({ x: px(t), texto: formatarX(t), ancora: ancoraX(px(t)) })));
   const [lo, hi] = [Math.min(d0, d1), Math.max(d0, d1)];
   // A mira percorre a união dos X em que alguma série tem valor, em ordem crescente.
   const xs = [...new Set(series.flatMap((s) => s.pontos.filter(valido).map((p) => p.x)))].sort((a, b) => a - b);
@@ -145,10 +147,11 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
               </g>
             );
           })}
-          {ticksX.map((t) => {
+          {ticksX.map((t, i) => {
+            if (!mostrarTick[i]) return null;
             const x = px(t);
             return (
-              <text key={t} data-rotulo-x="" x={x} y={y2 + 18} textAnchor={x > x1 - 20 ? "end" : x < x0 + 20 ? "start" : "middle"}>{formatarX(t)}</text>
+              <text key={t} data-rotulo-x="" x={x} y={y2 + 18} textAnchor={ancoraX(x)}>{formatarX(t)}</text>
             );
           })}
         </g>

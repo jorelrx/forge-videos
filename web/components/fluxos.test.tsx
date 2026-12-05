@@ -322,11 +322,11 @@ describe("Fluxos", () => {
     expect(within(detalhe).getByText("Embutido")).not.toBeNull();
   });
 
-  it("Esc fecha o detalhe e devolve o foco à linha", async () => {
+  it("Esc fecha o detalhe e devolve o foco a quem o abriu (o botão do nome, a parada de teclado da linha)", async () => {
     const user = userEvent.setup();
     render(<Fluxos canal="c1" fontes={fontesCom(analise())} agora={AGORA} />);
     const tabela = await screen.findByRole("table", { name: "Resumo por fluxo" });
-    const linha = within(tabela).getAllByRole("row")[2];
+    const linha = within(within(tabela).getAllByRole("row")[2]).getByRole("button", { name: "Gancho inicial" });
     await user.click(linha);
     const detalhe = screen.getByTestId("fluxos-selecionado");
     expect(document.activeElement).toBe(within(detalhe).getByRole("heading", { name: /Gancho inicial/ }));

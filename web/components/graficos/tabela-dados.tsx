@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { KeyboardEvent, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 export type Sentido = "asc" | "desc";
 
@@ -30,22 +30,30 @@ function veioDeInterativo(alvo: EventTarget, linha: Element): boolean {
   return el !== null && el !== undefined && linha.contains(el);
 }
 
-export function TabelaDados<T>({ colunas, linhas, chave, legenda, ordemInicial, aoOrdenar, aoClicarLinha, alturaMaxima, vazio = "Nenhum dado." }: {
+export interface OrdemTabela { coluna: string; sentido: Sentido }
+
+export function TabelaDados<T>({ colunas, linhas, chave, legenda, ordemInicial, ordem: ordemControlada, aoOrdenar, aoClicarLinha, alturaMaxima, vazio = "Nenhum dado." }: {
   colunas: ColunaTabela<T>[];
   linhas: T[];
   chave: (linha: T) => string;
   legenda: string;
-  ordemInicial?: { coluna: string; sentido: Sentido };
+  ordemInicial?: OrdemTabela;
+  // Ordem controlada: a seta segue a prop, as linhas ficam como vieram e o clique só chama `aoOrdenar`
+  // (quem controla ordena, por exemplo no servidor). `null` é controlada e sem ordem.
+  ordem?: OrdemTabela | null;
   aoOrdenar?: (coluna: string, sentido: Sentido) => void;
   aoClicarLinha?: (linha: T) => void;
   // px; com ela o invólucro rola na vertical e o cabeçalho fica fixo no topo.
   alturaMaxima?: number;
   vazio?: string;
 }) {
-  const [ordem, setOrdem] = useState<{ coluna: string; sentido: Sentido } | null>(ordemInicial ?? null);
+  const [ordemLocal, setOrdemLocal] = useState<OrdemTabela | null>(ordemInicial ?? null);
+  const controlada = ordemControlada !== undefined;
+  const ordem = controlada ? ordemControlada : ordemLocal;
+  const ordenaAqui = !controlada && !aoOrdenar;
 
   const exibidas = useMemo(() => {
-    const coluna = ordem && !aoOrdenar ? colunas.find((c) => c.id === ordem.coluna) : undefined;
+    const coluna = ordem && ordenaAqui ? colunas.find((c) => c.id === ordem.coluna) : undefined;
     if (!ordem || !coluna) return linhas;
     const fator = ordem.sentido === "asc" ? 1 : -1;
     return [...linhas].sort((x, y) => {
@@ -56,23 +64,18 @@ export function TabelaDados<T>({ colunas, linhas, chave, legenda, ordemInicial, 
       if (b === null) return -1;
       return fator * comparar(a, b);
     });
-  }, [linhas, colunas, ordem, aoOrdenar]);
+  }, [linhas, colunas, ordem, ordenaAqui]);
 
   function ordenarPor(coluna: ColunaTabela<T>) {
     const sentido: Sentido = ordem?.coluna === coluna.id
       ? (ordem.sentido === "asc" ? "desc" : "asc")
       : (coluna.numerica ? "desc" : "asc");
-    setOrdem({ coluna: coluna.id, sentido });
+    if (!controlada) setOrdemLocal({ coluna: coluna.id, sentido });
     aoOrdenar?.(coluna.id, sentido);
   }
 
   function aoClicar(linha: T, e: MouseEvent<HTMLTableRowElement>) {
     if (veioDeInterativo(e.target, e.currentTarget)) return;
-    aoClicarLinha?.(linha);
-  }
-
-  function aoTeclar(linha: T, e: KeyboardEvent<HTMLTableRowElement>) {
-    if (e.key !== "Enter" || e.target !== e.currentTarget) return;
     aoClicarLinha?.(linha);
   }
 
@@ -109,13 +112,16 @@ export function TabelaDados<T>({ colunas, linhas, chave, legenda, ordemInicial, 
             <tr
               key={chave(linha)}
               className={aoClicarLinha ? "clicavel" : undefined}
-              tabIndex={aoClicarLinha ? 0 : undefined}
               onClick={aoClicarLinha ? (e) => aoClicar(linha, e) : undefined}
-              onKeyDown={aoClicarLinha ? (e) => aoTeclar(linha, e) : undefined}
             >
-              {colunas.map((c) => (
+              {colunas.map((c, k) => (
                 <td key={c.id} className={c.numerica ? "num" : undefined}>
-                  {c.celula ? c.celula(linha) : exibir(c.valor(linha))}
+                  {c.celula ? c.celula(linha) : aoClicarLinha && k === 0 ? (
+                    // A parada de teclado da linha: sem `celula` própria, o texto vira o botão que a abre.
+                    <button type="button" className="tabela-dados-linha-botao" onClick={() => aoClicarLinha(linha)}>
+                      {exibir(c.valor(linha))}
+                    </button>
+                  ) : exibir(c.valor(linha))}
                 </td>
               ))}
             </tr>

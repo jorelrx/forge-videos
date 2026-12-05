@@ -1,6 +1,7 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { GraficoColunas } from "./grafico-colunas";
+import { larguraDeTexto } from "./eixos";
 
 const series = [{ id: "ok", rotulo: "Concluído", cor: "var(--mark)" }, { id: "falha", rotulo: "Falhou", cor: "var(--mark-crit)" }];
 const colunas = [
@@ -104,5 +105,76 @@ describe("GraficoColunas", () => {
     fireEvent.keyDown(document.activeElement!, { key: "End" });
     expect(document.activeElement).toBe(acertos()[2]);
     expect(screen.getByRole("tooltip").querySelector("strong")?.textContent).toBe("Sem dado");
+  });
+  it("coluna negativa desce da linha do zero", () => {
+    const uma = [{ id: "v", rotulo: "Inscritos", cor: "var(--mark)" }];
+    const { container } = render(<GraficoColunas series={uma} rotulo="r" unidade="inscritos"
+      colunas={[{ id: "a", rotulo: "a", valores: { v: -2 } }, { id: "b", rotulo: "b", valores: { v: 0 } }, { id: "c", rotulo: "c", valores: { v: 5 } }]}/>);
+    expect(container.innerHTML).not.toContain("NaN");
+    const zero = container.querySelector("[data-linha-zero]")!;
+    expect(zero.getAttribute("class")).toContain("grafico-eixo");
+    const yZero = Number(zero.getAttribute("y1"));
+    const neg = container.querySelector("[data-coluna='a'] [data-trecho]")!;
+    const pos = container.querySelector("[data-coluna='c'] [data-trecho]")!;
+    expect(neg.getAttribute("data-sinal")).toBe("negativo");
+    expect(Number(neg.getAttribute("data-base"))).toBeCloseTo(yZero, 6);
+    expect(Number(neg.getAttribute("data-ponta"))).toBeGreaterThan(yZero);
+    expect(Number(neg.getAttribute("data-comprimento"))).toBeGreaterThanOrEqual(1);
+    expect(Number(pos.getAttribute("data-base"))).toBeCloseTo(yZero, 6);
+    expect(Number(pos.getAttribute("data-ponta"))).toBeLessThan(yZero);
+    expect(container.querySelectorAll("[data-coluna='b'] [data-trecho]")).toHaveLength(0);
+    // o eixo desce abaixo do zero: marca negativa com sinal, e a ponta cabe no SVG
+    const altura = Number(container.querySelector("svg")!.getAttribute("height"));
+    expect(Number(neg.getAttribute("data-ponta"))).toBeLessThanOrEqual(altura);
+    expect([...container.querySelectorAll(".grafico-grade text")].some((t) => t.textContent!.startsWith("-"))).toBe(true);
+    // dica mostra o sinal
+    fireEvent.focus(container.querySelector("[data-coluna='a'] [data-acerto]")!);
+    expect(screen.getByRole("tooltip").querySelector("strong")?.textContent).toBe("-2 inscritos");
+    expect(container.querySelector("[data-coluna='a'] [data-acerto]")!.getAttribute("aria-label")).toContain("-2 inscritos");
+  });
+  it("sem negativos a base fica no eixo de baixo como antes; só negativos não deixam faixa positiva vazia", () => {
+    const uma = [{ id: "v", rotulo: "V", cor: "var(--mark)" }];
+    const { container } = render(<GraficoColunas series={uma} rotulo="r" unidade="u"
+      colunas={[{ id: "a", rotulo: "a", valores: { v: -3 } }, { id: "b", rotulo: "b", valores: { v: -1 } }]}/>);
+    const yZero = Number(container.querySelector("[data-linha-zero]")!.getAttribute("y1"));
+    expect(yZero).toBeLessThan(40);
+    expect(container.innerHTML).not.toContain("NaN");
+  });
+  it("pilha com positivo e negativo na mesma coluna: cada lado parte do zero", () => {
+    const { container } = render(<GraficoColunas series={series} rotulo="r" unidade="u"
+      colunas={[{ id: "x", rotulo: "x", valores: { ok: 4, falha: -3 } }]}/>);
+    const yZero = Number(container.querySelector("[data-linha-zero]")!.getAttribute("y1"));
+    expect(Number(container.querySelector("[data-trecho='ok']")!.getAttribute("data-base"))).toBeCloseTo(yZero, 6);
+    expect(Number(container.querySelector("[data-trecho='falha']")!.getAttribute("data-base"))).toBeCloseTo(yZero, 6);
+    fireEvent.focus(container.querySelector("[data-acerto]")!);
+    expect(screen.getByRole("tooltip").textContent).toContain("Falhou: -3");
+  });
+  it("rótulos do eixo X não se sobrepõem em 240 px e o último está presente", () => {
+    class FalsoObservador { observe() {} disconnect() {} unobserve() {} }
+    vi.stubGlobal("ResizeObserver", FalsoObservador);
+    const desc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "clientWidth");
+    Object.defineProperty(HTMLElement.prototype, "clientWidth", { configurable: true, get: () => 240 });
+    try {
+      const uma = [{ id: "v", rotulo: "V", cor: "var(--mark)" }];
+      for (const n of [3, 7, 8, 9, 10, 13, 14, 31]) {
+        const cols = Array.from({ length: n }, (_, i) => ({ id: "d" + i, rotulo: `0${(i % 9) + 1}/12/26`, valores: { v: i + 1 } }));
+        const { container, unmount } = render(<GraficoColunas series={uma} colunas={cols} rotulo="r" unidade="u"/>);
+        expect(container.querySelector("svg")!.getAttribute("width")).toBe("240");
+        const rot = [...container.querySelectorAll("[data-rotulo-x]")];
+        expect(rot.at(-1)!.textContent).toBe(cols.at(-1)!.rotulo);
+        expect(rot[0].textContent).toBe(cols[0].rotulo);
+        const caixas = rot.map((t) => {
+          const x = Number(t.getAttribute("x"));
+          const w = larguraDeTexto(t.textContent ?? "", "referencia");
+          return [x - w / 2, x + w / 2];
+        });
+        for (let i = 1; i < caixas.length; i++) expect(caixas[i][0] - caixas[i - 1][1]).toBeGreaterThanOrEqual(4);
+        unmount();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      if (desc) Object.defineProperty(HTMLElement.prototype, "clientWidth", desc);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).clientWidth;
+    }
   });
 });

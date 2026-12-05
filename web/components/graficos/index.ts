@@ -16,6 +16,6 @@ export type { Coluna } from "./grafico-colunas";
 export { GraficoLinha } from "./grafico-linha";
 export type { SerieLinha, PontoLinha, MarcadorX, FaixaX } from "./grafico-linha";
 export { TabelaDados } from "./tabela-dados";
-export type { ColunaTabela, Sentido } from "./tabela-dados";
+export type { ColunaTabela, OrdemTabela, Sentido } from "./tabela-dados";
 export { FiltrosPainel } from "./filtros-painel";
 export type { Filtro, OpcaoFiltro } from "./filtros-painel";

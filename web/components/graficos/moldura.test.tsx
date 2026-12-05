@@ -181,6 +181,31 @@ describe("Indicador e Minigrafico", () => {
     rerender(<Minigrafico valores={[null, null]} rotulo="views"/>);
     expect(container.querySelector("svg")).toBeNull();
   });
+  it("minigráfico com negativos não sai da caixa e desenha a linha do zero", () => {
+    const { container } = render(<Minigrafico valores={[-5, 3, null, -1, 8, 0]} rotulo="inscritos" largura={96} altura={28}/>);
+    expect(container.innerHTML).not.toContain("NaN");
+    const ys = [...container.querySelectorAll("polyline")].flatMap((l) => l.getAttribute("points")!.split(" ").map((p) => Number(p.split(",")[1])));
+    ys.push(...[...container.querySelectorAll("circle")].map((c) => Number(c.getAttribute("cy"))));
+    expect(ys.length).toBeGreaterThan(0);
+    for (const y of ys) { expect(y).toBeGreaterThanOrEqual(0); expect(y).toBeLessThanOrEqual(28); }
+    const zero = container.querySelector("[data-linha-zero]")!;
+    expect(zero.getAttribute("stroke")).toBe("var(--axis)");
+    expect(Number(zero.getAttribute("stroke-width"))).toBe(1);
+    const yz = Number(zero.getAttribute("y1"));
+    expect(yz).toBeGreaterThan(2); expect(yz).toBeLessThan(26);
+    // -5 (mínimo) fica abaixo do zero, 8 (máximo) acima
+    expect(Math.max(...ys)).toBeGreaterThan(yz);
+    expect(Math.min(...ys)).toBeLessThan(yz);
+  });
+  it("minigráfico só com negativos ou constante negativa não gera NaN e não desenha zero sem cruzar", () => {
+    const { container, rerender } = render(<Minigrafico valores={[-4, -4, -4]} rotulo="v"/>);
+    expect(container.innerHTML).not.toContain("NaN");
+    for (const l of container.querySelectorAll("polyline")) {
+      for (const p of l.getAttribute("points")!.split(" ")) expect(Number(p.split(",")[1])).toBeLessThanOrEqual(28);
+    }
+    rerender(<Minigrafico valores={[1, 2, 3]} rotulo="v"/>);
+    expect(container.querySelector("[data-linha-zero]")).toBeNull();
+  });
   it("minigráfico mantém role img", () => {
     render(<Minigrafico valores={[1, 2]} rotulo="views"/>);
     expect(screen.getByRole("img", { name: "views" })).toBeTruthy();

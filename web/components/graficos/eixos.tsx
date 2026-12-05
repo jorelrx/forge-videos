@@ -95,6 +95,43 @@ export function caminhoDeColuna(x: number, yBase: number, largura: number, altur
   return `M${x} ${yBase}V${t + r}A${r} ${r} 0 0 1 ${x + r} ${t}H${f - r}A${r} ${r} 0 0 1 ${f} ${t + r}V${yBase}Z`;
 }
 
+// Coluna vertical que desce de `yBase`: o lado do dado é a ponta de baixo, e só ela é arredondada.
+export function caminhoDeColunaParaBaixo(x: number, yBase: number, largura: number, altura: number, arredondar: boolean): string {
+  const w = Math.max(0, largura);
+  const h = Math.max(0, altura);
+  const r = arredondar ? Math.max(0, Math.min(4, w / 2, h)) : 0;
+  const b = yBase + h;
+  const f = x + w;
+  if (r === 0) return `M${x} ${yBase}V${b}H${f}V${yBase}Z`;
+  return `M${x} ${yBase}V${b - r}A${r} ${r} 0 0 0 ${x + r} ${b}H${f - r}A${r} ${r} 0 0 0 ${f} ${b - r}V${yBase}Z`;
+}
+
+export const FOLGA_ENTRE_ROTULOS = 4;
+
+export interface RotuloDeEixo { x: number; texto: string; ancora?: "start" | "middle" | "end" }
+
+// Quais rótulos do eixo X se desenham: o primeiro fica; um rótulo cuja caixa (pela `larguraDeTexto`, com
+// 4 px de folga) encostaria no anterior desenhado é omitido; o último sempre fica, e quem sai é o vizinho dele.
+export function rotulosSemColisao(rotulos: RotuloDeEixo[]): boolean[] {
+  const caixa = (r: RotuloDeEixo): [number, number] => {
+    const w = larguraDeTexto(r.texto, "referencia");
+    return r.ancora === "end" ? [r.x - w, r.x] : r.ancora === "start" ? [r.x, r.x + w] : [r.x - w / 2, r.x + w / 2];
+  };
+  const mantidos: number[] = [];
+  const ultimo = rotulos.length - 1;
+  for (let i = 0; i < ultimo; i++) {
+    const anterior = mantidos[mantidos.length - 1];
+    if (anterior === undefined || caixa(rotulos[i])[0] - caixa(rotulos[anterior])[1] >= FOLGA_ENTRE_ROTULOS) mantidos.push(i);
+  }
+  if (ultimo >= 0) {
+    while (mantidos.length > 0 && caixa(rotulos[ultimo])[0] - caixa(rotulos[mantidos[mantidos.length - 1]])[1] < FOLGA_ENTRE_ROTULOS) mantidos.pop();
+    mantidos.push(ultimo);
+  }
+  const saida = rotulos.map(() => false);
+  for (const i of mantidos) saida[i] = true;
+  return saida;
+}
+
 // `largura` é a largura da coluna de rótulos em px; dela sai o corte do nome quando `max` não vem.
 export function RotuloDeLinha({ nome, nota, y, largura, max }: {
   nome: string; nota?: string; y: number; largura: number; max?: number;

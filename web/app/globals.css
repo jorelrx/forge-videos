@@ -2980,8 +2980,11 @@ button.nav-item {
 .tabela-dados-ordem:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .tabela-dados-seta { color: var(--muted); font-size: 0.7em; }
 .tabela-dados tr.clicavel { cursor: pointer; }
-.tabela-dados tr.clicavel:hover, .tabela-dados tr.clicavel:focus-visible { background: var(--surface-2); }
-.tabela-dados tr.clicavel:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tabela-dados tr.clicavel:hover, .tabela-dados tr.clicavel:focus-within { background: var(--surface-2); }
+.tabela-dados-linha-botao {
+  padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: inherit; cursor: pointer;
+}
+.tabela-dados-linha-botao:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
 .tabela-dados-vazio { text-align: center; color: var(--muted); }
 
 .filtros-painel {

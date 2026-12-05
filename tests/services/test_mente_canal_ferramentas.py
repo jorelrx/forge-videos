@@ -603,6 +603,10 @@ def test_catalogo_acervo_em_todos_os_tipos_inclusive_pausada(repo, sid):
     for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
         for pausada in (False, True):
             assert "catalogo_acervo" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
+    fs = _montar_plano(repo, sid)
+    assert AVISO_DADOS in fs["catalogo_acervo"].descricao
+    executar_ferramenta(repo, sid, fs, "catalogo_acervo", {})
+    assert _ultimo_passo(repo, sid)["saida"] == {"livros": [{"titulo": "T"}], "total": 1}
 
 
 # --- analise_fluxos (Projeto 3) -------------------------------------------------
@@ -705,10 +709,6 @@ def test_analise_fluxos_chama_o_servico_com_o_formato(tmp_path, repo, sid, monke
     assert _ultimo_passo(repo, sid)["saida"]["formato"] == "short"
     executar_ferramenta(repo, sid, fs, "analise_fluxos", {})
     assert pedidos[-1] == ("UC1", "longo")
-    fs = _montar_plano(repo, sid)
-    assert AVISO_DADOS in fs["catalogo_acervo"].descricao
-    executar_ferramenta(repo, sid, fs, "catalogo_acervo", {})
-    assert _ultimo_passo(repo, sid)["saida"] == {"livros": [{"titulo": "T"}], "total": 1}
 
 
 # --- coleta aberta ------------------------------------------------------------

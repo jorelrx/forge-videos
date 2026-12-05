@@ -351,3 +351,43 @@ Cópia do banco de produção (backup somente leitura) e cópia do token, com `a
 - Nenhuma tela espera o YouTube (tempo das rotas novas abaixo de 1 s); foco por teclado no seletor, no gráfico e na tabela.
 
 Apagar a cópia do banco e do token ao terminar e registrar cota gasta.
+
+---
+
+## Registro da execução (2026-12-05)
+
+Tarefas 1 a 12 feitas (commits `c35e65d`..`3baf8f5`), onda de correção da revisão final (`28aff49`, `851647a`) e dois ajustes visuais do aceite (`91869e6`).
+
+### Decisões tomadas na execução
+
+1. **Placar compacto da Mente em listas.** As métricas novas e a abertura vão como `[amostra, mediana, razão]`, só em D+7; o D+28 compacto fica sem `mediana_canal` e `pct_mediana`; a legenda está nas descrições de `placar_experimentos` e `analise_fluxos` e no prompt de sistema. A forma de dicionário, mesmo arredondada, passava de 8000 caracteres com 6 a 9 versões em dois formatos. O `placar()` completo, que o painel lê, não mudou.
+2. **Guarda de tamanho dentro das ferramentas** `placar_experimentos` e `analise_fluxos` (`limitar_versoes`, 7000): descarta versões inteiras (não atuais sem runs, rebaixadas, outras não atuais, atuais; menos runs primeiro) e devolve `cortados`. Não fica em `placar_compacto()`, que também alimenta a decisão de promoção e o contexto do ciclo.
+3. **Decisão de promoção sem `NaN%`.** O painel de decisões lê o placar compacto novo e o antigo (guardas `!= null`, `BlocoCompacto`).
+4. **Mediana do formato inclui o próprio vídeo**, como a `mediana_canal` do placar (`mediana_views_do_canal`, função comum). O plano trazia números de teste que a deixavam de fora; corrigido para a Decisão 11.
+5. **Abertura com 4 casas** nas medianas do placar e de `canal.metricas` (a compacta da Mente fica com 2).
+6. **Variação com diferença absoluta** quando o período anterior ou o atual é zero ou negativo (inscritos líquidos), nunca um percentual sobre base não positiva.
+7. **Marca de 16/11/2026 só em views e minutos**, como linha tracejada com o rótulo no alto do gráfico (o rótulo antigo caía sobre o eixo numa coluna zerada).
+8. **Faixas da retenção pelo nome da seção** (Gancho, Tensão, Filósofo…), com o título do capítulo na dica.
+9. **`detalhe_video` com um número só**: `janelas` guarda só as medições manuais; D+7 e D+28 vêm de `historico`. A taxa por mil só sai quando numerador e views têm a mesma origem.
+10. **Selo de fluxo da página do vídeo** lido do `historico` (a rota antiga devolve a linha crua do catálogo).
+11. **Procedência "Medição manual"** quando a janela do vídeo é manual; período lido sem linhas vale zero nas contagens e a nota conta só as linhas gravadas.
+12. **Coleta das telas**: os formatos são completados antes de coletar; a prioridade de vídeos novos usa até metade do teto, e o vídeo que falha vai para o fim da fila (P4).
+
+### Pendências
+
+- **Tarefa 7 do P4** (impressões e CTR pela Reporting API), quando o criador ativar a API.
+- **Menores deixados**: tipo `HistoricoVideo.inicio` aceita só texto (o backend pode mandar nulo); a rota `historico` não tem o corte por `sem_autorizacao`/`reconectar` da rota do vídeo (só banco, inofensivo); indicadores da página do canal sem linha de fonte (a data aparece pela Atualização); "mais antiga" na guarda de versões é aproximada por menos runs; `historico_video` importa um auxiliar privado do repositório do catálogo.
+- **Não conferido**: leitor de tela; Safari/Firefox.
+
+### Aceite (2026-12-05)
+
+Cópia do banco de produção e do token (`acesso_canais.credencial` da cópia apontando para a cópia do token), API da worktree na 8775 e `next dev` na 3110 apontando para ela, agendador da Mente desligado, sem worker; autorização do criador para a leitura real no mesmo dia. Cópias apagadas ao fim.
+
+- **Dados**: 5 chamadas de "Atualizar números" (≈ 21 s cada, prazo de 20 s) e 2 coletas forçadas pelas telas: 53 vídeos coletados, 29 com abertura, 58 formatos, 79 de 88 janelas com as métricas novas. Cota da Data API ≈ 10 unidades no total (formatos e catálogo); leitura no Analytics. Nada escrito no YouTube.
+- **Um número só**: o longo `EXE3AUjKywQ` tem views D+7 = 42 no catálogo, no histórico e no ponto da análise de Fluxos; a mediana dos longos = 16 no histórico, na análise e no placar (Shorts: 45).
+- **Tempos**: `historico` e o catálogo em 0,05 s; `fluxos/analise` em 1,7 s (cálculo frio). O primeiro carregamento da página do canal levou 9 s, compilação do `next dev`.
+- **Fluxos**: seletor de métrica; "Retenção por fluxo" no longo (Padrão com 5 vídeos contra o canal com 6) e ausente no Short; métrica-alvo salva no detalhe do fluxo Comentários com o aviso "Métrica-alvo salva.", o foco de volta ao seletor e os eventos `fluxo_alvo_definido` gravados (e desfeitos).
+- **Vídeos e insights**: indicadores com minigráfico (sem variação, porque a fonte ainda não cobria todo o período), série com seletor, ranking em barras, catálogo ordenado por views D+7 pela URL, colunas de formato, fluxo, D+7, % assistido e abertura (Shorts acima de 100%).
+- **Vídeo**: longo e Short nos três períodos, com a procedência certa em cada um ("janela fechada de 7 dias", "soma dos dias lidos" no D+28 ainda aberto); abertura 39% aos 30 s no longo e 122% aos 3 s no Short; faixas das nove seções num longo montado; origem do tráfego em português.
+- **390 px**: canal, vídeo e Fluxos sem rolagem horizontal.
+- **Achados corrigidos no aceite**: o rótulo da marca de 16/11 sobre o eixo e os rótulos das faixas cortados (Decisões 7 e 8).

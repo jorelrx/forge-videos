@@ -2,6 +2,8 @@ export interface VideoCatalogo {
   video_id: string; titulo: string; thumbnail: string | null;
   publicado_em: string | null; views: number | null; run_id: string | null;
   views_total?: number | null; comentarios_total?: number | null; curtidas_total?: number | null;
+  formato?: "longo" | "short" | null; fluxo_id?: string | null; fluxo_nome?: string | null;
+  views_d7?: number | null; percentual_assistido?: number | null; retencao_abertura?: number | null;
 }
 export interface Observacao {
   medida: string; valor: number | null; unidade: string; origem: string;
@@ -9,7 +11,11 @@ export interface Observacao {
   cobertura: number | null; preferida?: boolean; lido_em: string; video_id: string | null; evidencia: string;
   denominador?: string | number | null;
 }
-export interface Dia { dia: string; views: number | null; minutos: number | null }
+export interface Dia {
+  dia: string; views: number | null; minutos: number | null;
+  views_engajadas?: number | null; curtidas?: number | null; comentarios?: number | null;
+  inscritos_ganhos?: number | null; inscritos_perdidos?: number | null;
+}
 interface Leitura {
   inicio: string; fim: string; estado: string; ultima_atualizacao: string | null;
   serie: Dia[]; observacoes: Observacao[];
@@ -17,7 +23,10 @@ interface Leitura {
 export interface Resumo extends Leitura {
   ultima_atualizacao_catalogo?: string | null;
   estado_catalogo: string; views: number | null; minutos: number | null;
-  comparacao: {views: number | null; minutos: number | null} | null;
+  views_engajadas?: number | null; curtidas?: number | null; comentarios?: number | null;
+  inscritos_ganhos?: number | null; inscritos_perdidos?: number | null; inscritos_liquidos?: number | null;
+  comparacao: {views: number | null; minutos: number | null; inscritos_liquidos?: number | null; comentarios?: number | null} | null;
+  observacoes_metricas?: Observacao[];
   contribuicoes: {video_id:string;titulo?:string;views:number | null}[];
   amostra: number | string | null;
   estado_ranking?: "atualizado" | "falha_temporaria";
@@ -31,7 +40,15 @@ export interface Detalhe extends Leitura {
     abertura: string; decisao: string | null; abertura_sha256: string | null;
   } | null;
 }
-export interface ListaVideos { videos: VideoCatalogo[]; proximo_cursor: string | null }
+export interface ListaVideos { videos: VideoCatalogo[]; proximo_cursor: string | null; fluxos?: {id: string; nome: string}[] }
+
+export type Ordem = "data" | "titulo" | "resultado" | "views_d7" | "percentual_assistido" | "retencao_abertura" | "comentarios";
+// Cada ordem tem uma só direção, decidida pelo servidor.
+export const SENTIDO_DA_ORDEM: Record<Ordem, "asc" | "desc"> = {
+  data: "desc", titulo: "asc", resultado: "desc", views_d7: "desc",
+  percentual_assistido: "desc", retencao_abertura: "desc", comentarios: "desc",
+};
+export const ordemValida = (v: string | null): Ordem => v && v in SENTIDO_DA_ORDEM ? v as Ordem : "data";
 
 export const numero = (v: number | null | undefined) => v == null ? "Indisponível" : v.toLocaleString("pt-BR",{maximumFractionDigits:2});
 export const dataCivil = (v: string | null) => v ? v.slice(0,10).split("-").reverse().join("/") : "Data indisponível";
@@ -50,3 +67,40 @@ export function somentePeriodo(consulta: string) {
   return periodo.toString();
 }
 export function comConsulta(path:string,consulta:string) { return consulta ? path+"?"+consulta : path; }
+
+/** Consulta da lista: parâmetro vazio sai (`fluxo=` vazio devolveria página vazia). */
+export function consultaDaLista(consulta: string) {
+  const p = new URLSearchParams(consulta);
+  for (const chave of [...p.keys()]) if (!p.get(chave)) p.delete(chave);
+  return p.toString();
+}
+export function comOrdem(consulta: string, ordem: string) {
+  const p = new URLSearchParams(consultaDaLista(consulta));
+  p.set("ordem", ordem);
+  p.delete("cursor");
+  return p.toString();
+}
+export function fluxosUnicos(fluxos: {id: string; nome: string}[] | undefined) {
+  const vistos = new Map<string, string>();
+  for (const f of fluxos ?? []) if (!vistos.has(f.id)) vistos.set(f.id, f.nome);
+  return [...vistos].map(([id, nome]) => ({id, nome}));
+}
+
+const inteiro = (v: number) => Math.abs(v).toLocaleString("pt-BR", {maximumFractionDigits: 2});
+/** Percentual só com base positiva; senão a diferença absoluta. Nunca percentual de 0 ou de base negativa. */
+export function variacaoEntre(atual: number | null | undefined, anterior: number | null | undefined):
+  {texto: string; sentido: "bom" | "ruim" | "neutro"} | undefined {
+  if (atual == null || anterior == null) return undefined;
+  const sentido = atual > anterior ? "bom" : atual < anterior ? "ruim" : "neutro";
+  if (atual === anterior) return {texto: "Sem variação contra o período anterior", sentido};
+  if (anterior > 0) {
+    const pct = new Intl.NumberFormat("pt-BR", {style: "percent", signDisplay: "exceptZero", maximumFractionDigits: 1}).format((atual - anterior) / anterior);
+    return {texto: pct + " contra o período anterior", sentido};
+  }
+  const d = atual - anterior;
+  return {texto: (d > 0 ? "+" : "-") + inteiro(d) + " contra o período anterior", sentido};
+}
+/** Inscritos líquidos do dia: ganhos − perdidos, só com os dois presentes. */
+export function inscritosLiquidosDoDia(d: Dia): number | null {
+  return d.inscritos_ganhos == null || d.inscritos_perdidos == null ? null : d.inscritos_ganhos - d.inscritos_perdidos;
+}

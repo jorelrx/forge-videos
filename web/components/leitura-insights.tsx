@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useState } from "react";
 import { ApiError, studioRequest } from "../lib/api";
-import { comConsulta, dataCivil, numero, somentePeriodo, type Dia, type Observacao } from "../lib/insights";
+import { comConsulta, dataCivil, inscritosLiquidosDoDia, numero, somentePeriodo, type Dia, type Observacao } from "../lib/insights";
 import { IconRefresh } from "./icons";
-import { GraficoColunas } from "./graficos";
+import { FiltrosPainel, GraficoColunas, PainelGrafico, TabelaDados, type ColunaTabela, type Filtro } from "./graficos";
 
 export function useLeitura<T>(url: string, versao: number) {
   const [resposta,setResposta] = useState<{url:string;dados:T} | null>(null);
@@ -63,42 +63,61 @@ export function Atualizacao({canal,consulta,estado,estadoCatalogo,ultima,atualiz
   </div>;
 }
 
+type MedidaDia = "views" | "views_engajadas" | "minutos" | "inscritos_liquidos" | "comentarios" | "curtidas";
+export const MEDIDAS_DIA: {id: MedidaDia; nome: string; unidade: string; singular?: string; valor: (d: Dia) => number | null | undefined}[] = [
+  {id: "views", nome: "Visualizações", unidade: "views", valor: (d) => d.views},
+  {id: "views_engajadas", nome: "Visualizações engajadas", unidade: "views engajadas", singular: "view engajada", valor: (d) => d.views_engajadas},
+  {id: "minutos", nome: "Minutos assistidos", unidade: "min", valor: (d) => d.minutos},
+  {id: "inscritos_liquidos", nome: "Inscritos líquidos", unidade: "inscritos", singular: "inscrito",
+    valor: (d) => d.inscritos_ganhos === undefined || d.inscritos_perdidos === undefined ? undefined : inscritosLiquidosDoDia(d)},
+  {id: "comentarios", nome: "Comentários", unidade: "comentários", singular: "comentário", valor: (d) => d.comentarios},
+  {id: "curtidas", nome: "Curtidas", unidade: "curtidas", singular: "curtida", valor: (d) => d.curtidas},
+];
+export const DIA_DA_MUDANCA = "2026-11-16";
+
 export function SerieDiaria({serie, inicio, fim}:{serie:Dia[];inicio:string;fim:string}) {
-  const [medida, setMedida] = useState<"views" | "minutos">("views");
-  const pontos = serie.filter(dia => dia[medida] !== null);
+  const [escolhida, setEscolhida] = useState<MedidaDia>("views");
+  // Métrica ausente em todo o relatório (relatório antigo) não aparece no seletor.
+  const disponiveis = MEDIDAS_DIA.filter(m => m.id === "views" || m.id === "minutos" || serie.some(d => m.valor(d) !== undefined));
+  const medida = disponiveis.find(m => m.id === escolhida) ?? disponiveis[0];
+  const valorDe = (d: Dia) => medida.valor(d) ?? null;
+  const pontos = serie.filter(dia => valorDe(dia) !== null);
   const primeiro = Date.parse(inicio);
   const ultimo = Date.parse(fim);
   const totalDias = (ultimo - primeiro) / 86400000 + 1;
   // Intervalos longos seguem legíveis na tabela, sem comprimir centenas de barras.
   const desenhar = pontos.length > 0 && totalDias >= 1 && totalDias <= 93;
-  const valores = new Map(serie.map(dia => [dia.dia, dia[medida]]));
+  const valores = new Map(serie.map(dia => [dia.dia, valorDe(dia)]));
+  const dias = desenhar ? Array.from({length: totalDias}, (_, i) => new Date(primeiro + i * 86400000).toISOString().slice(0,10)) : [];
+  const contemMudanca = dias.includes(DIA_DA_MUDANCA);
 
-  return <section className="panel insight-trend" aria-label="Evolução diária">
-    <div className="insight-section-header">
-      <h2>Evolução diária</h2>
-      {serie.length > 0 && <div className="metric-toggle" role="group" aria-label="Medida do gráfico">
-        <button type="button" aria-pressed={medida === "views"} onClick={() => setMedida("views")}>Visualizações</button>
-        <button type="button" aria-pressed={medida === "minutos"} onClick={() => setMedida("minutos")}>Minutos assistidos</button>
-      </div>}
-    </div>
-    {desenhar && <GraficoColunas
-      series={[{id: medida, rotulo: medida === "views" ? "Visualizações" : "Minutos assistidos", cor: "var(--mark)"}]}
-      colunas={Array.from({length: totalDias}, (_, indice) => {
-        const dia = new Date(primeiro + indice * 86400000).toISOString().slice(0,10);
-        return {id: dia, rotulo: dia.slice(8, 10) + "/" + dia.slice(5, 7), valores: {[medida]: valores.get(dia) ?? null}};
-      })}
-      rotulo="Evolução diária"
-      unidade={medida === "views" ? "views" : "min"}
-    />}
-    {serie.length > 0 ? <details className="evidence-panel serie-diaria-dados" open={!desenhar && pontos.length > 0}>
-      <summary>Dados por dia · {serie.length} {serie.length === 1 ? "dia" : "dias"} com registro</summary>
-      <table><thead><tr><th scope="col">Dia</th><th scope="col">Visualizações</th><th scope="col">Minutos assistidos</th></tr></thead>
-        <tbody>{serie.map(d=><tr key={d.dia}><th scope="row">{dataCivil(d.dia)}</th><td>{numero(d.views)}</td><td>{numero(d.minutos)}</td></tr>)}</tbody></table>
-    </details> : <p className="insight-empty">A fonte ainda não retornou dados diários para este período.</p>}
-  </section>;
+  const colunasTabela: ColunaTabela<Dia>[] = [
+    {id: "dia", titulo: "Dia", valor: d => dataCivil(d.dia)},
+    {id: medida.id, titulo: medida.nome, numerica: true, valor: valorDe},
+  ];
+  const tabela = <TabelaDados colunas={colunasTabela} linhas={serie} chave={d => d.dia} legenda={`${medida.nome} por dia`}/>;
+  const filtro: Filtro = {id: "medida", rotulo: "Medida", tipo: "segmentado", valor: medida.id,
+    opcoes: disponiveis.map(m => ({valor: m.id, rotulo: m.nome}))};
+  const nota = `${serie.length} ${serie.length === 1 ? "dia" : "dias"} com registro`;
+
+  return <div className="insight-trend">
+    {serie.length > 0 && <FiltrosPainel filtros={[filtro]} aoMudar={(_, v) => setEscolhida(v as MedidaDia)}/>}
+    <PainelGrafico titulo="Evolução diária" subtitulo={medida.nome} fonte="YouTube Analytics, por dia do fuso do Analytics" nota={nota}
+      vazio={serie.length === 0 ? "A fonte ainda não retornou dados diários para este período." : null}
+      tabela={desenhar ? tabela : undefined}>
+      {desenhar ? <GraficoColunas
+        series={[{id: medida.id, rotulo: medida.nome, cor: "var(--mark)"}]}
+        colunas={dias.map(dia => ({id: dia, rotulo: dia.slice(8, 10) + "/" + dia.slice(5, 7), valores: {[medida.id]: valores.get(dia) ?? null}}))}
+        rotulo="Evolução diária"
+        unidade={medida.unidade}
+        unidadeSingular={medida.singular}
+        destaque={contemMudanca ? {id: DIA_DA_MUDANCA, texto: "Contagem de views mudou"} : undefined}
+      /> : tabela}
+    </PainelGrafico>
+  </div>;
 }
 
-export const nomes: Record<string,string> = {visualizacoes:"Visualizações",views:"Visualizações",minutos:"Tempo de exibição",minutos_assistidos:"Tempo de exibição",duracao_media:"Duração média",percentual_assistido:"Percentual assistido"};
+export const nomes: Record<string,string> = {visualizacoes:"Visualizações",views:"Visualizações",minutos:"Tempo de exibição",minutos_assistidos:"Tempo de exibição",duracao_media:"Duração média",percentual_assistido:"Percentual assistido",views_engajadas:"Visualizações engajadas",curtidas:"Curtidas",comentarios:"Comentários",inscritos_ganhos:"Inscritos ganhos",inscritos_perdidos:"Inscritos perdidos"};
 
 export function Observacoes({itens,base,consulta,grupo}:{grupo?:string;itens:Observacao[];base:string;consulta:string}) {
   return <div className="observations">{itens.length === 0 && <p>Nenhuma observação disponível.</p>}

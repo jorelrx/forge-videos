@@ -126,13 +126,17 @@ export function GraficoColunas({ series, colunas, rotulo, unidade, unidadeSingul
                 );
               })}
               {destaque?.id === coluna.id ? (
-                <text
-                  className="grafico-destaque"
-                  data-destaque=""
-                  x={cx > largura * 0.7 ? esquerda - 6 : esquerda + espessura + 6}
-                  y={escalaY(Math.max(0, somasPos[i])) + 4}
-                  textAnchor={cx > largura * 0.7 ? "end" : "start"}
-                >{destaque.texto}</text>
+                <>
+                  <line className="grafico-destaque-marca" data-destaque-marca="" aria-hidden="true"
+                    x1={cx} x2={cx} y1={y1} y2={y2} />
+                  <text
+                    className="grafico-destaque"
+                    data-destaque=""
+                    x={cx + 6 + larguraDeTexto(destaque.texto, "referencia") > x1 ? cx - 6 : cx + 6}
+                    y={y1 + 12}
+                    textAnchor={cx + 6 + larguraDeTexto(destaque.texto, "referencia") > x1 ? "end" : "start"}
+                  >{destaque.texto}</text>
+                </>
               ) : null}
               {comRotulo(i) ? (
                 <text data-rotulo-x="" x={cx} y={y2 + 18} textAnchor="middle">{coluna.rotulo}</text>

@@ -12,7 +12,7 @@ import type { SerieGrafico } from "./grafico-barras-empilhadas";
 export interface PontoLinha { x: number; y: number | null }
 export interface SerieLinha extends SerieGrafico { pontos: PontoLinha[]; area?: boolean; fina?: boolean }
 export interface MarcadorX { x: number; rotulo: string; detalhe?: string }
-export interface FaixaX { de: number; ate: number; rotulo: string }
+export interface FaixaX { de: number; ate: number; rotulo: string; detalhe?: string }
 
 const ALTURA_AREA = 220;
 const TOPO = 12;
@@ -130,7 +130,9 @@ export function GraficoLinha({ series, rotulo, dominioX, maxY, formatarX, format
           return (
             <g key={`${f.rotulo}-${i}`}>
               <rect data-faixa="" className="grafico-banda" x={a} y={y1} width={w} height={ALTURA_AREA}
-                fill={i % 2 === 0 ? "var(--surface-2)" : "transparent"} />
+                fill={i % 2 === 0 ? "var(--surface-2)" : "transparent"}>
+                {f.detalhe ? <title>{f.detalhe}</title> : null}
+              </rect>
               {w >= FAIXA_MINIMA_ROTULO ? (
                 <text className="grafico-banda-rotulo" x={a + 6} y={y1 + 14}>{cortarTexto(f.rotulo, Math.max(3, Math.floor((w - 12) / PX_POR_CARACTERE.referencia)))}</text>
               ) : null}

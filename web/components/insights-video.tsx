@@ -87,9 +87,12 @@ function Retencao({h}: {h: HistoricoVideo}) {
       formatarY={v => `${numeroCompacto(v)}%`}
       marcadores={duracao ? [{x: r.abertura_segundos, rotulo: `${r.abertura_segundos} s`,
         detalhe: abertura == null ? undefined : `${percentual(abertura)} ainda assistindo`}] : []}
-      faixas={duracao ? h.secoes.map(s => ({de: s.inicio_s, ate: s.fim_s, rotulo: s.titulo})) : []}/>}
+      faixas={duracao ? h.secoes.map(s => ({de: s.inicio_s, ate: s.fim_s, rotulo: nomeDaSecao(s.secao), detalhe: s.titulo})) : []}/>}
   </PainelGrafico>;
 }
+
+const SECAO_ACENTUADA: Record<string, string> = { Tensao: "Tensão", Filosofo: "Filósofo", Aplicacao: "Aplicação" };
+export function nomeDaSecao(secao: string): string { return SECAO_ACENTUADA[secao] ?? secao; }
 
 /** Dias do intervalo, em ordem; dia sem registro fica sem valor (não vira zero). */
 function diasDoIntervalo(h: HistoricoVideo) {

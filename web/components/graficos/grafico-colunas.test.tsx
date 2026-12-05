@@ -63,6 +63,19 @@ describe("GraficoColunas", () => {
     expect(rotulos.length).toBeLessThanOrEqual(10);
     expect(rotulos[0]).toBe("r0"); expect(rotulos.at(-1)).toBe("r92");
   });
+  it("destaque com coluna em zero: marca vertical e rótulo no topo da área", () => {
+    const zeros = [
+      { id: "a", rotulo: "a", valores: { ok: 5, falha: 0 } },
+      { id: "b", rotulo: "b", valores: { ok: 0, falha: 0 } },
+    ];
+    const { container } = render(<GraficoColunas series={series} colunas={zeros} rotulo="r" unidade="v" destaque={{ id: "b", texto: "Contagem de views mudou" }}/>);
+    const marca = container.querySelector("[data-destaque-marca]")!;
+    expect(marca).not.toBeNull();
+    const y = Number(container.querySelector("[data-destaque]")!.getAttribute("y"));
+    const y1 = Number(marca.getAttribute("y1"));
+    const y2 = Number(marca.getAttribute("y2"));
+    expect(y - y1).toBeLessThan((y2 - y1) / 2);
+  });
   it("destaque escreve o texto", () => {
     const { container } = render(<GraficoColunas series={series} colunas={colunas} rotulo="r" unidade="vídeos" destaque={{ id: "2026-12-02", texto: "pico" }}/>);
     expect(container.querySelector("[data-destaque]")?.textContent).toBe("pico");

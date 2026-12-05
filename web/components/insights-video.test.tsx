@@ -101,6 +101,11 @@ it("retenção: marcador da abertura, seções como faixas, nota de amostra pequ
   expect(document.querySelector("[data-marcador]")).toBeTruthy();
   expect(screen.getAllByText("30 s").length).toBeGreaterThan(0);
   expect(document.querySelectorAll("[data-faixa]").length).toBe(2);
+  // rótulo da faixa é o nome da seção; o título do capítulo fica na dica
+  const rotulos = [...document.querySelectorAll(".grafico-banda-rotulo")].map(t => t.textContent);
+  expect(rotulos[0]).toBe("Gancho");
+  expect(rotulos[1]).not.toBe("Núcleo");
+  expect([...document.querySelectorAll("[data-faixa] title")].map(t => t.textContent)).toEqual(["Gancho", "Núcleo"]);
   expect(screen.getByText(/Com 43 views, cada degrau da curva é uma ou duas pessoas/)).toBeTruthy();
   const painel = screen.getByRole("region", {name: "Retenção: quem continua assistindo"});
   fireEvent.click(within(painel).getByRole("button", {name: "Ver como tabela"}));

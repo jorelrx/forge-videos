@@ -3,21 +3,22 @@
 import Link from "next/link";
 import React, { useCallback, useEffect, useState } from "react";
 import { formatarDataHora, mensagemDeErro, rotuloConfianca } from "../lib/mente";
-import { ROTULO_FORMATO, rotuloPct, rotuloRazao, type BlocoPlacar } from "../lib/mente-experimentos";
+import { ROTULO_FORMATO, rotuloPct, rotuloRazao } from "../lib/mente-experimentos";
 import {
   fontesPlano, mensagemPlano, ROTULO_ESTADO_DECISAO, ROTULO_TIPO, rotuloEstadoFluxo, urlRunPlano,
-  type AcaoDecisao, type Decisao, type ListaDecisoes, type PlacarCompacto,
+  type AcaoDecisao, type BlocoCompacto, type Decisao, type ListaDecisoes, type PlacarCompacto,
 } from "../lib/mente-plano";
 
-function Janela({ rotulo, bloco }: { rotulo: string; bloco: BlocoPlacar }) {
-  const razao = rotuloRazao(bloco.razao);
+function Janela({ rotulo, bloco }: { rotulo: string; bloco: BlocoCompacto }) {
+  // Decisão nova guarda o placar compacto (sem `pct_mediana` no D+28); a antiga tem o dicionário cheio.
+  const razao = bloco.razao != null ? rotuloRazao(bloco.razao) : null;
   const amostra = bloco.amostra ?? 0;
   return <div className="mente-exp-janela">
     <dt>{rotulo}</dt>
     <dd>
       {razao ? <strong>{razao}</strong> : <small>{amostra > 0 ? "sem base de comparação" : "ainda sem medição"}</small>}
       {amostra > 0 && <small>amostra: {amostra}</small>}
-      {bloco.pct_mediana !== null && <small>% assistido: {rotuloPct(bloco.pct_mediana)}</small>}
+      {bloco.pct_mediana != null && <small>% assistido: {rotuloPct(bloco.pct_mediana)}</small>}
     </dd>
   </div>;
 }

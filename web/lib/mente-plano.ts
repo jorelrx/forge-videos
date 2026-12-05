@@ -1,7 +1,6 @@
 import { ApiError, studioRequest } from "./api";
 import { mensagemDeErro, urlMente, type Confianca, type UsoSemana } from "./mente";
 import type { FormatoVideo } from "./mente-estudos";
-import type { BlocoPlacar } from "./mente-experimentos";
 
 /** Plano e execução da Mente: tipos que espelham `/api/canais/{canal}/mente/decisoes` e `/calendario`. */
 
@@ -12,8 +11,20 @@ export type AcaoDecisao = "aprovar" | "recusar" | "dispensar";
 export interface PlacarCompacto {
   formato: FormatoVideo;
   confianca_maxima: Confianca;
-  d7: BlocoPlacar;
-  d28: BlocoPlacar;
+  d7: BlocoCompacto;
+  d28: BlocoCompacto;
+  /** `[amostra, mediana, razão]`, só nas decisões novas. */
+  abertura?: [number, number | null, number | null];
+}
+
+/** Decisão nova guarda o compacto (D+28 só com amostra, mediana e razão); a antiga, o bloco cheio. */
+export interface BlocoCompacto {
+  amostra: number | null;
+  mediana: number | null;
+  razao: number | null;
+  mediana_canal?: number | null;
+  pct_mediana?: number | null;
+  metricas?: Record<string, [number, number | null, number | null]>;
 }
 
 export interface DetalheDecisao {

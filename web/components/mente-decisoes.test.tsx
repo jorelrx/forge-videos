@@ -67,6 +67,32 @@ describe("aba Decisões da Mente", () => {
     expect(screen.getByText("Confiança média")).not.toBeNull();
   });
 
+  it("promoção nova (D+28 compacto sem pct_mediana) não mostra NaN nem % assistido no D+28", async () => {
+    instalar({ "GET /decisoes": () => lista([decisao({
+      id: "d3", tipo: "promocao", run_id: null, titulo: "Promover Fluxo C",
+      detalhe: { placar: [{
+        formato: "longo", confianca_maxima: "media", d7: bloco(),
+        d28: { amostra: 3, mediana: 1500, razao: null },
+        abertura: [3, 0.6, 1.1],
+      }] },
+    })]) });
+    const { container } = render(<MenteDecisoes canal="UC1" />);
+    expect(await screen.findByText("Promover Fluxo C")).not.toBeNull();
+    expect(container.textContent).not.toContain("NaN");
+    expect(screen.getAllByText(/% assistido/).length).toBe(1);
+    expect(screen.getByText("sem base de comparação")).not.toBeNull();
+  });
+
+  it("decisão antiga com o dicionário cheio ainda mostra o % assistido dos dois blocos", async () => {
+    instalar({ "GET /decisoes": () => lista([decisao({
+      id: "d4", tipo: "promocao", run_id: null, titulo: "Promover Fluxo D",
+      detalhe: { placar: [{ formato: "longo", confianca_maxima: "media", d7: bloco(), d28: bloco() }] },
+    })]) });
+    render(<MenteDecisoes canal="UC1" />);
+    expect(await screen.findByText("Promover Fluxo D")).not.toBeNull();
+    expect(screen.getAllByText(/% assistido: 42,3%/).length).toBe(2);
+  });
+
   it("aprovar chama a rota certa e recarrega", async () => {
     let aprovada = false;
     const f = instalar({

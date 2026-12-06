@@ -231,7 +231,7 @@ describe("aba Experimentos da Mente", () => {
     const uuid = (n: number) => `${String(n).padStart(8, "0")}-aaaa-bbbb-cccc-dddddddddddd`;
     const runs = Array.from({ length: 17 }, (_, i) => ({
       run_id: uuid(i), formato: "longo", status: "completed", video_id: null,
-      titulo: i === 0 ? null : `Vídeo ${i}`, da_mente: i === 1,
+      titulo: i === 0 ? null : `Vídeo ${i}`, da_mente: i === 1, criado_em: i === 2 ? "2026-11-26T09:00:00+00:00" : null,
     }));
     instalar({ "GET /experimentos": () => lista([versao({
       runs, placar: [{ fluxo_id: "padrao", versao: "aaaaaaaaaaaa", formato: "longo", videos: [], d7: bloco({ razao: 3.6 }), d28: vazio, confianca_maxima: "baixa" }],
@@ -243,6 +243,8 @@ describe("aba Experimentos da Mente", () => {
     expect(screen.getByText("Vídeo 5")).not.toBeNull();
     expect(screen.getByText("Execução sem título")).not.toBeNull();
     expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+    expect(container.querySelectorAll(".mente-exp-runs time")).toHaveLength(1);
+    expect(container.querySelector(".mente-exp-runs time")?.getAttribute("datetime")).toBe("2026-11-26T09:00:00+00:00");
     const botoes = screen.getAllByRole("button", { name: "Por que este vídeo" });
     expect(botoes).toHaveLength(1);
     await userEvent.setup().click(botoes[0]);

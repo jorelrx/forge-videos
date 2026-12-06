@@ -184,6 +184,15 @@ describe("aba Decisões da Mente", () => {
     expect(container.querySelectorAll("#mente-agenda")).toHaveLength(1);
   });
 
+  it("cartões com run_id UUID não mostram o UUID no texto visível", async () => {
+    const uuid = "12345678-abcd-4ef0-9abc-def012345678";
+    instalar({ "GET /decisoes": () => lista([decisao({ run_id: uuid }), decisao({ id: "d9", estado: "recusada", run_id: uuid, titulo: "Antigo" })]) });
+    const { container } = render(<MenteDecisoes canal="UC1" />);
+    await screen.findByText("Resolvidas (1)");
+    expect(container.textContent).not.toContain(uuid);
+    expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+  });
+
   it("agenda: Por que este vídeo só em agendado da Mente, em produção e pronto; sem ids visíveis", async () => {
     const fluxo = { id: "padrao", versao: "a", nome: "Padrão", estado: "aprovado" };
     instalar({

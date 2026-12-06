@@ -102,7 +102,8 @@ function CartaoVersao({ canal, v, anterior, ocupado, erro, onAprovar, onRebaixar
       <ul className="mente-exp-runs" aria-label="Execuções">
         {v.runs.map((r) => <li key={r.run_id}>
           <strong>{r.titulo ?? "Execução sem título"}</strong>
-          <small>{ROTULO_FORMATO[r.formato]} · {STATUS_RUN[r.status] ?? r.status}</small>
+          <small>{ROTULO_FORMATO[r.formato]} · {STATUS_RUN[r.status] ?? r.status}
+            {r.criado_em && <> · <time dateTime={r.criado_em}>{formatarDataHora(r.criado_em)}</time></>}</small>
           <Link href={urlRun(canal, r.run_id)}>Execução</Link>
           {r.video_id && <a href={urlVideo(r.video_id)} target="_blank" rel="noreferrer noopener">Vídeo</a>}
           {r.da_mente && <button type="button" className="mente-link" onClick={(e) => onPorque(r.run_id, e.currentTarget)}>Por que este vídeo</button>}

@@ -153,6 +153,7 @@ def test_run_sem_publicacao_fica_fora_da_amostra(db, settings):
     svc = _svc(db, settings)
     por_id = {r["run_id"]: r for r in svc.runs_por_versao()[("comentarios", COMENTARIOS.versao)]}
     assert por_id[ok]["video_id"] == "vOK"
+    assert datetime.fromisoformat(por_id[ok]["criado_em"]).tzinfo is not None
     assert por_id[sem]["video_id"] is None
     assert por_id[falhou]["video_id"] is None
     assert por_id[outro]["video_id"] is None

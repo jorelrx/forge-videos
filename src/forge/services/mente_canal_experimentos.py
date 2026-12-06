@@ -148,6 +148,7 @@ class _RunLida:
         return {
             "run_id": self.run_id, "formato": self.formato,
             "status": self.status, "video_id": self.video_id,
+            "criado_em": self.criado_em.isoformat() if self.criado_em else None,
         }
 
 

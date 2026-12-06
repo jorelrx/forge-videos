@@ -47,6 +47,7 @@ export interface RunVersao {
   video_id: string | null;
   titulo?: string | null;
   da_mente?: boolean;
+  criado_em?: string | null;
 }
 
 export interface VersaoFluxo {

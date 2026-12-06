@@ -273,7 +273,7 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
       {placarPorFormato.length ? placarPorFormato.map((g) => <div key={g.formato}>
         <h3>{ROTULO_FORMATO[g.formato]}</h3>
         <GraficoBarrasOrdenadas itens={g.itens} rotulo={`Views D+7 por fluxo, ${ROTULO_FORMATO[g.formato]}`}
-          unidade="× a mediana" formatar={(v) => `${razao.format(v)}×`} limite={g.itens.length}/>
+          unidade="a mediana" formatar={(v) => `${razao.format(v)}×`} limite={g.itens.length}/>
       </div>) : <p className="empty-state">Ainda sem vídeos com D+7 lido.</p>}
     </section>}
   </div>;

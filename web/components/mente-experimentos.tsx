@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import React, { useCallback, useEffect, useState } from "react";
+import { useAcoesMente } from "./mente-acoes";
 import { ApiError } from "../lib/api";
 import { formatarDataHora, mensagemDeErro, rotuloConfianca } from "../lib/mente";
 import {
@@ -25,14 +26,16 @@ function mensagemFalha(erro: unknown, padrao: string): string {
 
 const SEM_BASE = "sem base de comparação (menos de 3 vídeos no formato)";
 
-function Janela({ rotulo, bloco }: { rotulo: string; bloco: BlocoPlacar }) {
+function Janela({ rotulo, bloco, barra }: { rotulo: string; bloco: BlocoPlacar; barra?: boolean }) {
   const razao = rotuloRazao(bloco.razao);
+  const largura = bloco.razao != null ? Math.round((Math.min(Math.max(bloco.razao, 0), 3) / 3) * 100) : null;
   const amostra = bloco.amostra ?? 0;
   return <div className="mente-exp-janela">
     <dt>{rotulo}</dt>
     <dd>
       {razao ? <strong>{razao}</strong>
         : <small>{amostra > 0 ? SEM_BASE : "ainda sem medição"}</small>}
+      {barra && largura != null && <span className="mente-exp-barra" aria-hidden="true"><span style={{ width: `${largura}%` }}/></span>}
       {amostra > 0 && <small>amostra: {amostra}</small>}
       {bloco.pct_mediana !== null && <small>% assistido: {rotuloPct(bloco.pct_mediana)}</small>}
     </dd>
@@ -46,7 +49,7 @@ function Placar({ placar }: { placar: PlacarFormato }) {
       <span className="badge" data-confianca={placar.confianca_maxima}>{rotuloConfianca(placar.confianca_maxima)}</span>
     </div>
     <dl className="mente-exp-janelas">
-      <Janela rotulo="D+7" bloco={placar.d7}/>
+      <Janela rotulo="D+7" bloco={placar.d7} barra/>
       <Janela rotulo="D+28" bloco={placar.d28}/>
     </dl>
   </div>;
@@ -56,6 +59,7 @@ function CartaoVersao({ canal, v, anterior, ocupado, erro, onAprovar, onRebaixar
   canal: string; v: VersaoFluxo; anterior: boolean; ocupado: boolean; erro: string;
   onAprovar: (v: VersaoFluxo) => void; onRebaixar: (v: VersaoFluxo, motivo: string) => Promise<boolean>;
 }) {
+  const { onPorque } = useAcoesMente();
   const [rebaixando, setRebaixando] = useState(false);
   const [motivo, setMotivo] = useState("");
   const [faltaMotivo, setFaltaMotivo] = useState(false);
@@ -93,13 +97,18 @@ function CartaoVersao({ canal, v, anterior, ocupado, erro, onAprovar, onRebaixar
 
     {v.placar.length > 0 && <div className="mente-exp-placares">{v.placar.map((p) => <Placar key={p.formato} placar={p}/>)}</div>}
 
-    {v.runs.length > 0 && <ul className="mente-exp-runs" aria-label="Execuções">
-      {v.runs.map((r) => <li key={r.run_id}>
-        <Link href={urlRun(canal, r.run_id)}>{r.run_id}</Link>
-        <small>{ROTULO_FORMATO[r.formato]} · {STATUS_RUN[r.status] ?? r.status}</small>
-        {r.video_id && <a href={urlVideo(r.video_id)} target="_blank" rel="noreferrer noopener">Vídeo</a>}
-      </li>)}
-    </ul>}
+    {v.runs.length > 0 && <details className="mente-exp-execucoes">
+      <summary>Ver {v.runs.length} {v.runs.length === 1 ? "execução" : "execuções"}</summary>
+      <ul className="mente-exp-runs" aria-label="Execuções">
+        {v.runs.map((r) => <li key={r.run_id}>
+          <strong>{r.titulo ?? "Execução sem título"}</strong>
+          <small>{ROTULO_FORMATO[r.formato]} · {STATUS_RUN[r.status] ?? r.status}</small>
+          <Link href={urlRun(canal, r.run_id)}>Execução</Link>
+          {r.video_id && <a href={urlVideo(r.video_id)} target="_blank" rel="noreferrer noopener">Vídeo</a>}
+          {r.da_mente && <button type="button" className="mente-link" onClick={(e) => onPorque(r.run_id, e.currentTarget)}>Por que este vídeo</button>}
+        </li>)}
+      </ul>
+    </details>}
 
     {(podeAprovar || podeRebaixar) && !rebaixando && <div className="mente-exp-acoes">
       {podeAprovar && <button type="button" className="btn btn-primary btn-sm" disabled={ocupado} aria-label={`Aprovar ${alvo}`} onClick={() => onAprovar(v)}>Aprovar</button>}

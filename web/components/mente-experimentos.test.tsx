@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { AcoesMenteContext } from "./mente-acoes";
 import { MenteExperimentos } from "./mente-experimentos";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
@@ -70,7 +71,7 @@ describe("aba Experimentos da Mente", () => {
 
   it("formata a razão com vírgula e mostra runs com links", async () => {
     instalar({ "GET /experimentos": () => lista([versao({
-      runs: [{ run_id: "r1", formato: "longo", status: "completed", video_id: "vid12345678" }],
+      runs: [{ run_id: "r1", formato: "longo", status: "completed", video_id: "vid12345678", titulo: "Eclipse" }],
       placar: [{ fluxo_id: "padrao", versao: "aaaaaaaaaaaa", formato: "longo", videos: ["vid12345678"],
         d7: bloco(), d28: bloco({ razao: 0.8, pct_mediana: 38 }), confianca_maxima: "media" }],
     })]) });
@@ -80,7 +81,7 @@ describe("aba Experimentos da Mente", () => {
     expect(screen.getByText("% assistido: 42,3%")).not.toBeNull();
     expect(screen.getByText("% assistido: 38,0%")).not.toBeNull();
     expect(screen.getByText("Confiança média")).not.toBeNull();
-    const run = screen.getByRole("link", { name: "r1" });
+    const run = screen.getByRole("link", { name: "Execução" });
     expect(run.getAttribute("href")).toBe("/canais/UC1/producao#/producao?run=r1");
     expect(screen.getByRole("link", { name: "Vídeo" }).getAttribute("href")).toBe("https://youtu.be/vid12345678");
   });
@@ -224,5 +225,29 @@ describe("aba Experimentos da Mente", () => {
     render(<MenteExperimentos canal="UC1" />);
     const alerta = await screen.findByRole("alert");
     expect(within(alerta).getByRole("button", { name: "Tentar novamente" })).not.toBeNull();
+  });
+
+  it("execuções num details fechado com títulos, sem UUID, e Por que só da Mente", async () => {
+    const uuid = (n: number) => `${String(n).padStart(8, "0")}-aaaa-bbbb-cccc-dddddddddddd`;
+    const runs = Array.from({ length: 17 }, (_, i) => ({
+      run_id: uuid(i), formato: "longo", status: "completed", video_id: null,
+      titulo: i === 0 ? null : `Vídeo ${i}`, da_mente: i === 1,
+    }));
+    instalar({ "GET /experimentos": () => lista([versao({
+      runs, placar: [{ fluxo_id: "padrao", versao: "aaaaaaaaaaaa", formato: "longo", videos: [], d7: bloco({ razao: 3.6 }), d28: vazio, confianca_maxima: "baixa" }],
+    })]) });
+    const onPorque = vi.fn();
+    const { container } = render(<AcoesMenteContext.Provider value={{ onPorque, onPerguntar: () => {} }}><MenteExperimentos canal="UC1" /></AcoesMenteContext.Provider>);
+    const resumo = await screen.findByText("Ver 17 execuções");
+    expect((resumo.parentElement as HTMLDetailsElement).open).toBe(false);
+    expect(screen.getByText("Vídeo 5")).not.toBeNull();
+    expect(screen.getByText("Execução sem título")).not.toBeNull();
+    expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+    const botoes = screen.getAllByRole("button", { name: "Por que este vídeo" });
+    expect(botoes).toHaveLength(1);
+    await userEvent.setup().click(botoes[0]);
+    expect(onPorque).toHaveBeenCalledWith(uuid(1), botoes[0]);
+    const barra = container.querySelector(".mente-exp-barra > span") as HTMLElement;
+    expect(barra.style.width).toBe("100%");
   });
 });

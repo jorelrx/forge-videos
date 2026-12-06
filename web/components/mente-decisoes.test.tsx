@@ -30,7 +30,7 @@ function instalar(cenario: Record<string, Tratador>) {
   const f = vi.fn<typeof fetch>(async (entrada, init) => {
     const url = new URL(String(entrada), "http://localhost");
     const chave = `${init?.method ?? "GET"} ${decodeURIComponent(url.pathname.replace(BASE, ""))}`;
-    const t = cenario[chave];
+    const t = ({ "GET /calendario": () => ({ agendados: [], em_producao: [], prontos: [], uso_semana: {} }), ...cenario } as Record<string, Tratador>)[chave];
     if (!t) throw new Error("rota não prevista: " + chave);
     const saida = await t(url, init);
     return saida instanceof Response ? saida : resposta(saida);
@@ -173,5 +173,36 @@ describe("aba Decisões da Mente", () => {
     expect(botoes).toHaveLength(1);
     await userEvent.setup().click(botoes[0]);
     expect(onPorque).toHaveBeenCalledWith("run-1", botoes[0]);
+  });
+
+  it("resolvidas começam fechadas com a contagem; agenda tem id mente-agenda", async () => {
+    instalar({ "GET /decisoes": () => lista([decisao({ id: "d9", estado: "recusada", titulo: "Antigo" }), decisao({ id: "d8", estado: "aprovada", titulo: "Outro" })]) });
+    const { container } = render(<MenteDecisoes canal="UC1" />);
+    const resumo = await screen.findByText("Resolvidas (2)");
+    expect(resumo.tagName).toBe("SUMMARY");
+    expect((resumo.parentElement as HTMLDetailsElement).open).toBe(false);
+    expect(container.querySelectorAll("#mente-agenda")).toHaveLength(1);
+  });
+
+  it("agenda: Por que este vídeo só em agendado da Mente, em produção e pronto; sem ids visíveis", async () => {
+    const fluxo = { id: "padrao", versao: "a", nome: "Padrão", estado: "aprovado" };
+    instalar({
+      "GET /decisoes": () => lista([decisao({ run_id: null })]),
+      "GET /calendario": () => ({
+        agendados: [
+          { run_id: "11111111-2222-3333-4444-555555555555", titulo: null, formato: "longo", publicar_em: "2026-12-30T21:00:00+00:00", video_id: null, etapa: "x", origem: "mente", fluxo, pode_cancelar: false },
+          { run_id: "66666666-2222-3333-4444-555555555555", titulo: "Do criador", formato: "longo", publicar_em: "2026-12-31T21:00:00+00:00", video_id: null, etapa: "x", origem: "criador", fluxo, pode_cancelar: false },
+        ],
+        em_producao: [{ run_id: "77777777-2222-3333-4444-555555555555", titulo: "Em prod", formato: "longo", status: "running", fluxo }],
+        prontos: [{ run_id: "88888888-2222-3333-4444-555555555555", titulo: "Pronto", formato: "longo", fluxo, decisao: null }],
+        uso_semana: {},
+      }),
+    });
+    const onPorque = vi.fn();
+    const { container } = render(<AcoesMenteContext.Provider value={{ onPorque, onPerguntar: () => {} }}><MenteDecisoes canal="UC1" /></AcoesMenteContext.Provider>);
+    await screen.findByText("Em prod");
+    expect(screen.getAllByRole("button", { name: "Por que este vídeo" })).toHaveLength(3);
+    expect(screen.getByText("Vídeo sem título")).not.toBeNull();
+    expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
   });
 });

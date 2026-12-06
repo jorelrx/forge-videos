@@ -167,7 +167,7 @@ export function MenteEstudos({ canal }: { canal: string }) {
       <form className="mente-refs-form" onSubmit={(e) => void adicionar(e)}>
         <label className="field">
           <span className="field-label">Canal do YouTube (link, @handle ou ID)</span>
-          <input type="text" value={entrada} maxLength={200} onChange={(e) => setEntrada(e.target.value)}/>
+          <input type="text" className="input" value={entrada} maxLength={200} onChange={(e) => setEntrada(e.target.value)}/>
         </label>
         <button type="submit" className="btn btn-primary" disabled={ocupado || !entrada.trim()}>Adicionar</button>
       </form>

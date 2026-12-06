@@ -221,4 +221,15 @@ describe("pedidos de vídeo no Log", () => {
     expect(await screen.findByText("Pedido de vídeo")).not.toBeNull();
     expect(screen.getByRole("option", { name: "Só pedidos de vídeo" })).not.toBeNull();
   });
+
+  it("mostra o título do vídeo da sessão e +N", async () => {
+    const f = fontes({ sessoes: vi.fn(async () => ({ sessoes: [
+      resumo({ videos: [{ run_id: "r1", titulo: "Eclipse em casa" }, { run_id: "r2", titulo: "Outro" }] }),
+      resumo({ id: "s2" }),
+    ], proximo: null })) });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    expect(await screen.findByText("Eclipse em casa")).not.toBeNull();
+    expect(screen.getByText("+1")).not.toBeNull();
+    expect(screen.getAllByText("Ciclo diário", { selector: ".badge" })).toHaveLength(2);
+  });
 });

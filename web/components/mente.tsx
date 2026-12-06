@@ -5,7 +5,6 @@ import { fontesMente, mensagemDeErro, type AcaoMente, type EstadoMente, type Fon
 import { ABAS, lerUrlMente, type AbaMente } from "../lib/mente-abas";
 import { IconClose, IconMente, IconPause, IconPlay, IconRefresh } from "./icons";
 import { AcoesMenteContext } from "./mente-acoes";
-import { MenteCalendario } from "./mente-calendario";
 import { MenteConversa } from "./mente-conversa";
 import { MenteDecisoes } from "./mente-decisoes";
 import { MenteEstudos } from "./mente-estudos";
@@ -220,10 +219,7 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
           {aba === "hoje" ? <MenteHoje key={canal} canal={canal} estado={estado} ultimaSessao={ultimaSessao}
             onAbrirSessao={abrirSessao} onAbrirDecisoes={() => setAba("decisoes")}
             onAbrirExperimentos={() => setAba("experimentos")} onMudou={recarregar}/>
-            : aba === "decisoes" ? <>
-              <MenteDecisoes key={canal} canal={canal} onMudou={recarregar}/>
-              <section id="mente-agenda" className="mente-agenda" aria-label="Agenda"><MenteCalendario key={canal} canal={canal}/></section>
-            </>
+            : aba === "decisoes" ? <MenteDecisoes key={canal} canal={canal} onMudou={recarregar}/>
             : aba === "experimentos" ? <MenteExperimentos key={canal} canal={canal}/>
             : aba === "estudos" ? <MenteEstudos key={canal} canal={canal}/>
             : <MenteLog canal={canal} fontes={fontes} sessaoInicial={sessaoAberta ?? undefined}/>}

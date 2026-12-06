@@ -209,13 +209,15 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
             : <ul>{sessoes.map((s) => <li key={s.id}>
               <button type="button" className="mente-log-linha" aria-current={aberta === s.id ? "true" : undefined}
                 onClick={() => abrir(s.id)}>
-                <span className="mente-log-tipo">{TIPOS[s.tipo] ?? s.tipo}</span>
+                <span className="mente-log-tipo badge">{TIPOS[s.tipo] ?? s.tipo}</span>
                 <time dateTime={s.iniciada_em}>{formatarDataHora(s.iniciada_em)}</time>
                 <span>{formatarDuracao(s.iniciada_em, s.terminada_em)}</span>
                 <span className="mente-log-estado" data-estado={s.estado}>{ESTADOS[s.estado] ?? s.estado}</span>
                 <span>{s.ferramentas} {s.ferramentas === 1 ? "passo" : "passos"}</span>
                 <span>{inteiro.format(totalTokens(s))} tokens</span>
                 <span className="mente-custo">{custo(s)}</span>
+                {s.videos && s.videos.length > 0 && <span className="mente-log-videos">{s.videos[0].titulo}
+                  {s.videos.length > 1 && <small> +{s.videos.length - 1}</small>}</span>}
               </button>
             </li>)}</ul>}
         {proximo && !carregando && <button type="button" className="btn" onClick={() => void carregarMais()}>Carregar mais</button>}

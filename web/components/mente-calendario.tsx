@@ -8,6 +8,9 @@ import {
   fontesPlano, mensagemPlano, rotuloEstadoFluxo, urlRunPlano, type Calendario, type FluxoDaRun,
 } from "../lib/mente-plano";
 import type { FormatoVideo } from "../lib/mente-estudos";
+import { useAcoesMente } from "./mente-acoes";
+
+const SEM_TITULO = "Vídeo sem título";
 
 const STATUS_RUN: Record<string, string> = {
   running: "Em andamento", queued: "Na fila", preparing: "Preparando", pausing: "Pausando", paused: "Pausada", validating: "Validando",
@@ -20,6 +23,11 @@ function Fluxo({ fluxo }: { fluxo: FluxoDaRun }) {
 }
 
 const Formato = ({ formato }: { formato: FormatoVideo | null }) => (formato ? <span className="badge">{ROTULO_FORMATO[formato]}</span> : null);
+
+function Porque({ runId }: { runId: string }) {
+  const { onPorque } = useAcoesMente();
+  return <button type="button" className="mente-link" onClick={(e) => onPorque(runId, e.currentTarget)}>Por que este vídeo</button>;
+}
 
 export function MenteCalendario({ canal }: { canal: string }) {
   const [dados, setDados] = useState<Calendario | null>(null);
@@ -65,7 +73,7 @@ export function MenteCalendario({ canal }: { canal: string }) {
       {dados.agendados.length ? <ul className="mente-dec-lista">{dados.agendados.map((a) => <li key={a.run_id} className="mente-dec-item">
         <div className="mente-exp-cabeca">
           <div>
-            <h3>{a.titulo ?? a.run_id}</h3>
+            <h3>{a.titulo ?? SEM_TITULO}</h3>
             <small><time dateTime={a.publicar_em}>{formatarDataHora(a.publicar_em)}</time></small>
           </div>
           <div className="mente-achado-selos">
@@ -74,16 +82,17 @@ export function MenteCalendario({ canal }: { canal: string }) {
           </div>
         </div>
         <p className="mente-dec-fluxo"><Fluxo fluxo={a.fluxo}/></p>
-        <Link className="mente-link" href={urlRunPlano(canal, a.run_id)}>Ver a execução</Link>
+        <div className="mente-dec-links"><Link className="mente-link" href={urlRunPlano(canal, a.run_id)}>Ver a execução</Link>
+          {a.origem === "mente" && <Porque runId={a.run_id}/>}</div>
         {a.pode_cancelar && (confirmando === a.run_id
-          ? <div className="mente-exp-acoes" role="group" aria-label={`Confirmar cancelamento de ${a.titulo ?? a.run_id}`}>
+          ? <div className="mente-exp-acoes" role="group" aria-label={`Confirmar cancelamento de ${a.titulo ?? SEM_TITULO}`}>
             <small>O vídeo volta a privado e perde a data de publicação. A Mente não o reagenda.</small>
             <button type="button" className="btn btn-primary btn-sm" disabled={ocupado} onClick={() => void cancelar(a.run_id)}>
               Confirmar cancelamento</button>
             <button type="button" className="btn btn-sm" disabled={ocupado} onClick={() => setConfirmando(null)}>Voltar</button>
           </div>
           : <div className="mente-exp-acoes">
-            <button type="button" className="btn btn-sm" disabled={ocupado} aria-label={`Cancelar agendamento de ${a.titulo ?? a.run_id}`}
+            <button type="button" className="btn btn-sm" disabled={ocupado} aria-label={`Cancelar agendamento de ${a.titulo ?? SEM_TITULO}`}
               onClick={() => { setConfirmando(a.run_id); setErroItem(null); }}>Cancelar agendamento</button>
           </div>)}
         {erroItem?.id === a.run_id && <div className="insight-alert" role="alert">{erroItem.texto}</div>}
@@ -98,7 +107,8 @@ export function MenteCalendario({ canal }: { canal: string }) {
           <div className="mente-achado-selos"><Formato formato={p.formato}/><span className="badge">{STATUS_RUN[p.status] ?? p.status}</span></div>
         </div>
         <p className="mente-dec-fluxo"><Fluxo fluxo={p.fluxo}/></p>
-        <Link className="mente-link" href={urlRunPlano(canal, p.run_id)}>Ver a execução</Link>
+        <div className="mente-dec-links"><Link className="mente-link" href={urlRunPlano(canal, p.run_id)}>Ver a execução</Link>
+          <Porque runId={p.run_id}/></div>
       </li>)}</ul> : <p className="empty-state">Nada em produção pela Mente.</p>}
     </section>
 
@@ -111,7 +121,8 @@ export function MenteCalendario({ canal }: { canal: string }) {
         </div>
         <p className="mente-dec-fluxo"><Fluxo fluxo={p.fluxo}/></p>
         {p.decisao && <small>Decisão: {p.decisao.estado === "pendente" ? "aguardando você" : p.decisao.estado === "aprovada" ? "aprovada" : p.decisao.estado === "recusada" ? "recusada" : "dispensada"}</small>}
-        <Link className="mente-link" href={urlRunPlano(canal, p.run_id)}>Ver a execução</Link>
+        <div className="mente-dec-links"><Link className="mente-link" href={urlRunPlano(canal, p.run_id)}>Ver a execução</Link>
+          <Porque runId={p.run_id}/></div>
       </li>)}</ul> : <p className="empty-state">Nenhum vídeo pronto aguardando publicação.</p>}
     </section>
   </div>;

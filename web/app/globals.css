@@ -2679,7 +2679,9 @@ button.nav-item {
   color: var(--text-2); font: inherit; text-align: left; cursor: pointer; font-variant-numeric: tabular-nums;
 }
 .mente-log-linha:hover, .mente-log-linha[aria-current="true"] { background: var(--surface-3); border-color: var(--border); }
-.mente-log-tipo { color: var(--text); font-weight: 600; }
+.mente-log-tipo { color: var(--text); font-weight: 600; justify-self: start; }
+.mente-log-videos { grid-column: 1 / -1; color: var(--text-2); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.mente-log-videos small { color: var(--muted); }
 .mente-log-linha .mente-custo { text-align: right; }
 .mente-log-estado { font-size: var(--text-xs); font-weight: 600; }
 .mente-log-estado[data-estado="falhou"], .mente-log-estado[data-estado="erro"] { color: var(--fail); }
@@ -3145,3 +3147,18 @@ button.nav-item {
 @media (max-width: 900px) {
   .fluxos-grade { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Campo de texto do painel fora do formulário de vídeo. */
+.input {
+  width: 100%; min-height: 36px; padding: 8px 10px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  background: var(--bg); color: var(--text); font-size: var(--text-md);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+.input:focus { outline: none; border-color: var(--accent); }
+.mente-refs-form .btn { min-height: 36px; }
+
+/* Decisões e agenda, execuções por título. */
+.mente-resolvidas > summary, .mente-exp-execucoes > summary { cursor: pointer; font-weight: 600; color: var(--text-2); }
+.mente-resolvidas[open] > summary, .mente-exp-execucoes[open] > summary { margin-bottom: var(--s-3); }
+.mente-exp-barra { display: inline-block; width: 6rem; height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+.mente-exp-barra > span { display: block; height: 100%; background: var(--accent); }

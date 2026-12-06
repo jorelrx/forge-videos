@@ -326,4 +326,11 @@ describe("aba Estudos da Mente", () => {
     await user.click(await screen.findByRole("button", { name: /Vídeo um/ }));
     expect(await screen.findByText("Sem histórico ainda")).not.toBeNull();
   });
+
+  it("campo da referência usa a classe input com rótulo visível", async () => {
+    instalar(padrao({ "GET /referencias": () => ({ referencias: [] }) }));
+    render(<MenteEstudos canal="UC1" />);
+    const campo = await screen.findByLabelText("Canal do YouTube (link, @handle ou ID)");
+    expect(campo.classList.contains("input")).toBe(true);
+  });
 });

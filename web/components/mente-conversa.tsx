@@ -137,7 +137,7 @@ export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog, ras
 
     {sessao && sessaoId && <div className="mente-conversa-meta">
       <span>{sessao.passos.length} {sessao.passos.length === 1 ? "passo" : "passos"}</span>
-      <button type="button" className="mente-link" onClick={() => onVerNoLog(sessaoId)}>Ver no Log</button>
+      <button type="button" className="mente-link" onClick={() => onVerNoLog(sessaoId)}>Ver no Histórico</button>
     </div>}
 
     <div className="mente-conversa-campo">

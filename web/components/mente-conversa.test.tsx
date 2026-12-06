@@ -62,7 +62,7 @@ describe("Perguntar à Mente", () => {
     expect(f.perguntar).toHaveBeenCalledWith("UC1", "Qual vídeo foi melhor?", undefined);
     expect(await screen.findByText("O vídeo sobre Marte reteve mais.")).not.toBeNull();
     expect(screen.getByText("2 passos")).not.toBeNull();
-    await user.click(screen.getByRole("button", { name: "Ver no Log" }));
+    await user.click(screen.getByRole("button", { name: "Ver no Histórico" }));
     expect(onVerNoLog).toHaveBeenCalledWith("c1");
   });
 

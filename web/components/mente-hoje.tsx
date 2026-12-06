@@ -129,7 +129,7 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
   }
 
   const textosRef = useMemo(
-    () => [resumo, ...recomendacoes, ...achados.flatMap((a) => a.videos ?? [])],
+    () => [resumo, ...recomendacoes, ...achados.flatMap((a) => [a.evidencia, ...(a.videos ?? [])])],
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [relatorio],
   );
@@ -177,12 +177,12 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
       {andamento && <span className="mente-andamento" role="status">
         <span className="badge badge-live"><span className="badge-dot" aria-hidden="true"/>
           {ROTULO_ANDAMENTO[andamento.tipo] ?? "Ciclo em andamento"}</span>
-        <button type="button" className="btn btn-sm" onClick={() => onAbrirSessao(andamento.id)}>Ver no Log</button>
+        <button type="button" className="btn btn-sm" onClick={() => onAbrirSessao(andamento.id)}>Ver no Histórico</button>
       </span>}
       {falha && ultimaSessao && <p className="mente-falha">
         Última sessão {falha} em {formatarDataHora(ultimaSessao.terminada_em ?? ultimaSessao.iniciada_em)}
         {ultimaSessao.erro ? `: ${ultimaSessao.erro}` : "."}{" "}
-        <button type="button" className="mente-link" onClick={() => onAbrirSessao(ultimaSessao.id)}>Ver no Log</button>
+        <button type="button" className="mente-link" onClick={() => onAbrirSessao(ultimaSessao.id)}>Ver no Histórico</button>
       </p>}
     </section>}
 
@@ -237,8 +237,9 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
                 const r = referencias.get(id);
                 return <React.Fragment key={id}>{k > 0 && ", "}{r ? <a href={hrefReferencia(canal, r)} title={id}>{r.titulo}</a> : id}</React.Fragment>;
               })}</small></p>}
-              <details><summary>Ver evidência</summary><p>{achado.evidencia}</p></details>
-              <button type="button" className="mente-link" onClick={() => onPerguntar(achado.titulo)}>Perguntar sobre isto</button>
+              <details><summary>Ver evidência</summary><TextoMente texto={achado.evidencia} canal={canal} referencias={referencias}/></details>
+              {estado.ativa && <button type="button" className="mente-link"
+                onClick={(e) => onPerguntar(achado.titulo, e.currentTarget)}>Perguntar sobre isto</button>}
             </li>)}
           </ul>
           {ordenados.length > ACHADOS_VISIVEIS && <button type="button" className="mente-link" onClick={() => setTodosAchados((t) => !t)}>
@@ -259,7 +260,7 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
     {agendados && <section className="panel" aria-label="Próximos 7 dias">
       <h2>Próximos 7 dias</h2>
       {agendados.length ? <ul className="mente-dec-lista">{agendados.map((a) => <li key={a.run_id}>
-        <Link className="mente-link" href={urlRunPlano(canal, a.run_id)}>{a.titulo ?? a.run_id}</Link>{" "}
+        <Link className="mente-link" href={urlRunPlano(canal, a.run_id)}>{a.titulo ?? "Vídeo sem título"}</Link>{" "}
         <small><time dateTime={a.publicar_em}>{formatarDataHora(a.publicar_em)}</time></small></li>)}</ul>
         : <p className="empty-state">Nenhuma publicação agendada.</p>}
     </section>}
@@ -272,7 +273,7 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
       {placarPorFormato.length ? placarPorFormato.map((g) => <div key={g.formato}>
         <h3>{ROTULO_FORMATO[g.formato]}</h3>
         <GraficoBarrasOrdenadas itens={g.itens} rotulo={`Views D+7 por fluxo, ${ROTULO_FORMATO[g.formato]}`}
-          unidade="× a mediana" formatar={(v) => razao.format(v)} limite={g.itens.length}/>
+          unidade="× a mediana" formatar={(v) => `${razao.format(v)}×`} limite={g.itens.length}/>
       </div>) : <p className="empty-state">Ainda sem vídeos com D+7 lido.</p>}
     </section>}
   </div>;

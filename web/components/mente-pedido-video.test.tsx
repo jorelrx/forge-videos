@@ -90,7 +90,7 @@ describe("pedido de vídeo à Mente", () => {
     expect(within(resultado).getByText("Buracos negros")).not.toBeNull();
     const link = within(resultado).getByRole("link", { name: /run/i });
     expect(link.getAttribute("href")).toBe("/canais/UC1/producao#/producao?run=run-77");
-    expect(within(resultado).getByRole("button", { name: "Ver no Log" })).not.toBeNull();
+    expect(within(resultado).getByRole("button", { name: "Ver no Histórico" })).not.toBeNull();
   });
 
   it("sem tema envia null", async () => {
@@ -113,7 +113,7 @@ describe("pedido de vídeo à Mente", () => {
     expect(await screen.findByText("Pedido em andamento…")).not.toBeNull();
     expect(await screen.findByText("O acervo não sustenta esse tema.", {}, { timeout: 5000 })).not.toBeNull();
     expect(screen.queryByText("Vídeo gerado")).toBeNull();
-    expect(screen.getByRole("button", { name: "Ver no Log" })).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Ver no Histórico" })).not.toBeNull();
   });
 
   it("erro 409 aparece em português e mantém o texto digitado", async () => {

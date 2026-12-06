@@ -118,23 +118,42 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
   const origemPorque = useRef<HTMLElement | null>(null);
   const abaAtual = useRef(aba);
   abaAtual.current = aba;
+  /** Quem abriu a conversa a partir de um conteúdo ("Perguntar sobre isto"); sem ele, o botão do cabeçalho. */
+  const origemConversa = useRef<HTMLElement | null>(null);
   const fecharConversa = useCallback(() => {
     setPainel(null);
-    botaoConversa.current?.focus();
+    const origem = origemConversa.current;
+    origemConversa.current = null;
+    const alvo = origem?.isConnected ? origem
+      : botaoConversa.current?.isConnected ? botaoConversa.current
+      : document.getElementById(`mente-aba-${abaAtual.current}`);
+    alvo?.focus();
   }, []);
   const fecharPorque = useCallback(() => {
     setPainel(null);
+    // Painel aberto por `?porque=`: some da URL, senão um reload o reabriria.
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has("porque")) {
+        url.searchParams.delete("porque");
+        window.history.replaceState(window.history.state, "", url.pathname + url.search + url.hash);
+      }
+    } catch { /* URL ilegível: nada a limpar. */ }
     const origem = origemPorque.current;
     origemPorque.current = null;
     (origem?.isConnected ? origem : document.getElementById(`mente-aba-${abaAtual.current}`))?.focus();
   }, []);
-  const alternarConversa = () => setPainel((atual) => (atual?.tipo === "conversa" ? null : { tipo: "conversa" }));
+  const alternarConversa = () => {
+    origemConversa.current = null;
+    setPainel((atual) => (atual?.tipo === "conversa" ? null : { tipo: "conversa" }));
+  };
   const acoes = useMemo(() => ({
     onPorque: (runId: string, origem: HTMLElement | null) => {
       origemPorque.current = origem;
       setPainel({ tipo: "porque", runId });
     },
-    onPerguntar: (texto: string) => {
+    onPerguntar: (texto: string, origem: HTMLElement | null) => {
+      origemConversa.current = origem;
       setRascunho((atual) => ({ texto, n: (atual?.n ?? 0) + 1 }));
       setPainel({ tipo: "conversa" });
     },

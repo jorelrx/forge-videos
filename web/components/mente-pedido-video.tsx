@@ -139,7 +139,7 @@ export function MentePedidoVideo({ canal, fontes, onFechar, onVerNoLog, onMudou 
     </div>}
 
     {sessaoId && <div className="mente-pedido-acoes">
-      <button type="button" className="mente-link" onClick={() => onVerNoLog(sessaoId)}>Ver no Log</button>
+      <button type="button" className="mente-link" onClick={() => onVerNoLog(sessaoId)}>Ver no Histórico</button>
       {!emAndamento && <button type="button" className="btn btn-sm" onClick={novoPedido}>Novo pedido</button>}
     </div>}
   </section>;

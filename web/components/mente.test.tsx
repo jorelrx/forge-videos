@@ -12,7 +12,7 @@ vi.mock("./mente-estudos", () => ({
     const acoes = useAcoesMente();
     return <div>
       <button type="button" onClick={(e) => acoes.onPorque("r1", e.currentTarget)}>sonda porque</button>
-      <button type="button" onClick={() => acoes.onPerguntar("Por que o vídeo X foi bem?")}>sonda perguntar</button>
+      <button type="button" onClick={(e) => acoes.onPerguntar("Por que o vídeo X foi bem?", e.currentTarget)}>sonda perguntar</button>
     </div>;
   },
 }));
@@ -117,7 +117,7 @@ describe("página da Mente", () => {
     expect(f.iniciarCiclo).toHaveBeenCalledWith("UC1");
     expect(await screen.findByText("Ciclo em andamento")).not.toBeNull();
 
-    await user.click(screen.getByRole("button", { name: "Ver no Log" }));
+    await user.click(screen.getByRole("button", { name: "Ver no Histórico" }));
     expect(screen.getByRole("tab", { name: "Histórico" }).getAttribute("aria-selected")).toBe("true");
   });
 
@@ -213,7 +213,7 @@ describe("página da Mente", () => {
     expect(document.activeElement).toBe(botao);
   });
 
-  it("Ver no Log da conversa abre a aba Log com a sessão", async () => {
+  it("Ver no Histórico da conversa abre a aba Log com a sessão", async () => {
     const user = userEvent.setup();
     const detalhe = { ...sessao({ id: "c1", tipo: "conversa" }), mensagens: [], passos: [] };
     const f = fontes(ATIVA, { sessao: vi.fn(async () => detalhe) });
@@ -221,7 +221,7 @@ describe("página da Mente", () => {
     await user.click(await screen.findByRole("button", { name: "Perguntar à Mente" }));
     await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Oi");
     await user.click(screen.getByRole("button", { name: "Enviar" }));
-    await user.click(await screen.findByRole("button", { name: "Ver no Log" }));
+    await user.click(await screen.findByRole("button", { name: "Ver no Histórico" }));
     expect(screen.getByRole("tab", { name: "Histórico" }).getAttribute("aria-selected")).toBe("true");
     await waitFor(() => expect(f.sessao).toHaveBeenCalledWith("UC1", "c1"));
   });
@@ -371,6 +371,29 @@ describe("esqueleto novo", () => {
     expect(campo.value).toBe("Por que o vídeo X foi bem?");
     expect(document.activeElement).toBe(campo);
     expect(f.perguntar).not.toHaveBeenCalled();
+  });
+
+  it("Esc na conversa aberta por Perguntar sobre isto devolve o foco a esse botão", async () => {
+    vazio();
+    const user = userEvent.setup();
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    await user.click(await screen.findByRole("tab", { name: "Estudos" }));
+    const sonda = await screen.findByRole("button", { name: "sonda perguntar" });
+    await user.click(sonda);
+    await screen.findByRole("textbox", { name: "Sua pergunta" });
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("complementary", { name: "Perguntar à Mente" })).toBeNull();
+    expect(document.activeElement).toBe(sonda);
+  });
+
+  it("fechar o porquê aberto por ?porque= tira o parâmetro da URL e mantém os outros", async () => {
+    vazio();
+    const user = userEvent.setup();
+    window.history.replaceState(null, "", "/canais/UC1/mente?aba=experimentos&porque=r1");
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    await screen.findByRole("dialog", { name: "Por que este vídeo" });
+    await user.click(screen.getByRole("button", { name: "Fechar" }));
+    expect(window.location.search).toBe("?aba=experimentos");
   });
 
   it("?aba=calendario abre Decisões e agenda", async () => {

@@ -72,7 +72,7 @@ export interface VideoRecente {
   run_id: string;
   titulo: string | null;
   criado_em: string;
-  situacao: "produzindo" | "pronto" | "agendado" | "publicado" | "falhou" | "cancelado";
+  situacao: "produzindo" | "pronto" | "agendado" | "publicado" | "agendamento_cancelado" | "falhou" | "cancelado";
   fluxo: { id: string | null; nome: string | null; estado: string | null };
 }
 
@@ -81,6 +81,7 @@ export const ROTULO_SITUACAO: Record<VideoRecente["situacao"], string> = {
   pronto: "Pronto",
   agendado: "Agendado",
   publicado: "Publicado",
+  agendamento_cancelado: "Agendamento cancelado",
   falhou: "Falhou",
   cancelado: "Cancelado",
 };
@@ -109,11 +110,6 @@ export function idsCandidatos(texto: string): string[] {
     else if (ehVideoPlausivel(m)) videos.push(m);
   }
   return [...new Set([...uuids, ...hexes, ...videos])];
-}
-
-/** O mesmo id candidato sem a regra de plausibilidade só vale para texto corrido. */
-export function candidatoValido(m: string): boolean {
-  return ehUuid(m) || ehHex(m) || ehVideoPlausivel(m);
 }
 
 export function hrefReferencia(canal: string, r: ReferenciaTexto): string {

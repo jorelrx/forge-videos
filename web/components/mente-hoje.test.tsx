@@ -40,15 +40,15 @@ const versao = (nome: string, formatos: ("longo" | "short")[], extra: object = {
   atualizado_em: null, ...extra,
 });
 
-interface Cenario { decisoes?: object[]; agendados?: object[]; versoes?: object[]; falha?: string[] }
-function instalar({ decisoes = [], agendados = [], versoes = [], falha = [] }: Cenario = {}) {
+interface Cenario { decisoes?: object[]; agendados?: object[]; versoes?: object[]; falha?: string[]; referencias?: object[] }
+function instalar({ decisoes = [], agendados = [], versoes = [], falha = [], referencias = [] }: Cenario = {}) {
   vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (entrada) => {
     const caminho = decodeURIComponent(new URL(String(entrada), "http://localhost").pathname.replace(BASE, ""));
     if (falha.includes(caminho)) throw new Error("rede");
     const corpo = caminho === "/decisoes" ? { decisoes, pendentes: decisoes.length }
       : caminho === "/calendario" ? { agendados, em_producao: [], prontos: [], uso_semana: null }
       : caminho === "/experimentos" ? { versoes, atualizado_em: null }
-      : caminho === "/referencias" ? { referencias: [] } : null;
+      : caminho === "/titulos" ? { referencias } : null;
     if (!corpo) throw new Error("rota não prevista " + caminho);
     return new Response(JSON.stringify(corpo), { status: 200, headers: { "Content-Type": "application/json" } });
   }));
@@ -175,10 +175,32 @@ describe("Hoje: Último relatório", () => {
     const { onPerguntar } = montar(comRelatorio({ achados: [achado("Gancho forte", "alta", { videos: undefined })], recomendacoes: ["Fazer mais."] }));
     const rel = await screen.findByRole("region", { name: "Último relatório" });
     await userEvent.setup().click(within(rel).getByRole("button", { name: "Perguntar sobre isto" }));
-    expect(onPerguntar).toHaveBeenCalledWith("Gancho forte");
+    expect(onPerguntar).toHaveBeenCalledWith("Gancho forte", expect.any(HTMLElement));
     expect(within(rel).getByText("Ver evidência").closest("details")?.textContent).toContain("Evidência de Gancho forte");
     expect(within(rel).getByText("Confiança alta")).not.toBeNull();
     expect(within(rel).getByRole("heading", { name: "Próximos passos" })).not.toBeNull();
+  });
+
+  it("a evidência do achado resolve ids para o título", async () => {
+    instalar({ referencias: [{ id: "9eca060c", tipo: "run", id_completo: "9eca060c-7017-4000-8000-000000000000", titulo: "Vídeo do Sol" }] });
+    montar(comRelatorio({ achados: [achado("A1", "alta", { evidencia: "Veja a execução 9eca060c que foi bem." })] }));
+    const link = await screen.findByRole("link", { name: "Vídeo do Sol" });
+    expect(link.closest("details")).not.toBeNull();
+  });
+
+  it("Perguntar sobre isto some com a Mente desligada", async () => {
+    instalar();
+    montar({ ...comRelatorio({ achados: [achado("A1", "alta")] }), ativa: false });
+    await screen.findByRole("region", { name: "Último relatório" });
+    expect(screen.queryByRole("button", { name: "Perguntar sobre isto" })).toBeNull();
+  });
+
+  it("agendado sem título mostra Vídeo sem título, nunca o id", async () => {
+    instalar({ agendados: [{ run_id: "run-xyz", titulo: null, publicar_em: new Date(Date.now() + 3600_000).toISOString() }] });
+    montar(ATIVA);
+    const prox = await screen.findByRole("region", { name: "Próximos 7 dias" });
+    await within(prox).findByText("Vídeo sem título");
+    expect(prox.textContent).not.toContain("run-xyz");
   });
 
   it("resumo longo ganha Ler tudo / Mostrar menos; Como a Mente chegou abre a sessão", async () => {
@@ -201,11 +223,11 @@ describe("Hoje: Último relatório", () => {
     expect(await screen.findByText(/não gasta nada até ser ativada/)).not.toBeNull();
   });
 
-  it("sessão em andamento mostra o aviso e Ver no Log", async () => {
+  it("sessão em andamento mostra o aviso e Ver no Histórico", async () => {
     instalar();
     const { onAbrirSessao } = montar({ ...ATIVA, sessao_em_andamento: { id: "s9", tipo: "ciclo_manual" } });
     expect(await screen.findByText("Ciclo em andamento")).not.toBeNull();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Ver no Log" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Ver no Histórico" }));
     expect(onAbrirSessao).toHaveBeenCalledWith("s9");
   });
 });

@@ -1,5 +1,5 @@
 import React from "react";
-import { hrefReferencia, regexIds, type Referencia } from "../lib/mente-porque";
+import { hrefReferencia, regexIds, type ReferenciaTexto } from "../lib/mente-porque";
 
 /**
  * Texto da Mente com o markdown mínimo que ela escreve: parágrafos, quebras de
@@ -9,7 +9,7 @@ import { hrefReferencia, regexIds, type Referencia } from "../lib/mente-porque";
 
 const INLINE = /(\*\*[^*\n]+\*\*|`[^`\n]+`)/g;
 
-interface Refs { canal: string; mapa: Map<string, Referencia> }
+interface Refs { canal: string; mapa: Map<string, ReferenciaTexto> }
 
 /** Troca os ids resolvidos por link com o título; o resto segue texto. */
 function comLinks(texto: string, refs: Refs | undefined): React.ReactNode {
@@ -70,7 +70,7 @@ function blocos(texto: string): Bloco[] {
 export function TextoMente({ texto, className, referencias, canal }: {
   texto: string;
   className?: string;
-  referencias?: Map<string, Referencia>;
+  referencias?: Map<string, ReferenciaTexto>;
   canal?: string;
 }) {
   const refs = referencias && canal ? { canal, mapa: referencias } : undefined;

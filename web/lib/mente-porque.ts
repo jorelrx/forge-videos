@@ -7,7 +7,7 @@ import { urlRunPlano } from "./mente-plano";
  * Espelha `services/mente_canal_porque.py`: parte sem dado chega `null`.
  */
 
-export interface Referencia {
+export interface ReferenciaTexto {
   id: string;
   tipo: "run" | "video";
   id_completo: string;
@@ -116,14 +116,14 @@ export function candidatoValido(m: string): boolean {
   return ehUuid(m) || ehHex(m) || ehVideoPlausivel(m);
 }
 
-export function hrefReferencia(canal: string, r: Referencia): string {
+export function hrefReferencia(canal: string, r: ReferenciaTexto): string {
   return r.tipo === "run"
     ? urlRunPlano(canal, r.id_completo)
     : `/canais/${encodeURIComponent(canal)}/videos/${encodeURIComponent(r.id_completo)}`;
 }
 
 export interface FontesPorque {
-  referencias(canal: string, ids: string[]): Promise<{ referencias: Referencia[] }>;
+  referencias(canal: string, ids: string[]): Promise<{ referencias: ReferenciaTexto[] }>;
   porque(canal: string, runId: string): Promise<PorqueVideo>;
 }
 
@@ -131,7 +131,7 @@ export const fontesPorque: FontesPorque = {
   referencias: async (canal, ids) => {
     if (ids.length === 0) return { referencias: [] };
     const busca = ids.map((i) => `ids=${encodeURIComponent(i)}`).join("&");
-    return studioRequest<{ referencias: Referencia[] }>(urlMente(canal, `/referencias?${busca}`));
+    return studioRequest<{ referencias: ReferenciaTexto[] }>(urlMente(canal, `/titulos?${busca}`));
   },
   porque: (canal, runId) =>
     studioRequest<PorqueVideo>(urlMente(canal, `/execucoes/${encodeURIComponent(runId)}/porque`)),

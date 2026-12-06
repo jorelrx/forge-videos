@@ -21,26 +21,31 @@ def _run(services, canal=CANAL, tema="tema da run"):
 
 def test_referencias_resolve_e_omite(client, services):
     run_id = _run(services)
-    r = client.get(f"{BASE}/referencias", params={"ids": [run_id[:8], "deadbeef"]})
+    r = client.get(f"{BASE}/titulos", params={"ids": [run_id[:8], "deadbeef"]})
     assert r.status_code == 200, r.text
     assert [x["id_completo"] for x in r.json()["referencias"]] == [run_id]
     assert r.json()["referencias"][0]["titulo"] == "tema da run"
 
 
-def test_referencias_sem_ids_devolve_lista_vazia(client):
+def test_referencias_do_estudos_nao_e_encoberta_pelo_resolver(client, services):
+    from forge.repositories.mente_canal_estudos import EstudosRepository
+    EstudosRepository(services.commands.db).salvar_referencia(
+        CANAL, "UCrefcanal", titulo="Canal ref", handle=None, estado="lista",
+        origem="criador", origem_detalhe=None, conta=None)
     r = client.get(f"{BASE}/referencias")
-    assert r.status_code == 200 and r.json() == {"referencias": []}
+    assert r.status_code == 200, r.text
+    assert [x["ref_canal_id"] for x in r.json()["referencias"]] == ["UCrefcanal"]
 
 
 def test_referencias_acima_do_teto_422(client):
-    r = client.get(f"{BASE}/referencias", params={"ids": [f"{i:08x}" for i in range(51)]})
+    r = client.get(f"{BASE}/titulos", params={"ids": [f"{i:08x}" for i in range(51)]})
     assert r.status_code == 422 and r.json()["error"]["code"] == "muitas_referencias"
 
 
 def test_referencias_de_canal_sem_acesso_recusa(api_factory, services):
     client = autenticar(TestClient(api_factory(services)), services, canais=("UC1",))
     run_id = _run(services, canal="UC2")
-    r = client.get(f"/api/canais/UC2/mente/referencias", params={"ids": [run_id]})
+    r = client.get(f"/api/canais/UC2/mente/titulos", params={"ids": [run_id]})
     assert r.status_code in (403, 404)
     assert "referencias" not in r.json()
 

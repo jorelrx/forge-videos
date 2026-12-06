@@ -249,8 +249,8 @@ def continuar_conversa(request: Request, canal_id: str, sessao_id: str, corpo: P
     return _conversar(request, canal_id, tarefas, corpo.pergunta, sessao_id)
 
 
-@mente_canal_router.get("/referencias")
-def referencias(request: Request, canal_id: str, ids: list[str] = Query(default=[])):
+@mente_canal_router.get("/titulos")
+def titulos(request: Request, canal_id: str, ids: list[str] = Query(default=[])):
     """Títulos dos ids de execução e de vídeo citados no texto da Mente."""
     exigir_canal(request, canal_id)
     if len(ids) > MAX_REFERENCIAS:

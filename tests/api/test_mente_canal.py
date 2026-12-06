@@ -72,6 +72,18 @@ def test_estado_inicial_desligada(client):
     assert corpo["modelo"] == "claude-sonnet-5-5"
 
 
+def test_estado_sobrevive_a_falha_do_video_recente(client, monkeypatch):
+    import sqlite3
+
+    def estoura(*a, **k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr("forge.api.routes.mente_canal.video_recente", estoura)
+    r = client.get(BASE)
+    assert r.status_code == 200, r.text
+    assert r.json()["video_recente"] is None
+
+
 def test_estado_diz_a_conexao_atual_do_dono(client, tmp_path):
     import json
 

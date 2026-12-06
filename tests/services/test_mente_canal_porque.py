@@ -202,7 +202,7 @@ def test_porque_licoes_e_pedido(db, runs_dir):
     _passo(db, sid, "gerar_video", {"justificativa": "j", "licoes": [lid]}, {"run_id": run})
     p = porque_da_execucao(db, runs_dir, C, run)
     assert p["licoes"] == [{"id": lid, "texto": "Regra X"}]
-    assert p["sessao"]["pedido"] == "Pedido de vídeo: x"
+    assert p["sessao"]["pedido"] == "x"
 
 
 def test_porque_do_short_derivado(db, runs_dir):
@@ -312,3 +312,41 @@ def test_prompt_sistema_pede_relatorio_para_o_criador():
     from forge.prompts.loader import load_prompt
     texto = load_prompt("mente_canal_sistema")
     assert "Não cite nomes de ferramentas" in texto and "conclusão em uma frase" in texto
+
+
+def test_titulo_do_catalogo_vazio_cai_para_pauta(db, runs_dir):
+    _catalogo(db, titulo="")
+    a = _run(db, tema="tema a", snapshot={"pauta_aprovada": {"titulo": "Da pauta"}})
+    _publicar(runs_dir, a)
+    assert titulos_das_execucoes(db, runs_dir, C, [a])[a] == "Da pauta"
+
+
+def test_pedido_sem_prefixo_e_tema_livre(db, runs_dir):
+    from forge.services.mente_canal import PEDIDO_COM_TEMA, PEDIDO_TEMA_LIVRE
+    from forge.services.mente_canal_porque import _tema_do_pedido
+    assert _tema_do_pedido(PEDIDO_COM_TEMA + "o sol") == "o sol"
+    assert _tema_do_pedido(PEDIDO_TEMA_LIVRE) == "tema livre"
+
+
+def test_video_recente_agendamento_cancelado(db, runs_dir):
+    run = _run(db, snapshot=dict(MENTE))
+    _status(db, run, "completed")
+    gravar_modelo(runs_dir / run / "video" / "publicacao.json", EstadoPublicacao(
+        etapa="concluida", titulo="x", video_id=VIDEO, canal_id=C,
+        agendamento_cancelado_em=AGORA.isoformat()))
+    assert video_recente(db, runs_dir, C, AGORA)["situacao"] == "agendamento_cancelado"
+
+
+def test_toda_ferramenta_da_mente_tem_rotulo_ou_e_acao():
+    import ast
+    from pathlib import Path
+
+    import forge.services.mente_canal_ferramentas as mod
+    from forge.services.mente_canal_porque import _NAO_SINAL
+    arvore = ast.parse(Path(mod.__file__).read_text(encoding="utf8"))
+    nomes = {x.args[0].value for x in ast.walk(arvore)
+             if isinstance(x, ast.Call) and getattr(x.func, "id", None) == "Ferramenta"
+             and x.args and isinstance(x.args[0], ast.Constant)}
+    assert len(nomes) > 30
+    for nome in nomes:
+        assert (nome in ROTULO_SINAL) != (nome in _NAO_SINAL), nome

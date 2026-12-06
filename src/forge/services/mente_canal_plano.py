@@ -716,6 +716,14 @@ class PlanoMente:
         agendados.sort(key=lambda a: a["_quando"])
         for a in agendados:
             del a["_quando"]
+        if em_producao or prontos:
+            # Import local: o serviço do porquê importa este módulo (MARCA_MENTE).
+            from forge.services.mente_canal_porque import titulos_das_execucoes
+            titulos = titulos_das_execucoes(
+                self.db, Path(self.settings.studio_runs_dir), self.canal,
+                [i["run_id"] for i in (*em_producao, *prontos)])
+            for item in (*em_producao, *prontos):
+                item["titulo"] = titulos.get(item["run_id"], item["titulo"])
         return {"agendados": agendados, "em_producao": em_producao, "prontos": prontos}
 
     def cancelar_agendamento(self, run_id: str, *, conta: str) -> dict:

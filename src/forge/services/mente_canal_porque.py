@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from forge.domain.formato import formato_da_run
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, FLUXOS_INICIAIS, FluxoGeracao
@@ -19,6 +19,7 @@ from forge.repositories.connection import Database
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.services.artefatos import ler_tese
+from forge.services.mente_canal import PEDIDO_COM_TEMA, PEDIDO_TEMA_LIVRE
 from forge.services.mente_canal_plano import MARCA_MENTE
 from forge.services.publicacao import ler_estado
 
@@ -41,7 +42,7 @@ def _titulos_do_catalogo(conn, canal: str, video_ids: Iterable[str]) -> dict[str
     linhas = conn.execute(
         f"SELECT video_id, titulo FROM catalogo_canal WHERE canal_id = ? "
         f"AND video_id IN ({_marcas(len(ids))})", (canal, *ids)).fetchall()
-    return {r["video_id"]: r["titulo"] for r in linhas}
+    return {r["video_id"]: r["titulo"] for r in linhas if r["titulo"]}
 
 
 def _titulo_da_pauta(snapshot: str | None) -> str | None:
@@ -149,10 +150,17 @@ ROTULO_SINAL: dict[str, str] = {
     "pesquisar_demanda": "Demanda",
     "buscar_videos": "Busca de vídeos",
     "verificar_tema": "Acervo",
+    "propostas_short": "Propostas de Short",
+    "estudar_canal": "Estudo de canal",
+    "estudar_video": "Estudo de vídeo",
+    "buscar_canais": "Busca de canais",
 }
 
 # Passos que são a própria ação ou memória da Mente, não sinais que a levaram à escolha.
-_NAO_SINAL = {"gerar_video", "gravar_nota", "emitir_relatorio", "aprovar_short"}
+_NAO_SINAL = {
+    "gerar_video", "gravar_nota", "emitir_relatorio", "aprovar_short", "gerar_shorts_derivados",
+    "registrar_analise", "registrar_licao", "criar_fluxo", "agendar_publicacao", "propor_promocao",
+}
 _MAX_PASSAGENS = 15
 _TRECHO = 300
 
@@ -185,7 +193,7 @@ def _fluxo_da_run(db: Database, canal: str, snapshot: dict) -> dict:
             "metrica_alvo_efetiva": alvo_efetivo(fluxo_id, linha.get("metrica_alvo") if linha else None)}
 
 
-def _acervo(verificacao: dict | None, entrada: dict) -> dict | None:
+def _acervo(verificacao: dict | None) -> dict | None:
     if verificacao is None:
         return None
     saida, e = verificacao["saida"], verificacao["entrada"]
@@ -229,6 +237,16 @@ def _short(snapshot: dict, titulos: dict[str, str]) -> dict | None:
     return {"gancho": proposta.get("gancho"), "ideia": proposta.get("ideia"),
             "trecho": _dict(proposta.get("trecho_base")).get("trecho"),
             "origem_run_id": origem, "origem_titulo": titulos.get(origem) if origem else None}
+
+
+def _tema_do_pedido(texto: object) -> str | None:
+    """Tema pedido pelo criador, sem o prefixo fixo da primeira mensagem da sessão."""
+    texto = str(texto or "").strip()
+    if texto == PEDIDO_TEMA_LIVRE:
+        return "tema livre"
+    if texto.startswith(PEDIDO_COM_TEMA):
+        texto = texto[len(PEDIDO_COM_TEMA):].strip()
+    return texto or None
 
 
 def _numero(v: Any) -> int | float | None:
@@ -302,7 +320,7 @@ def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) ->
     justificativa = entrada.get("justificativa")
     pedido = None
     if sessao and sessao["tipo"] == "pedido_video" and mensagens:
-        pedido = mensagens[0]["texto"]
+        pedido = _tema_do_pedido(mensagens[0]["texto"])
     return {
         "run_id": run_id,
         "titulo": titulos.get(run_id),
@@ -313,7 +331,7 @@ def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) ->
         "justificativa": justificativa if isinstance(justificativa, str) and justificativa.strip() else None,
         "licoes": _licoes(db, canal, entrada.get("licoes")),
         "fluxo": _fluxo_da_run(db, canal, snapshot),
-        "acervo": _acervo(verificacao, entrada),
+        "acervo": _acervo(verificacao),
         "demanda": demanda,
         "sinais": _sinais(antes),
         "tese": {"texto": tese_texto, "eixo": eixo} if tese_texto else None,
@@ -347,6 +365,8 @@ def _situacao(status: str, runs_dir: Path, run_id: str, agora: datetime) -> str:
         estado = None
     if estado is None or estado.etapa != "concluida":
         return "pronto"
+    if estado.agendamento_cancelado_em:
+        return "agendamento_cancelado"
     if estado.publicar_em:
         quando = _instante(estado.publicar_em)
         if quando is not None and quando.tzinfo is not None and quando > agora:
@@ -360,7 +380,8 @@ def video_recente(db: Database, runs_dir: Path, canal: str, agora: datetime) -> 
     with db.connection() as conn:
         linhas = conn.execute(
             "SELECT id, status, created_at, config_snapshot_json AS snap FROM runs "
-            "WHERE canal_id = ? AND config_snapshot_json LIKE ?", (canal, f'%"{MARCA_MENTE}"%')).fetchall()
+            "WHERE canal_id = ? AND created_at >= ? AND config_snapshot_json LIKE ?",
+            (canal, corte.astimezone(UTC).isoformat(), f'%"{MARCA_MENTE}"%')).fetchall()
     candidatos = []
     for r in linhas:
         criado = _instante(r["created_at"])

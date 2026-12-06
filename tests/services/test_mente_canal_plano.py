@@ -579,6 +579,15 @@ def test_calendario(db, settings, falsos):
     assert cal["prontos"][0]["decisao"]["estado"] == "pendente"
 
 
+def test_calendario_usa_a_regra_unica_de_titulo(db, settings, falsos):
+    pauta = {"pauta_aprovada": {"titulo": "Título da pauta"}}
+    producao = _run_pronta(db, settings, status="queued", snapshot=pauta)
+    pronta = _run_pronta(db, settings, snapshot=pauta)
+    cal = _plano(db, settings, falsos).calendario()
+    assert cal["em_producao"][0]["run_id"] == producao and cal["em_producao"][0]["titulo"] == "Título da pauta"
+    assert cal["prontos"][0]["run_id"] == pronta and cal["prontos"][0]["titulo"] == "Título da pauta"
+
+
 def test_cancelar_agendamento(db, settings, falsos):
     run_id = _agendada(db, settings, horas=30)
     plano = _plano(db, settings, falsos)

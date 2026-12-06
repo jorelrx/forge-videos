@@ -6,6 +6,7 @@ na requisição, para as recusas chegarem a quem pediu; a execução vai para um
 """
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 from forge.api.errors import not_found
 from forge.api.routes.sessao import conta_atual, exigir_canal
 from forge.domain.mente_canal import TipoSessao
+from forge.infrastructure.logging import get_logger
 from forge.repositories.mente_canal import MenteOcupada, MenteRepository
 from forge.services.agenda_mente_canal import proximo_ciclo
 from forge.services.mente_canal import (
@@ -30,9 +32,11 @@ from forge.services.mente_canal_porque import (
     MAX_REFERENCIAS,
     porque_da_execucao,
     video_recente,
-    videos_das_sessoes,
     resolver_referencias,
+    videos_das_sessoes,
 )
+
+log = get_logger(__name__)
 
 mente_canal_router = APIRouter(prefix="/canais/{canal_id}/mente")
 
@@ -105,7 +109,10 @@ def _corpo(request: Request, canal_id: str) -> dict:
     db = request.app.state.services.commands.db
     base["decisoes_pendentes"] = PlanoRepository(db).pendentes(canal_id)
     base["uso_semana"] = PlanoMente(db, settings, canal_id, dono=estado.dono if estado else "").uso_semana()
-    base["video_recente"] = video_recente(db, settings.studio_runs_dir, canal_id, datetime.now(UTC))
+    try:
+        base["video_recente"] = video_recente(db, settings.studio_runs_dir, canal_id, datetime.now(UTC))
+    except (sqlite3.Error, OSError, ValueError):
+        log.warning("mente_canal_video_recente_falhou", canal=canal_id, exc_info=True)
     if estado is None:
         return base
     fuso = ZoneInfo(settings.mente_canal_fuso)

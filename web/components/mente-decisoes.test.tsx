@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { AcoesMenteContext } from "./mente-acoes";
 import { MenteDecisoes } from "./mente-decisoes";
 
 vi.mock("next/link", () => ({
@@ -162,5 +163,15 @@ describe("aba Decisões da Mente", () => {
     expect(within(hist).getByText(/Por Ana Souza/)).not.toBeNull();
     expect(within(hist).getByText(/Roteiro fraco/)).not.toBeNull();
     expect(screen.getByText("Nenhuma decisão pendente.")).not.toBeNull();
+  });
+
+  it("Por que este vídeo chama onPorque com a run e o botão; promoção não tem o botão", async () => {
+    instalar({ "GET /decisoes": () => lista([decisao(), decisao({ id: "d2", tipo: "promocao", run_id: null, titulo: "Promover" })]) });
+    const onPorque = vi.fn();
+    render(<AcoesMenteContext.Provider value={{ onPorque, onPerguntar: () => {} }}><MenteDecisoes canal="UC1" /></AcoesMenteContext.Provider>);
+    const botoes = await screen.findAllByRole("button", { name: "Por que este vídeo" });
+    expect(botoes).toHaveLength(1);
+    await userEvent.setup().click(botoes[0]);
+    expect(onPorque).toHaveBeenCalledWith("run-1", botoes[0]);
   });
 });

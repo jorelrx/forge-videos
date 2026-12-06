@@ -175,7 +175,7 @@ describe("página da Mente", () => {
       ultimaSessao: vi.fn(async () => sessao({ estado: "falhou", erro_codigo: "reconectar", erro: "Credencial expirada." })),
     });
     render(<Mente canal="UC1" fontes={f} />);
-    await screen.findByRole("region", { name: "Estado da Mente" });
+    await screen.findByRole("region", { name: "Último relatório" });
     await waitFor(() => expect(f.ultimaSessao).toHaveBeenCalled());
     expect(screen.queryByRole("region", { name: "Conexão do canal" })).toBeNull();
   });
@@ -258,8 +258,14 @@ describe("aba Estudos", () => {
 });
 
 describe("abas do plano", () => {
-  it("segue a ordem da spec e mostra pendentes e uso da semana em Hoje", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => { throw new Error("sem rede"); }));
+  it("segue a ordem da spec e Ver todas leva às Decisões", async () => {
+    const decisao = (n: number) => ({ id: `d${n}`, canal_id: "UC1", tipo: "video", estado: "pendente", run_id: `r${n}`, fluxo_id: null, versao: null,
+      sessao_id: null, titulo: `Decisão ${n}`, detalhe: {}, motivo: null, decidido_por: null, decidido_em: null, criada_em: "2026-11-27T09:00:00+00:00" });
+    vi.stubGlobal("fetch", vi.fn(async (entrada: RequestInfo | URL) => {
+      const caminho = new URL(String(entrada), "http://localhost").pathname;
+      if (caminho.endsWith("/decisoes")) return new Response(JSON.stringify({ decisoes: [1, 2, 3].map(decisao), pendentes: 3 }));
+      throw new Error("sem rede");
+    }));
     const estado: EstadoMente = {
       ...ATIVA, decisoes_pendentes: 3,
       uso_semana: { geracoes: 1, max_geracoes: 7, geracoes_hoje: 0, meta_dia: 1, shorts: 2, max_shorts: 7, publicacoes_7_dias: 2, max_publicacoes: 14 },
@@ -268,9 +274,9 @@ describe("abas do plano", () => {
     await screen.findByRole("tablist", { name: "Seções da Mente" });
     expect(screen.getAllByRole("tab").map((t) => t.textContent))
       .toEqual(["Hoje", "Decisões e agenda", "Experimentos", "Estudos", "Histórico"]);
-    expect(screen.getByText(/3 decisões pendentes/)).not.toBeNull();
-    expect(screen.getByText("1 de 7")).not.toBeNull();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Abrir Decisões" }));
+    expect(await screen.findByText("Decisão 1")).not.toBeNull();
+    expect(screen.getByText("Vídeo do dia 0 de 1")).not.toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Ver todas (3)" }));
     expect(screen.getByRole("tab", { name: "Decisões e agenda" }).getAttribute("aria-selected")).toBe("true");
     vi.unstubAllGlobals();
   });

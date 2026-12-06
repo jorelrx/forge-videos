@@ -9,12 +9,12 @@ import { MenteCalendario } from "./mente-calendario";
 import { MenteConversa } from "./mente-conversa";
 import { MenteDecisoes } from "./mente-decisoes";
 import { MenteEstudos } from "./mente-estudos";
+import { MenteHoje } from "./mente-hoje";
 import { MenteExperimentos } from "./mente-experimentos";
 import { MenteLinhaEstado } from "./mente-linha-estado";
 import { MenteLog } from "./mente-log";
 import { MentePorque } from "./mente-porque";
 import { MentePedidoVideo } from "./mente-pedido-video";
-import { MenteVisaoGeral } from "./mente-visao-geral";
 
 type Painel = { tipo: "conversa" } | { tipo: "porque"; runId: string } | null;
 
@@ -217,8 +217,9 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
             }}>{item.rotulo}</button>)}
         </div>
         <section id={`mente-painel-${aba}`} role="tabpanel" aria-labelledby={`mente-aba-${aba}`} className="mente-painel">
-          {aba === "hoje" ? <MenteVisaoGeral estado={estado} ultimaSessao={ultimaSessao} canal={canal}
-            onAbrirSessao={abrirSessao} onAbrirDecisoes={() => setAba("decisoes")}/>
+          {aba === "hoje" ? <MenteHoje key={canal} canal={canal} estado={estado} ultimaSessao={ultimaSessao}
+            onAbrirSessao={abrirSessao} onAbrirDecisoes={() => setAba("decisoes")}
+            onAbrirExperimentos={() => setAba("experimentos")} onMudou={recarregar}/>
             : aba === "decisoes" ? <>
               <MenteDecisoes key={canal} canal={canal} onMudou={recarregar}/>
               <section id="mente-agenda" className="mente-agenda" aria-label="Agenda"><MenteCalendario key={canal} canal={canal}/></section>

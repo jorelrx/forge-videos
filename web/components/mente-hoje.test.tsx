@@ -93,12 +93,22 @@ describe("Hoje: Precisa de você", () => {
     expect(screen.queryByRole("region", { name: "Conexão do canal" })).toBeNull();
   });
 
-  it("falha das decisões esconde só os cartões", async () => {
+  it("falha das decisões mantém a seção com aviso e atalho, sem esconder o resto", async () => {
     instalar({ falha: ["/decisoes"] });
-    montar({ ...ATIVA, decisoes_pendentes: 2 });
-    await screen.findByRole("region", { name: "Próximos 7 dias" });
-    expect(screen.queryByText("Decisão 1")).toBeNull();
+    const { onAbrirDecisoes } = montar({ ...ATIVA, decisoes_pendentes: 2 });
+    const secao = await screen.findByRole("region", { name: "Precisa de você" });
+    expect(within(secao).getByText(/Não foi possível carregar as decisões\./)).not.toBeNull();
+    await userEvent.setup().click(within(secao).getByRole("button", { name: "Abrir Decisões e agenda" }));
+    expect(onAbrirDecisoes).toHaveBeenCalled();
     expect(screen.getByRole("region", { name: "Último relatório" })).not.toBeNull();
+  });
+
+  it("com exatamente 3 pendentes não há Ver todas", async () => {
+    instalar({ decisoes: [1, 2, 3].map(decisao) });
+    montar({ ...ATIVA, decisoes_pendentes: 3 });
+    const secao = await screen.findByRole("region", { name: "Precisa de você" });
+    await within(secao).findByText("Decisão 3");
+    expect(within(secao).queryByRole("button", { name: /Ver todas/ })).toBeNull();
   });
 
   it("Por que este vídeo de um cartão chama onPorque", async () => {

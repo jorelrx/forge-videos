@@ -81,14 +81,18 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
   const [decisoes, setDecisoes] = useState<Decisao[] | null>(null);
   const [agendados, setAgendados] = useState<Agendado[] | null>(null);
   const [versoes, setVersoes] = useState<VersaoFluxo[] | null>(null);
+  const [erroDecisoes, setErroDecisoes] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [erroItem, setErroItem] = useState<{ id: string; texto: string } | null>(null);
   const [resumoAberto, setResumoAberto] = useState(false);
   const [todosAchados, setTodosAchados] = useState(false);
 
   const carregarDecisoes = useCallback(() => {
-    if (pendentes === 0) { setDecisoes(null); return Promise.resolve(); }
-    return fontesPlano.decisoes(canal, "pendente").then((l) => setDecisoes(l.decisoes), () => setDecisoes(null));
+    if (pendentes === 0) { setDecisoes(null); setErroDecisoes(false); return Promise.resolve(); }
+    return fontesPlano.decisoes(canal, "pendente").then(
+      (l) => { setDecisoes(l.decisoes); setErroDecisoes(false); },
+      () => { setDecisoes(null); setErroDecisoes(true); },
+    );
   }, [canal, pendentes]);
 
   useEffect(() => { void carregarDecisoes(); }, [carregarDecisoes]);
@@ -151,17 +155,21 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
   const totalPendentes = pendentes || decisoes?.length || 0;
 
   return <div className="mente-hoje">
-    {(conexao || (pendentes > 0 && cartoes.length > 0)) && <section className="panel mente-precisa" aria-label="Precisa de você">
+    {(conexao || (pendentes > 0 && (cartoes.length > 0 || erroDecisoes))) && <section className="panel mente-precisa" aria-label="Precisa de você">
       <h2>Precisa de você</h2>
       {conexao && <section className="mente-aviso" aria-label="Conexão do canal">
         <p>{conexao.texto}</p>
       </section>}
+      {erroDecisoes && cartoes.length === 0 && <p>
+        Não foi possível carregar as decisões.{" "}
+        <button type="button" className="btn btn-sm" onClick={onAbrirDecisoes}>Abrir Decisões e agenda</button>
+      </p>}
       {cartoes.length > 0 && <>
         <ul className="mente-dec-lista">
           {cartoes.map((d) => <CartaoDecisao key={d.id} canal={canal} d={d} ocupado={ocupado} onPorque={onPorque}
             erro={erroItem?.id === d.id ? erroItem.texto : ""} onResolver={resolver}/>)}
         </ul>
-        <button type="button" className="btn btn-sm" onClick={onAbrirDecisoes}>Ver todas ({totalPendentes})</button>
+        {totalPendentes > CARTOES_VISIVEIS && <button type="button" className="btn btn-sm" onClick={onAbrirDecisoes}>Ver todas ({totalPendentes})</button>}
       </>}
     </section>}
 
@@ -186,7 +194,7 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
       <p className="mente-video-titulo"><strong>{recente.titulo ?? "Sem título"}</strong></p>
       <p className="mente-video-meta">
         <span className="badge" data-situacao={recente.situacao}>{ROTULO_SITUACAO[recente.situacao]}</span>
-        {recente.fluxo.nome && <small>Fluxo {recente.fluxo.nome}{recente.fluxo.estado ? ` (${rotuloEstadoFluxo(recente.fluxo.estado as never)})` : ""}</small>}
+        {recente.fluxo.nome && <small>Fluxo {recente.fluxo.nome}{recente.fluxo.estado ? ` (${rotuloEstadoFluxo(recente.fluxo.estado)})` : ""}</small>}
       </p>
       <div className="mente-dec-links">
         <Link className="mente-link" href={urlRunPlano(canal, recente.run_id)}>Abrir execução</Link>

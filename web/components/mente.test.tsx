@@ -263,11 +263,11 @@ describe("abas do plano", () => {
       sessao_id: null, titulo: `Decisão ${n}`, detalhe: {}, motivo: null, decidido_por: null, decidido_em: null, criada_em: "2026-11-27T09:00:00+00:00" });
     vi.stubGlobal("fetch", vi.fn(async (entrada: RequestInfo | URL) => {
       const caminho = new URL(String(entrada), "http://localhost").pathname;
-      if (caminho.endsWith("/decisoes")) return new Response(JSON.stringify({ decisoes: [1, 2, 3].map(decisao), pendentes: 3 }));
+      if (caminho.endsWith("/decisoes")) return new Response(JSON.stringify({ decisoes: [1, 2, 3, 4].map(decisao), pendentes: 4 }));
       throw new Error("sem rede");
     }));
     const estado: EstadoMente = {
-      ...ATIVA, decisoes_pendentes: 3,
+      ...ATIVA, decisoes_pendentes: 4,
       uso_semana: { geracoes: 1, max_geracoes: 7, geracoes_hoje: 0, meta_dia: 1, shorts: 2, max_shorts: 7, publicacoes_7_dias: 2, max_publicacoes: 14 },
     };
     render(<Mente canal="UC1" fontes={fontes(estado)} />);
@@ -276,7 +276,7 @@ describe("abas do plano", () => {
       .toEqual(["Hoje", "Decisões e agenda", "Experimentos", "Estudos", "Histórico"]);
     expect(await screen.findByText("Decisão 1")).not.toBeNull();
     expect(screen.getByText("Vídeo do dia 0 de 1")).not.toBeNull();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Ver todas (3)" }));
+    await userEvent.setup().click(screen.getByRole("button", { name: "Ver todas (4)" }));
     expect(screen.getByRole("tab", { name: "Decisões e agenda" }).getAttribute("aria-selected")).toBe("true");
     vi.unstubAllGlobals();
   });

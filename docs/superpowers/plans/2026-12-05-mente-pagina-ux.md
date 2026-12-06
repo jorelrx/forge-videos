@@ -368,3 +368,30 @@ Atualizar os testes de `mente.test.tsx` que procuram "Visão geral"/"Log" para o
 - [ ] **Step 2: Painel inteiro** — de `web/`: `npx vitest run`, `npx tsc --noEmit`, `npm run lint` → PASS
 - [ ] **Step 3: Aceite visual** na cópia do banco já em uso (`dev-teste/dados`, API 8775, painel 3110, sem worker, `FORGE_MENTE_CANAL_AGENDADOR=false`; reiniciar API e painel para pegar o código novo): capturas em 1440 px e 390 px de Hoje, do painel do porquê do vídeo `9eca060c-7017-40b4-9d1a-253c4f496c3c`, de Decisões e agenda, Experimentos e Histórico; abrir `?aba=log&sessao=<id>` e `?aba=calendario` antigos; conferir sem rolagem horizontal em 390 px e foco devolvido ao fechar os painéis.
 - [ ] **Step 4: Update CLAUDE.md and the plan record; commit** — `docs: pagina da Mente reorganizada e o porque de cada video`
+
+## Registro da execução
+
+Commits de `7d919e1` a HEAD, por tarefa:
+
+- T1 `e713ef9` títulos de execução e referências no texto (regra única de título, resolver de ids).
+- T2 `42d0fde` rota do porquê de cada vídeo (`porque_da_execucao`).
+- T3 `8ea3f8f` vídeo recente, títulos nas sessões e experimentos, relatório escrito para o criador.
+- T4 `6c35ac1` referências da Mente viram títulos com link (`TextoMente`, `useReferencias`).
+- T5 `84c4006` abas novas, linha de estado e painéis laterais.
+- T6 `265f3b3`, `62cdb17` painel "Da ideia à tese" e demanda legível.
+- T7 `3a595e2`, `3a595e2..8710240` aba Hoje, com correção do "Ver todas" e da falha visível.
+- T8 `3075916`, `e93c889` Decisões e agenda, execuções por título, histórico com vídeos, data nas execuções de Experimentos.
+- Onda de correções da revisão final: `d3237d3` (rota de títulos), `d32068d` (rótulos de sinal, título único no calendário, guarda do vídeo recente), `8d5d699` (painel: rolagem lateral, foco, evidências, acabamentos) e o commit de documentação.
+
+Decisões (ledger `progress.md`):
+
+- Rota do resolver de títulos renomeada para `GET /mente/titulos?ids=`; o tipo TS passou a `ReferenciaTexto`. A rota `/mente/referencias` do resolver sombreava a lista de canais de referência do Estudos.
+- Situação nova `agendamento_cancelado` ("Agendamento cancelado") antes do fallback "publicado".
+- "Perguntar sobre isto" fica escondido com a Mente desligada, porque o backend recusa a conversa.
+- Abas consomem `useAcoesMente()` em vez de props `onPorque`/`onPerguntar`.
+- Demanda normalizada no backend (`termo`, `total_sugestoes`, `interrogativas`, `mediana_views`, `videos_concorrentes`), só estado `ok`.
+- "Pausada" mantém "Retomar" como ação primária; falha ao ler decisões com pendência mantém "Precisa de você" com aviso.
+- 422 `muitas_referencias` por `JSONResponse` direto, com a forma de corpo dos outros erros.
+
+O que resta: falhas conhecidas e sem relação com a página, `test_get_publication_expoe_short_e_checklist` (data fixa vencida) e o cancelamento em `test_subprocesso` (instável só na suíte inteira). Minors deixados de propósito: M7, M10 e os "fine to leave" da revisão final.
+

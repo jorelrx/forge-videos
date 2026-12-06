@@ -131,7 +131,10 @@ def _verificacao(consultas):
     return {"tema": "Desmarcar compromisso", "consultas": consultas, "recebidas": 12, "aprovadas": 9,
             "juiz": "aplicado", "sustentado": True, "livros": ["Livro A"],
             "passagens": [{"path": f"l/{i}", "livro": "Livro A", "trecho": "x"} for i in range(20)],
-            "demanda": {"termo": "x", "rotulo": "r"}}
+            "demanda": {"termo": "como voltar atrás", "estado": "ok", "do_cache": False,
+                        "coletado_em": "2026-12-05T09:02:35+00:00",
+                        "demanda": {"total_sugestoes": 0, "interrogativas": [], "rotulo": "r"},
+                        "concorrencia": {"total": 20, "mediana_views": 805541.5}}}
 
 
 def test_porque_monta_a_cadeia_completa(db, runs_dir):
@@ -139,7 +142,10 @@ def test_porque_monta_a_cadeia_completa(db, runs_dir):
     run = _run(db, tema="Desmarcar compromisso", snapshot=_snap(sid))
     _passo(db, sid, "resumo_canal", {}, {})
     _passo(db, sid, "pesquisar_demanda", {"termo": "desmarcar compromisso"},
-           {"termo": "desmarcar compromisso", "sugestoes": ["a", "b"]})
+           {"termo": "dizer não sem culpa", "estado": "ok",
+            "demanda": {"total_sugestoes": 2, "interrogativas": ["como dizer nao sem culpa"] * 7},
+            "concorrencia": {"total": 20, "mediana_views": 30700.0}})
+    _passo(db, sid, "pesquisar_demanda", {"termo": "fora"}, {"termo": "fora", "estado": "bloqueado"})
     _passo(db, sid, "verificar_tema", {"tema": "desmarcar COMPROMISSO", "consultas": ["c1"]},
            _verificacao(["c1"]))
     _passo(db, sid, "gerar_video", {"justificativa": "Porque sim.", "licoes": []}, {"run_id": run})
@@ -150,8 +156,12 @@ def test_porque_monta_a_cadeia_completa(db, runs_dir):
     assert p["sinais"] == ["Resumo do canal", "Demanda", "Acervo"]
     assert p["acervo"]["aprovadas"] == 9 and len(p["acervo"]["passagens"]) <= 15
     assert p["acervo"]["livros"] == ["Livro A"]
-    assert p["demanda"]["pesquisas"][0]["termo"] == "desmarcar compromisso"
-    assert p["demanda"]["verificacao"] == {"termo": "x", "rotulo": "r"}
+    assert p["demanda"]["pesquisas"] == [{
+        "termo": "dizer não sem culpa", "total_sugestoes": 2, "interrogativas": ["como dizer nao sem culpa"] * 5,
+        "mediana_views": 30700.0, "videos_concorrentes": 20}]
+    assert p["demanda"]["verificacao"] == {
+        "termo": "como voltar atrás", "total_sugestoes": 0, "interrogativas": [],
+        "mediana_views": 805541.5, "videos_concorrentes": 20}
     assert p["tese"] == {"texto": "A tese.", "eixo": None}
     assert p["pauta"]["promessa"] == "Mostrar como avisar cedo."
     assert "aprovacao_id" not in p["pauta"]

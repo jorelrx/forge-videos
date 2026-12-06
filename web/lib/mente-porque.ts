@@ -33,10 +33,17 @@ export interface PorqueAcervo {
   passagens: PorquePassagem[];
 }
 
+export interface ResumoDemanda {
+  termo: string;
+  total_sugestoes: number | null;
+  interrogativas: string[];
+  mediana_views: number | null;
+  videos_concorrentes: number | null;
+}
+
 export interface PorqueDemanda {
-  /** Bloco de demanda da verificação do tema; forma livre, vem da coleta aberta. */
-  verificacao: Record<string, unknown> | null;
-  pesquisas: { termo: string | null; sugestoes: string[] }[];
+  verificacao: ResumoDemanda | null;
+  pesquisas: ResumoDemanda[];
 }
 
 export interface PorqueVideo {

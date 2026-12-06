@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import re
+from typing import Any
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -230,6 +231,28 @@ def _short(snapshot: dict, titulos: dict[str, str]) -> dict | None:
             "origem_run_id": origem, "origem_titulo": titulos.get(origem) if origem else None}
 
 
+def _numero(v: Any) -> int | float | None:
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def _resumo_demanda(bloco: Any, entrada: dict[str, Any]) -> dict[str, Any] | None:
+    """Resume o que a coleta aberta gravou; só bloco `ok` conta, e só o que é lido na tela."""
+    bloco = _dict(bloco)
+    if bloco.get("estado") != "ok":
+        return None
+    demanda = _dict(bloco.get("demanda"))
+    concorrencia = _dict(bloco.get("concorrencia"))
+    interrogativas = demanda.get("interrogativas")
+    return {
+        "termo": str(bloco.get("termo") or entrada.get("termo") or ""),
+        "total_sugestoes": _numero(demanda.get("total_sugestoes")),
+        "interrogativas": [t for t in interrogativas if isinstance(t, str)][:5]
+        if isinstance(interrogativas, list) else [],
+        "mediana_views": _numero(concorrencia.get("mediana_views")),
+        "videos_concorrentes": _numero(concorrencia.get("total")),
+    }
+
+
 def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) -> dict | None:
     """O que está gravado sobre por que a Mente escolheu esta execução; parte sem dado é `None`."""
     with db.connection() as conn:
@@ -269,13 +292,12 @@ def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) ->
                             ), None)
     if verificacao is not None:
         verificacao = {"entrada": _dict(verificacao["entrada"]), "saida": _dict(verificacao["saida"])}
-    pesquisas = [{"termo": _dict(p["saida"]).get("termo") or _dict(p["entrada"]).get("termo"),
-                  "sugestoes": _dict(p["saida"]).get("sugestoes") or []}
-                 for p in antes if p["ferramenta"] == "pesquisar_demanda" and p["estado"] == "ok"
-                 ] if not derivado else []
-    bloco_demanda = verificacao["saida"].get("demanda") if verificacao else None
-    demanda = ({"verificacao": bloco_demanda, "pesquisas": pesquisas}
-               if bloco_demanda or pesquisas else None)
+    pesquisas = [r for r in (_resumo_demanda(_dict(p["saida"]), _dict(p["entrada"]))
+                             for p in antes if p["ferramenta"] == "pesquisar_demanda" and p["estado"] == "ok")
+                 if r is not None] if not derivado else []
+    resumo_verificacao = _resumo_demanda(verificacao["saida"].get("demanda") if verificacao else None, {})
+    demanda = ({"verificacao": resumo_verificacao, "pesquisas": pesquisas}
+               if resumo_verificacao or pesquisas else None)
     tese_texto, eixo = ler_tese(runs_dir / run_id) if (runs_dir / run_id).is_dir() else (None, None)
     justificativa = entrada.get("justificativa")
     pedido = None

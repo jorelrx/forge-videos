@@ -3,8 +3,10 @@
 import Link from "next/link";
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
-import { urlRunPlano } from "../lib/mente-plano";
-import { fontesPorque, type FontesPorque, type PorqueVideo } from "../lib/mente-porque";
+import { numeroCompacto } from "../lib/graficos";
+import { ROTULO_CURTO_METRICA } from "../lib/fluxos";
+import { rotuloEstadoFluxo, urlRunPlano } from "../lib/mente-plano";
+import { fontesPorque, type FontesPorque, type PorqueVideo, type ResumoDemanda } from "../lib/mente-porque";
 import { useReferencias } from "./use-referencias";
 import { TextoMente } from "./texto-mente";
 import { IconClose } from "./icons";
@@ -98,22 +100,21 @@ export function MentePorque({ canal, runId, fontes = fontesPorque, onFechar, onA
               {dados.justificativa ? comRefs(dados.justificativa) : <p className="mente-porque-vazio">Sem justificativa gravada.</p>}
               {dados.licoes.length > 0 && <><h4>Lições aplicadas</h4>
                 <ul>{dados.licoes.map((l) => <li key={l.id}>{comRefs(l.texto)}</li>)}</ul></>}
-              {dados.fluxo.nome && <p>Fluxo: {dados.fluxo.nome}{dados.fluxo.estado ? ` (${dados.fluxo.estado})` : ""}
-                {dados.fluxo.metrica_alvo_efetiva ? ` · métrica-alvo: ${dados.fluxo.metrica_alvo_efetiva}` : ""}</p>}
+              {dados.fluxo.nome && <p>Fluxo: {dados.fluxo.nome}{dados.fluxo.estado ? ` (${rotuloEstadoFluxo(dados.fluxo.estado)})` : ""}
+                {dados.fluxo.metrica_alvo_efetiva ? ` · métrica-alvo: ${rotuloMetrica(dados.fluxo.metrica_alvo_efetiva)}` : ""}</p>}
             </Passo>
             <Passo titulo="3. O acervo sustenta?">
               {dados.acervo ? <>
-                <p>{dados.acervo.aprovadas ?? "?"} de {dados.acervo.recebidas ?? "?"} passagens aprovadas, {dados.acervo.livros.length} livros</p>
+                {dados.acervo.aprovadas != null && dados.acervo.recebidas != null
+                  && <p>{dados.acervo.aprovadas} de {dados.acervo.recebidas} passagens aprovadas, {dados.acervo.livros.length} livros</p>}
                 {dados.acervo.livros.length > 0 && <ul className="mente-porque-etiquetas">{dados.acervo.livros.map((l) => <li key={l}>{l}</li>)}</ul>}
                 {dados.acervo.passagens.length > 0 && <details><summary>Ver passagens</summary>
                   <ul>{dados.acervo.passagens.map((p, i) => <li key={i}>{p.path && <code>{p.path}</code>} {p.trecho}</li>)}</ul></details>}
               </> : <p className="mente-porque-vazio">Sem verificação do acervo gravada.</p>}
               {dados.demanda && <div className="mente-porque-demanda">
                 <h4>Demanda ({ROTULO_DEMANDA})</h4>
-                {dados.demanda.verificacao && <ul>{Object.entries(dados.demanda.verificacao)
-                  .filter(([, v]) => typeof v === "string" || typeof v === "number")
-                  .map(([k, v]) => <li key={k}>{k}: {String(v)}</li>)}</ul>}
-                {dados.demanda.pesquisas.map((p, i) => <p key={i}>{p.termo}{p.sugestoes.length > 0 ? `: ${p.sugestoes.join(", ")}` : ""}</p>)}
+                {[dados.demanda.verificacao, ...dados.demanda.pesquisas].filter((r): r is ResumoDemanda => !!r)
+                  .map((r, i) => <p key={i}>{frase(r)}</p>)}
               </div>}
             </Passo>
           </>}
@@ -143,6 +144,23 @@ export function MentePorque({ canal, runId, fontes = fontesPorque, onFechar, onA
       </div>
     </>}
   </aside>;
+}
+
+const rotuloMetrica = (m: string): string => (ROTULO_CURTO_METRICA as Record<string, string>)[m] ?? m;
+
+/** Uma frase por termo; parte sem valor fica de fora. */
+function frase(r: ResumoDemanda): string {
+  const partes: string[] = [];
+  if (r.total_sugestoes != null) {
+    partes.push(r.total_sugestoes === 0 ? "nenhuma sugestão do YouTube"
+      : `${r.total_sugestoes} ${r.total_sugestoes === 1 ? "sugestão" : "sugestões"} do YouTube`);
+  }
+  if (r.interrogativas.length > 0) partes.push(`perguntas: ${r.interrogativas.map((q) => `"${q}"`).join(", ")}`);
+  if (r.mediana_views != null) {
+    const n = r.videos_concorrentes;
+    partes.push(`concorrência: mediana de ${numeroCompacto(r.mediana_views)} views${n != null ? ` em ${n} vídeos` : ""}`);
+  }
+  return `"${r.termo}": ${partes.join("; ") || "sem sinais gravados"}`;
 }
 
 function Passo({ titulo, children }: { titulo: string; children: React.ReactNode }) {

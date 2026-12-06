@@ -20,7 +20,10 @@ const COMPLETO: PorqueVideo = {
   fluxo: { id: "padrao", nome: "Padrão", versao: "abc", estado: "aprovado", metrica_alvo_efetiva: "views_d7" },
   acervo: { consultas: ["newton"], sustentado: true, recebidas: 40, aprovadas: 9, livros: ["Principia", "Opticks", "A", "B"],
     passagens: [{ path: "principia/1", trecho: "Trecho sobre fluxões" }] },
-  demanda: { verificacao: null, pesquisas: [{ termo: "newton", sugestoes: ["newton cálculo"] }] },
+  demanda: {
+    verificacao: { termo: "newton", total_sugestoes: 0, interrogativas: [], mediana_views: 805541.5, videos_concorrentes: 20 },
+    pesquisas: [{ termo: "dizer não sem culpa", total_sugestoes: 2, interrogativas: ["como dizer nao sem culpa"], mediana_views: 30700, videos_concorrentes: 20 }],
+  },
   sinais: ["Shorts em alta", "Queda de retenção"],
   tese: { texto: "Newton e Leibniz chegaram juntos.", eixo: null },
   short: null,
@@ -46,6 +49,16 @@ describe("MentePorque", () => {
     expect(screen.getByText(/a tese que a Mente propôs/)).not.toBeNull();
     expect(screen.getByText(/a tese que o roteirista escreveu a partir da pauta e da pesquisa/)).not.toBeNull();
     expect(screen.getByRole("link", { name: "Abrir execução" })).not.toBeNull();
+    expect(screen.getByText(/"dizer não sem culpa": 2 sugestões do YouTube; perguntas: "como dizer nao sem culpa"; concorrência: mediana de 30,7 mil views em 20 vídeos/)).not.toBeNull();
+    expect(screen.getByText(/"newton": nenhuma sugestão do YouTube; concorrência: mediana de 805,5 mil views em 20 vídeos/)).not.toBeNull();
+    expect(screen.getByText(/Fluxo: Padrão \(Aprovado\) · métrica-alvo: Views D\+7/)).not.toBeNull();
+  });
+
+  it("sem contagem de passagens não mostra interrogação", async () => {
+    montar({ ...COMPLETO, acervo: { ...COMPLETO.acervo!, aprovadas: null, recebidas: null } });
+    await screen.findByRole("heading", { name: "3. O acervo sustenta?" });
+    expect(screen.queryByText(/\?\sde/)).toBeNull();
+    expect(screen.queryByText(/passagens aprovadas/)).toBeNull();
   });
 
   it("sem passo gerar_video mostra a nota de raciocínio e mantém os passos 4 e 5", async () => {

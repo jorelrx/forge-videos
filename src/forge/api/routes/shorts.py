@@ -84,7 +84,7 @@ def gerar_propostas(run_id: str, request: Request, tarefas: BackgroundTasks) -> 
     except LoteEmAndamento:
         raise _erro(409, "lote_em_andamento", "Já existe um lote de propostas em geração para este vídeo.")
     tarefas.add_task(
-        gerar_lote, repo, lote_id, run_dir, request.app.state.services.settings,
+        gerar_lote, repo, lote_id, run_dir, request.app.state.services.modelos.settings(),
         getattr(request.app.state, "modelo_shorts", None), sha,
     )
     return _corpo(request, run)

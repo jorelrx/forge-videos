@@ -82,6 +82,25 @@ def test_rodar_uma_vez_marca_antes_e_nao_repete(db, settings):
     assert len(chamadas) == 1
 
 
+def test_agendador_usa_as_settings_efetivas(db, settings):
+    from types import SimpleNamespace
+
+    repo = MenteRepository(db)
+    repo.ativar("UC1", "p")
+    efetivas = settings.model_copy(update={"mente_canal_provider": "openai", "mente_canal_model": "gpt-x",
+                                           "openai_api_key": "k", "mente_canal_preco_entrada_usd_mtok": 1.0,
+                                           "mente_canal_preco_saida_usd_mtok": 2.0})
+    vistas = []
+
+    def executar(db_, s, canal, sessao_id, **kw):
+        vistas.append(s.mente_canal_provider)
+
+    modelos = SimpleNamespace(settings=lambda: efetivas)
+    ag = AgendadorMente(settings, db=db, executar=executar, modelos=modelos)
+    assert ag.rodar_uma_vez(datetime(2026, 11, 26, 12, 0, tzinfo=UTC)) == ["UC1"]
+    assert vistas == ["openai"]
+
+
 def test_recusas_nao_interrompem_os_demais(db, settings):
     repo = MenteRepository(db)
     repo.ativar("UC1", "p")

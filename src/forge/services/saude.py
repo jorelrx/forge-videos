@@ -116,14 +116,17 @@ class StudioHealthService:
         probes: HealthProbes | None = None,
         *,
         relogio: Callable[[], float] = time.monotonic,
+        usos: Callable[[], Mapping[str, tuple[str, ...]]] | None = None,
     ) -> None:
         self.probes = probes or _default_probes()
+        # Quando dado, vence `probes.usos`: a configuração muda pela tela sem reiniciar.
+        self._usos = usos
         self._relogio = relogio
         self._cache: dict[str, tuple[float, ServiceHealth]] = {}
         self._trava = threading.Lock()
 
     def check_all(self) -> dict[str, ServiceHealth]:
-        usos = self.probes.usos
+        usos = self._usos() if self._usos is not None else self.probes.usos
         names = [name for name in ORDEM if getattr(self.probes, name) is not None]
         habilitado = {name: usos is None or bool(usos.get(name)) for name in names}
         agora = self._relogio()

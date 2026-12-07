@@ -54,7 +54,7 @@ def analisar_board(canal_id: str, pedido: Analise, request: Request, tarefas: Ba
     ctx = contexto(request, canal_id, tarefas)
     repo = BoardRepository(ctx.db, ctx.conta, ctx.canal)
     editorial = ler_contexto(ctx)
-    settings = request.app.state.services.settings
+    settings = request.app.state.services.modelos.settings()
     try:
         reserva = repo.reservar(pedido.revisao, pedido.tipo, 1800 + 2 * settings.llm_timeout,
                                partial(preparar_analise, pedido=pedido, editorial=editorial))

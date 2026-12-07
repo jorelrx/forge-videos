@@ -69,9 +69,12 @@ class AgendadorMente(threading.Thread):
         db: Database | None = None,
         workflow_version: int = 1,
         git_commit: str = "scaffold",
+        modelos=None,
     ) -> None:
         super().__init__(name="agendador-mente-canal", daemon=True)
         self.settings = settings
+        # `ModelosEfetivos`: o ciclo usa o modelo escolhido na tela; sem ele, as `settings` da subida.
+        self.modelos = modelos
         self.intervalo = intervalo
         self.executar = executar
         self.workflow_version = workflow_version
@@ -105,8 +108,9 @@ class AgendadorMente(threading.Thread):
         # Marca antes de preparar: falha não repete a cada minuto no mesmo dia.
         repo.marcar_ciclo_diario(canal, hoje)
         tipo = tipo_do_ciclo(hoje, dia_semanal=self.settings.mente_canal_dia_ciclo_semanal)
+        settings = self.modelos.settings() if self.modelos is not None else self.settings
         try:
-            sessao_id = preparar_ciclo(repo, self.settings, canal, tipo, None)
+            sessao_id = preparar_ciclo(repo, settings, canal, tipo, None)
         except (MenteOcupada, MenteInativa, MentePausada) as e:
             log.info("mente_canal_ciclo_recusado", canal=canal, motivo=type(e).__name__)
             return False
@@ -115,7 +119,7 @@ class AgendadorMente(threading.Thread):
             return False
         try:
             self.executar(
-                self.db, self.settings, canal, sessao_id,
+                self.db, settings, canal, sessao_id,
                 workflow_version=self.workflow_version, git_commit=self.git_commit,
             )
         except Exception as e:  # noqa: BLE001 - a sessão já foi disparada

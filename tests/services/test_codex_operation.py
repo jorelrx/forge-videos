@@ -74,7 +74,7 @@ def test_effective_config_reports_transport_and_image_settings_only():
     settings = Settings(_env_file=None, provider="codex", image_provider="codex")
     request = SimpleNamespace(
         app=SimpleNamespace(
-            state=SimpleNamespace(services=SimpleNamespace(settings=settings))
+            state=SimpleNamespace(services=SimpleNamespace(settings=settings, modelos=SimpleNamespace(settings=lambda: settings)))
         )
     )
     generation = asyncio.run(effective_config(request))["generation"]

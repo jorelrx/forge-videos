@@ -61,7 +61,8 @@ def test_codex_services_and_effective_config_follow_selected_backends():
         codex=lambda:True, usos=usos_dos_servicos(settings),
     )
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        services=SimpleNamespace(settings=settings, health=StudioHealthService(probes)),
+        services=SimpleNamespace(settings=settings, modelos=SimpleNamespace(settings=lambda: settings),
+                                  health=StudioHealthService(probes)),
     )))
     response = asyncio.run(list_services(request))
     assert set(response['required']) == {'research', 'codex', 'tts', 'ffmpeg', 'gpu'}
@@ -86,7 +87,8 @@ def test_claude_services_e_config_efetiva():
         claude=lambda: True, codex=lambda: True, usos=usos_dos_servicos(settings),
     )
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(
-        services=SimpleNamespace(settings=settings, health=StudioHealthService(probes)),
+        services=SimpleNamespace(settings=settings, modelos=SimpleNamespace(settings=lambda: settings),
+                                  health=StudioHealthService(probes)),
     )))
     response = asyncio.run(list_services(request))
     assert 'claude' in response['required'] and 'lm_studio' not in response['required']
@@ -140,3 +142,42 @@ def test_services_route_does_not_block_the_event_loop() -> None:
 
 def _create_services_with_settings(settings: Settings) -> ApiServices:
     return _make_services(settings)
+
+
+def _linha_producao(provider: str):
+    from forge.domain.configuracao_modelos import LinhaModelo
+
+    return LinhaModelo("producao", provider, None, None, None, "pessoa", "2026-12-07T00:00:00+00:00")
+
+
+def test_config_efetiva_segue_a_tabela(client: TestClient, services) -> None:
+    from forge.repositories.configuracao_modelos import ConfiguracaoModelosRepository
+
+    ConfiguracaoModelosRepository(services.commands.db).gravar(_linha_producao("claude"))
+    gen = client.get("/api/config/effective").json()["generation"]
+    assert (gen["llm_provider"], gen["llm_model"]) == ("claude", "claude-opus-5-5")
+    assert "review_provider" not in gen
+
+
+def test_saude_marca_servico_do_provider_da_tabela(settings: Settings) -> None:
+    from fastapi.testclient import TestClient as _TC
+    from forge.repositories.configuracao_modelos import ConfiguracaoModelosRepository
+    from forge.services.saude import HealthProbes, usos_dos_servicos
+    from .conftest import autenticar
+
+    base = _make_services(settings)
+    probes = HealthProbes(
+        research=lambda: True, lm_studio=lambda: False, comfyui=lambda: False,
+        tts=lambda: True, ffmpeg=lambda: True, gpu=lambda: None,
+        claude=lambda: True, codex=lambda: True,
+    )
+    services = ApiServices(
+        settings=base.settings, commands=base.commands, queries=base.queries,
+        health=StudioHealthService(probes, usos=lambda: usos_dos_servicos(services.modelos.settings())),
+        git_commit="t", workflow_version=1,
+    )
+    ConfiguracaoModelosRepository(services.commands.db).gravar(_linha_producao("claude"))
+    cliente = autenticar(_TC(create_app(services)), services)
+    itens = {i["name"]: i for i in cliente.get("/api/services").json()["items"]}
+    assert itens["claude"]["enabled"] is True
+    assert "roteiro" in itens["claude"]["usos"]

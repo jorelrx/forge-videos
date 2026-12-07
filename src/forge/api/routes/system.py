@@ -34,7 +34,7 @@ async def list_services(request: Request) -> dict:
 
 @system_router.get("/config/effective")
 async def effective_config(request: Request) -> dict:
-    settings = request.app.state.services.settings
+    settings = request.app.state.services.modelos.settings()
     return {
         "api": {
             "host": "127.0.0.1",

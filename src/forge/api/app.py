@@ -39,7 +39,8 @@ from forge.infrastructure.logging import get_logger
 from forge.services.atividades_retroativas import preencher_uma_vez
 from forge.services.studio import ControlPlaneService
 from forge.services.studio_query import StudioQueryService
-from forge.services.saude import StudioHealthService, _default_probes
+from forge.services.configuracao_modelos import ModelosEfetivos
+from forge.services.saude import StudioHealthService, _default_probes, usos_dos_servicos
 
 log = get_logger(__name__)
 
@@ -57,20 +58,29 @@ class ApiServices:
     oidc: Any = None
     # Passo do canal do login (`VinculoGoogle`); `None` cria o padrão.
     vinculo: Any = None
+    # Settings efetivas (o `.env` com a escolha de modelo da tela); `None` monta o padrão sem reler o `.env`.
+    modelos: Any = None
+
+    def __post_init__(self) -> None:
+        if self.modelos is None:
+            object.__setattr__(self, "modelos", ModelosEfetivos(self.commands.db, self.settings))
 
 
 def build_api_services(settings: Any) -> ApiServices:
-    from forge.infrastructure.config import get_settings
+    from forge.infrastructure.config import Settings, get_settings
     s = settings if settings is not None else get_settings()
     db = Database(s.studio_db_path)
     init_db(db)
     vincular_publicacoes_legadas(db, s.studio_runs_dir)
+    modelos = ModelosEfetivos(db, s, reler_env=Settings if settings is None else None)
     return ApiServices(
         settings=s,
         commands=ControlPlaneService(db),
         queries=StudioQueryService(db),
-        health=StudioHealthService(probes=_default_probes()),
+        health=StudioHealthService(
+            probes=_default_probes(), usos=lambda: usos_dos_servicos(modelos.settings())),
         git_commit="scaffold",
+        modelos=modelos,
     )
 
 

@@ -20,6 +20,7 @@ def criar_app() -> FastAPI:
         AgendadorMente(
             services.settings, db=services.commands.db,
             workflow_version=services.workflow_version, git_commit=services.git_commit,
+            modelos=services.modelos,
         ).start()  # daemon
     return app
 

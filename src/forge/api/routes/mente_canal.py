@@ -74,7 +74,8 @@ def _repo(request: Request) -> MenteRepository:
 
 
 def _settings(request: Request):
-    return request.app.state.services.settings
+    """Settings efetivas: o `.env` com a escolha de modelo feita na tela."""
+    return request.app.state.services.modelos.settings()
 
 
 def _modelo(settings) -> str | None:
@@ -159,7 +160,7 @@ def _agendar(request: Request, tarefas: BackgroundTasks, canal_id: str, sessao_i
     tarefas.add_task(
         executar_sessao,
         services.commands.db,
-        services.settings,
+        _settings(request),
         canal_id,
         sessao_id,
         modelo=getattr(request.app.state, "modelo_mente", None),

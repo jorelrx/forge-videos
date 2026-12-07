@@ -7,6 +7,7 @@ from forge.api.app import ApiServices, create_app
 from forge.infrastructure.config import Settings
 from forge.repositories.connection import Database
 from forge.repositories.schema import init_db
+from forge.services.configuracao_modelos import ModelosEfetivos
 from forge.services.control_plane import ControlPlaneService
 from forge.services.saude import StudioHealthService
 from forge.services.studio_query import StudioQueryService
@@ -22,13 +23,15 @@ def sem_rede(monkeypatch):
     monkeypatch.setattr(httpx, "get", falha)
 
 
-def _com_chaves(tmp_path, **extra):
+def _com_chaves(tmp_path, reler_env=None, **extra):
     s = Settings(_env_file=None, studio_db_path=tmp_path / "forge.db",
                  studio_runs_dir=tmp_path / "runs", **extra)
     db = Database(s.studio_db_path)
     init_db(db)
+    modelos = ModelosEfetivos(db, s, reler_env=reler_env) if reler_env else None
     svc = ApiServices(settings=s, commands=ControlPlaneService(db), queries=StudioQueryService(db),
-                      health=StudioHealthService(probes=_fake_probes()), git_commit="t", workflow_version=1)
+                      health=StudioHealthService(probes=_fake_probes()), git_commit="t", workflow_version=1,
+                      modelos=modelos)
     return autenticar(TestClient(create_app(svc)), svc)
 
 
@@ -99,3 +102,28 @@ def test_delete_volta_ao_env(client):
 
 def test_sem_login_401(api_factory, services):
     assert TestClient(api_factory(services)).get("/api/configuracao/modelos").status_code == 401
+
+
+def test_put_producao_chave_generica_so_vale_para_o_proprio_provider(tmp_path):
+    c = _com_chaves(tmp_path, provider="openai", api_key="sk-x")
+    url = "/api/configuracao/modelos/producao"
+    r = c.put(url, json={"provider": "anthropic", "modelo": None})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "chave_ausente"
+    assert c.put(url, json={"provider": "openai", "modelo": None}).status_code == 200
+
+
+def test_put_mente_openai_nao_usa_chave_generica(tmp_path):
+    c = _com_chaves(tmp_path, provider="openai", api_key="sk-x")
+    r = c.put("/api/configuracao/modelos/mente", json={
+        "provider": "openai", "modelo": "gpt-x", "preco_entrada_usd_mtok": 1, "preco_saida_usd_mtok": 4})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "chave_ausente"
+
+
+def test_chave_especifica_adicionada_depois_e_relida(tmp_path):
+    atual = {}
+    c = _com_chaves(tmp_path, reler_env=lambda: Settings(_env_file=None, **atual))
+    url = "/api/configuracao/modelos/producao"
+    assert c.put(url, json={"provider": "anthropic", "modelo": None}).status_code == 409
+    atual["anthropic_api_key"] = "sk-a"
+    assert c.get("/api/configuracao/modelos").json()["opcoes"]["producao"]["chave_presente"]["anthropic"] is True
+    assert c.put(url, json={"provider": "anthropic", "modelo": None}).status_code == 200

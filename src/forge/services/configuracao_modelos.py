@@ -12,9 +12,12 @@ from forge.repositories.connection import Database
 
 log = get_logger(__name__)
 
-# Só estes campos acompanham edição do .env sem reiniciar a API.
+# Só estes campos acompanham edição do .env sem reiniciar a API. Inclui a chave genérica
+# (`api_key`) e as específicas por provider: quem segue o aviso "Defina FORGE_..._API_KEY"
+# não precisa reiniciar. O Redactor da API, montado na subida, não conhece uma chave
+# acrescentada depois (aceito).
 CAMPOS_RELIDOS = (
-    "provider", "model", "api_key", "mente_canal_provider", "mente_canal_model",
+    "provider", "model", "api_key", "anthropic_api_key", "openai_api_key", "mente_canal_provider", "mente_canal_model",
     "mente_canal_preco_entrada_usd_mtok", "mente_canal_preco_saida_usd_mtok",
 )
 

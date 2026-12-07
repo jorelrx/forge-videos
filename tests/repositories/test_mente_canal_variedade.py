@@ -21,7 +21,7 @@ def _tabelas(conn):
 
 
 def test_migracao_v22_cria_tabela_familias(db, tmp_path):
-    assert LATEST_SCHEMA_VERSION == 22
+    assert LATEST_SCHEMA_VERSION == 23
     with db.connection() as conn:
         assert "mente_canal_familias" in _tabelas(conn)
     # base v21 migrada
@@ -29,8 +29,13 @@ def test_migracao_v22_cria_tabela_familias(db, tmp_path):
     migrations.migrate(velho)
     with velho.transaction(immediate=True) as conn:
         conn.execute("DROP TABLE mente_canal_familias")
+        conn.execute("DROP INDEX idx_mente_canal_agente_unico")
+        conn.execute("DROP INDEX idx_mente_canal_sessoes_fila")
+        conn.execute("DROP TABLE mente_canal_agentes")
+        for coluna in ("enfileirada_em", "prioridade", "ordem_fila", "resultado"):
+            conn.execute(f"ALTER TABLE mente_canal_sessoes DROP COLUMN {coluna}")
         conn.execute("UPDATE schema_version SET version = 21")
-    assert migrations.migrate(velho) == 22
+    assert migrations.migrate(velho) == 23
     with velho.connection() as conn:
         assert "mente_canal_familias" in _tabelas(conn)
 

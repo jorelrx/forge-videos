@@ -209,3 +209,47 @@ def test_v21_cria_tabela_e_colunas_da_sessao(v1_db):
     assert "configuracao_modelos" in tabelas
     assert {"provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok"} <= colunas
     assert {"escopo", "provider", "modelo", "atualizado_por", "atualizado_em"} <= cfg
+
+
+def _desfazer_v23(conn) -> None:
+    conn.execute("DROP INDEX idx_mente_canal_agente_unico")
+    conn.execute("DROP INDEX idx_mente_canal_sessoes_fila")
+    conn.execute("DROP TABLE mente_canal_agentes")
+    for coluna in ("enfileirada_em", "prioridade", "ordem_fila", "resultado"):
+        conn.execute(f"ALTER TABLE mente_canal_sessoes DROP COLUMN {coluna}")
+
+
+def test_migracao_v23_cria_fila_e_semeia_marcas(tmp_path):
+    db = Database(tmp_path / "v22.db")
+    migrate(db)
+    with db.transaction(immediate=True) as conn:
+        _desfazer_v23(conn)
+        conn.execute("UPDATE schema_version SET version = 22")
+        conn.execute(
+            "INSERT INTO mentes_canal (canal_id, dono, ativa, pausada, ultimo_ciclo_diario, criada_em) "
+            "VALUES ('UC1', 'p', 1, 0, '2026-12-07', '2026-12-01T00:00:00+00:00'), "
+            "('UC2', 'p', 0, 0, NULL, '2026-12-01T00:00:00+00:00')"
+        )
+        conn.execute(
+            "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
+            "VALUES ('s1', 'UC1', 'conversa', 'concluida', 'm', '2026-12-06T10:00:00+00:00'), "
+            "('s2', 'UC1', 'ciclo_diario', 'concluida', 'm', '2026-12-07T10:00:00+00:00')"
+        )
+    assert LATEST_SCHEMA_VERSION == 23
+    assert migrate(db) == 23
+    with db.connection() as conn:
+        marcas = {
+            (r["canal_id"], r["agente"]): (r["ligado"], r["ultimo_dia"])
+            for r in conn.execute("SELECT * FROM mente_canal_agentes")
+        }
+        colunas = {r["name"] for r in conn.execute("PRAGMA table_info(mente_canal_sessoes)")}
+        indices = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+        prioridades = dict(conn.execute("SELECT id, prioridade FROM mente_canal_sessoes").fetchall())
+    agentes = ("produtor", "shorts", "estudos", "experimentos", "analista")
+    assert marcas == {
+        **{("UC1", a): (1, "2026-12-07") for a in agentes},
+        **{("UC2", a): (1, None) for a in agentes},
+    }
+    assert {"enfileirada_em", "prioridade", "ordem_fila", "resultado"} <= colunas
+    assert {"idx_mente_canal_sessoes_fila", "idx_mente_canal_agente_unico"} <= indices
+    assert prioridades == {"s1": 0, "s2": 1}

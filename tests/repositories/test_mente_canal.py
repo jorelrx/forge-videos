@@ -215,3 +215,294 @@ def test_abrir_sessao_sem_provider_fica_nulo(repo):
     sid = repo.abrir_sessao("UC1", "conversa", "p", "m")
     s = repo.sessao_resumo("UC1", sid)
     assert (s["provider"], s["preco_entrada_usd_mtok"]) == (None, None)
+
+
+# --- fila de sessões e agentes (v23) ------------------------------------
+
+from forge.domain.mente_canal_agentes import AGENTES  # noqa: E402
+from forge.repositories.mente_canal import _viola_uma_ativa  # noqa: E402
+
+SP = ZoneInfo("America/Sao_Paulo")
+AGORA = datetime(2026, 12, 7, 13, 0, tzinfo=UTC)  # 10:00 em São Paulo
+HOJE = date(2026, 12, 7)
+
+
+def _fila(repo, tipo, canal="UC1", agora=AGORA):
+    return repo.enfileirar_sessao(canal, tipo, "p", "m", agora=agora)[0]
+
+
+def _iniciar(repo, sid, canal="UC1", hoje=HOJE, agora=AGORA):
+    return repo.iniciar_sessao(canal, sid, hoje=hoje, fuso=SP, agora=agora)
+
+
+def test_enfileirar_com_sessao_em_andamento_fica_na_fila(repo):
+    outra = repo.abrir_sessao("UC1", "ciclo_diario", None, "m")
+    sid, nova = repo.enfileirar_sessao(
+        "UC1", "conversa", "p", "m", provider="openai", preco=(1.5, 6.0), agora=AGORA
+    )
+    assert nova
+    s = repo.sessao("UC1", sid)
+    assert s["estado"] == "na_fila" and s["prioridade"] == 0 and s["ordem_fila"] == 1
+    assert s["enfileirada_em"] == s["iniciada_em"] == "2026-12-07T13:00:00.000000+00:00"
+    assert (s["provider"], s["preco_entrada_usd_mtok"], s["preco_saida_usd_mtok"]) == ("openai", 1.5, 6.0)
+    assert repo.lugar_na_fila("UC1", sid) == {
+        "estado": "na_fila", "posicao": 1, "rodando": {"id": outra, "tipo": "ciclo_diario"},
+    }
+    assert repo.lugar_na_fila("UC1", outra) == {
+        "estado": "em_andamento", "posicao": None, "rodando": {"id": outra, "tipo": "ciclo_diario"},
+    }
+    assert repo.lugar_na_fila("UC1", "nada") == {"estado": None, "posicao": None, "rodando": {"id": outra, "tipo": "ciclo_diario"}}
+
+
+def test_enfileirar_mesmo_agente_devolve_a_existente(repo):
+    a, nova = repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA)
+    assert nova and repo.sessao("UC1", a)["prioridade"] == 1
+    assert repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA) == (a, False)
+    assert _iniciar(repo, a) == "iniciada"
+    assert repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA) == (a, False)
+    # Outro canal e outro agente não colidem.
+    assert repo.enfileirar_sessao("UC2", "produtor", "p", "m", agora=AGORA)[1]
+    assert repo.enfileirar_sessao("UC1", "estudos", "p", "m", agora=AGORA)[1]
+    # Pedido do criador não tem dedupe.
+    p1, n1 = repo.enfileirar_sessao("UC1", "pedido_video", "p", "m", agora=AGORA)
+    p2, n2 = repo.enfileirar_sessao("UC1", "pedido_video", "p", "m", agora=AGORA)
+    assert n1 and n2 and p1 != p2
+    # Fechada a rodada, o agente volta a entrar.
+    repo.fechar_sessao(a, "concluida", Uso())
+    b, nova = repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA)
+    assert nova and b != a
+
+
+def test_violacao_de_agente_nao_vira_mente_ocupada(repo, db):
+    _fila(repo, "produtor")
+    with db.transaction(immediate=True) as conn:
+        with pytest.raises(sqlite3.IntegrityError) as agente:
+            conn.execute(
+                "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
+                "VALUES ('x', 'UC1', 'produtor', 'na_fila', 'm', 't')"
+            )
+    assert "mente_canal_sessoes.tipo" in str(agente.value)
+    assert not _viola_uma_ativa(agente.value)
+    # Atalho dos testes: abrir o mesmo agente com a rodada na fila não é "Mente ocupada".
+    with pytest.raises(sqlite3.IntegrityError):
+        repo.abrir_sessao("UC1", "produtor", None, "m")
+    repo.abrir_sessao("UC1", "conversa", "p", "m")
+    with db.transaction(immediate=True) as conn:
+        with pytest.raises(sqlite3.IntegrityError) as ativa:
+            conn.execute(
+                "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
+                "VALUES ('y', 'UC1', 'conversa', 'em_andamento', 'm', 't')"
+            )
+    assert _viola_uma_ativa(ativa.value)
+    with pytest.raises(MenteOcupada):
+        repo.abrir_sessao("UC1", "conversa", "p", "m")
+
+
+def test_criador_passa_a_frente_de_agente_nao_iniciado(repo):
+    p = _fila(repo, "produtor")
+    e = _fila(repo, "estudos")
+    c = _fila(repo, "conversa")
+    assert repo.fila("UC1") == {
+        "rodando": None,
+        "na_fila": [
+            {"id": c, "tipo": "conversa", "posicao": 1},
+            {"id": p, "tipo": "produtor", "posicao": 2},
+            {"id": e, "tipo": "estudos", "posicao": 3},
+        ],
+    }
+    assert repo.lugar_na_fila("UC1", e)["posicao"] == 3
+    assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP) == c
+    assert repo.fila("UC2") == {"rodando": None, "na_fila": []}
+
+
+def test_iniciar_so_a_cabeca_e_so_sem_outra_em_andamento(repo):
+    outra = repo.abrir_sessao("UC1", "ciclo_manual", None, "m")
+    p = _fila(repo, "produtor")
+    e = _fila(repo, "estudos")
+    assert _iniciar(repo, p) == "aguarda"
+    assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP) is None
+    repo.fechar_sessao(outra, "concluida", Uso())
+    assert _iniciar(repo, e) == "aguarda"
+    assert repo.sessao("UC1", e)["estado"] == "na_fila"
+    depois = datetime(2026, 12, 7, 13, 5, tzinfo=UTC)
+    assert _iniciar(repo, p, agora=depois) == "iniciada"
+    s = repo.sessao("UC1", p)
+    assert s["estado"] == "em_andamento" and s["iniciada_em"] == "2026-12-07T13:05:00.000000+00:00"
+    assert s["enfileirada_em"] == "2026-12-07T13:00:00.000000+00:00"
+    assert repo.fila("UC1")["rodando"] == {"id": p, "tipo": "produtor"}
+    assert _iniciar(repo, e) == "aguarda"
+    repo.fechar_sessao(p, "concluida", Uso())
+    assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP) == e
+    assert _iniciar(repo, "nada") == "ausente"
+    assert _iniciar(repo, p) == "ausente"  # já fechada: nada a iniciar
+    assert _iniciar(repo, e, canal="UC2") == "ausente"
+
+
+def test_agente_de_ontem_expira_na_promocao(repo):
+    ontem = datetime(2026, 12, 7, 2, 59, tzinfo=UTC)  # 23:59 de 06/12 em São Paulo
+    meia_noite = datetime(2026, 12, 7, 3, 0, tzinfo=UTC)  # 00:00 de 07/12
+    p = _fila(repo, "produtor", agora=ontem)
+    c = _fila(repo, "conversa", agora=ontem)
+    assert _iniciar(repo, c) == "iniciada"  # conversa nunca expira
+    repo.fechar_sessao(c, "concluida", Uso())
+    assert _iniciar(repo, p) == "expirada"
+    s = repo.sessao("UC1", p)
+    assert (s["estado"], s["erro_codigo"]) == ("expirada", "dia_vencido") and s["terminada_em"]
+    assert _iniciar(repo, p) == "expirada"
+    # Na fronteira do dia local não expira.
+    e = _fila(repo, "estudos", agora=meia_noite)
+    assert _iniciar(repo, e) == "iniciada"
+    repo.fechar_sessao(e, "concluida", Uso())
+    # A próxima da fila também expira as cabeças vencidas e devolve a primeira válida.
+    sh = _fila(repo, "shorts", agora=ontem)
+    an = _fila(repo, "analista")
+    assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP) == an
+    assert repo.sessao("UC1", sh)["erro_codigo"] == "dia_vencido"
+    assert repo.lugar_na_fila("UC1", an)["posicao"] == 1
+
+
+def test_pausar_expira_agentes_e_mantem_conversa(repo):
+    repo.ativar("UC1", "p")
+    p = _fila(repo, "produtor")
+    c = _fila(repo, "conversa")
+    pv = _fila(repo, "pedido_video")
+    repo.pausar("UC1", "p")
+    s = repo.sessao("UC1", p)
+    assert (s["estado"], s["erro_codigo"]) == ("expirada", "mente_pausada") and s["terminada_em"]
+    assert repo.sessao("UC1", c)["estado"] == "na_fila"
+    assert repo.sessao("UC1", pv)["estado"] == "na_fila"
+    assert repo.eventos("UC1")[0]["acao"] == "pausar"
+    # Agente que entra com a Mente pausada expira quando chega a vez dele.
+    e = _fila(repo, "estudos")
+    assert _iniciar(repo, c) == "iniciada"
+    repo.fechar_sessao(c, "concluida", Uso())
+    assert _iniciar(repo, pv) == "iniciada"
+    repo.fechar_sessao(pv, "concluida", Uso())
+    assert _iniciar(repo, e) == "expirada"
+    assert repo.sessao("UC1", e)["erro_codigo"] == "mente_pausada"
+    # Retomar não expira nada.
+    a = _fila(repo, "analista")
+    repo.retomar("UC1", "p")
+    assert _iniciar(repo, a) == "iniciada"
+
+
+def test_desligar_agente_expira_a_rodada_dele(repo):
+    repo.ativar("UC1", "p")
+    e = _fila(repo, "estudos")
+    p = _fila(repo, "produtor")
+    pv = _fila(repo, "pedido_video")
+    repo.ligar_agente("UC1", "estudos", False, "pessoa")
+    s = repo.sessao("UC1", e)
+    assert (s["estado"], s["erro_codigo"]) == ("expirada", "agente_desligado")
+    assert repo.sessao("UC1", p)["estado"] == "na_fila"
+    ev = repo.eventos("UC1")[0]
+    assert (ev["acao"], ev["detalhe"], ev["conta_id"]) == ("agente_desligado", "estudos", "pessoa")
+    assert repo.agentes("UC1")["estudos"] == {"ligado": False, "ultimo_dia": None}
+    # Desligar o Produtor não expira o pedido do criador.
+    repo.ligar_agente("UC1", "produtor", False, "pessoa")
+    assert repo.sessao("UC1", p)["erro_codigo"] == "agente_desligado"
+    assert repo.sessao("UC1", pv)["estado"] == "na_fila"
+    # "Rodar agora" de agente desligado vale: não expira na promoção.
+    e2 = _fila(repo, "estudos")
+    assert _iniciar(repo, pv) == "iniciada"
+    repo.fechar_sessao(pv, "concluida", Uso())
+    assert _iniciar(repo, e2) == "iniciada"
+    repo.ligar_agente("UC1", "estudos", True, "pessoa")
+    assert repo.eventos("UC1")[0]["acao"] == "agente_ligado"
+    assert repo.agentes("UC1")["estudos"]["ligado"] is True
+    assert repo.sessao("UC1", e2)["estado"] == "em_andamento"  # desligar só expira a fila
+    with pytest.raises(KeyError):
+        repo.ligar_agente("UC9", "estudos", False, "pessoa")
+    with pytest.raises(ValueError):
+        repo.ligar_agente("UC1", "nada", False, "pessoa")  # type: ignore[arg-type]
+
+
+def test_agentes_sem_linha_sao_ligados(repo):
+    assert repo.agentes("UC1") == {a: {"ligado": True, "ultimo_dia": None} for a in AGENTES}
+    assert list(repo.agentes("UC1")) == list(AGENTES)
+
+
+def test_marcar_agente_upsert(repo):
+    repo.ativar("UC1", "p")
+    repo.marcar_agente("UC1", "produtor", date(2026, 12, 6))
+    repo.marcar_agente("UC1", "produtor", date(2026, 12, 7))
+    assert repo.agentes("UC1")["produtor"] == {"ligado": True, "ultimo_dia": date(2026, 12, 7)}
+    repo.ligar_agente("UC1", "produtor", False, "p")
+    assert repo.agentes("UC1")["produtor"] == {"ligado": False, "ultimo_dia": date(2026, 12, 7)}
+    repo.marcar_agente("UC1", "produtor", date(2026, 12, 8))
+    assert repo.agentes("UC1")["produtor"] == {"ligado": False, "ultimo_dia": date(2026, 12, 8)}
+    assert repo.agentes("UC1")["shorts"] == {"ligado": True, "ultimo_dia": None}
+    assert repo.agentes("UC2")["produtor"] == {"ligado": True, "ultimo_dia": None}
+
+
+def test_notas_do_agente_incluem_legadas(repo):
+    sp_ = _fila(repo, "produtor")
+    se = _fila(repo, "estudos")
+    spv = _fila(repo, "pedido_video")
+    sconv = _fila(repo, "conversa")
+    sc = repo.abrir_sessao("UC1", "ciclo_diario", None, "m")
+    repo.gravar_nota("UC1", sp_, "prod")
+    repo.gravar_nota("UC1", se, "est")
+    repo.gravar_nota("UC1", sc, "ciclo")
+    repo.gravar_nota("UC1", None, "sem")  # type: ignore[arg-type]
+    repo.gravar_nota("UC1", spv, "pedido")
+    repo.gravar_nota("UC1", sconv, "conversa")
+    repo.gravar_nota("UC2", None, "outro canal")  # type: ignore[arg-type]
+    produtor = repo.notas("UC1", tipos={"produtor", "pedido_video"})
+    assert [n["texto"] for n in produtor] == ["pedido", "sem", "ciclo", "prod"]
+    todas = repo.notas("UC1")
+    assert [n["texto"] for n in todas] == ["conversa", "pedido", "sem", "ciclo", "est", "prod"]
+    assert all(set(n) == {"sessao_id", "texto", "criada_em"} for n in todas)
+    com = {n["texto"]: n["agente"] for n in repo.notas("UC1", com_agente=True)}
+    assert com == {
+        "conversa": None, "pedido": "produtor", "sem": None, "ciclo": None,
+        "est": "estudos", "prod": "produtor",
+    }
+    assert [n["texto"] for n in repo.notas("UC1", 2, tipos={"estudos"})] == ["sem", "ciclo"]
+    assert [n["texto"] for n in repo.notas("UC1", tipos=set())] == ["sem", "ciclo"]
+
+
+def test_fechar_grava_resultado_curto(repo):
+    sid = repo.abrir_sessao("UC1", "conversa", "p", "m")
+    repo.adicionar_mensagem(sid, "mente", "primeira")
+    repo.adicionar_mensagem(sid, "mente", "  " + "a" * 500 + "  ")
+    repo.adicionar_mensagem(sid, "criador", "depois")
+    repo.fechar_sessao(sid, "concluida", Uso())
+    assert repo.sessao("UC1", sid)["resultado"] == "a" * 300
+    vazia = repo.abrir_sessao("UC1", "conversa", "p", "m")
+    repo.adicionar_mensagem(vazia, "criador", "só o criador")
+    repo.fechar_sessao(vazia, "concluida", Uso())
+    assert repo.sessao("UC1", vazia)["resultado"] is None
+    branca = repo.abrir_sessao("UC1", "conversa", "p", "m")
+    repo.adicionar_mensagem(branca, "mente", "   ")
+    repo.fechar_sessao(branca, "concluida", Uso())
+    assert repo.sessao("UC1", branca)["resultado"] is None
+
+
+def test_canais_com_fila(repo):
+    assert repo.canais_com_fila() == []
+    _fila(repo, "produtor", canal="UC2")
+    _fila(repo, "conversa", canal="UC1")
+    _fila(repo, "estudos", canal="UC1")
+    repo.abrir_sessao("UC3", "conversa", "p", "m")
+    assert repo.canais_com_fila() == ["UC1", "UC2"]
+
+
+def test_sessoes_do_dia_no_fuso(repo, db):
+    a = _fila(repo, "produtor", agora=datetime(2026, 12, 7, 2, 59, 59, 999999, tzinfo=UTC))
+    b = _fila(repo, "estudos", agora=datetime(2026, 12, 7, 3, 0, tzinfo=UTC))
+    velha = repo.abrir_sessao("UC1", "ciclo_diario", None, "m")
+    with db.transaction(immediate=True) as conn:
+        conn.execute(
+            "UPDATE mente_canal_sessoes SET enfileirada_em=NULL, iniciada_em=? WHERE id=?",
+            ("2026-12-07T12:00:00+00:00", velha),
+        )
+    repo.adicionar_mensagem(velha, "mente", "feito")
+    repo.fechar_sessao(velha, "concluida", Uso())
+    _fila(repo, "produtor", canal="UC2")
+    dia = repo.sessoes_do_dia("UC1", date(2026, 12, 7), SP)
+    assert [s["id"] for s in dia] == [b, velha]
+    assert {"tipo", "estado", "erro_codigo", "resultado", "iniciada_em", "terminada_em"} <= set(dia[0])
+    assert (dia[1]["tipo"], dia[1]["estado"], dia[1]["resultado"]) == ("ciclo_diario", "concluida", "feito")
+    assert [s["id"] for s in repo.sessoes_do_dia("UC1", date(2026, 12, 6), SP)] == [a]
+    assert [s["id"] for s in repo.sessoes_do_dia("UC1", date(2026, 12, 7), ZoneInfo("UTC"))] == [a, b, velha]

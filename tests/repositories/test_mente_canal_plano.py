@@ -75,7 +75,11 @@ def test_migracao_v14_preserva_aprovacoes(tmp_path):
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):
             conn.execute(f"ALTER TABLE mente_canal_janelas DROP COLUMN {_c}")
         conn.execute("ALTER TABLE mente_canal_fluxo_versoes DROP COLUMN metrica_alvo")
-        for _c in ("provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok"):
+        for _i in ("idx_mente_canal_agente_unico", "idx_mente_canal_sessoes_fila"):
+            conn.execute(f"DROP INDEX {_i}")
+        conn.execute("DROP TABLE mente_canal_agentes")
+        for _c in ("provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok",
+                   "enfileirada_em", "prioridade", "ordem_fila", "resultado"):
             conn.execute(f"ALTER TABLE mente_canal_sessoes DROP COLUMN {_c}")
         conn.execute("UPDATE schema_version SET version = 13")
     assert migrations.migrate(db) == LATEST_SCHEMA_VERSION

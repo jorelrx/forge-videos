@@ -63,7 +63,11 @@ def test_migracao_v12_cria_tabelas_e_coluna_detalhe(tmp_path):
         )
         for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_familias"):
             conn.execute(f"DROP TABLE {_t}")
-        for _c in ("provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok"):
+        for _i in ("idx_mente_canal_agente_unico", "idx_mente_canal_sessoes_fila"):
+            conn.execute(f"DROP INDEX {_i}")
+        conn.execute("DROP TABLE mente_canal_agentes")
+        for _c in ("provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok",
+                   "enfileirada_em", "prioridade", "ordem_fila", "resultado"):
             conn.execute(f"ALTER TABLE mente_canal_sessoes DROP COLUMN {_c}")
         conn.execute("UPDATE schema_version SET version = 11")
     assert migrate(db) == LATEST_SCHEMA_VERSION
@@ -224,7 +228,11 @@ def test_v14_para_v15_preserva_transcricoes(tmp_path):
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):
             c.execute(f"ALTER TABLE mente_canal_janelas DROP COLUMN {_c}")
         c.execute("ALTER TABLE mente_canal_fluxo_versoes DROP COLUMN metrica_alvo")
-        for _c in ("provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok"):
+        for _i in ("idx_mente_canal_agente_unico", "idx_mente_canal_sessoes_fila"):
+            c.execute(f"DROP INDEX {_i}")
+        c.execute("DROP TABLE mente_canal_agentes")
+        for _c in ("provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok",
+                   "enfileirada_em", "prioridade", "ordem_fila", "resultado"):
             c.execute(f"ALTER TABLE mente_canal_sessoes DROP COLUMN {_c}")
         c.execute("UPDATE schema_version SET version = 14")
     assert migrate(db) == LATEST_SCHEMA_VERSION

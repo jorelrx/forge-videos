@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from collections.abc import Collection
 from datetime import UTC, date, datetime, time, timedelta
-from typing import get_args
+from typing import Literal, get_args
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -17,6 +18,13 @@ from forge.domain.mente_canal import (
     Uso,
 )
 from forge.domain.atividade import marco_mente_estado, marco_sessao_mente
+from forge.domain.mente_canal_agentes import (
+    AGENTES,
+    TIPOS_LEGADOS,
+    Agente,
+    agente_da_sessao,
+    prioridade_da_sessao,
+)
 from forge.infrastructure.logging import get_logger
 from forge.services.atividades import registrar_marco
 
@@ -28,8 +36,34 @@ class MenteOcupada(ValueError):
 
 
 def _viola_uma_ativa(exc: sqlite3.IntegrityError) -> bool:
-    """Só a violação do índice parcial (um canal, uma sessão em andamento) é ocupação."""
-    return "UNIQUE constraint failed" in str(exc) and "mente_canal_sessoes.canal_id" in str(exc)
+    """Só a violação do índice parcial (um canal, uma sessão em andamento) é ocupação.
+
+    As duas violações começam por `mente_canal_sessoes.canal_id`; a do índice
+    de agente (`idx_mente_canal_agente_unico`) cita também a coluna `tipo`.
+    """
+    texto = str(exc)
+    return (
+        "UNIQUE constraint failed" in texto
+        and "mente_canal_sessoes.canal_id" in texto
+        and "mente_canal_sessoes.tipo" not in texto
+    )
+
+
+def _viola_agente_unico(exc: sqlite3.IntegrityError) -> bool:
+    """Violação do índice de agente: já há rodada desse agente na fila ou em andamento."""
+    texto = str(exc)
+    return "UNIQUE constraint failed" in texto and "mente_canal_sessoes.tipo" in texto
+
+
+def _ler_instante(texto: str) -> datetime:
+    quando = datetime.fromisoformat(texto.replace("Z", "+00:00"))
+    return quando if quando.tzinfo else quando.replace(tzinfo=UTC)
+
+
+ResultadoInicio = Literal["iniciada", "aguarda", "expirada", "ausente"]
+# A cabeça da fila: prioridade (0 = criador, 1 = agente), depois a ordem de entrada.
+_ORDEM_FILA = "ORDER BY prioridade, ordem_fila"
+LIMITE_RESULTADO = 300
 
 
 def _agora() -> str:
@@ -145,6 +179,14 @@ class MenteRepository:
                 raise KeyError(canal)
             acao = "pausar" if pausada else "retomar"
             evento_id = self._evento(conn, canal, conta, acao)
+            if pausada:
+                # Agente na fila não roda com a Mente pausada; conversa e pedido do criador ficam.
+                for row in conn.execute(
+                    "SELECT id FROM mente_canal_sessoes "
+                    "WHERE canal_id=? AND estado='na_fila' AND prioridade=1",
+                    (canal,),
+                ).fetchall():
+                    self._expirar(conn, row["id"], "mente_pausada")
             registrar_marco(conn, lambda: marco_mente_estado(str(evento_id), acao, canal, conta, datetime.now(UTC)))
 
     def pausar(self, canal: str, conta: str) -> None:
@@ -178,6 +220,60 @@ class MenteRepository:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    # --- agentes ---------------------------------------------------------
+    def agentes(self, canal: str) -> dict[Agente, dict]:
+        """Estado de cada agente; linha ausente é agente ligado e nunca rodado."""
+        with self.db.connection() as conn:
+            rows = {
+                r["agente"]: r
+                for r in conn.execute(
+                    "SELECT agente, ligado, ultimo_dia FROM mente_canal_agentes WHERE canal_id=?",
+                    (canal,),
+                )
+            }
+        saida: dict[Agente, dict] = {}
+        for agente in AGENTES:
+            row = rows.get(agente)
+            if row is None:
+                saida[agente] = {"ligado": True, "ultimo_dia": None}
+            else:
+                dia = row["ultimo_dia"]
+                saida[agente] = {
+                    "ligado": bool(row["ligado"]),
+                    "ultimo_dia": date.fromisoformat(dia) if dia else None,
+                }
+        return saida
+
+    def marcar_agente(self, canal: str, agente: Agente, dia: date) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute(
+                "INSERT INTO mente_canal_agentes (canal_id, agente, ultimo_dia) VALUES (?, ?, ?) "
+                "ON CONFLICT(canal_id, agente) DO UPDATE SET ultimo_dia=excluded.ultimo_dia",
+                (canal, agente, dia.isoformat()),
+            )
+
+    def ligar_agente(self, canal: str, agente: Agente, ligado: bool, conta: str) -> None:
+        """Liga ou desliga um agente; desligar expira a rodada dele que estava na fila."""
+        if agente not in AGENTES:
+            raise ValueError(f"agente desconhecido: {agente}")
+        with self.db.transaction(immediate=True) as conn:
+            if conn.execute("SELECT 1 FROM mentes_canal WHERE canal_id=?", (canal,)).fetchone() is None:
+                raise KeyError(canal)
+            conn.execute(
+                "INSERT INTO mente_canal_agentes (canal_id, agente, ligado) VALUES (?, ?, ?) "
+                "ON CONFLICT(canal_id, agente) DO UPDATE SET ligado=excluded.ligado",
+                (canal, agente, int(ligado)),
+            )
+            self._evento(conn, canal, conta, "agente_ligado" if ligado else "agente_desligado", agente)
+            if not ligado:
+                # Só o tipo do agente: o pedido do criador (`pedido_video`) nunca expira.
+                for row in conn.execute(
+                    "SELECT id FROM mente_canal_sessoes "
+                    "WHERE canal_id=? AND tipo=? AND estado='na_fila'",
+                    (canal, agente),
+                ).fetchall():
+                    self._expirar(conn, row["id"], "agente_desligado")
+
     # --- sessões ---------------------------------------------------------
     def abrir_sessao(
         self,
@@ -207,6 +303,181 @@ class MenteRepository:
                 raise
             raise MenteOcupada(canal) from exc
         return sid
+
+    # --- fila --------------------------------------------------------------
+    def enfileirar_sessao(
+        self,
+        canal: str,
+        tipo: TipoSessao,
+        conta: str | None,
+        modelo: str,
+        *,
+        provider: str | None = None,
+        preco: tuple[float, float] | None = None,
+        agora: datetime | None = None,
+    ) -> tuple[str, bool]:
+        """Põe a sessão na fila do canal; devolve o id e se ela é nova.
+
+        Agente que já tem rodada na fila ou em andamento não entra de novo: o
+        índice único devolve a sessão existente (dedupe por índice, não por `if`).
+        """
+        sid = uuid4().hex
+        quando = _instante(agora or datetime.now(UTC))
+        with self.db.transaction(immediate=True) as conn:
+            ordem = conn.execute(
+                "SELECT COALESCE(MAX(ordem_fila), 0) + 1 FROM mente_canal_sessoes WHERE canal_id=?",
+                (canal,),
+            ).fetchone()[0]
+            try:
+                conn.execute(
+                    "INSERT INTO mente_canal_sessoes "
+                    "(id, canal_id, tipo, estado, conta_id, modelo, custo_usd, iniciada_em, "
+                    "provider, preco_entrada_usd_mtok, preco_saida_usd_mtok, "
+                    "enfileirada_em, prioridade, ordem_fila) "
+                    "VALUES (?, ?, ?, 'na_fila', ?, ?, 0.0, ?, ?, ?, ?, ?, ?, ?)",
+                    (
+                        sid, canal, tipo, conta, modelo, quando, provider,
+                        preco[0] if preco else None, preco[1] if preco else None,
+                        quando, prioridade_da_sessao(tipo), ordem,
+                    ),
+                )
+            except sqlite3.IntegrityError as exc:
+                if not _viola_agente_unico(exc):
+                    raise
+                existente = conn.execute(
+                    "SELECT id FROM mente_canal_sessoes WHERE canal_id=? AND tipo=? "
+                    "AND estado IN ('na_fila','em_andamento')",
+                    (canal, tipo),
+                ).fetchone()
+                if existente is None:  # pragma: no cover - a mesma transação viu a violação
+                    raise
+                return existente["id"], False
+        return sid, True
+
+    @staticmethod
+    def _expirar(conn: sqlite3.Connection, sessao_id: str, codigo: str) -> None:
+        """Fecha uma sessão que ainda está na fila como `expirada`; nunca toca outra."""
+        conn.execute(
+            "UPDATE mente_canal_sessoes SET estado='expirada', erro_codigo=?, terminada_em=? "
+            "WHERE id=? AND estado='na_fila'",
+            (codigo, _agora(), sessao_id),
+        )
+        log.info("mente_canal_sessao_expirada", sessao_id=sessao_id, codigo=codigo)
+
+    def _expirar_cabecas_vencidas(
+        self, conn: sqlite3.Connection, canal: str, hoje: date, fuso: ZoneInfo
+    ) -> None:
+        """Expira, da cabeça para trás, os agentes que perderam a vez.
+
+        Vence o agente (prioridade 1) enfileirado em outro dia local ou com a
+        Mente pausada. Conversa e pedido do criador nunca vencem: a primeira
+        cabeça válida para a varredura.
+        """
+        mente = conn.execute(
+            "SELECT pausada FROM mentes_canal WHERE canal_id=?", (canal,)
+        ).fetchone()
+        pausada = bool(mente["pausada"]) if mente else False
+        while True:
+            cabeca = conn.execute(
+                "SELECT id, prioridade, enfileirada_em, iniciada_em FROM mente_canal_sessoes "
+                f"WHERE canal_id=? AND estado='na_fila' {_ORDEM_FILA} LIMIT 1",
+                (canal,),
+            ).fetchone()
+            if cabeca is None or cabeca["prioridade"] != 1:
+                return
+            entrada = _ler_instante(cabeca["enfileirada_em"] or cabeca["iniciada_em"])
+            if entrada.astimezone(fuso).date() != hoje:
+                self._expirar(conn, cabeca["id"], "dia_vencido")
+            elif pausada:
+                self._expirar(conn, cabeca["id"], "mente_pausada")
+            else:
+                return
+
+    @staticmethod
+    def _cabeca(conn: sqlite3.Connection, canal: str) -> str | None:
+        row = conn.execute(
+            f"SELECT id FROM mente_canal_sessoes WHERE canal_id=? AND estado='na_fila' "
+            f"{_ORDEM_FILA} LIMIT 1",
+            (canal,),
+        ).fetchone()
+        return row["id"] if row else None
+
+    @staticmethod
+    def _rodando(conn: sqlite3.Connection, canal: str) -> dict | None:
+        row = conn.execute(
+            "SELECT id, tipo FROM mente_canal_sessoes WHERE canal_id=? AND estado='em_andamento'",
+            (canal,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def iniciar_sessao(
+        self, canal: str, sessao_id: str, *, hoje: date, fuso: ZoneInfo, agora: datetime
+    ) -> ResultadoInicio:
+        """Promove a sessão a `em_andamento` se ela é a cabeça e o canal está livre.
+
+        `ausente` também cobre a sessão que não está na fila (já em andamento
+        pelo atalho `abrir_sessao`, ou já fechada): não há o que iniciar.
+        """
+        with self.db.transaction(immediate=True) as conn:
+            self._expirar_cabecas_vencidas(conn, canal, hoje, fuso)
+            row = conn.execute(
+                "SELECT estado FROM mente_canal_sessoes WHERE id=? AND canal_id=?",
+                (sessao_id, canal),
+            ).fetchone()
+            if row is None:
+                return "ausente"
+            if row["estado"] == "expirada":
+                return "expirada"
+            if row["estado"] != "na_fila":
+                return "ausente"
+            if self._rodando(conn, canal) is not None or self._cabeca(conn, canal) != sessao_id:
+                return "aguarda"
+            conn.execute(
+                "UPDATE mente_canal_sessoes SET estado='em_andamento', iniciada_em=? "
+                "WHERE id=? AND estado='na_fila'",
+                (_instante(agora), sessao_id),
+            )
+        return "iniciada"
+
+    def proxima_da_fila(self, canal: str, *, hoje: date, fuso: ZoneInfo) -> str | None:
+        """Expira as cabeças vencidas e devolve a próxima; `None` com o canal ocupado ou sem fila."""
+        with self.db.transaction(immediate=True) as conn:
+            self._expirar_cabecas_vencidas(conn, canal, hoje, fuso)
+            if self._rodando(conn, canal) is not None:
+                return None
+            return self._cabeca(conn, canal)
+
+    def _na_fila(self, conn: sqlite3.Connection, canal: str) -> list[dict]:
+        rows = conn.execute(
+            f"SELECT id, tipo FROM mente_canal_sessoes WHERE canal_id=? AND estado='na_fila' "
+            f"{_ORDEM_FILA}",
+            (canal,),
+        ).fetchall()
+        return [{"id": r["id"], "tipo": r["tipo"], "posicao": i} for i, r in enumerate(rows, 1)]
+
+    def lugar_na_fila(self, canal: str, sessao_id: str) -> dict:
+        """Estado da sessão, posição na fila (1 = próxima) e quem está rodando."""
+        with self.db.connection() as conn:
+            row = conn.execute(
+                "SELECT estado FROM mente_canal_sessoes WHERE id=? AND canal_id=?",
+                (sessao_id, canal),
+            ).fetchone()
+            rodando = self._rodando(conn, canal)
+            fila = self._na_fila(conn, canal) if row and row["estado"] == "na_fila" else []
+        posicao = next((x["posicao"] for x in fila if x["id"] == sessao_id), None)
+        return {"estado": row["estado"] if row else None, "posicao": posicao, "rodando": rodando}
+
+    def fila(self, canal: str) -> dict:
+        with self.db.connection() as conn:
+            return {"rodando": self._rodando(conn, canal), "na_fila": self._na_fila(conn, canal)}
+
+    def canais_com_fila(self) -> list[str]:
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT DISTINCT canal_id FROM mente_canal_sessoes WHERE estado='na_fila' "
+                "ORDER BY canal_id"
+            ).fetchall()
+        return [r["canal_id"] for r in rows]
 
     def reabrir_conversa(self, canal: str, sessao_id: str) -> None:
         try:
@@ -263,14 +534,20 @@ class MenteRepository:
             anterior = row["custo_usd"]
             custo = None if anterior is None or uso.custo_usd is None else anterior + uso.custo_usd
             quando = datetime.now(UTC)
+            ultima = conn.execute(
+                "SELECT texto FROM mente_canal_mensagens WHERE sessao_id=? AND papel='mente' "
+                "ORDER BY ordem DESC LIMIT 1",
+                (sessao_id,),
+            ).fetchone()
+            resultado = (ultima["texto"].strip()[:LIMITE_RESULTADO] or None) if ultima else None
             conn.execute(
                 "UPDATE mente_canal_sessoes SET estado=?, "
                 "tokens_entrada=tokens_entrada+?, tokens_saida=tokens_saida+?, "
                 "custo_usd=?, ferramentas=ferramentas+?, erro_codigo=?, erro=?, "
-                "terminada_em=? WHERE id=? AND estado='em_andamento'",
+                "terminada_em=?, resultado=? WHERE id=? AND estado='em_andamento'",
                 (
                     estado, uso.tokens_entrada, uso.tokens_saida, custo, uso.ferramentas,
-                    erro_codigo, erro, quando.isoformat(), sessao_id,
+                    erro_codigo, erro, quando.isoformat(), resultado, sessao_id,
                 ),
             )
             registrar_marco(conn, lambda: _marco_da_sessao(
@@ -347,14 +624,40 @@ class MenteRepository:
                 (canal, sessao_id, texto, _agora()),
             )
 
-    def notas(self, canal: str, limite: int = 20) -> list[dict]:
+    def notas(
+        self,
+        canal: str,
+        limite: int = 20,
+        *,
+        tipos: Collection[str] | None = None,
+        com_agente: bool = False,
+    ) -> list[dict]:
+        """Notas mais novas primeiro.
+
+        O autor é o tipo da sessão da nota. Com `tipos`, só as notas dessas
+        sessões mais as legadas (sessão `ciclo_*` ou nota sem sessão).
+        """
+        sql = (
+            "SELECT n.sessao_id, n.texto, n.criada_em, s.tipo FROM mente_canal_notas n "
+            "LEFT JOIN mente_canal_sessoes s ON s.id = n.sessao_id WHERE n.canal_id=?"
+        )
+        args: list[object] = [canal]
+        if tipos is not None:
+            aceitos = sorted(set(tipos) | TIPOS_LEGADOS)
+            marcas = ", ".join("?" for _ in aceitos)
+            sql += f" AND (n.sessao_id IS NULL OR s.tipo IN ({marcas}))"
+            args.extend(aceitos)
+        sql += " ORDER BY n.id DESC LIMIT ?"
+        args.append(limite)
         with self.db.connection() as conn:
-            rows = conn.execute(
-                "SELECT sessao_id, texto, criada_em FROM mente_canal_notas "
-                "WHERE canal_id=? ORDER BY id DESC LIMIT ?",
-                (canal, limite),
-            ).fetchall()
-        return [dict(r) for r in rows]
+            rows = conn.execute(sql, args).fetchall()
+        saida = []
+        for r in rows:
+            nota = {"sessao_id": r["sessao_id"], "texto": r["texto"], "criada_em": r["criada_em"]}
+            if com_agente:
+                nota["agente"] = agente_da_sessao(r["tipo"]) if r["tipo"] else None
+            saida.append(nota)
+        return saida
 
     def gravar_relatorio(self, canal: str, sessao_id: str, relatorio: Relatorio) -> None:
         with self.db.transaction(immediate=True) as conn:
@@ -432,6 +735,35 @@ class MenteRepository:
         with self.db.connection() as conn:
             rows = conn.execute(sql, args).fetchall()
         return [dict(r) for r in rows]
+
+    def sessoes_do_dia(self, canal: str, dia: date, fuso: ZoneInfo) -> list[dict]:
+        """Sessões que entraram (ou, antigas, começaram) no dia local, da mais antiga à mais nova.
+
+        A comparação é feita em Python: `iniciada_em` das sessões antigas vem
+        sem microssegundos e o texto não ordenaria certo contra `_instante`.
+        """
+        inicio = datetime.combine(dia, time(), tzinfo=fuso)
+        fim = datetime.combine(dia + timedelta(days=1), time(), tzinfo=fuso)
+        # Faixa larga em texto só para não ler o histórico inteiro; o corte exato vem depois.
+        with self.db.connection() as conn:
+            rows = conn.execute(
+                "SELECT id, tipo, estado, erro_codigo, resultado, enfileirada_em, iniciada_em, "
+                "terminada_em FROM mente_canal_sessoes WHERE canal_id=? "
+                "AND COALESCE(enfileirada_em, iniciada_em) >= ? "
+                "AND COALESCE(enfileirada_em, iniciada_em) < ?",
+                (canal, _instante(inicio - timedelta(days=1)), _instante(fim + timedelta(days=1))),
+            ).fetchall()
+        saida = []
+        for r in rows:
+            try:
+                entrada = _ler_instante(r["enfileirada_em"] or r["iniciada_em"])
+            except ValueError:
+                log.warning("mente_canal_sessao_data_ilegivel", sessao_id=r["id"])
+                continue
+            if inicio <= entrada < fim:
+                saida.append((entrada, dict(r)))
+        saida.sort(key=lambda par: par[0])
+        return [d for _, d in saida]
 
     def sessao(self, canal: str, sessao_id: str) -> dict | None:
         with self.db.connection() as conn:

@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 22
+LATEST_SCHEMA_VERSION = 23
 
 SCHEMA_SQL = (
     """
@@ -638,6 +638,45 @@ def _upgrade_v21_to_v22(conn: sqlite3.Connection) -> None:
         PRIMARY KEY (canal_id, chave))""")
 
 
+# Os cinco agentes da Mente, fixos aqui: a migração não pode mudar se o domínio mudar.
+_AGENTES_V23 = ("produtor", "shorts", "estudos", "experimentos", "analista")
+
+
+def _upgrade_v22_to_v23(conn: sqlite3.Connection) -> None:
+    """Fila de sessões da Mente por canal e marca diária por agente."""
+    lista = ", ".join(f"'{a}'" for a in _AGENTES_V23)
+    conn.execute("ALTER TABLE mente_canal_sessoes ADD COLUMN enfileirada_em TEXT")
+    # 0 = conversa e pedido do criador; 1 = agente. A fila é `ORDER BY prioridade, ordem_fila`.
+    conn.execute("ALTER TABLE mente_canal_sessoes ADD COLUMN prioridade INTEGER NOT NULL DEFAULT 1")
+    conn.execute("ALTER TABLE mente_canal_sessoes ADD COLUMN ordem_fila INTEGER")
+    conn.execute("ALTER TABLE mente_canal_sessoes ADD COLUMN resultado TEXT")
+    conn.execute(
+        "UPDATE mente_canal_sessoes SET prioridade=0 WHERE tipo IN ('conversa','pedido_video')"
+    )
+    conn.execute(
+        "CREATE INDEX idx_mente_canal_sessoes_fila "
+        "ON mente_canal_sessoes(canal_id, estado, prioridade, ordem_fila)"
+    )
+    # Uma rodada por agente na fila ou em andamento: o índice fecha a corrida de dois disparos.
+    conn.execute(
+        "CREATE UNIQUE INDEX idx_mente_canal_agente_unico ON mente_canal_sessoes(canal_id, tipo) "
+        f"WHERE estado IN ('na_fila','em_andamento') AND tipo IN ({lista})"
+    )
+    conn.execute(f"""CREATE TABLE mente_canal_agentes (
+        canal_id TEXT NOT NULL,
+        agente TEXT NOT NULL CHECK(agente IN ({lista})),
+        ligado INTEGER NOT NULL DEFAULT 1 CHECK(ligado IN (0,1)),
+        ultimo_dia TEXT,
+        PRIMARY KEY (canal_id, agente))""")
+    # No dia do deploy os agentes não repetem o ciclo que já rodou.
+    for agente in _AGENTES_V23:
+        conn.execute(
+            "INSERT INTO mente_canal_agentes (canal_id, agente, ligado, ultimo_dia) "
+            "SELECT canal_id, ?, 1, ultimo_ciclo_diario FROM mentes_canal",
+            (agente,),
+        )
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -660,6 +699,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     19: _upgrade_v19_to_v20,
     20: _upgrade_v20_to_v21,
     21: _upgrade_v21_to_v22,
+    22: _upgrade_v22_to_v23,
 }
 
 

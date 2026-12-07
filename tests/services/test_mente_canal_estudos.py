@@ -678,3 +678,77 @@ def test_pesquisar_demanda(repo, db, relogio, tmp_path):
     assert estudos.pesquisar_demanda("Tema")["termo"] == "tema"
     with repo.db.connection() as conn:
         assert conn.execute("SELECT COUNT(*) FROM mente_canal_cota").fetchone()[0] == 0
+
+
+# --- Task 4: fatia do dia ----------------------------------------------------
+def _lista(repo, ref=REF, titulo="Referência"):
+    repo.salvar_referencia(C, ref, titulo=titulo, handle=None, estado="lista", origem="criador",
+                           origem_detalhe=None, conta=None)
+
+
+def _canal_estudado_ha(repo, ref, dias):
+    repo.salvar_canal_estudado(C, {"ref_canal_id": ref, "titulo": "t"})
+    with repo.db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE mente_canal_canais_estudados SET estudado_em=? WHERE ref_canal_id=?",
+                     ((AGORA - timedelta(days=dias)).isoformat(), ref))
+
+
+def _video_estudado(repo, video_id, outlier, dias, canal=REF, analise=False):
+    repo.salvar_video(C, {
+        "video_id": video_id, "ref_canal_id": canal, "titulo": f"T {video_id}", "formato": "longo",
+        "outlier": outlier, "transcricao_estado": "pendente"})
+    with repo.db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE mente_canal_videos_estudados SET estudado_em=? WHERE video_id=?",
+                     ((AGORA - timedelta(days=dias)).isoformat(), video_id))
+    if analise:
+        repo.gravar_analise(C, video_id, None, {"x": 1})
+
+
+def _fatia(repo, relogio, tmp_path, **kw):
+    return _estudos(repo, Coletor(), relogio, tmp_path, **kw).fatia_do_dia()
+
+
+def test_fatia_canal_nunca_estudado_vence(repo, relogio, tmp_path):
+    _lista(repo)
+    _video_estudado(repo, "v1", 3.1, 30)
+    f = _fatia(repo, relogio, tmp_path)
+    assert f == {"tipo": "canal", "canal_id": REF, "titulo": "Referência", "estudado_em": None}
+
+
+def test_fatia_canal_estudado_ha_3_dias_nao_e_devido(repo, relogio, tmp_path):
+    _lista(repo)
+    _canal_estudado_ha(repo, REF, 3)
+    assert _fatia(repo, relogio, tmp_path) == {"tipo": "nada"}
+    _canal_estudado_ha(repo, REF, 7)
+    assert _fatia(repo, relogio, tmp_path)["tipo"] == "canal"
+
+
+def test_fatia_videos_quando_mais_atrasados_que_o_canal(repo, relogio, tmp_path):
+    _lista(repo)
+    _canal_estudado_ha(repo, REF, 8)
+    _video_estudado(repo, "v1", 3.1, 20)
+    _video_estudado(repo, "v2", 2.4, 15)
+    _video_estudado(repo, "v3", 1.5, 40)  # abaixo do corte de outlier
+    _video_estudado(repo, "v4", 5.0, 40, analise=True)  # já analisado
+    f = _fatia(repo, relogio, tmp_path)
+    assert f["tipo"] == "videos" and f["canal_id"] == REF
+    assert f["videos"] == [
+        {"video_id": "v1", "titulo": "T v1", "outlier": 3.1},
+        {"video_id": "v2", "titulo": "T v2", "outlier": 2.4},
+    ]
+
+
+def test_fatia_canal_vence_o_empate_e_o_video_menos_atrasado(repo, relogio, tmp_path):
+    _lista(repo)
+    _canal_estudado_ha(repo, REF, 20)
+    _video_estudado(repo, "v1", 3.1, 20)
+    assert _fatia(repo, relogio, tmp_path)["tipo"] == "canal"
+    _canal_estudado_ha(repo, REF, 8)
+    assert _fatia(repo, relogio, tmp_path)["tipo"] == "videos"
+
+
+def test_fatia_nada_sem_lista_nem_outlier(repo, relogio, tmp_path):
+    _video_estudado(repo, "v1", 1.5, 30)
+    repo.salvar_referencia(C, OUTRO, titulo="x", handle=None, estado="sugerido", origem="busca",
+                           origem_detalhe=None, conta=None)
+    assert _fatia(repo, relogio, tmp_path) == {"tipo": "nada"}

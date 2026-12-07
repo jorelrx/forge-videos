@@ -1608,3 +1608,66 @@ def test_estado_variedade_fica_abaixo_do_limite_de_bytes(db, settings, falsos):
     r = _plano(db, settings, falsos, verificar=False).estado_variedade()
     assert 0 < len(r["reserva"]) < 100
     assert len(json.dumps(r, ensure_ascii=False)) <= 7000
+
+
+# --- Task 4: trabalho do agente Shorts ----------------------------------------
+def _longo_da_mente(db, settings, *, dias=1, marca=True, formato=None):
+    snap = {MARCA_MENTE: {"sessao_id": "s1"}} if marca else {}
+    if formato:
+        snap["formato"] = formato
+    rid = _run(db, snapshot=snap, criada_em=AGORA - timedelta(days=dias))
+    video = Path(settings.studio_runs_dir) / rid / "video"
+    video.mkdir(parents=True)
+    (video / "roteiro.json").write_text('{"x": 1}', encoding="utf-8")
+    return rid
+
+
+def test_trabalho_de_short_nada_no_teto(db, settings, falsos):
+    _longo_da_mente(db, settings)
+    settings = settings.model_copy(update={"mente_canal_max_shorts_semana": 1})
+    _run(db, snapshot={MARCA_MENTE: {"sessao_id": "s1"}, "formato": "short"},
+         criada_em=AGORA - timedelta(days=3))
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r == {"acao": "nada", "motivo": "teto_semanal"}
+
+
+def test_trabalho_de_short_nada_com_short_de_hoje(db, settings, falsos):
+    _longo_da_mente(db, settings)
+    _run(db, snapshot={MARCA_MENTE: {"sessao_id": "s1"}, "formato": "short"},
+         criada_em=AGORA - timedelta(hours=1))
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r == {"acao": "nada", "motivo": "short_de_hoje"}
+
+
+def test_trabalho_de_short_aprova_lote_pronto(db, settings, falsos):
+    rid = _longo_da_mente(db, settings)
+    _lote_pronto(db, settings, rid, n=3)
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    lote = ShortsRepository(db).listar(rid)[0]
+    assert r == {"acao": "aprovar_proposta", "run_id": rid, "tema": "t", "lote_id": lote.id,
+                 "propostas_pendentes": 3}
+
+
+def test_trabalho_de_short_gera_lote_para_longo_sem_lote(db, settings, falsos):
+    rid = _longo_da_mente(db, settings)
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r == {"acao": "gerar_lote", "run_id": rid, "tema": "t"}
+
+
+def test_trabalho_de_short_pula_lote_gerando_e_lote_desatualizado(db, settings, falsos):
+    novo = _longo_da_mente(db, settings, dias=1)
+    antigo = _longo_da_mente(db, settings, dias=2)
+    ShortsRepository(db).reservar_lote(novo, sha_roteiro(Path(settings.studio_runs_dir) / novo))
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r["acao"] == "gerar_lote" and r["run_id"] == antigo
+    _lote_pronto(db, settings, antigo)
+    (Path(settings.studio_runs_dir) / antigo / "video" / "roteiro.json").write_text('{"x": 2}', encoding="utf-8")
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r == {"acao": "nada", "motivo": "sem_longo_concluido"}
+
+
+def test_trabalho_de_short_ignora_run_do_criador_e_longo_antigo(db, settings, falsos):
+    _longo_da_mente(db, settings, marca=False)
+    _longo_da_mente(db, settings, dias=15)
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r == {"acao": "nada", "motivo": "sem_longo_concluido"}

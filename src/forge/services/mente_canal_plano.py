@@ -26,6 +26,7 @@ from forge.domain.mente_canal_variedade import (
     conferir_travas,
 )
 from forge.domain.mente_canal_plano import (
+    DIAS_ORIGEM_SHORT,
     SEMANA,
     AcaoDecisao,
     AgendarPublicacao,
@@ -768,6 +769,49 @@ class PlanoMente:
         except ErroShorts as erro:
             raise RecusaRegra(erro.codigo, erro.mensagem) from None
         return {"run_id": aprovadas[proposta_id]}
+
+    def trabalho_de_short(self) -> dict:
+        """O trabalho do dia do agente Shorts, decidido por código.
+
+        Ordem: teto semanal, Short da Mente já criado hoje e, entre os longos da Mente concluídos
+        nos últimos `DIAS_ORIGEM_SHORT` dias (do mais novo), o primeiro com lote pronto e atual
+        com proposta pendente (aprovar) ou sem lote algum (gerar). Lote `gerando` pula o longo.
+        """
+        with self.db.connection() as conn:
+            if self.shorts_semana(conn) >= self.settings.mente_canal_max_shorts_semana:
+                return {"acao": "nada", "motivo": "teto_semanal"}
+            if self._geracoes(conn, short=True, desde=self._inicio_do_dia()) > 0:
+                return {"acao": "nada", "motivo": "short_de_hoje"}
+            desde = self.agora() - timedelta(days=DIAS_ORIGEM_SHORT)
+            linhas = conn.execute(
+                "SELECT r.id, r.created_at, r.config_snapshot_json, v.tema FROM runs r "
+                "JOIN videos v ON v.id = r.video_id WHERE r.canal_id=? AND r.status='completed' "
+                "ORDER BY r.created_at DESC, r.id DESC",
+                (self.canal,),
+            ).fetchall()
+        repo = ShortsRepository(self.db)
+        for linha in linhas:
+            try:
+                snapshot = json.loads(linha["config_snapshot_json"])
+                criada = datetime.fromisoformat(linha["created_at"])
+            except ValueError:
+                log.warning("mente_canal_run_ilegivel", run_id=linha["id"])
+                continue
+            if MARCA_MENTE not in snapshot or formato_da_run(snapshot) != "longo" or criada < desde:
+                continue
+            try:
+                sha = sha_roteiro(self._run_dir(linha["id"]))
+            except OSError:
+                continue
+            lotes = repo.listar(linha["id"])
+            if not lotes:
+                return {"acao": "gerar_lote", "run_id": linha["id"], "tema": linha["tema"]}
+            for lote in lotes:
+                pendentes = sum(1 for p in lote.propostas if p.status == "proposta")
+                if lote.status == "pronto" and lote.roteiro_sha256 == sha and pendentes:
+                    return {"acao": "aprovar_proposta", "run_id": linha["id"], "tema": linha["tema"],
+                            "lote_id": lote.id, "propostas_pendentes": pendentes}
+        return {"acao": "nada", "motivo": "sem_longo_concluido"}
 
     # --- estado do fluxo e fila de decisões -------------------------------------
     def estado_fluxo(self, snapshot: dict) -> tuple[str, str, EstadoFluxo]:

@@ -23,6 +23,8 @@ _TRANSICOES: dict[tuple[TipoDecisao, AcaoDecisao], EstadoDecisao] = {
 }
 
 SEMANA = timedelta(days=7)
+# Origens de Short derivado: longos da Mente concluídos nos últimos dias.
+DIAS_ORIGEM_SHORT = 14
 
 
 class DecisaoInvalida(ValueError):

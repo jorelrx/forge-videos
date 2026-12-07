@@ -14,6 +14,8 @@ LIMITE_SHORT_SEGUNDOS = 180
 IDADE_MINIMA_MEDIANA_DIAS = 7
 AMOSTRA_MINIMA_CALCULO = 3
 JANELA_FREQUENCIA = 20
+# Canal da lista volta a ser devido para estudo neste número de dias depois do último estudo.
+DIAS_REESTUDO = 7
 
 # Unidades de cota da YouTube Data API por método.
 CUSTO_COTA: dict[str, int] = {

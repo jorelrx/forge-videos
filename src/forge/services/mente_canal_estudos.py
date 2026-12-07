@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from forge.domain.mente_canal import limitar_confianca
 from forge.domain.mente_canal_estudos import (
     CUSTO_COTA,
+    DIAS_REESTUDO,
     Analise,
     Licao,
     duracao_segundos,
@@ -541,3 +542,45 @@ class EstudosMente:
 
     def listar_referencias(self) -> dict:
         return {"referencias": self.repo.referencias(self.canal)}
+
+    # --- fatia do dia ----------------------------------------------------
+    def fatia_do_dia(self) -> dict:
+        """O estudo do dia: um canal da lista devido, ou os vídeos de outlier ainda sem análise.
+
+        Canal devido é referência em `lista` nunca estudada ou estudada há `DIAS_REESTUDO` dias
+        ou mais. O atraso é agora menos o último estudo (infinito se nunca); vence o mais
+        atrasado e o empate fica com o canal.
+        """
+        agora = self.agora()
+        devido = timedelta(days=DIAS_REESTUDO)
+        melhor_canal: tuple[timedelta, dict] | None = None  # (atraso, referência); nunca estudado = máximo
+        for ref in self.repo.referencias(self.canal, "lista"):
+            estudado = self.repo.canal_estudado(self.canal, ref["ref_canal_id"])
+            atraso = timedelta.max if estudado is None else agora - _data(estudado["estudado_em"])
+            if atraso < devido:
+                continue
+            if melhor_canal is None or atraso > melhor_canal[0]:
+                melhor_canal = (atraso, {**ref, "estudado_em": estudado["estudado_em"] if estudado else None})
+
+        videos: list[dict] = []
+        for v in self.repo.videos(
+            self.canal, outlier_min=self.settings.mente_canal_fatia_outlier, limite=200
+        ):
+            if self.repo.ultima_analise(self.canal, v["video_id"]) is not None:
+                continue
+            if videos and v["ref_canal_id"] != videos[0]["ref_canal_id"]:
+                continue
+            videos.append(v)
+            if len(videos) >= self.settings.mente_canal_fatia_videos:
+                break
+
+        atraso_videos = max((agora - _data(v["estudado_em"]) for v in videos), default=timedelta(0))
+        if melhor_canal is not None and (not videos or melhor_canal[0] >= atraso_videos):
+            ref = melhor_canal[1]
+            return {"tipo": "canal", "canal_id": ref["ref_canal_id"], "titulo": ref.get("titulo"),
+                    "estudado_em": ref["estudado_em"]}
+        if videos:
+            return {"tipo": "videos", "canal_id": videos[0]["ref_canal_id"],
+                    "videos": [{"video_id": v["video_id"], "titulo": v["titulo"], "outlier": v["outlier"]}
+                               for v in videos]}
+        return {"tipo": "nada"}

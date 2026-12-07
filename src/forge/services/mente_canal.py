@@ -39,6 +39,11 @@ from forge.repositories.demanda import DemandaRepository
 from forge.services.demanda import DemandaService
 from forge.services.mente_canal_coleta import coletor_real
 from forge.services.mente_canal_coleta_aberta import coletor_aberto_real
+from forge.services.mente_canal_agentes import (  # noqa: F401 - reexporta o que o pedido usa
+    PEDIDO_COM_TEMA,
+    PEDIDO_TEMA_LIVRE,
+    contexto_da_sessao,
+)
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento
 from forge.services.mente_canal_experimentos import ExperimentosMente
@@ -59,10 +64,6 @@ PROMPT_CICLO: dict[str, str] = {
     "ciclo_semanal": "mente_canal_ciclo_semanal",
     "pedido_video": "mente_canal_pedido_video",
 }
-
-# Primeira mensagem do criador numa sessão `pedido_video`; o tema volta ao contexto a partir dela.
-PEDIDO_COM_TEMA = "Pedido de vídeo: "
-PEDIDO_TEMA_LIVRE = "Pedido de vídeo, tema livre"
 
 
 class MenteInativa(Exception):
@@ -135,15 +136,6 @@ def preparar_pedido_video(
     )
 
 
-def _tema_do_pedido(repo: MenteRepository, sessao_id: str) -> str | None:
-    for m in repo.mensagens(sessao_id):
-        if m["papel"] == "criador" and m["texto"].startswith(PEDIDO_COM_TEMA):
-            return m["texto"][len(PEDIDO_COM_TEMA):]
-        if m["papel"] == "criador":
-            return None
-    return None
-
-
 def preparar_conversa(
     repo: MenteRepository,
     settings,
@@ -195,13 +187,6 @@ def _sistema(repo: MenteRepository, canal: str, dono: str) -> SystemMessage:
         + "\n\n## Este canal\n\n"
         + json.dumps(dados, ensure_ascii=False)
     )
-
-
-def _resumo_experimentos(experimentos: ExperimentosMente | None) -> list[dict]:
-    """Versões atuais ou com run, no mesmo formato enxuto da ferramenta `placar_experimentos`."""
-    if experimentos is None:
-        return []
-    return [v for v in experimentos.placar_compacto() if v["atual"] or v["runs"]]
 
 
 def _montar_estudos(
@@ -259,39 +244,6 @@ def _ligar_demanda_ao_plano(
     plano.usar_demanda(pesquisar)
 
 
-def _contexto_da_coleta_aberta(estudos: EstudosMente | None, agora: datetime) -> dict:
-    """Linha de contexto só quando o coletor aberto está bloqueado; falha vira log."""
-    aberto = getattr(estudos, "aberto", None)
-    if aberto is None:
-        return {}
-    try:
-        ate = aberto.estado().get("bloqueado_ate")
-        if ate and datetime.fromisoformat(ate) > agora:
-            return {"coleta_aberta": f"bloqueada até {ate}"}
-    except Exception as e:  # noqa: BLE001 - o contexto nunca derruba a sessão
-        log.warning("mente_canal_contexto_coleta_falhou", tipo_erro=type(e).__name__)
-    return {}
-
-
-def _contexto_do_plano(plano: PlanoMente | None) -> dict:
-    """Fila, recusas e uso da semana; qualquer falha vira log e o ciclo segue sem esse bloco."""
-    if plano is None:
-        return {}
-    try:
-        pendentes = [
-            {k: d.get(k) for k in ("id", "tipo", "titulo", "run_id", "fluxo_id", "versao")}
-            for d in plano.decisoes("pendente", 50)
-        ]
-        return {
-            "decisoes_pendentes": pendentes,
-            "recusas_recentes": plano.recusas_recentes(10),
-            "uso_semana": plano.uso_semana(),
-        }
-    except Exception as e:  # noqa: BLE001 - o contexto do plano nunca derruba a sessão
-        log.warning("mente_canal_contexto_plano_falhou", canal=plano.canal, tipo_erro=type(e).__name__)
-        return {}
-
-
 def _mensagens(
     repo: MenteRepository,
     estudos_repo: EstudosRepository,
@@ -304,24 +256,17 @@ def _mensagens(
     plano: PlanoMente | None = None,
     estudos: EstudosMente | None = None,
     agora: datetime | None = None,
+    fuso: ZoneInfo | None = None,
 ) -> list[BaseMessage]:
     sistema = _sistema(repo, canal, dono)
     if tipo == "conversa":
         return [sistema, *_historico(repo, sessao_id)]
-    contexto = {
-        "hoje": hoje.isoformat(),
-        "notas": repo.notas(canal),
-        "ultimo_relatorio": repo.ultimo_relatorio(canal),
-        "licoes": estudos_repo.licoes(canal, 20),
-        "referencias": estudos_repo.referencias(canal, "lista"),
-        "experimentos": _resumo_experimentos(experimentos),
-        "rebaixamentos_recentes": ExperimentosRepository(estudos_repo.db).rebaixamentos(canal, 10),
-        **_contexto_do_plano(plano),
-        **_contexto_da_coleta_aberta(estudos, agora or datetime.now(UTC)),
-    }
-    if tipo == "pedido_video":
-        # O tema é do criador (o pedido dele), não texto de terceiros.
-        contexto["pedido"] = {"tema": _tema_do_pedido(repo, sessao_id)}
+    settings = getattr(plano, "settings", None)
+    contexto = contexto_da_sessao(
+        tipo, repo=repo, estudos_repo=estudos_repo, canal=canal, sessao_id=sessao_id, hoje=hoje,
+        fuso=fuso or ZoneInfo(settings.mente_canal_fuso if settings is not None else "UTC"),
+        experimentos=experimentos, plano=plano, estudos=estudos, agora=agora,
+    )
     texto = load_prompt(PROMPT_CICLO[tipo]) + "\n\n" + json.dumps(
         contexto, ensure_ascii=False, default=str
     )
@@ -477,7 +422,7 @@ def _executar(
         modelo,
         ferramentas,
         _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos, plano,
-                   estudos, agora()),
+                   estudos, agora(), fuso),
         repo=repo,
         sessao_id=sessao_id,
         orcamento=orcamento,

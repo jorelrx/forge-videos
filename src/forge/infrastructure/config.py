@@ -139,6 +139,14 @@ class Settings(BaseSettings):
     mente_canal_max_geracoes_semana: int = Field(10, ge=0)  # vídeos longos em 7 dias: 7 do dia + 3 pedidos
     # Verificações de tema no acervo por execução da Mente: sem teto ela chuta vizinhos às cegas.
     mente_canal_max_verificacoes: int = Field(4, ge=1)
+    # Rodízio e novidade dos longos da Mente: eixo, autor e família não repetem à toa.
+    mente_canal_max_eixo_seguidos: int = Field(2, ge=1)
+    mente_canal_max_autor_na_janela: int = Field(2, ge=1)
+    mente_canal_janela_autor: int = Field(7, ge=1)
+    mente_canal_janela_familia: int = Field(5, ge=1)
+    mente_canal_dias_tema_falho: int = Field(7, ge=1)
+    mente_canal_max_julgamentos: int = Field(8, ge=1)
+    mente_canal_reserva_livros: int = Field(8, ge=1)
     mente_canal_max_shorts_semana: int = Field(7, ge=0)  # Shorts derivados em 7 dias, teto próprio
     mente_canal_max_publicacoes_semana: int = Field(14, ge=0)
     # Coleta aberta (yt-dlp, sem credencial): pausa entre chamadas, tempo de

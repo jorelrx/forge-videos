@@ -19,10 +19,14 @@ from forge.agents.mente_canal_novidade import PautaCandidata, VereditoNovidade
 from forge.domain.mente_canal_experimentos import EstadoFluxo, TransicaoInvalida
 from forge.domain.mente_canal_indicacoes import (
     ORIGEM_DO_AGENTE,
+    ORIGENS_COM_TETO,
     TIPOS_QUE_INDICAM,
     FinalidadeVerificacao,
+    IndicarPauta,
     chave_do_tema,
     contar_autores,
+    evidencia_faltante,
+    origens_da_sessao,
     sem_autores_travados,
 )
 from forge.domain.mente_canal_variedade import (
@@ -49,12 +53,12 @@ from forge.gpu.liberadores import montar_broker
 from forge.infrastructure.logging import get_logger
 from forge.llms.model import build_chat_model
 from forge.repositories.acesso_canais import AcessoCanais
-from forge.repositories.board_criativo import aprovar_pela_mente
+from forge.repositories.board_criativo import BoardRepository, aprovar_pela_mente
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.repositories.mente_canal_experimentos import ExperimentosRepository
-from forge.repositories.mente_canal_indicacoes import IndicacoesRepository
+from forge.repositories.mente_canal_indicacoes import IndicacaoDuplicada, IndicacoesRepository
 from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.repositories.mente_canal_variedade import FamiliasRepository
 from forge.repositories.operacao import OperacaoRepository
@@ -805,6 +809,121 @@ class PlanoMente:
         if demanda is not None:
             saida["demanda"] = demanda
         return saida
+
+    def _evidencia_da_indicacao(self, e: IndicarPauta, v: Verificacao) -> dict:
+        """Confere no banco o que a indicação cita e devolve a evidência como ela é gravada."""
+        if e.licoes:
+            ids = set(e.licoes)
+            with self.db.connection() as conn:
+                achadas = conn.execute(
+                    f"SELECT id FROM mente_canal_licoes WHERE canal_id=? AND id IN ({','.join('?' * len(ids))})",
+                    [self.canal, *ids]).fetchall()
+            if len(achadas) != len(ids):
+                raise RecusaRegra("licao_desconhecida", "Alguma lição citada não existe neste canal.")
+        estudos = EstudosRepository(self.db)
+        for video_id in e.videos:
+            if estudos.video(self.canal, video_id) is None:
+                raise RecusaRegra("video_nao_estudado", f"O vídeo {video_id} não foi estudado neste canal.")
+        if e.dado_canal is not None and e.dado_canal.video_id is not None:
+            with self.db.connection() as conn:
+                achado = conn.execute("SELECT 1 FROM catalogo_canal WHERE canal_id=? AND video_id=?",
+                                      (self.canal, e.dado_canal.video_id)).fetchone()
+            if achado is None:
+                raise RecusaRegra("video_desconhecido",
+                                  f"O vídeo {e.dado_canal.video_id} não está no catálogo deste canal.")
+        ideia = None
+        if e.ideia_board is not None:
+            guardadas = BoardRepository(self.db, self.dono, self.canal).ler()[0].guardadas
+            achada = next((i for i in guardadas if i.id == e.ideia_board), None)
+            if achada is None:
+                raise RecusaRegra("ideia_desconhecida", "Esta ideia não está guardada no Board do canal.")
+            ideia = {"id": achada.id, "titulo": achada.pauta.titulo or achada.pauta.tema}
+        demanda = None
+        if v.demanda is not None:
+            demanda = {k: v.demanda[k] for k in ("termo", "estado", "demanda", "concorrencia") if k in v.demanda}
+        return {
+            "licoes": list(dict.fromkeys(e.licoes)), "videos": list(dict.fromkeys(e.videos)),
+            "dado_canal": e.dado_canal.model_dump() if e.dado_canal is not None else None,
+            "ideia_board": ideia, "demanda": demanda, "pedido": None,
+            "conversa": self.sessao_id if e.origem == "criador" and self.tipo_sessao in ("conversa", None) else None,
+        }
+
+    def _criar_indicacao(
+        self, *, origem: str, tema: str, titulo: str, promessa: str, angulo: str, evidencia: dict,
+        verificacao: Verificacao, com_teto: bool,
+    ) -> str:
+        """Grava a indicação com a verificação desta execução; os tetos são conferidos na transação que insere."""
+        try:
+            with self.db.transaction(immediate=True) as conn:
+                if com_teto:
+                    abertas = IndicacoesRepository.contar_abertas(self.canal, ORIGENS_COM_TETO, conn=conn)
+                    if abertas >= self.settings.mente_canal_max_indicacoes_abertas:
+                        raise RecusaRegra(
+                            "limite_indicacoes_abertas",
+                            f"O quadro já tem {abertas} indicações abertas dos agentes; deixe o criador e o "
+                            "Produtor esvaziá-lo antes de indicar mais.")
+                iid = self.indicacoes.criar(
+                    self.canal, origem=origem, tema=tema, titulo=titulo or verificacao.titulo,
+                    promessa=promessa or verificacao.promessa, angulo=angulo, evidencia=evidencia,
+                    verificacao=self._verificacao_gravavel(verificacao),
+                    novidade=self._novidade_gravavel(verificacao), eixo=verificacao.eixo,
+                    familia=verificacao.familia, sessao_id=self.sessao_id, agente=self.tipo_sessao,
+                    agora=self.agora(), conn=conn)
+        except IndicacaoDuplicada as erro:
+            raise RecusaRegra(
+                "indicacao_duplicada", f"Este tema já está aberto no quadro (indicação {erro.existente}).") from None
+        if verificacao.julgada:
+            self._indicacoes_julgadas.add(iid)
+        if com_teto:
+            self._indicacoes_criadas += 1
+        return iid
+
+    def indicar_pauta(self, e: IndicarPauta) -> dict:
+        """Deixa no quadro o tema que `verificar_tema` sustentou nesta execução, com a evidência da origem."""
+        if e.origem not in origens_da_sessao(self.tipo_sessao):
+            permitidas = ", ".join(sorted(origens_da_sessao(self.tipo_sessao)))
+            raise RecusaRegra("origem_nao_permitida", f"Nesta sessão a origem só pode ser: {permitidas}.")
+        chave = self._normalizar(e.tema)
+        verificacao = self._verificados.get(chave)
+        if verificacao is None:
+            raise RecusaRegra(
+                "tema_nao_verificado",
+                "Chame verificar_tema com este tema exato antes de indicar; o acervo precisa sustentá-lo.")
+        self._conferir_quadro(chave)
+        if evidencia_faltante(e, tipo_sessao=self.tipo_sessao):
+            raise RecusaRegra(
+                "evidencia_obrigatoria",
+                {"estudo": "Cite ao menos uma lição ou um vídeo estudado.",
+                 "analise": "Informe o dado do canal que motivou a pauta (dado_canal).",
+                 "criador": "Cite a ideia guardada no Board (ideia_board)."}[e.origem])
+        evidencia = self._evidencia_da_indicacao(e, verificacao)
+        com_teto = e.origem in ORIGENS_COM_TETO
+        teto = self.settings.mente_canal_max_indicacoes_rodada
+        if com_teto and self._indicacoes_criadas >= teto:
+            raise RecusaRegra(
+                "limite_indicacoes_rodada",
+                f"Já foram {teto} indicações nesta execução. Pare de indicar e relate ao criador.")
+        iid = self._criar_indicacao(
+            origem=e.origem, tema=e.tema, titulo=e.titulo, promessa=e.promessa, angulo=e.angulo,
+            evidencia=evidencia, verificacao=verificacao, com_teto=com_teto)
+        gravada = self._verificacao_gravavel(verificacao)
+        # Rodízio e família nunca reprovam: a trava só diz se o Produtor poderia usá-la agora.
+        travas = self._travas(self._historico())
+        sementes, _ = sem_autores_travados(verificacao.aprovadas, travas.autores_travados)
+        if len(sementes) < self.settings.research_min_sources:
+            trava_agora: str | None = "autor_repetido"
+        else:
+            trava = conferir_travas(travas, eixo=verificacao.eixo, autores=contar_autores(sementes),
+                                    familia=verificacao.familia)
+            trava_agora = trava[0] if trava is not None else None
+        log.info("mente_canal_indicacao_criada", canal=self.canal, sessao_id=self.sessao_id, indicacao_id=iid,
+                 origem=e.origem, agente=self.tipo_sessao, eixo=verificacao.eixo, familia=verificacao.familia,
+                 julgada=verificacao.julgada, trava=trava_agora)
+        return {
+            "indicacao_id": iid, "estado": "aberta", "origem": e.origem, "eixo": verificacao.eixo,
+            "familia": verificacao.familia, "autores_principais": gravada["autores_principais"],
+            "novidade": "julgada" if verificacao.julgada else "nao_julgada", "trava_agora": trava_agora,
+        }
 
     # --- vídeo longo ----------------------------------------------------------
     def gerar_video(self, e: NovaPautaMente) -> dict:

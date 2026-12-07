@@ -1982,3 +1982,201 @@ def test_verificar_tema_valida_finalidade_e_indicacao():
         VerificarTema(tema="t", eixo="estoicismo", consultas=["abc"], indicacao_id="nao-e-hex")
     e = VerificarTema(tema="t", eixo="estoicismo", consultas=["abc"])
     assert e.finalidade == "gerar" and e.indicacao_id is None
+
+
+# --- indicar_pauta --------------------------------------------------------------------------
+from forge.domain.board_criativo import Ideia, PautaInicial  # noqa: E402
+from forge.domain.mente_canal_indicacoes import DadoCanal, IndicarPauta  # noqa: E402
+
+IDEIA = "a" * 32
+VID = "vid00000001"
+
+
+def _estudar(db, video_id=VID):
+    EstudosRepository(db).salvar_video(C, {
+        "video_id": video_id, "ref_canal_id": "UC" + "r" * 22, "titulo": "T", "link": "l",
+        "publicado_em": "2026-11-01", "duracao_s": 600, "formato": "longo", "views": 1, "likes": 0,
+        "comentarios": 0, "tags": [],
+    })
+
+
+def _catalogo(db, video_id=VID, canal=C):
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO catalogo_canal (canal_id,video_id,titulo,thumbnail,publicado_em,run_id) "
+                     "VALUES (?,?,?,?,?,?)", (canal, video_id, "Título", "t", "2026-11-01", None))
+
+
+def _guardar(db, ideia_id=IDEIA, conta=CONTA):
+    ideia = Ideia(id=ideia_id, tipo="publico", pauta=PautaInicial(titulo="Ideia guardada"), diferenca="d",
+                  justificativa="j", referencias=[], hipotese=False)
+    board = RascunhoBoard(guardadas=[ideia])
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO boards_criativos (conta_id, canal_id, dados) VALUES (?, ?, ?)",
+                     (conta, C, board.model_dump_json()))
+
+
+def _licao(db, canal=C):
+    return EstudosRepository(db).gravar_licao(canal, "s1", "regra", "baixa", 1, [])
+
+
+def _quadro(db, **kw):
+    return IndicacoesRepository(db).listar(C, **kw)
+
+
+def _estudos(db, settings, falsos, tema="Tema", **kw):
+    falsos.novidade = falsos.novidade or _veredito(eixo="estoicismo", familia="lazer")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao=kw.pop("tipo", "estudos"), **kw)
+    _verificar(plano, tema=tema)
+    return plano
+
+
+def _indicar(plano, **kw):
+    base = dict(tema="Tema", origem="estudo", videos=[VID])
+    return plano.indicar_pauta(IndicarPauta(**{**base, **kw}))
+
+
+def test_indicar_exige_tema_verificado_nesta_execucao(db, settings, falsos):
+    _estudar(db)
+    _estudos(db, settings, falsos)
+    outra = _plano(db, settings, falsos, verificar=False, tipo_sessao="estudos")
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(outra)
+    assert e.value.codigo == "tema_nao_verificado" and _quadro(db) == []
+
+
+def test_indicar_estudo_exige_licao_ou_video_estudado(db, settings, falsos):
+    plano = _estudos(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano, videos=[])
+    assert e.value.codigo == "evidencia_obrigatoria"
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano)
+    assert e.value.codigo == "video_nao_estudado"
+    licao_alheia = _licao(db, canal=OUTRO)
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano, videos=[], licoes=[licao_alheia])
+    assert e.value.codigo == "licao_desconhecida"
+    _estudar(db)
+    r = _indicar(plano)
+    assert r["estado"] == "aberta" and r["origem"] == "estudo" and r["novidade"] == "julgada"
+    ind = _obter(db, r["indicacao_id"])
+    assert ind["estado"] == "aberta" and ind["evidencia"]["videos"] == [VID] and ind["agente"] == "estudos"
+    assert ind["sessao_id"] == "s1"
+
+
+def test_indicar_analise_exige_dado_do_canal(db, settings, falsos):
+    plano = _estudos(db, settings, falsos, tipo="analista")
+    dado = DadoCanal(video_id=VID, medida="views", periodo="D+7", amostra=3, valor="120")
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano, origem="analise", videos=[])
+    assert e.value.codigo == "evidencia_obrigatoria"
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano, origem="analise", videos=[], dado_canal=dado)
+    assert e.value.codigo == "video_desconhecido"
+    _catalogo(db)
+    r = _indicar(plano, origem="analise", videos=[], dado_canal=dado)
+    ind = _obter(db, r["indicacao_id"])
+    assert ind["estado"] == "aberta" and ind["evidencia"]["dado_canal"]["video_id"] == VID
+    assert ind["agente"] == "analista"
+
+
+def test_origem_presa_ao_agente(db, settings, falsos):
+    _estudar(db)
+    plano = _estudos(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano, origem="analise", videos=[], dado_canal=DadoCanal(medida="m", periodo="p", amostra=1))
+    assert e.value.codigo == "origem_nao_permitida"
+    produtor = _plano(db, settings, falsos, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(produtor)
+    assert e.value.codigo == "origem_nao_permitida" and _quadro(db) == []
+
+
+def test_ideia_do_board_tem_de_estar_guardada(db, settings, falsos):
+    plano = _plano(db, settings, falsos, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano, origem="criador", videos=[], ideia_board=IDEIA)
+    assert e.value.codigo == "ideia_desconhecida"
+    _guardar(db)
+    r = _indicar(plano, origem="criador", videos=[], ideia_board=IDEIA)
+    ind = _obter(db, r["indicacao_id"])
+    assert ind["evidencia"]["ideia_board"] == {"id": IDEIA, "titulo": "Ideia guardada"}
+    assert ind["agente"] == "produtor"
+
+
+def test_tetos_por_rodada_e_de_abertas(db, settings, falsos):
+    _estudar(db)
+    settings.mente_canal_max_indicacoes_rodada = 3
+    falsos.novidade = _veredito(eixo="estoicismo", familia="lazer")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="estudos")
+    for i in range(4):
+        _verificar(plano, tema=f"Tema {i}")
+    for i in range(3):
+        _indicar(plano, tema=f"Tema {i}")
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano, tema="Tema 3")
+    assert e.value.codigo == "limite_indicacoes_rodada"
+    for i in range(17):
+        _indicacao(db, tema=f"Aberta {i}", verificada_dias=1)
+    nova = _plano(db, settings, falsos, verificar=False, tipo_sessao="estudos")
+    _verificar(nova, tema="Tema 9")
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(nova, tema="Tema 9")
+    assert e.value.codigo == "limite_indicacoes_abertas"
+
+
+def test_reserva_passa_com_quadro_cheio(db, settings, falsos):
+    for i in range(20):
+        _indicacao(db, tema=f"Aberta {i}", verificada_dias=1)
+    plano = _plano(db, settings, falsos, tipo_sessao="produtor")
+    r = _indicar(plano, origem="reserva_acervo", videos=[])
+    assert r["estado"] == "aberta" and r["origem"] == "reserva_acervo"
+    assert _obter(db, r["indicacao_id"])["agente"] == "produtor"
+
+
+def test_mesmo_tema_aberto_vira_indicacao_duplicada(db, settings, falsos):
+    _estudar(db)
+    existente = _indicacao(db, tema="Tema", verificada_dias=1)
+    plano = _estudos(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano)
+    assert e.value.codigo == "indicacao_duplicada" and existente in str(e.value)
+
+
+def test_tema_descartado_nao_volta_na_indicacao(db, settings, falsos):
+    _estudar(db)
+    plano = _estudos(db, settings, falsos)
+    iid = _indicacao(db, tema="Tema", verificada_dias=1)
+    IndicacoesRepository(db).descartar(C, iid, CONTA, None, AGORA)
+    with pytest.raises(RecusaRegra) as e:
+        _indicar(plano)
+    assert e.value.codigo == "indicacao_descartada"
+    assert [i["estado"] for i in _quadro(db)] == ["descartada"]
+
+
+def test_indicacao_leva_verificacao_e_veredito(db, settings, falsos):
+    _estudar(db)
+    falsos.demanda = lambda termo: {"termo": termo, "estado": "ok", "demanda": {"total_sugestoes": 5}}
+    falsos.novidade = _veredito(eixo="estoicismo", familia="lazer", motivo="ineditismo")
+    plano = _estudos(db, settings, falsos)
+    chamadas = len(falsos.julgamentos_novidade)
+    r = _indicar(plano, titulo="Um título", promessa="Uma promessa")
+    assert len(falsos.julgamentos_novidade) == chamadas  # nenhuma chamada nova ao juiz
+    ind = _obter(db, r["indicacao_id"])
+    assert ind["eixo"] == "estoicismo" and ind["familia"] == "lazer"
+    assert ind["titulo"] == "Um título" and ind["promessa"] == "Uma promessa"
+    assert ind["verificacao"]["verificada_em"] == AGORA.isoformat()
+    assert len(ind["verificacao"]["passagens"]) == 3 and ind["verificacao"]["autores"] == {"Autor": 3}
+    assert ind["verificacao"]["consultas"] == ["consulta um", "consulta dois"]
+    assert ind["novidade"]["julgada"] is True and ind["novidade"]["motivo"] == "ineditismo"
+    assert ind["evidencia"]["demanda"]["estado"] == "ok"
+    assert (r["eixo"], r["familia"]) == ("estoicismo", "lazer") and r["autores_principais"] == ["Autor"]
+
+
+def test_indicacao_travada_pela_familia_fica_aberta(db, settings, falsos):
+    _estudar(db)
+    _hist(db, eixo="niilismo-absurdo", familia="lazer", dias=1)
+    plano = _estudos(db, settings, falsos)
+    r = _indicar(plano)
+    assert r["trava_agora"] == "familia_repetida" and r["estado"] == "aberta"
+    assert _obter(db, r["indicacao_id"])["estado"] == "aberta"

@@ -720,3 +720,15 @@ def test_piso_do_pool_emite_linha_de_veredito_descartado(scripted, acervo_fake, 
     ev = [e for e in eventos if e["message"] == "juiz · veredito descartado · pool mantido"]
     assert len(ev) == 1
     assert ev[0]["payload"]["recebidas"] == POOL_MINIMO_PARA_DESCONFIAR_DO_JUIZ
+
+
+def test_pesquisar_com_sementes_parte_delas(scripted, acervo_fake):
+    acervo = acervo_fake(por_query={"vontade": [_passagem("4363/ch2/p9", 0.5)]})
+    model = scripted(invoke_texts=["vontade", "notas"])
+    sementes = [_passagem(f"4363/ch1/p{i}", 0.9) for i in range(3)]
+
+    bundle = pesquisar(model, "vontade", acervo, minimum_sources=3, sementes=sementes)
+
+    caminhos = {f.path for f in bundle.fontes}
+    assert {"4363/ch1/p0", "4363/ch1/p1", "4363/ch1/p2"} <= caminhos
+    assert "4363/ch2/p9" in caminhos

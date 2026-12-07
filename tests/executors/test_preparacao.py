@@ -208,3 +208,13 @@ def test_preparation_accepts_run_created_by_the_mente(tmp_path):
         "preset": "local-recomendado-v1", "formato": "short", "origem_run_id": "r0", "origem_tema": "t",
         "proposta_short": {"gancho": "G?"}, MARCA_MENTE: {"sessao_id": "s1"}})
     assert PreparationExecutor().run(short, _events()[1]).gate.approved
+
+
+def test_preparacao_aceita_snapshot_com_variedade(tmp_path):
+    base = {"preset": "local-recomendado-v1"}
+    com = {**base, "variedade": {"eixo": "estoicismo", "passagens": []}}
+    a = PreparationExecutor().prepare(_snapshot(tmp_path, config_snapshot=base))
+    b = PreparationExecutor().prepare(_snapshot(tmp_path, config_snapshot=com))
+    assert a.input_hash == b.input_hash
+    assert PreparationExecutor().run(
+        _snapshot(tmp_path, config_snapshot=com), _events()[1]).gate.approved

@@ -165,6 +165,32 @@ class RunSnapshot(BaseModel):
         return PropostaEditorial.model_validate(proposta) if proposta is not None else None
 
     @property
+    def eixo_fixo(self) -> str | None:
+        """Eixo gravado pela Mente na verificação da pauta; `None` sem a chave."""
+        variedade = self.config_snapshot.get("variedade")
+        if not isinstance(variedade, dict):
+            return None
+        eixo = variedade.get("eixo")
+        return eixo if isinstance(eixo, str) and eixo else None
+
+    @property
+    def passagens_verificadas(self) -> list[Passagem]:
+        """Passagens que sustentaram a pauta; item ilegível é pulado."""
+        from forge.services.acervo import Passagem  # tardio: domain não depende de services no import
+
+        variedade = self.config_snapshot.get("variedade")
+        itens = variedade.get("passagens") if isinstance(variedade, dict) else None
+        if not isinstance(itens, list):
+            return []
+        passagens = []
+        for item in itens:
+            try:
+                passagens.append(Passagem.model_validate(item))
+            except ValueError:
+                continue
+        return passagens
+
+    @property
     def proposta_short(self) -> PropostaShort | None:
         proposta = self.config_snapshot.get("proposta_short")
         return PropostaShort.model_validate(proposta) if proposta is not None else None

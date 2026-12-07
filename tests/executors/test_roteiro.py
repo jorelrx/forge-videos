@@ -361,3 +361,26 @@ def test_resultado_do_roteiro_atravessa_o_processo_filho_sem_invalid_event(tmp_p
     linha = json.dumps(resultado.model_dump(mode="json"))
     lido = StageChildResult.model_validate(json.loads(linha))
     assert lido.gate.metrics["avisos"] == {"aberturas_parecidas_aviso": 2, "frase_longa_aviso": 1}
+
+
+def test_roteiro_passa_eixo_fixo(tmp_path, monkeypatch):
+    context = _snapshot(tmp_path).model_copy(update={
+        "config_snapshot": {"variedade": {"eixo": "sem_eixo", "passagens": []}}})
+    context.run_dir.mkdir(parents=True)
+    bundle = ResearchBundle(brief="b", fontes=[], raw_markdown="r", passages=[], passage_count=0, canonical_paths=[])
+    gravar_modelo(context.run_dir / "video/research.json", bundle)
+    roteiro = Roteiro(tema="Tema", tese="Tese", secoes=[Secao(nome="Gancho", conteudo="Texto.")])
+    captured = {}
+
+    class Graph:
+        def invoke(self, state):
+            return {"roteiro": roteiro}
+
+    def build(*args, **kwargs):
+        captured.update(kwargs)
+        return Graph()
+
+    monkeypatch.setattr("forge.executors.roteiro.build_graph", build)
+    executor = ScriptExecutor(settings=Settings(_env_file=None), model=object())
+    executor.execute(context, executor.prepare(context), lambda **event: None)
+    assert captured["eixo_fixo"] == "sem_eixo"

@@ -182,6 +182,7 @@ def build_graph(
     perfil: PerfilFormato = PERFIL_LONGO,
     proposta_short: PropostaShort | None = None,
     origem_tema: str | None = None,
+    eixo_fixo: str | None = None,
 ):
     logger.info(
         "Building graph", stages=["tema", "research", "plan", "write", "review"],
@@ -253,8 +254,12 @@ def build_graph(
             model, state["tema"], state["research_notes"], run_dir=state.get("run_dir"),
             perfil=perfil, **diretrizes,
         )
-        result = {"tese": plano.tese, "esboco": plano.esboco, "eixo": plano.eixo}
-        logger.info("Planning completed", eixo=plano.eixo)
+        eixo = plano.eixo
+        if eixo_fixo is not None:
+            # O eixo já foi decidido na verificação da pauta; o modelo não o troca.
+            eixo = None if eixo_fixo == "sem_eixo" else eixo_fixo
+        result = {"tese": plano.tese, "esboco": plano.esboco, "eixo": eixo}
+        logger.info("Planning completed", eixo=eixo)
         return result
 
     def node_write(state):

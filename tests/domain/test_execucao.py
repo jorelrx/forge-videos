@@ -57,3 +57,22 @@ def test_recommended_preset_matches_approved_snapshot_and_rejects_secrets():
     }
     with pytest.raises(ValidationError, match="api_key"):
         StudioPreset(api_key="secret")
+
+
+def _snapshot_com(tmp_path, config):
+    return RunSnapshot(
+        run_id="r1", video_id="v1", tema="Tema", tese=None, stage=StageName.PREPARACAO, attempt=1,
+        output_root=tmp_path / "runs", run_dir=tmp_path / "runs" / "r1",
+        config_snapshot=config, artifacts=[], work_items=[],
+    )
+
+
+def test_run_snapshot_le_eixo_e_passagens(tmp_path):
+    bom = {"path": "1/c/p1", "book_id": 1, "book_title": "L", "authors": ["A"],
+           "breadcrumb": "c", "text": "t", "url": "http://x", "score": 0.5}
+    snap = _snapshot_com(tmp_path, {"variedade": {"eixo": "sem_eixo", "passagens": [bom, {"lixo": 1}]}})
+    assert snap.eixo_fixo == "sem_eixo"
+    assert [p.path for p in snap.passagens_verificadas] == ["1/c/p1"]
+    vazio = _snapshot_com(tmp_path, {})
+    assert vazio.eixo_fixo is None
+    assert vazio.passagens_verificadas == []

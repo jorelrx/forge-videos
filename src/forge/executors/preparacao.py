@@ -56,7 +56,7 @@ CHAVES_DO_DERIVADO = ("origem_run_id", "origem_tema", "proposta_short")
 
 # Marca de autoria da Mente do canal (`MARCA_MENTE`): diz quem criou a run e é
 # lida pela Mente (limites, fila, calendário); não muda a geração nem o hash.
-CHAVES_DA_MENTE = ("mente_canal",)
+CHAVES_DA_MENTE = ("mente_canal", "variedade")
 
 
 class PreparationExecutor(StageImplementation):

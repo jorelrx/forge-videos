@@ -449,3 +449,25 @@ def test_pesquisa_derivada_grava_origem(tmp_path):
     assert origem.origem_run_id == "origem-1"
     assert origem.origem_tema == "A consciência"
     assert "origem_short" in [a.kind for a in result.artifacts]
+
+
+def test_pesquisa_passa_sementes(tmp_path, monkeypatch):
+    vistos = {}
+
+    def espiao(*args, **kwargs):
+        vistos.update(kwargs)
+        return ResearchBundle(brief="b", fontes=[], raw_markdown="r", passages=[],
+                              passage_count=0, canonical_paths=[])
+
+    monkeypatch.setattr("forge.executors.pesquisa.pesquisar", espiao)
+    bom = {"path": "1/c/p1", "book_id": 1, "book_title": "L", "authors": ["A"],
+           "breadcrumb": "c", "text": "t", "url": "http://x", "score": 0.5}
+    snapshot = _snapshot(tmp_path).model_copy(
+        update={"config_snapshot": {"variedade": {"eixo": "estoicismo", "passagens": [bom]}}})
+    executor = ResearchExecutor(model=FakeModel(), acervo=FakeAcervo([]), minimum_sources=1,
+                                settings=Settings(_env_file=None, juiz_relevancia=False))
+    try:
+        executor.run(snapshot, lambda **event: None)
+    except Exception:
+        pass
+    assert [p.path for p in vistos["sementes"]] == ["1/c/p1"]

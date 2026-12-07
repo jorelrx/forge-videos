@@ -235,6 +235,7 @@ class ScriptExecutor(StageImplementation):
                 perfil=context.perfil,
                 proposta_short=context.proposta_short,
                 origem_tema=context.config_snapshot.get("origem_tema"),
+                eixo_fixo=context.eixo_fixo,
                 **contexto_editorial,
             )
             state = graph.invoke({

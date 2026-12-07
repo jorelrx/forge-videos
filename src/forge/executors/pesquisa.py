@@ -220,6 +220,7 @@ class ResearchExecutor(StageImplementation):
                     run_dir=context.run_dir,
                     tese=context.tese,
                     minimum_sources=self.minimum_sources,
+                    sementes=context.passagens_verificadas,
                 )
                 if (
                     context.config_snapshot.get("revisao_editorial")

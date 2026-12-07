@@ -510,3 +510,35 @@ def test_diretrizes_do_derivado_sem_tema_de_origem_nao_imprime_none():
     texto = montar_diretrizes(perfil=PERFIL_SHORT, proposta_short=_proposta_short())
     assert "None" not in texto
     assert "No Fecho, e somente nele" in texto
+
+
+def _rodar_plano(monkeypatch, scripted, tmp_path, eixo_modelo, **kwargs):
+    from forge.domain.models import Roteiro, Secao
+
+    monkeypatch.setattr(plan, "planejar",
+                        lambda *a, **k: Plano(tese="tese", esboco="esboço", eixo=eixo_modelo))
+    monkeypatch.setattr(write, "escrever", lambda *a, **k: (
+        Roteiro(tema="t", tese="tese", secoes=[Secao(nome="Gancho", conteudo="x")]), None))
+    monkeypatch.setattr(review, "revisar", lambda *a, **k: ReviewResult(aprovado=True))
+    model = scripted(invoke_texts=["busca sobre o tema", "notas de pesquisa"])
+    settings = Settings(_env_file=None, juiz_relevancia=False)
+    graph = build_graph(model, settings, **kwargs)
+    return graph.invoke({"tema": "tema dado", "rounds": 0, "run_dir": tmp_path, "passos": 0})
+
+
+def test_plano_usa_eixo_fixo(scripted, tmp_path, grafo_com_acervo, monkeypatch):
+    final = _rodar_plano(monkeypatch, scripted, tmp_path, "niilismo-absurdo", eixo_fixo="estoicismo")
+    assert final["eixo"] == "estoicismo"
+
+
+def test_plano_sem_eixo_fixo_usa_o_do_modelo(scripted, tmp_path, grafo_com_acervo, monkeypatch):
+    final = _rodar_plano(monkeypatch, scripted, tmp_path, "niilismo-absurdo")
+    assert final["eixo"] == "niilismo-absurdo"
+
+
+def test_sem_eixo_fixo_vira_plano_sem_eixo(scripted, tmp_path, grafo_com_acervo, monkeypatch):
+    final = _rodar_plano(monkeypatch, scripted, tmp_path, "niilismo-absurdo", eixo_fixo="sem_eixo")
+    assert final["eixo"] is None
+    planos = list(tmp_path.glob("02-plan*.md"))
+    assert planos
+    assert all("eixo:" not in p.read_text(encoding="utf-8") for p in planos)

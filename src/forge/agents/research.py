@@ -9,7 +9,7 @@ referências de memória.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 
 from langchain_core.messages import HumanMessage
 from pydantic import BaseModel, Field
@@ -100,12 +100,14 @@ def pesquisar(
     run_dir=None,
     tese: str | None = None,
     minimum_sources: int | None = None,
+    sementes: Sequence[Passagem] = (),
 ) -> ResearchBundle:
     progresso = ProgressoLogger(run_dir) if run_dir else None
     catalogo = _catalogo(acervo)
     orientacao = f"Tese de trabalho a investigar: {tese}" if tese else ""
     por_query: dict[str, list[Passagem]] = {}
-    passagens: list[Passagem] = []
+    # Sementes já foram julgadas (verificação da pauta): entram sem passar pelo juiz.
+    passagens: list[Passagem] = _fundir([list(sementes)]) if sementes else []
     limite = 2 if minimum_sources is not None else 1
     for rodada in range(1, limite + 1):
         prompt = _prompt_queries(tema, pedido, catalogo, orientacao)

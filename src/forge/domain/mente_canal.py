@@ -5,8 +5,19 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-TipoSessao = Literal["ciclo_diario", "ciclo_manual", "ciclo_semanal", "pedido_video", "conversa"]
-EstadoSessao = Literal["em_andamento", "concluida", "falhou", "pausada", "orcamento_esgotado"]
+TipoSessao = Literal[
+    "ciclo_diario",
+    "ciclo_manual",
+    "ciclo_semanal",
+    "pedido_video",
+    "conversa",
+    "produtor",
+    "shorts",
+    "estudos",
+    "experimentos",
+    "analista",
+]
+EstadoSessao = Literal["em_andamento", "concluida", "falhou", "pausada", "orcamento_esgotado", "na_fila", "expirada"]
 Confianca = Literal["baixa", "media", "alta"]
 # Ações gravadas em `mente_canal_eventos`; a tabela não tem CHECK, a validação é este tipo.
 AcaoEvento = Literal[
@@ -24,6 +35,8 @@ AcaoEvento = Literal[
     "decisao_recusada",
     "decisao_dispensada",
     "agendamento_cancelado",
+    "agente_ligado",
+    "agente_desligado",
 ]
 
 TituloAchado = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]

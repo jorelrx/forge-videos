@@ -1,12 +1,13 @@
 import tempfile
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from urllib.parse import urlsplit
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from forge.domain.mente_canal_agentes import Agente, TetosParciais
 from forge.domain.operacao import StageName
 from forge.infrastructure.logging import get_logger
 
@@ -124,6 +125,11 @@ class Settings(BaseSettings):
     mente_canal_max_cota_ciclo: int = Field(1500, gt=0)
     mente_canal_max_buscas_dia: int = Field(3, ge=0)
     mente_canal_dia_ciclo_semanal: int = Field(6, ge=0, le=6)
+    # Agentes da Mente: tetos, horários e fatia do Estudos.
+    mente_canal_tetos_agentes: dict[Agente, TetosParciais] = {}
+    mente_canal_horas_agentes: dict[Agente, Annotated[int, Field(ge=0, le=23)]] = {}
+    mente_canal_fatia_videos: int = Field(2, ge=1)
+    mente_canal_fatia_outlier: float = Field(2.0, gt=0)
     mente_canal_estudos_dir: Path = Path("data/mente_canal")
     mente_canal_videos_por_canal: int = Field(30, ge=1, le=200)
     mente_canal_max_fluxos_experimentais: int = Field(3, ge=1)

@@ -7,6 +7,7 @@ import type { VideoPublicado } from "../lib/midia-mapa";
 import { screenIcon } from "./screen-meta";
 import type { Screen } from "../hooks/use-screen";
 import { Queue } from "./queue";
+import { ModelosConfig } from "./modelos-config";
 import { StatusBadge, runTone, serviceStateLabel, serviceTone } from "./status-badge";
 
 export function PageHeader({
@@ -207,6 +208,8 @@ export function ServicesScreen({ services }: { services: Record<string, ServiceH
         title="Serviços"
         description="Tudo o que o Forge pode usar: o que a configuração atual habilita e se cada serviço responde."
       />
+
+      <ModelosConfig />
 
       <section className="panel gpu-slot" aria-label="Slot de GPU">
         <div>

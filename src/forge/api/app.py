@@ -20,6 +20,7 @@ from forge.api.routes import insights
 from forge.api.routes import runs
 from forge.api.routes import events
 from forge.api.routes.chamadas import chamadas_router
+from forge.api.routes.configuracao_modelos import configuracao_modelos_router
 from forge.api.routes import artifacts
 from forge.api.routes import system
 from forge.api.routes import publication
@@ -169,6 +170,7 @@ def create_app(services: ApiServices | None = None) -> FastAPI:
     app.include_router(mente_canal_plano_router, prefix="/api")
     app.include_router(events.events_router, prefix="/api")
     app.include_router(chamadas_router, prefix="/api")
+    app.include_router(configuracao_modelos_router, prefix="/api")
     app.include_router(artifacts.artifacts_router, prefix="/api")
     app.include_router(system.system_router, prefix="/api")
     app.include_router(publication.publication_router, prefix="/api")

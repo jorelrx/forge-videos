@@ -38,6 +38,10 @@ class ModelosEfetivos:
             return self.base
         return self.base.model_copy(update={c: getattr(fresco, c) for c in CAMPOS_RELIDOS})
 
+    def base_env(self) -> Settings:
+        """Settings do `.env` (relido), sem as linhas da tela."""
+        return self._base_atual()
+
     def _linhas(self) -> dict:
         try:
             return self._repo.ler()

@@ -40,7 +40,7 @@ def repo(tmp_path):
 @pytest.fixture
 def sid(repo):
     repo.ativar("UC1", "pessoa")
-    return repo.abrir_sessao("UC1", "ciclo_manual", "pessoa", "m")
+    return repo.abrir_sessao("UC1", "analista", "pessoa", "m")
 
 
 def _leitores(**sobrescritas) -> LeitoresMente:
@@ -62,7 +62,7 @@ def _leitores(**sobrescritas) -> LeitoresMente:
 L = _leitores()
 
 
-def _montar(repo, sid, *, tipo="ciclo_manual", pausada=False, leitores=None):
+def _montar(repo, sid, *, tipo="analista", pausada=False, leitores=None):
     return montar_ferramentas(leitores or L, repo, "UC1", sid, tipo=tipo, pausada=pausada)
 
 
@@ -71,15 +71,19 @@ def _ultimo_passo(repo, sid):
 
 
 def test_conjunto_de_ferramentas_por_tipo(repo, sid):
-    ciclo = _montar(repo, sid, tipo="ciclo_diario")
-    assert set(ciclo) == LEITURA | {"gravar_nota", "emitir_relatorio"}
+    # Sem experimentos nem plano, o Analista fica com as leituras, a nota e o relatório.
+    analista = _montar(repo, sid, tipo="analista")
+    assert set(analista) == LEITURA | {"gravar_nota", "emitir_relatorio"}
+    # Só o Analista emite relatório; os outros agentes não o recebem.
+    for agente in ("produtor", "shorts", "estudos", "experimentos"):
+        assert set(_montar(repo, sid, tipo=agente)) == LEITURA | {"gravar_nota"}, agente
     conversa = _montar(repo, sid, tipo="conversa")
     assert "emitir_relatorio" not in conversa
     assert "gravar_nota" in conversa
     pausada = _montar(repo, sid, tipo="conversa", pausada=True)
     assert "gravar_nota" not in pausada
     assert set(pausada) == LEITURA
-    assert "gravar_nota" not in _montar(repo, sid, tipo="ciclo_manual", pausada=True)
+    assert set(_montar(repo, sid, tipo="analista", pausada=True)) == LEITURA | {"emitir_relatorio"}
 
 
 def test_nomes_e_descricoes(repo, sid):
@@ -287,7 +291,9 @@ def test_ler_notas_do_produtor_nao_traz_as_do_estudos(repo, sid):
     pedido = repo.abrir_sessao("UC1", "pedido_video", "pessoa", "m")
     repo.gravar_nota("UC1", pedido, "do pedido")
     _fechar(repo, pedido)
-    repo.gravar_nota("UC1", sid, "do ciclo antigo")  # sid é ciclo_manual: legada
+    legada = repo.abrir_sessao("UC1", "ciclo_manual", "pessoa", "m")  # linha legada, só legível
+    repo.gravar_nota("UC1", legada, "do ciclo antigo")
+    _fechar(repo, legada)
     produtor = repo.abrir_sessao("UC1", "produtor", "pessoa", "m")
     texto = executar_ferramenta(repo, produtor, _montar(repo, produtor, tipo="produtor"), "ler_notas", {})
     notas = json.loads(texto)["notas"]
@@ -379,7 +385,7 @@ class EstudosEspiao:
         return chamar
 
 
-def _montar_estudos(repo, sid, *, tipo="ciclo_manual", pausada=False, estudos=None):
+def _montar_estudos(repo, sid, *, tipo="estudos", pausada=False, estudos=None):
     return montar_ferramentas(
         L, repo, "UC1", sid, tipo=tipo, pausada=pausada, estudos=estudos or EstudosEspiao()
     )
@@ -392,16 +398,18 @@ def test_sem_estudos_nenhuma_ferramenta_de_estudo(repo, sid):
 def test_ferramentas_de_estudo_somem_com_mente_pausada(repo, sid):
     ativa = _montar_estudos(repo, sid)
     assert ESTUDO_LEITURA | ESTUDO_COTA | {"registrar_licao"} <= set(ativa)
-    for tipo in ("ciclo_manual", "conversa"):
+    for tipo in ("estudos", "conversa"):
         pausada = _montar_estudos(repo, sid, tipo=tipo, pausada=True)
-        novas = set(pausada) - LEITURA - {"emitir_relatorio"}
+        novas = set(pausada) - LEITURA
         assert novas == ESTUDO_LEITURA
 
 
 def test_registrar_licao_fora_da_conversa(repo, sid):
     assert "registrar_licao" not in _montar_estudos(repo, sid, tipo="conversa")
     assert ESTUDO_COTA <= set(_montar_estudos(repo, sid, tipo="conversa"))
-    assert "registrar_licao" in _montar_estudos(repo, sid, tipo="ciclo_semanal")
+    assert "registrar_licao" in _montar_estudos(repo, sid, tipo="estudos")
+    for agente in ("produtor", "shorts", "experimentos", "analista"):
+        assert "registrar_licao" not in _montar_estudos(repo, sid, tipo=agente), agente
 
 
 def test_descricoes_de_estudo_trazem_aviso_de_dados(repo, sid):
@@ -489,7 +497,7 @@ class ExperimentosEspiao:
         return {"fluxo_id": "f"}
 
 
-def _montar_exp(repo, sid, *, tipo="ciclo_manual", pausada=False, leitores=None, experimentos=True):
+def _montar_exp(repo, sid, *, tipo="experimentos", pausada=False, leitores=None, experimentos=True):
     return montar_ferramentas(
         leitores or _leitores(janelas=lambda: "fonte"), repo, "UC1", sid, tipo=tipo,
         pausada=pausada, experimentos=ExperimentosEspiao() if experimentos else None,
@@ -531,7 +539,7 @@ def test_atualizar_placar_roda_a_coleta_e_para_quando_o_orcamento_esgota(repo, s
     exp = ExperimentosEspiao()
     exp.db, exp.settings, exp.canal, exp.orcamento = "db", "settings", "UC1", orcamento
     leitores = _leitores(janelas=lambda: "fonte", metricas=lambda: "fonte-metricas")
-    fs = montar_ferramentas(leitores, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+    fs = montar_ferramentas(leitores, repo, "UC1", sid, tipo="experimentos", pausada=False,
                             experimentos=exp)
     executar_ferramenta(repo, sid, fs, "atualizar_placar", {})
     assert recebido == {"fonte": "fonte-metricas", "canal": "UC1", "antes": False, "depois": True}
@@ -550,7 +558,7 @@ def _placar_com_coleta_que_levanta(repo, sid, monkeypatch, erro):
     exp = ExperimentosEspiao()
     exp.db, exp.settings, exp.canal, exp.orcamento = "db", "settings", "UC1", None
     leitores = _leitores(janelas=lambda: "fonte", metricas=lambda: "fonte-metricas")
-    fs = montar_ferramentas(leitores, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+    fs = montar_ferramentas(leitores, repo, "UC1", sid, tipo="experimentos", pausada=False,
                             experimentos=exp)
     executar_ferramenta(repo, sid, fs, "atualizar_placar", {})
     return _ultimo_passo(repo, sid)
@@ -596,7 +604,7 @@ def test_placar_experimentos_compacto_cabe_no_limite(tmp_path, repo, sid):
         real.criar_fluxo(NovoFluxoMente(
             nome=f"Exp {i}", descricao="d" * 200, instrucoes=("instrução longa " * 200) + str(i),
             raciocinio="r" * 1500))
-    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="experimentos", pausada=False,
                             experimentos=real)
     executar_ferramenta(repo, sid, fs, "placar_experimentos", {})
     saida = _ultimo_passo(repo, sid)["saida"]
@@ -663,7 +671,7 @@ def test_placar_compacto_leva_metricas(tmp_path, repo, sid):
                         mente_canal_estudos_dir=tmp_path / "estudos")
     _cenario_real(repo.db, settings, "UC1")
     real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
-    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="experimentos", pausada=False,
                             experimentos=real)
     executar_ferramenta(repo, sid, fs, "placar_experimentos", {})
     saida = _ultimo_passo(repo, sid)["saida"]
@@ -714,7 +722,7 @@ def test_criar_fluxo_recusa_vira_passo_recusado(tmp_path, repo, sid):
     settings = Settings(_env_file=None, studio_runs_dir=tmp_path / "runs",
                         mente_canal_estudos_dir=tmp_path / "estudos")
     real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
-    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False,
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="experimentos", pausada=False,
                             experimentos=real)
     executar_ferramenta(repo, sid, fs, "criar_fluxo", {
         "nome": "N", "descricao": "d", "instrucoes": "Abra com uma pergunta curta.",
@@ -738,10 +746,11 @@ def test_listar_fluxos_traz_estado_e_versao(repo, sid):
 def test_nenhuma_ferramenta_muda_estado_de_fluxo(repo, sid):
     import re
 
-    nomes = set(_montar_exp(repo, sid, tipo="ciclo_diario"))
-    assert not [n for n in nomes if re.search(r"aprovar|rebaixar|promover|editar_fluxo", n)]
-    for f in _montar_exp(repo, sid, tipo="ciclo_diario").values():
-        assert not hasattr(f, "decidir")
+    for tipo in ("experimentos", "analista", "conversa"):
+        nomes = set(_montar_exp(repo, sid, tipo=tipo))
+        assert not [n for n in nomes if re.search(r"aprovar|rebaixar|promover|editar_fluxo", n)], tipo
+        for f in _montar_exp(repo, sid, tipo=tipo).values():
+            assert not hasattr(f, "decidir")
 
 
 # --- plano e execução (Fase 4) ---------------------------------------------
@@ -795,28 +804,39 @@ class PlanoEspiao:
         return {}
 
 
-def _montar_plano(repo, sid, *, tipo="ciclo_manual", pausada=False):
+def _montar_plano(repo, sid, *, tipo="produtor", pausada=False):
     return montar_ferramentas(L, repo, "UC1", sid, tipo=tipo, pausada=pausada, plano=PlanoEspiao())
 
 
 def test_ferramentas_de_plano_sem_pausa(repo, sid):
-    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "conversa"):
-        assert (PLANO_LEITURA | PLANO_ESCRITA) <= set(_montar_plano(repo, sid, tipo=tipo))
-    assert not set(montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False)) & (
-        PLANO_LEITURA | PLANO_ESCRITA)
+    from forge.services.mente_canal_ferramentas import FERRAMENTAS_AGENTE
+
+    plano = PLANO_LEITURA | PLANO_ESCRITA
+    assert plano <= set(_montar_plano(repo, sid, tipo="conversa"))
+    for agente, conjunto in FERRAMENTAS_AGENTE.items():
+        assert set(_montar_plano(repo, sid, tipo=agente)) & plano == plano & conjunto, agente
+    assert {"gerar_video", "agendar_publicacao"} <= set(_montar_plano(repo, sid, tipo="produtor"))
+    assert {"aprovar_short", "gerar_shorts_derivados", "propostas_short"} <= set(
+        _montar_plano(repo, sid, tipo="shorts"))
+    assert "propor_promocao" in _montar_plano(repo, sid, tipo="experimentos")
+    assert not set(montar_ferramentas(L, repo, "UC1", sid, tipo="conversa", pausada=False)) & plano
     descricao = _montar_plano(repo, sid)["agendar_publicacao"].descricao
     assert "requer_aprovacao" in descricao and "fila" in descricao
     assert AVISO_DADOS in _montar_plano(repo, sid)["calendario"].descricao
 
 
 def test_ferramentas_de_plano_pausada(repo, sid):
-    for tipo in ("ciclo_manual", "conversa"):
-        assert set(_montar_plano(repo, sid, tipo=tipo, pausada=True)) & (
-            PLANO_LEITURA | PLANO_ESCRITA) == PLANO_LEITURA
+    from forge.services.mente_canal_ferramentas import FERRAMENTAS_AGENTE
+
+    assert set(_montar_plano(repo, sid, tipo="conversa", pausada=True)) & (
+        PLANO_LEITURA | PLANO_ESCRITA) == PLANO_LEITURA
+    for agente, conjunto in FERRAMENTAS_AGENTE.items():
+        assert set(_montar_plano(repo, sid, tipo=agente, pausada=True)) & (
+            PLANO_LEITURA | PLANO_ESCRITA) == PLANO_LEITURA & conjunto, agente
 
 
 def test_ferramentas_de_plano_validam_e_repassam(repo, sid):
-    fs = _montar_plano(repo, sid)
+    fs = _montar_plano(repo, sid, tipo="shorts")
     executar_ferramenta(repo, sid, fs, "listar_decisoes", {"estado": "pendente", "limite": 5})
     assert _ultimo_passo(repo, sid)["saida"] == {"decisoes": [{"id": "d1"}]}
     executar_ferramenta(repo, sid, fs, "listar_decisoes", {"limite": 0})
@@ -838,9 +858,11 @@ def test_escrita_recusada_se_a_mente_for_pausada_depois_da_montagem(repo, sid):
 
 
 def test_verificar_tema_em_todos_os_tipos_inclusive_pausada(repo, sid):
-    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
+    for tipo in ("produtor", "pedido_video", "conversa"):
         for pausada in (False, True):
             assert "verificar_tema" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
+    for agente in ("shorts", "estudos", "experimentos", "analista"):
+        assert "verificar_tema" not in _montar_plano(repo, sid, tipo=agente), agente
     fs = _montar_plano(repo, sid)
     assert AVISO_DADOS in fs["verificar_tema"].descricao
     executar_ferramenta(repo, sid, fs, "verificar_tema", {"tema": " T ", "eixo": "estoicismo", "consultas": ["abc", "def"]})
@@ -908,6 +930,7 @@ def test_agendar_publicacao_fora_do_pedido(repo, sid):
     assert "agendar_publicacao" not in _montar_tudo(repo, sid, "pedido_video")
     assert ferramentas_do_tipo("pedido_video") == PEDIDO_VIDEO
     assert FERRAMENTAS_AGENTE["produtor"] == PEDIDO_VIDEO | {"agendar_publicacao"}
+    # Sem filtro: a conversa e as linhas legadas (que nada mais cria nem roda).
     for tipo in ("conversa", "ciclo_diario", "ciclo_semanal", "ciclo_manual"):
         assert ferramentas_do_tipo(tipo) is None
 
@@ -949,7 +972,7 @@ def test_descricao_de_verificar_tema_fala_da_execucao_e_do_tema_curto(repo, sid)
 
 
 def test_catalogo_acervo_em_todos_os_tipos_inclusive_pausada(repo, sid):
-    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
+    for tipo in ("produtor", "pedido_video", "conversa"):
         for pausada in (False, True):
             assert "catalogo_acervo" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
     fs = _montar_plano(repo, sid)
@@ -1052,7 +1075,7 @@ def test_analise_fluxos_chama_o_servico_com_o_formato(tmp_path, repo, sid, monke
         return _analise_sintetica(1) | {"formato": formato}
 
     monkeypatch.setattr(mod, "analise_do_canal", falso)
-    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False, experimentos=real)
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="experimentos", pausada=False, experimentos=real)
     executar_ferramenta(repo, sid, fs, "analise_fluxos", {"formato": "short"})
     assert pedidos == [("UC1", "short")]
     assert _ultimo_passo(repo, sid)["saida"]["formato"] == "short"
@@ -1070,8 +1093,11 @@ class EstudosSemColeta(EstudosEspiao):
 
 
 def test_ferramentas_abertas_so_sem_pausa(repo, sid):
-    assert ABERTAS <= set(_montar_estudos(repo, sid))
-    for tipo in ("ciclo_manual", "conversa"):
+    assert ABERTAS <= set(_montar_estudos(repo, sid, tipo="conversa"))
+    # A demanda é do Produtor; busca e comentários, do Estudos.
+    assert ABERTAS & set(_montar_estudos(repo, sid, tipo="produtor")) == {"pesquisar_demanda", "buscar_videos"}
+    assert ABERTAS & set(_montar_estudos(repo, sid, tipo="estudos")) == {"buscar_videos", "ler_comentarios"}
+    for tipo in ("produtor", "estudos", "conversa"):
         assert not ABERTAS & set(_montar_estudos(repo, sid, tipo=tipo, pausada=True))
 
 
@@ -1088,7 +1114,7 @@ def test_pedido_video_tem_demanda_e_busca_sem_comentarios(repo, sid):
 def test_descricoes_abertas_rotulam_e_trazem_aviso(repo, sid):
     from forge.domain.mente_canal_demanda import ROTULO_DEMANDA, ROTULO_HEATMAP
 
-    fs = _montar_estudos(repo, sid)
+    fs = {**_montar_estudos(repo, sid, tipo="produtor"), **_montar_estudos(repo, sid, tipo="estudos")}
     for nome in ABERTAS:
         assert fs[nome].descricao.endswith(AVISO_DADOS), nome
     assert ROTULO_DEMANDA in fs["pesquisar_demanda"].descricao
@@ -1097,7 +1123,9 @@ def test_descricoes_abertas_rotulam_e_trazem_aviso(repo, sid):
 
 def test_ferramentas_abertas_validam_e_repassam(repo, sid):
     espiao = EstudosEspiao()
-    fs = _montar_estudos(repo, sid, estudos=espiao)
+    # A demanda vem do Produtor; busca e comentários, do Estudos.
+    fs = {**_montar_estudos(repo, sid, tipo="produtor", estudos=espiao),
+          **_montar_estudos(repo, sid, tipo="estudos", estudos=espiao)}
     executar_ferramenta(repo, sid, fs, "pesquisar_demanda", {"termo": "x"})
     executar_ferramenta(repo, sid, fs, "buscar_videos", {"consulta": "astro", "maximo": 26})
     executar_ferramenta(repo, sid, fs, "ler_comentarios", {"video_id": "curto"})
@@ -1174,14 +1202,14 @@ def _semear_marcos(repo):
 
 
 def _fs_tempo(repo, sid, **kw):
-    return montar_ferramentas(L, repo, "UC1", sid, tipo=kw.pop("tipo", "ciclo_manual"),
+    return montar_ferramentas(L, repo, "UC1", sid, tipo=kw.pop("tipo", "analista"),
                               pausada=kw.pop("pausada", False), **kw)
 
 
 def test_linha_do_tempo_em_todo_tipo_inclusive_pausada_e_pedido_video(repo, sid):
     from forge.services.mente_canal_ferramentas import ESCRITA
 
-    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
+    for tipo in ("produtor", "shorts", "estudos", "experimentos", "analista", "pedido_video", "conversa"):
         for pausada in (False, True):
             assert "linha_do_tempo" in _fs_tempo(repo, sid, tipo=tipo, pausada=pausada)
     assert "linha_do_tempo" not in ESCRITA
@@ -1353,7 +1381,7 @@ def test_placar_experimentos_cabe_no_limite_e_derruba_as_versoes_menos_relevante
         def placar_compacto(self):
             return [dict(v) for v in versoes]
 
-    fs = montar_ferramentas(_leitores(janelas=lambda: "f"), repo, "UC1", sid, tipo="ciclo_manual",
+    fs = montar_ferramentas(_leitores(janelas=lambda: "f"), repo, "UC1", sid, tipo="experimentos",
                             pausada=False, experimentos=Exp())
     texto = executar_ferramenta(repo, sid, fs, "placar_experimentos", {})
     saida = json.loads(texto)
@@ -1385,7 +1413,7 @@ def test_analise_fluxos_cabe_no_limite(repo, sid, monkeypatch, formato):
     settings = Settings(_env_file=None)
     real = ExperimentosMente(repo.db, settings, "UC1", sessao_id=sid)
     monkeypatch.setattr(mod, "analise_do_canal", lambda *a, formato, **k: _analise_com_ids_reais(12, formato))
-    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="ciclo_manual", pausada=False, experimentos=real)
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="experimentos", pausada=False, experimentos=real)
     texto = executar_ferramenta(repo, sid, fs, "analise_fluxos", {"formato": formato})
     saida = json.loads(texto)
     assert len(texto) <= 7000 and saida["cortados"] > 0
@@ -1422,7 +1450,7 @@ def test_estado_variedade_existe_pausada_e_no_pedido(repo, sid):
     from forge.services.mente_canal_ferramentas import ESCRITA, PEDIDO_VIDEO
 
     assert "estado_variedade" in PEDIDO_VIDEO and "estado_variedade" not in ESCRITA
-    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
+    for tipo in ("produtor", "pedido_video", "conversa"):
         for pausada in (False, True):
             assert "estado_variedade" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
     fs = _montar_plano(repo, sid)

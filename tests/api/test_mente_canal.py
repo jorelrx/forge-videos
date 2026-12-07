@@ -1,12 +1,16 @@
 """Rotas da Mente do canal, pelo app real, com modelo roteirizado e leitores falsos."""
 from __future__ import annotations
 
+from datetime import UTC, datetime
+from zoneinfo import ZoneInfo
+
 import pytest
 from agents.modelo_roteirizado import ModeloRoteirizado
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 from forge.domain.mente_canal import Uso
+from forge.domain.mente_canal_agentes import AGENTES
 from forge.repositories.mente_canal import MenteRepository
 from forge.services.mente_canal_ferramentas import LeitoresMente
 
@@ -450,10 +454,6 @@ def test_pedido_de_video_canal_sem_acesso_404(client, services):
 
 
 # --- agentes: rodar agora, ligar e desligar, /ciclos -------------------------------
-from datetime import UTC, datetime  # noqa: E402
-from zoneinfo import ZoneInfo  # noqa: E402
-
-from forge.domain.mente_canal_agentes import AGENTES  # noqa: E402
 
 SEGUNDA = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)  # segunda, 09:00 em São Paulo
 DOMINGO = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
@@ -603,7 +603,7 @@ def test_estado_traz_os_agentes_com_a_rodada_de_hoje(client, services, monkeypat
 
     client.post(BASE + "/ativar")
     repo = MenteRepository(services.commands.db)
-    # Uma rodada do Analista já fechada hoje e outra na fila depois dela: vale a mais recente.
+    # Uma rodada do Produtor já fechada hoje (com o resultado) e uma do Analista na fila.
     agora = datetime.now(UTC)
     feita, _ = repo.enfileirar_sessao(CANAL, "produtor", None, "m", agora=agora)
     sp = ZoneInfo("America/Sao_Paulo")

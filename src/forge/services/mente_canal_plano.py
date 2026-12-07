@@ -29,6 +29,7 @@ from forge.domain.mente_canal_indicacoes import (
     dentro_do_prazo,
     evidencia_faltante,
     origens_da_sessao,
+    origens_implicitas,
     sem_autores_travados,
 )
 from forge.domain.mente_canal_variedade import (
@@ -621,6 +622,24 @@ class PlanoMente:
                 f"Esta pauta já foi reprovada por repetir o assunto de um vídeo do canal. Motivo: {motivo}. "
                 "Proponha outro assunto.")
 
+    @staticmethod
+    def _recusa_tema_parecido(historico: list[ItemHistorico], veredito: VereditoNovidade) -> RecusaRegra:
+        parecido = next((i for i in historico if i.chave == veredito.mesmo_assunto_de), None)
+        qual = (f"'{parecido.titulo}' (tema: '{parecido.tema}')" if parecido is not None
+                else veredito.mesmo_assunto_de)
+        return RecusaRegra(
+            "tema_parecido",
+            f"A pauta repete o assunto de um vídeo do canal: {qual}. "
+            f"Motivo: {veredito.motivo or 'mesmo assunto'}. Proponha outro assunto.")
+
+    def _limite_julgamentos(self) -> None:
+        teto_juiz = self.settings.mente_canal_max_julgamentos
+        if self._julgamentos >= teto_juiz:
+            raise RecusaRegra(
+                "limite_julgamentos",
+                f"Já houve {teto_juiz} julgamentos de novidade nesta execução. Pare de propor pautas "
+                "e relate ao criador o que tentou e o que travou.")
+
     def _gravar_tema_parecido(
         self, alvo: dict | None, v: Verificacao, veredito: VereditoNovidade, modo: FinalidadeVerificacao
     ) -> None:
@@ -667,13 +686,8 @@ class PlanoMente:
         if self._verificacoes >= teto:
             # Sem verificação sobrando, julgar a pauta só gastaria modelo.
             raise self._limite_verificacoes(teto)
-        teto_juiz = self.settings.mente_canal_max_julgamentos
-        if self._julgamentos >= teto_juiz:
-            # Antes do rotulador: sem julgamento sobrando, rotular o histórico só gastaria modelo.
-            raise RecusaRegra(
-                "limite_julgamentos",
-                f"Já houve {teto_juiz} julgamentos de novidade nesta execução. Pare de propor pautas "
-                "e relate ao criador o que tentou e o que travou.")
+        # Antes do rotulador: sem julgamento sobrando, rotular o histórico só gastaria modelo.
+        self._limite_julgamentos()
         alvo = self._alvo_da_verificacao(e)
         modo: FinalidadeVerificacao = "indicar" if self.tipo_sessao in TIPOS_QUE_INDICAM else e.finalidade
         # Daqui em diante a pauta é julgada de novo: se não passar, um registro anterior do mesmo
@@ -713,13 +727,7 @@ class PlanoMente:
         if veredito is not None and veredito.mesmo_assunto_de is not None:
             self._verificados.pop(chave, None)
             self._gravar_tema_parecido(alvo, base, veredito, modo)
-            parecido = next((i for i in historico if i.chave == veredito.mesmo_assunto_de), None)
-            qual = (f"'{parecido.titulo}' (tema: '{parecido.tema}')" if parecido is not None
-                    else veredito.mesmo_assunto_de)
-            raise RecusaRegra(
-                "tema_parecido",
-                f"A pauta repete o assunto de um vídeo do canal: {qual}. "
-                f"Motivo: {veredito.motivo or 'mesmo assunto'}. Proponha outro assunto.")
+            raise self._recusa_tema_parecido(historico, veredito)
         travas = self._travas(historico)
         if modo == "gerar":
             trava = conferir_travas(travas, eixo=eixo, autores={}, familia=familia)
@@ -864,26 +872,25 @@ class PlanoMente:
         self, *, origem: str, tema: str, titulo: str, promessa: str, angulo: str, evidencia: dict,
         verificacao: Verificacao, com_teto: bool,
     ) -> str:
-        """Grava a indicação com a verificação desta execução; os tetos são conferidos na transação que insere."""
-        try:
-            with self.db.transaction(immediate=True) as conn:
-                if com_teto:
-                    abertas = IndicacoesRepository.contar_abertas(self.canal, ORIGENS_COM_TETO, conn=conn)
-                    if abertas >= self.settings.mente_canal_max_indicacoes_abertas:
-                        raise RecusaRegra(
-                            "limite_indicacoes_abertas",
-                            f"O quadro já tem {abertas} indicações abertas dos agentes; deixe o criador e o "
-                            "Produtor esvaziá-lo antes de indicar mais.")
-                iid = self.indicacoes.criar(
-                    self.canal, origem=origem, tema=tema, titulo=titulo or verificacao.titulo,
-                    promessa=promessa or verificacao.promessa, angulo=angulo, evidencia=evidencia,
-                    verificacao=self._verificacao_gravavel(verificacao),
-                    novidade=self._novidade_gravavel(verificacao), eixo=verificacao.eixo,
-                    familia=verificacao.familia, sessao_id=self.sessao_id, agente=self.tipo_sessao,
-                    agora=self.agora(), conn=conn)
-        except IndicacaoDuplicada as erro:
-            raise RecusaRegra(
-                "indicacao_duplicada", f"Este tema já está aberto no quadro (indicação {erro.existente}).") from None
+        """Grava a indicação com a verificação desta execução; os tetos são conferidos na transação que insere.
+
+        Tema já aberto no quadro levanta `IndicacaoDuplicada` (com o id da existente).
+        """
+        with self.db.transaction(immediate=True) as conn:
+            if com_teto:
+                abertas = IndicacoesRepository.contar_abertas(self.canal, ORIGENS_COM_TETO, conn=conn)
+                if abertas >= self.settings.mente_canal_max_indicacoes_abertas:
+                    raise RecusaRegra(
+                        "limite_indicacoes_abertas",
+                        f"O quadro já tem {abertas} indicações abertas dos agentes; deixe o criador e o "
+                        "Produtor esvaziá-lo antes de indicar mais.")
+            iid = self.indicacoes.criar(
+                self.canal, origem=origem, tema=tema, titulo=titulo or verificacao.titulo,
+                promessa=promessa or verificacao.promessa, angulo=angulo, evidencia=evidencia,
+                verificacao=self._verificacao_gravavel(verificacao),
+                novidade=self._novidade_gravavel(verificacao), eixo=verificacao.eixo,
+                familia=verificacao.familia, sessao_id=self.sessao_id, agente=self.tipo_sessao,
+                agora=self.agora(), conn=conn)
         if verificacao.julgada:
             self._indicacoes_julgadas.add(iid)
         if com_teto:
@@ -998,9 +1005,13 @@ class PlanoMente:
             raise RecusaRegra(
                 "limite_indicacoes_rodada",
                 f"Já foram {teto} indicações nesta execução. Pare de indicar e relate ao criador.")
-        iid = self._criar_indicacao(
-            origem=e.origem, tema=e.tema, titulo=e.titulo, promessa=e.promessa, angulo=e.angulo,
-            evidencia=evidencia, verificacao=verificacao, com_teto=com_teto)
+        try:
+            iid = self._criar_indicacao(
+                origem=e.origem, tema=e.tema, titulo=e.titulo, promessa=e.promessa, angulo=e.angulo,
+                evidencia=evidencia, verificacao=verificacao, com_teto=com_teto)
+        except IndicacaoDuplicada as erro:
+            raise RecusaRegra(
+                "indicacao_duplicada", f"Este tema já está aberto no quadro (indicação {erro.existente}).") from None
         gravada = self._verificacao_gravavel(verificacao)
         # Rodízio e família nunca reprovam: a trava só diz se o Produtor poderia usá-la agora.
         trava = self.trava_da_indicacao(
@@ -1017,12 +1028,133 @@ class PlanoMente:
         }
 
     # --- vídeo longo ----------------------------------------------------------
+    def _indicacao_disponivel(self, indicacao_id: str) -> dict:
+        """A indicação aberta deste canal, ainda no prazo; a vencida fecha `vencida` aqui mesmo."""
+        ind = self.indicacoes.obter(self.canal, indicacao_id)
+        if ind is None or ind["estado"] != "aberta":
+            raise RecusaRegra("indicacao_indisponivel",
+                              "Esta indicação não está aberta no quadro deste canal; escolha outra.")
+        pedido = ind["pedido_sessao_id"]
+        if pedido is not None and pedido != self.sessao_id:
+            raise RecusaRegra("indicacao_do_pedido",
+                              "Esta indicação é do pedido de vídeo de outra sessão; escolha outra.")
+        if not dentro_do_prazo(_instante_de(ind["criada_em"]), self.agora(),
+                               self.settings.mente_canal_validade_indicacao_dias):
+            self.indicacoes.fechar(self.canal, ind["id"], "vencida", codigo="vencida", motivo=None,
+                                   agora=self.agora())
+            raise RecusaRegra("indicacao_indisponivel",
+                              "Esta indicação venceu no quadro (30 dias sem uso); escolha outra.")
+        return ind
+
+    def _evidencia_implicita(self, origem: str, v: Verificacao) -> dict:
+        """A evidência da indicação que o próprio `gerar_video` cria: a reserva e a conversa."""
+        demanda = None
+        if v.demanda is not None:
+            demanda = {k: v.demanda[k] for k in ("termo", "estado", "demanda", "concorrencia") if k in v.demanda}
+        conversa = self.sessao_id if origem == "criador" and self.tipo_sessao in ("conversa", None) else None
+        return {"licoes": [], "videos": [], "dado_canal": None, "ideia_board": None, "demanda": demanda,
+                "pedido": None, "conversa": conversa}
+
+    def _indicacao_implicita(self, e: NovaPautaMente, registro: Verificacao) -> tuple[dict, bool]:
+        """Cria a indicação da pauta sem indicação, ou usa a aberta do mesmo tema; diz se acabou de criar."""
+        for _ in range(2):
+            try:
+                iid = self._criar_indicacao(
+                    origem=e.origem, tema=e.tema, titulo=e.titulo, promessa=e.promessa, angulo="",
+                    evidencia=self._evidencia_implicita(e.origem, registro), verificacao=registro,
+                    com_teto=False)
+            except IndicacaoDuplicada as erro:
+                existente = self.indicacoes.obter(self.canal, erro.existente)
+                if existente is not None and existente["estado"] == "aberta" and not dentro_do_prazo(
+                        _instante_de(existente["criada_em"]), self.agora(),
+                        self.settings.mente_canal_validade_indicacao_dias):
+                    # A aberta do mesmo tema venceu sem ser varrida: fecha e cria a nova.
+                    self.indicacoes.fechar(self.canal, existente["id"], "vencida", codigo="vencida",
+                                           motivo=None, agora=self.agora())
+                    continue
+                return self._indicacao_disponivel(erro.existente), False
+            log.info("mente_canal_indicacao_implicita", canal=self.canal, sessao_id=self.sessao_id,
+                     indicacao_id=iid, origem=e.origem, agente=self.tipo_sessao)
+            return self._indicacao_disponivel(iid), True
+        raise RecusaRegra("indicacao_indisponivel", "O tema não pôde ser aberto no quadro; tente de novo.")
+
+    def _rejulgar(self, ind: dict) -> None:
+        """Juiz de novidade sobre a indicação verificada em outra execução, fora da transação da run."""
+        self._limite_julgamentos()
+        historico = self._historico_rotulado()
+        veredito = self._julgar_novidade(
+            PautaCandidata(tema=ind["tema"], titulo=ind["titulo"], promessa=ind["promessa"]), historico)
+        if veredito is None:
+            return  # juiz que falha: seguem o eixo e a família gravados
+        agora = self.agora()
+        v = Verificacao(eixo=veredito.eixo, familia=veredito.familia, autores={}, julgada=True,
+                        motivo=veredito.motivo, passagens=[], tema=ind["tema"], julgada_em=agora)
+        if veredito.mesmo_assunto_de is not None:
+            self._gravar_tema_parecido(ind, v, veredito, "gerar")
+            raise self._recusa_tema_parecido(historico, veredito)
+        if not self.indicacoes.atualizar_novidade(self.canal, ind["id"], eixo=v.eixo, familia=v.familia,
+                                                  novidade=self._novidade_gravavel(v), agora=agora):
+            raise RecusaRegra("indicacao_indisponivel", "A indicação saiu do quadro; escolha outra.")
+        self._indicacoes_julgadas.add(ind["id"])
+
+    def _indicacao_para_gerar(self, e: NovaPautaMente) -> tuple[dict, Verificacao | None, bool]:
+        """A indicação que o vídeo consome, conferida fora da transação da run.
+
+        Devolve a indicação relida (com a verificação desta execução já gravada nela), o registro de
+        `verificar_tema` desta execução (ou `None`) e se a novidade foi julgada nesta execução. Sem
+        registro, a verificação gravada tem de ter menos de 7 dias e a novidade é julgada de novo.
+        """
+        if e.indicacao_id is not None:
+            ind = self._indicacao_disponivel(e.indicacao_id)
+            if ind["verificacao"] is None:
+                raise RecusaRegra(
+                    "tema_nao_verificado",
+                    "Esta indicação ainda não foi verificada: chame verificar_tema com indicacao_id antes.")
+            if chave_do_tema(ind["tema"]) != chave_do_tema(e.tema):
+                raise RecusaRegra("tema_diferente_da_indicacao",
+                                  f"A indicação é sobre '{ind['tema']}'; gere com esse tema exato.")
+            registro = self._verificados.get(chave_do_tema(ind["tema"]))
+            criada = False
+        else:
+            # Compatibilidade: sem indicação, a pauta nasce de uma verificação desta execução.
+            registro = self._verificados.get(self._normalizar(e.tema))
+            if registro is None:
+                raise RecusaRegra(
+                    "tema_nao_verificado",
+                    "Chame verificar_tema com este tema exato antes de gerar; o acervo precisa sustentá-lo.")
+            if e.origem not in origens_implicitas(self.tipo_sessao):
+                raise RecusaRegra(
+                    "indicacao_obrigatoria",
+                    f"A origem '{e.origem}' só gera por uma indicação do quadro: informe indicacao_id "
+                    "(listar_indicacoes).")
+            ind, criada = self._indicacao_implicita(e, registro)
+        if registro is not None:
+            if not criada:
+                # A verificação desta execução vai para a indicação; título e promessa ficam os dela.
+                gravar = replace(registro, tema=ind["tema"], titulo=ind["titulo"] or registro.titulo,
+                                 promessa=ind["promessa"] or registro.promessa)
+                if not self._gravar_reverificacao(ind, gravar, registro.julgada):
+                    raise RecusaRegra("indicacao_indisponivel", "A indicação saiu do quadro; escolha outra.")
+        else:
+            if not dentro_do_prazo(_instante_de(ind["verificada_em"]), self.agora(),
+                                   self.settings.mente_canal_validade_verificacao_dias):
+                raise RecusaRegra(
+                    "verificacao_vencida",
+                    "A verificação desta indicação tem mais de 7 dias: chame verificar_tema com "
+                    "indicacao_id e o tema dela antes de gerar.")
+            if ind["id"] not in self._indicacoes_julgadas:
+                self._rejulgar(ind)
+        atual = self.indicacoes.obter(self.canal, ind["id"])
+        if atual is None or atual["estado"] != "aberta":
+            raise RecusaRegra("indicacao_indisponivel", "A indicação saiu do quadro; escolha outra.")
+        return atual, registro, atual["id"] in self._indicacoes_julgadas
+
     def gerar_video(self, e: NovaPautaMente) -> dict:
         self._conferir_limite()
         fluxo = FluxosGeracaoRepository(self.db).obter(e.fluxo_id, canal_id=self.canal)
         if fluxo is None:
             raise RecusaRegra("fluxo_desconhecido", f"Fluxo '{e.fluxo_id}' não existe neste canal.")
-        licoes = set(e.licoes)
+        licoes = list(dict.fromkeys(e.licoes))
         if licoes:
             marcas = ",".join("?" * len(licoes))
             with self.db.connection() as conn:
@@ -1032,36 +1164,45 @@ class PlanoMente:
                 ).fetchall()
             if len(achadas) != len(licoes):
                 raise RecusaRegra("licao_desconhecida", "Alguma lição citada não existe neste canal.")
-        verificacao = self._verificados.get(self._normalizar(e.tema))
-        if verificacao is None:
-            raise RecusaRegra(
-                "tema_nao_verificado",
-                "Chame verificar_tema com este tema exato antes de gerar; o acervo precisa sustentá-lo.")
+        ind, _registro, julgada = self._indicacao_para_gerar(e)
+        iid = ind["id"]
         pauta = e.pauta()
-        novidade = "julgada" if verificacao.julgada else "nao_julgada"
-        variedade = {
-            "eixo": verificacao.eixo, "familia": verificacao.familia, "autores": verificacao.autores,
-            "autores_principais": sorted(autores_principais(verificacao.autores)), "origem": e.origem,
-            "novidade": novidade, "motivo": verificacao.motivo,
-            "passagens": [p.model_dump() for p in verificacao.passagens],
-        }
+        novidade = "julgada" if julgada else "nao_julgada"
         estudos = EstudosRepository(self.db)
-        criada: dict[str, str] = {}
+        criada: dict = {}
+        validade = self.settings.mente_canal_validade_indicacao_dias
 
         def criar_run(conn, aprovacao_id: str) -> str:
+            # A indicação relida na transação: o criador pode tê-la descartado depois da conferência.
+            atual = self.indicacoes.obter(self.canal, iid, conn=conn)
+            if atual is None or atual["estado"] != "aberta":
+                raise RecusaRegra("indicacao_indisponivel",
+                                  "A indicação saiu do quadro antes de o vídeo ser criado; escolha outra.")
+            if not dentro_do_prazo(_instante_de(atual["criada_em"]), self.agora(), validade):
+                criada["vencida"] = True  # fechada depois da transação, que esta recusa desfaz
+                raise RecusaRegra("indicacao_indisponivel", "Esta indicação venceu no quadro; escolha outra.")
             self._conferir_pedido_unico(conn)
             self._conferir_limite(conn)
             # Rodízio reconferido na transação que cria a run; sem rotular (nada de modelo aqui).
             travas = self._travas(self._historico(conn))
-            trava = conferir_travas(travas, eixo=verificacao.eixo, autores=verificacao.autores,
-                                    familia=verificacao.familia)
+            trava = self.trava_da_indicacao(atual, travas)
             if trava is not None:
                 raise _recusa_de_trava(travas, *trava)
-            # O estado do rodízio no momento da escolha, para "Por que este vídeo".
-            variedade["travas"] = {
-                "eixos_travados": sorted(travas.eixos_travados),
-                "autores_travados": sorted(travas.autores_travados),
-                "familias_recentes": list(travas.familias_recentes),
+            # As sementes são as passagens gravadas sem as de autores travados agora (R9).
+            sementes = self._sementes(atual, travas)
+            autores = contar_autores(sementes)
+            eixo, familia, origem = atual["eixo"] or "sem_eixo", atual["familia"], atual["origem"]
+            variedade = {
+                "eixo": eixo, "familia": familia, "autores": autores,
+                "autores_principais": sorted(autores_principais(autores)), "origem": origem,
+                "novidade": novidade, "motivo": (atual["novidade"] or {}).get("motivo") or "",
+                "passagens": [p.model_dump() for p in sementes], "indicacao_id": iid,
+                # O estado do rodízio no momento da escolha, para "Por que este vídeo".
+                "travas": {
+                    "eixos_travados": sorted(travas.eixos_travados),
+                    "autores_travados": sorted(travas.autores_travados),
+                    "familias_recentes": list(travas.familias_recentes),
+                },
             }
             _, run = ControlPlaneService.enfileirar(
                 conn, tema=pauta.tema, tese=pauta.promessa, priority=50,
@@ -1069,14 +1210,27 @@ class PlanoMente:
                                  "variedade": variedade},
                 workflow_version=self.workflow_version, git_commit=self.git_commit, canal_id=self.canal,
             )
-            if verificacao.familia is not None:
-                FamiliasRepository(self.db).gravar(self.canal, {run.id: verificacao.familia}, conn=conn)
-            for licao_id in licoes:
-                estudos.registrar_aplicacao(self.canal, licao_id, {
-                    "tipo": "video", "run_id": run.id, "sessao_id": self.sessao_id,
-                    "em": self.agora().isoformat(),
-                }, conn=conn)
-            criada["run_id"] = run.id
+            if not IndicacoesRepository.marcar_usada(conn, self.canal, iid, run.id, self.agora()):
+                raise RecusaRegra("indicacao_indisponivel", "A indicação saiu do quadro; escolha outra.")
+            if familia is not None:
+                FamiliasRepository(self.db).gravar(self.canal, {run.id: familia}, conn=conn)
+            # As lições da pauta e as da evidência da indicação, sem repetir; a da evidência que
+            # sumiu do canal fica de fora (KeyError aqui viraria `sem_acesso`).
+            da_evidencia = [i for i in (atual["evidencia"] or {}).get("licoes", [])
+                            if isinstance(i, int) and not isinstance(i, bool)]
+            aplicar = list(dict.fromkeys([*licoes, *da_evidencia]))
+            if aplicar:
+                existentes = {r[0] for r in conn.execute(
+                    f"SELECT id FROM mente_canal_licoes WHERE canal_id=? AND id IN ({','.join('?' * len(aplicar))})",
+                    [self.canal, *aplicar]).fetchall()}
+                for licao_id in aplicar:
+                    if licao_id not in existentes:
+                        continue
+                    estudos.registrar_aplicacao(self.canal, licao_id, {
+                        "tipo": "video", "run_id": run.id, "sessao_id": self.sessao_id,
+                        "indicacao_id": iid, "em": self.agora().isoformat(),
+                    }, conn=conn)
+            criada.update(run_id=run.id, eixo=eixo, familia=familia, origem=origem)
             return run.id
 
         try:
@@ -1084,16 +1238,22 @@ class PlanoMente:
                 self.db, self.dono, self.canal, pauta, fluxo.id, self.sessao_id, criar_run)
         except KeyError:
             raise RecusaRegra("sem_acesso", "O dono da Mente não tem acesso a este canal.") from None
+        except RecusaRegra:
+            if criada.get("vencida"):
+                self.indicacoes.fechar(self.canal, iid, "vencida", codigo="vencida", motivo=None,
+                                       agora=self.agora())
+            raise
         linha = ExperimentosRepository(self.db).versao(self.canal, fluxo.id, fluxo.versao)
         estado = linha["estado"] if linha else "experimental"
         log.info("mente_canal_video_gerado", canal=self.canal, run_id=criada["run_id"], fluxo=fluxo.id,
-                 versao=fluxo.versao, estado_fluxo=estado, eixo=verificacao.eixo,
-                 familia=verificacao.familia, novidade=novidade, origem=e.origem)
+                 versao=fluxo.versao, estado_fluxo=estado, eixo=criada["eixo"], familia=criada["familia"],
+                 novidade=novidade, origem=criada["origem"], indicacao_id=iid)
         return {
             "run_id": criada["run_id"], "aprovacao_id": aprovacao["id"], "fluxo_id": fluxo.id,
             "versao": fluxo.versao, "estado_fluxo": estado,
             "publicacao": "automatica" if estado == "aprovado" else "requer_aprovacao",
-            "eixo": verificacao.eixo, "familia": verificacao.familia, "novidade": novidade,
+            "eixo": criada["eixo"], "familia": criada["familia"], "novidade": novidade,
+            "indicacao_id": iid, "origem": criada["origem"],
         }
 
     # --- Shorts derivados -------------------------------------------------------

@@ -60,6 +60,19 @@ def test_nova_pauta_mente_valida():
     assert (p.tema, p.promessa, p.blocos, p.titulo, p.pergunta) == ("Tema", "Promessa", ["a"], "T", "?")
 
 
+def test_nova_pauta_exige_indicacao_ou_origem():
+    sem = {k: v for k, v in _pauta().items() if k != "origem"}
+    with pytest.raises(ValidationError):
+        NovaPautaMente(**sem)
+    com_indicacao = NovaPautaMente(**sem, indicacao_id="a" * 32)
+    assert com_indicacao.origem is None and com_indicacao.indicacao_id == "a" * 32
+    assert NovaPautaMente(**_pauta()).indicacao_id is None
+    with pytest.raises(ValidationError):
+        NovaPautaMente(**sem, indicacao_id="nao-e-hex")
+    # a indicação não vai para a pauta, como a origem
+    assert "indicacao_id" not in com_indicacao.pauta().model_dump()
+
+
 def test_agendar_exige_fuso():
     with pytest.raises(ValidationError):
         AgendarPublicacao(run_id="r1", publicar_em="2026-12-01T10:00:00")

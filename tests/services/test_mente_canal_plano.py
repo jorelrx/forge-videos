@@ -1378,11 +1378,13 @@ def test_snapshot_leva_variedade_e_passagens(db, settings, falsos):
     assert r["variedade"] == {"eixo": "estoicismo", "familia": "morte e finitude",
                               "autores_principais": ["Seneca"], "julgada": True, "liberada": True,
                               "trava": None, "modo": "gerar"}
-    g = plano.gerar_video(_pauta(origem="estudo"))
+    g = plano.gerar_video(_pauta())
     assert (g["eixo"], g["familia"], g["novidade"]) == ("estoicismo", "morte e finitude", "julgada")
+    assert g["origem"] == "reserva_acervo" and g["indicacao_id"]
     assert _snapshot(db, g["run_id"])["variedade"] == {
         "eixo": "estoicismo", "familia": "morte e finitude", "autores": {"Seneca": 2, "Epictetus": 1},
-        "autores_principais": ["Seneca"], "origem": "estudo", "novidade": "julgada",
+        "autores_principais": ["Seneca"], "origem": "reserva_acervo", "novidade": "julgada",
+        "indicacao_id": g["indicacao_id"],
         "motivo": "assunto novo", "passagens": [p.model_dump() for p in falsos.padrao],
         "travas": {"eixos_travados": [], "autores_travados": [], "familias_recentes": []},
     }
@@ -1718,7 +1720,7 @@ from forge.repositories.mente_canal_indicacoes import IndicacoesRepository  # no
 
 
 def _indicacao(db, *, tema="Tema", origem="estudo", verificada_dias=None, pedido=None, eixo="estoicismo",
-               familia="lazer", passagens=None, novidade=None):
+               familia="lazer", passagens=None, novidade=None, evidencia=None):
     """Indicação gravada pelo repositório; `verificada_dias=None` é a nunca verificada (a do pedido)."""
     verificacao = None
     if verificada_dias is not None:
@@ -1728,7 +1730,7 @@ def _indicacao(db, *, tema="Tema", origem="estudo", verificada_dias=None, pedido
             "verificada_em": (AGORA - timedelta(days=verificada_dias)).isoformat(),
         }
     return IndicacoesRepository(db).criar(
-        C, origem=origem, tema=tema, evidencia={}, verificacao=verificacao, novidade=novidade, eixo=eixo,
+        C, origem=origem, tema=tema, evidencia=evidencia or {}, verificacao=verificacao, novidade=novidade, eixo=eixo,
         familia=familia, sessao_id="s1", agente="estudos", pedido_sessao_id=pedido,
         agora=AGORA - timedelta(days=verificada_dias or 0))
 
@@ -2289,3 +2291,346 @@ def test_manter_quadro_vence_e_fecha_pedidos_orfaos(db, settings, falsos):
     assert _obter(db, viva)["estado"] == "aberta"
     o = _obter(db, orfa)
     assert o["estado"] == "reprovada" and o["motivo_codigo"] == "pedido_encerrado"
+
+
+# --- gerar_video consome uma indicação ------------------------------------------------------
+LIVRES = [_autor(i, "Livre") for i in range(3)]
+
+
+def _sessao(db, sessao_id, tipo="produtor"):
+    with db.transaction(immediate=True) as conn:
+        conn.execute(
+            "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
+            "VALUES (?, ?, ?, 'concluida', 'm', 'x')", (sessao_id, C, tipo))  # só s1 em andamento
+
+
+def _produtor(db, settings, falsos, **kw):
+    _sessao(db, kw.setdefault("sessao_id", "s2"), kw.get("tipo_sessao", "produtor"))
+    kw.setdefault("tipo_sessao", "produtor")
+    return _plano(db, settings, falsos, verificar=False, **kw)
+
+
+def _julgada(motivo="antigo"):
+    return {"julgada": True, "motivo": motivo, "mesmo_assunto_de": None,
+            "julgada_em": (AGORA - timedelta(days=1)).isoformat(), "sessao_id": "s1"}
+
+
+def _runs(db):
+    with db.connection() as conn:
+        return (conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0],
+                conn.execute("SELECT COUNT(*) FROM aprovacoes_pauta").fetchone()[0])
+
+
+def _indicada_pelo_estudos(db, settings, falsos):
+    """Plano A (Estudos) verifica e indica o tema; devolve o id da indicação."""
+    _estudar(db)
+    falsos.padrao = list(LIVRES)
+    a = _estudos(db, settings, falsos)
+    return _indicar(a)["indicacao_id"]
+
+
+def test_gerar_com_indicacao_de_outra_execucao(db, settings, falsos):
+    iid = _indicada_pelo_estudos(db, settings, falsos)
+    assert len(falsos.julgamentos_novidade) == 1
+    b = _produtor(db, settings, falsos)
+    g = b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert g["indicacao_id"] == iid and g["origem"] == "estudo" and g["novidade"] == "julgada"
+    ind = _obter(db, iid)
+    assert ind["estado"] == "usada" and ind["run_id"] == g["run_id"]
+    variedade = _snapshot(db, g["run_id"])["variedade"]
+    assert variedade["indicacao_id"] == iid and variedade["origem"] == "estudo"
+    assert variedade["passagens"] == [p.model_dump() for p in LIVRES] and variedade["autores"] == {"Livre": 3}
+    assert len(falsos.julgamentos_novidade) == 2 and b._verificacoes == 0 and b._julgamentos == 1
+    assert falsos.julgamentos_novidade[1][0].tema == "Tema"
+    assert iid in b._indicacoes_julgadas
+
+
+def test_gerar_rejulga_e_reprova_o_mesmo_assunto(db, settings, falsos):
+    iid = _indicada_pelo_estudos(db, settings, falsos)
+    rid = _hist(db, eixo="estoicismo", titulo="O mesmo assunto")
+    falsos.novidade = _veredito(mesmo=rid, motivo="mesmo assunto")
+    b = _produtor(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "tema_parecido" and "O mesmo assunto" in str(e.value)
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "tema_parecido"
+    assert ind["novidade"]["mesmo_assunto_de"] == rid
+    assert _runs(db) == (1, 0)
+
+
+def test_rejulgamento_que_falha_segue_sem_julgar(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES, familia="lazer", novidade=_julgada())
+    falsos.novidade = _veredito(familia="outra")
+    falsos.novidade_erro = RuntimeError("modelo fora")
+    b = _produtor(db, settings, falsos)
+    g = b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert g["novidade"] == "nao_julgada" and g["familia"] == "lazer" and g["eixo"] == "estoicismo"
+    assert len(falsos.julgamentos_novidade) == 2 and iid not in b._indicacoes_julgadas
+    variedade = _snapshot(db, g["run_id"])["variedade"]
+    assert variedade["novidade"] == "nao_julgada" and variedade["familia"] == "lazer"
+    assert FamiliasRepository(db).familias(C)[g["run_id"]] == "lazer"
+    # a família gravada segura a trava: outra indicação da mesma família agora é recusada
+    outra = _indicacao(db, tema="Outro", verificada_dias=1, passagens=LIVRES, familia="lazer",
+                       eixo="niilismo-absurdo", novidade=_julgada())
+    with pytest.raises(RecusaRegra) as e:
+        _produtor(db, settings, falsos, sessao_id="s3").gerar_video(_pauta(tema="Outro", indicacao_id=outra))
+    assert e.value.codigo == "familia_repetida"
+    assert _obter(db, outra)["estado"] == "aberta"
+
+
+def test_rejulgamento_atualiza_a_familia_e_a_trava_usa_a_nova(db, settings, falsos):
+    iid = _indicada_pelo_estudos(db, settings, falsos)  # família "lazer"
+    _hist(db, eixo="niilismo-absurdo", familia="trabalho", dias=1)
+    falsos.novidade = _veredito(eixo="autoconhecimento", familia="trabalho", motivo="novo")
+    b = _produtor(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "familia_repetida"
+    ind = _obter(db, iid)
+    assert ind["estado"] == "aberta" and ind["familia"] == "trabalho" and ind["eixo"] == "autoconhecimento"
+    assert ind["novidade"]["motivo"] == "novo" and ind["novidade"]["sessao_id"] == "s2"
+    assert _runs(db) == (1, 0)
+
+
+def test_rejulgamento_rotula_o_longo_novo_do_criador(db, settings, falsos):
+    iid = _indicada_pelo_estudos(db, settings, falsos)
+    novo = _hist(db, eixo="niilismo-absurdo", dias=1)  # longo do criador, ainda sem família
+    falsos.rotulos = lambda itens, familias: {i.chave: "trabalho" for i in itens}
+    vistos = []
+
+    def juiz(candidata, historico, janela):
+        vistos.append(len(falsos.rotulagens))
+        return VereditoNovidade(eixo="autoconhecimento", familia="trabalho", motivo="m")
+
+    falsos.novidade = juiz
+    b = _produtor(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "familia_repetida"
+    assert vistos == [1] and [i.chave for i in falsos.rotulagens[0][0]] == [novo]
+    assert FamiliasRepository(db).familias(C)[novo] == "trabalho"
+
+
+def test_verificado_nesta_execucao_nao_rejulga(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES, novidade=_julgada())
+    falsos.padrao = list(LIVRES)
+    falsos.novidade = _veredito()
+    falsos.novidade_erro = RuntimeError("modelo fora")
+    b = _produtor(db, settings, falsos)
+    _verificar(b, eixo="niilismo-absurdo")
+    g = b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert len(falsos.julgamentos_novidade) == 2  # só os da verificação
+    assert g["novidade"] == "nao_julgada"
+    # o juiz que falhou não apaga o veredicto gravado; a verificação nova vai para a indicação
+    ind = _obter(db, iid)
+    assert ind["estado"] == "usada" and ind["familia"] == "lazer" and ind["novidade"] == _julgada()
+    assert datetime.fromisoformat(ind["verificada_em"]) == AGORA
+
+
+def test_reserva_implicita_travada_na_transacao_fica_aberta(db, settings, falsos):
+    _hist(db, eixo="estoicismo", dias=2)
+    plano = _produtor(db, settings, falsos)
+    assert _verificar(plano, eixo="estoicismo")["variedade"]["liberada"] is True
+    _hist(db, eixo="estoicismo", dias=1, status="queued")
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "eixo_repetido"
+    [linha] = _quadro(db)
+    assert linha["estado"] == "aberta" and linha["origem"] == "reserva_acervo"
+    assert _runs(db) == (2, 0)
+
+
+def test_sem_verificacao_vem_antes_da_origem(db, settings, falsos):
+    plano = _produtor(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(origem="criador"))
+    assert e.value.codigo == "tema_nao_verificado"
+    assert _quadro(db) == []
+
+
+def test_verificacao_vencida_recusa_e_reverificar_libera(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=8, passagens=LIVRES)
+    falsos.padrao = list(LIVRES)
+    b = _produtor(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "verificacao_vencida" and _obter(db, iid)["estado"] == "aberta"
+    _verificar(b, indicacao_id=iid, eixo="niilismo-absurdo")
+    g = b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert _obter(db, iid)["run_id"] == g["run_id"]
+
+
+def test_indicacao_nunca_verificada_recusa_tema_nao_verificado(db, settings, falsos):
+    iid = _indicacao(db, origem="criador")
+    with pytest.raises(RecusaRegra) as e:
+        _produtor(db, settings, falsos).gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "tema_nao_verificado"
+
+
+def test_indicacao_com_tema_diferente_recusa(db, settings, falsos):
+    iid = _indicacao(db, tema="Outro assunto", verificada_dias=1, passagens=LIVRES)
+    with pytest.raises(RecusaRegra) as e:
+        _produtor(db, settings, falsos).gerar_video(_pauta(indicacao_id=iid))
+    assert e.value.codigo == "tema_diferente_da_indicacao"
+    assert _obter(db, iid)["estado"] == "aberta"
+
+
+def test_indicacao_fechada_ou_de_outro_canal_recusa(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES)
+    IndicacoesRepository(db).descartar(C, iid, CONTA, None, AGORA)
+    b = _produtor(db, settings, falsos)
+    for alvo in (iid, "f" * 32):
+        with pytest.raises(RecusaRegra) as e:
+            b.gerar_video(_pauta(origem=None, indicacao_id=alvo))
+        assert e.value.codigo == "indicacao_indisponivel"
+
+
+def test_limite_de_julgamentos_no_rejulgamento(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_julgamentos": 1})
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES)
+    falsos.novidade = _veredito()
+    b = _produtor(db, settings, falsos)
+    b._julgamentos = 1
+    with pytest.raises(RecusaRegra) as e:
+        b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "limite_julgamentos" and falsos.julgamentos_novidade == []
+
+
+def test_estudo_sem_indicacao_e_obrigatoria(db, settings, falsos):
+    with pytest.raises(RecusaRegra) as e:
+        _plano(db, settings, falsos).gerar_video(_pauta(origem="estudo"))
+    assert e.value.codigo == "indicacao_obrigatoria" and _quadro(db) == []
+
+
+def test_reserva_sem_indicacao_cria_a_implicita(db, settings, falsos):
+    plano = _produtor(db, settings, falsos)
+    _verificar(plano)
+    g = plano.gerar_video(_pauta())
+    [linha] = _quadro(db)
+    assert linha["id"] == g["indicacao_id"] and linha["estado"] == "usada" and linha["run_id"] == g["run_id"]
+    assert linha["origem"] == "reserva_acervo" and linha["agente"] == "produtor" and linha["sessao_id"] == "s2"
+    assert len(linha["verificacao"]["passagens"]) == 3
+
+
+def test_implicita_usa_a_aberta_do_mesmo_tema(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES, eixo="estoicismo", familia="lazer")
+    with db.transaction(immediate=True) as c:
+        c.execute("UPDATE mente_canal_indicacoes SET titulo='Do Estudos' WHERE id=?", (iid,))
+    plano = _produtor(db, settings, falsos)
+    _verificar(plano, tema="  TEMA ")
+    g = plano.gerar_video(_pauta())
+    assert g["indicacao_id"] == iid and g["origem"] == "estudo"
+    [linha] = _quadro(db)
+    assert linha["estado"] == "usada" and linha["titulo"] == "Do Estudos"
+    assert _snapshot(db, g["run_id"])["variedade"]["origem"] == "estudo"
+
+
+def test_conversa_gera_com_origem_criador_implicita(db, settings, falsos):
+    _sessao(db, "conv", "conversa")
+    plano = _plano(db, settings, falsos, sessao_id="conv", tipo_sessao="conversa")
+    g = plano.gerar_video(_pauta(origem="criador"))
+    linha = _obter(db, g["indicacao_id"])
+    assert linha["origem"] == "criador" and linha["estado"] == "usada"
+    assert linha["evidencia"]["conversa"] == "conv"
+    assert _snapshot(db, g["run_id"])["variedade"]["origem"] == "criador"
+
+
+def test_produtor_nao_gera_criador_implicito(db, settings, falsos):
+    plano = _produtor(db, settings, falsos)
+    _verificar(plano)
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(origem="criador"))
+    assert e.value.codigo == "indicacao_obrigatoria" and _quadro(db) == []
+
+
+def test_descarte_entre_a_conferencia_e_a_transacao(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES)
+    b = _produtor(db, settings, falsos)
+    original = b._indicacao_para_gerar
+
+    def e_descarta(e):
+        resultado = original(e)
+        IndicacoesRepository(db).descartar(C, iid, CONTA, "mudei de ideia", AGORA)
+        return resultado
+
+    b._indicacao_para_gerar = e_descarta
+    with pytest.raises(RecusaRegra) as e:
+        b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "indicacao_indisponivel"
+    assert _runs(db) == (0, 0) and _obter(db, iid)["estado"] == "descartada"
+
+
+def test_indicacao_vencida_na_transacao(db, settings, falsos):
+    iid = _aberta(db, tema="Tema", dias=30, passagens=LIVRES)
+    with pytest.raises(RecusaRegra) as e:
+        _produtor(db, settings, falsos).gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "indicacao_indisponivel"
+    assert _obter(db, iid)["estado"] == "vencida" and _runs(db) == (0, 0)
+    # vencida entre a conferência e a transação: a transação recusa e a linha fecha depois
+    outra = _aberta(db, tema="Outro", dias=29, passagens=LIVRES)
+    b = _produtor(db, settings, falsos, sessao_id="s3")
+    original = b._indicacao_para_gerar
+
+    def envelhece(e):
+        resultado = original(e)
+        with db.transaction(immediate=True) as c:
+            c.execute("UPDATE mente_canal_indicacoes SET criada_em=? WHERE id=?",
+                      ((AGORA - timedelta(days=31)).isoformat(timespec="microseconds"), outra))
+        return resultado
+
+    b._indicacao_para_gerar = envelhece
+    with pytest.raises(RecusaRegra) as e:
+        b.gerar_video(_pauta(tema="Outro", indicacao_id=outra))
+    assert e.value.codigo == "indicacao_indisponivel"
+    assert _obter(db, outra)["estado"] == "vencida" and _runs(db) == (0, 0)
+
+
+def test_gerar_semeia_so_as_passagens_liberadas(db, settings, falsos):
+    settings = settings.model_copy(update={"research_min_sources": 2})
+    passagens = [_autor(0, "A"), _autor(1, "B"), _autor(2, "B")]
+    iid = _indicacao(db, verificada_dias=1, passagens=passagens, eixo="niilismo-absurdo")
+    _hist(db, autores={"A": 3}, dias=2)  # A trava depois de indicar
+    _hist(db, autores={"A": 3}, dias=1)
+    g = _produtor(db, settings, falsos).gerar_video(_pauta(origem=None, indicacao_id=iid))
+    variedade = _snapshot(db, g["run_id"])["variedade"]
+    assert variedade["passagens"] == [p.model_dump() for p in passagens[1:]]
+    assert variedade["autores"] == {"B": 2} and variedade["autores_principais"] == ["B"]
+    assert variedade["travas"]["autores_travados"] == ["A"]
+
+
+def test_conversa_que_verifica_para_indicar_semeia_filtrado(db, settings, falsos):
+    _epicteto_travado(db)
+    falsos.padrao = [_autor(i, "Epictetus") for i in range(3)] + [_autor(10 + i, "Seneca") for i in range(3)]
+    _sessao(db, "conv", "conversa")
+    plano = _plano(db, settings, falsos, verificar=False, sessao_id="conv", tipo_sessao="conversa")
+    _verificar(plano, eixo="niilismo-absurdo", finalidade="indicar")
+    assert len(plano._verificados["tema"].passagens) == 6  # o registro do modo indicar não filtra
+    g = plano.gerar_video(_pauta())
+    variedade = _snapshot(db, g["run_id"])["variedade"]
+    assert variedade["autores"] == {"Seneca": 3}
+    assert {a for p in variedade["passagens"] for a in p["authors"]} == {"Seneca"}
+
+
+def test_licoes_da_indicacao_ganham_a_aplicacao(db, settings, falsos):
+    da_indicacao, da_pauta = _licao(db), _licao(db)
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES,
+                     evidencia={"licoes": [da_indicacao], "videos": []})
+    b = _produtor(db, settings, falsos)
+    g = b.gerar_video(_pauta(origem=None, indicacao_id=iid, licoes=[da_indicacao, da_pauta]))
+    aplicacoes = {l["id"]: l["aplicacoes"] for l in EstudosRepository(db).licoes(C)}
+    for licao in (da_indicacao, da_pauta):
+        [ap] = aplicacoes[licao]
+        assert ap["tipo"] == "video" and ap["run_id"] == g["run_id"] and ap["indicacao_id"] == iid
+        assert ap["sessao_id"] == "s2"
+
+
+def test_gerar_pela_reserva_com_quadro_cheio(db, settings, falsos):
+    _hist(db, eixo="niilismo-absurdo", familia="lazer", dias=1)
+    for i in range(20):
+        _aberta(db, tema=f"Aberta {i}", eixo="estoicismo", familia="lazer", origem="estudo")
+    assert _quadro_do(db, settings, falsos)["listadas"] == 0  # todas travadas pela família
+    plano = _produtor(db, settings, falsos)
+    _verificar(plano)
+    g = plano.gerar_video(_pauta())
+    assert g["origem"] == "reserva_acervo" and _obter(db, g["indicacao_id"])["estado"] == "usada"

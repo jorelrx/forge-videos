@@ -190,8 +190,12 @@ def test_preparation_accepts_run_created_by_the_mente(tmp_path):
                        sessao_id="s1", pedido=True,
                        executores=ExecutoresMente(gerar_lote=nada, publicar=nada, cancelar_agendamento=nada,
                                                   buscar_acervo=nada, julgar_passagens=nada, livros_acervo=nada))
-    plano._verificados["tema"] = Verificacao(eixo="estoicismo", familia=None, autores={}, julgada=False,
-                                             motivo="", passagens=[])
+    from forge.services.acervo import Passagem
+
+    # Verificação sustentada (o mínimo de fontes): a run semeia a pesquisa com estas passagens.
+    passagens = [Passagem(path=f"l/{i}", book_id=i, book_title="L", authors=["A"], text="t") for i in range(3)]
+    plano._verificados["tema"] = Verificacao(eixo="estoicismo", familia=None, autores={"A": 3}, julgada=False,
+                                             motivo="", passagens=passagens, tema="Tema", aprovadas=passagens)
     r = plano.gerar_video(NovaPautaMente(fluxo_id="padrao", tema="Tema", promessa="P", blocos=["b"],
                                          justificativa="j", origem="reserva_acervo"))
     with db.connection() as conn:

@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from forge.domain.board_criativo import Curto, Obrigatorio, Pauta, Texto
 from forge.domain.fluxo_geracao import FluxoId
@@ -70,11 +70,20 @@ class NovaPautaMente(BaseModel):
     referencias: list[Curto] = Field(default_factory=list, max_length=10)
     justificativa: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     licoes: list[int] = Field(default_factory=list, max_length=10)
-    # De onde veio a pauta; fica no snapshot da run (`variedade.origem`), não na pauta.
-    origem: OrigemPauta
+    # A indicação do quadro que este vídeo consome; a origem passa a ser a dela.
+    indicacao_id: IdIndicacao | None = None
+    # De onde veio a pauta quando não há indicação (a reserva, ou o criador na conversa); fica no
+    # snapshot da run (`variedade.origem`), não na pauta.
+    origem: OrigemPauta | None = None
+
+    @model_validator(mode="after")
+    def _indicacao_ou_origem(self) -> NovaPautaMente:
+        if self.indicacao_id is None and self.origem is None:
+            raise ValueError("informe indicacao_id (a pauta do quadro) ou origem")
+        return self
 
     def pauta(self) -> Pauta:
-        return Pauta(**self.model_dump(exclude={"fluxo_id", "justificativa", "licoes", "origem"}))
+        return Pauta(**self.model_dump(exclude={"fluxo_id", "justificativa", "licoes", "origem", "indicacao_id"}))
 
 
 class AgendarPublicacao(BaseModel):

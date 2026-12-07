@@ -22,7 +22,7 @@ def repo(tmp_path):
 
 def test_versao_19_e_tabelas_novas(repo):
     _, db = repo
-    assert LATEST_SCHEMA_VERSION == 24
+    assert LATEST_SCHEMA_VERSION == 25
     with db.connection() as conn:
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         colunas = {r[1] for r in conn.execute("PRAGMA table_info(mente_canal_janelas)")}

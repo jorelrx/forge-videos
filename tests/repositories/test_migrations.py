@@ -211,7 +211,13 @@ def test_v21_cria_tabela_e_colunas_da_sessao(v1_db):
     assert {"escopo", "provider", "modelo", "atualizado_por", "atualizado_em"} <= cfg
 
 
+def _desfazer_v25(conn) -> None:
+    conn.execute("DROP TABLE mente_canal_agenda_tentativas")
+    conn.execute("ALTER TABLE mentes_canal DROP COLUMN agenda_ligada")
+
+
 def _desfazer_v24(conn) -> None:
+    _desfazer_v25(conn)
     conn.execute("DROP TABLE mente_canal_indicacoes")
 
 
@@ -257,3 +263,24 @@ def test_migracao_v23_cria_fila_e_semeia_marcas(tmp_path):
     assert {"enfileirada_em", "prioridade", "ordem_fila", "resultado"} <= colunas
     assert {"idx_mente_canal_sessoes_fila", "idx_mente_canal_agente_unico"} <= indices
     assert prioridades == {"s1": 0, "s2": 1}
+
+
+def test_migracao_v25_agenda_desligada(tmp_path):
+    assert LATEST_SCHEMA_VERSION == 25
+    db = Database(tmp_path / "v24.db")
+    migrate(db)
+    with db.transaction(immediate=True) as conn:
+        conn.execute("DROP TABLE mente_canal_agenda_tentativas")
+        conn.execute("ALTER TABLE mentes_canal DROP COLUMN agenda_ligada")
+        conn.execute("UPDATE schema_version SET version = 24")
+        conn.execute(
+            "INSERT INTO mentes_canal (canal_id, dono, ativa, pausada, criada_em) "
+            "VALUES ('UC1', 'p', 1, 0, '2026-12-01T00:00:00+00:00')"
+        )
+    assert migrate(db) == LATEST_SCHEMA_VERSION
+    with db.connection() as conn:
+        assert conn.execute("SELECT agenda_ligada FROM mentes_canal").fetchone()[0] == 0
+        tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        indices = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}
+    assert "mente_canal_agenda_tentativas" in tabelas
+    assert "idx_mente_canal_agenda_tentativas_canal" in indices

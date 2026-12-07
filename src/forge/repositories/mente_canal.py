@@ -130,6 +130,7 @@ def _estado(row: sqlite3.Row) -> EstadoMente:
         dono=row["dono"],
         ativa=bool(row["ativa"]),
         pausada=bool(row["pausada"]),
+        agenda_ligada=bool(row["agenda_ligada"]),
     )
 
 

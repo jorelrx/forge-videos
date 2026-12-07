@@ -40,7 +40,7 @@ def _criar(repo, tema="Tema", canal="UC1", **kw):
 
 
 def test_migracao_v24_cria_indicacoes(db):
-    assert LATEST_SCHEMA_VERSION == 24
+    assert LATEST_SCHEMA_VERSION == 25
     with db.connection() as conn:
         tabelas = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         indices = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='index'")}

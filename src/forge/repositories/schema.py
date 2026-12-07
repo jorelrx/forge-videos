@@ -33,6 +33,7 @@ TABLES = {
     "mente_canal_familias",
     "mente_canal_agentes",
     "mente_canal_indicacoes",
+    "mente_canal_agenda_tentativas",
     "schema_version",
     "videos",
     "runs",

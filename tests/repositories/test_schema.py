@@ -29,6 +29,7 @@ APP_INDEXES = {
     "idx_mente_canal_indicacoes_tema": [("canal_id", "ASC"), ("tema_chave", "ASC")],
     "idx_mente_canal_indicacoes_pedido": [("pedido_sessao_id", "ASC")],
     "idx_mente_canal_indicacoes_run": [("run_id", "ASC")],
+    "idx_mente_canal_agenda_tentativas_canal": [("canal_id", "ASC"), ("tentada_em", "ASC")],
     "idx_mente_canal_comentarios_video": [("canal_id", "ASC"), ("video_id", "ASC")],
     "idx_atividades_canal_tempo": [("canal_id", "ASC"), ("ocorrido_em", "DESC"), ("id", "DESC")],
     "idx_atividades_canal_categoria": [("canal_id", "ASC"), ("categoria", "ASC"), ("ocorrido_em", "ASC")],

@@ -151,8 +151,9 @@ def test_migracao_de_versao_antiga_cria_o_diario(db):
         conn.execute("DROP TABLE atividades")
         conn.execute("DROP TABLE atividades_retroativas")
         conn.execute("DROP TABLE producao_runs")
-        for _t in ("metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_indicacoes", "mente_canal_familias"):
+        for _t in ("metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_agenda_tentativas", "mente_canal_indicacoes", "mente_canal_familias"):
             conn.execute(f"DROP TABLE {_t}")
+        conn.execute("ALTER TABLE mentes_canal DROP COLUMN agenda_ligada")
         for _c in ("views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):
             conn.execute(f"ALTER TABLE mente_canal_janelas DROP COLUMN {_c}")

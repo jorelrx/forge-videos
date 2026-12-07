@@ -611,3 +611,18 @@ def test_proxima_da_fila_grava_o_agora_recebido_na_expiracao(repo):
     assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP, agora=AGORA) == e
     v = repo.sessao("UC1", velha)
     assert (v["estado"], v["terminada_em"]) == ("expirada", "2026-12-07T13:00:00.000000+00:00")
+
+
+def test_agenda_nasce_desligada_e_reativar_nao_liga(repo, db):
+    from forge.repositories.mente_canal_agenda import AgendaRepository
+
+    repo.ativar("UC1", "pessoa")
+    assert repo.estado("UC1").agenda_ligada is False
+    AgendaRepository(db).ligar("UC1", True, "pessoa")
+    repo.pausar("UC1", "pessoa")
+    repo.retomar("UC1", "pessoa")
+    repo.ativar("UC1", "pessoa")
+    assert repo.estado("UC1").agenda_ligada is True
+    repo.ativar("UC2", "pessoa")
+    repo.ativar("UC2", "pessoa")
+    assert repo.estado("UC2").agenda_ligada is False

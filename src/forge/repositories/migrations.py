@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 24
+LATEST_SCHEMA_VERSION = 25
 
 SCHEMA_SQL = (
     """
@@ -725,6 +725,28 @@ def _upgrade_v23_to_v24(conn: sqlite3.Connection) -> None:
     )
 
 
+def _upgrade_v24_to_v25(conn: sqlite3.Connection) -> None:
+    """Agenda de publicação da Mente: interruptor por canal e tentativas por run."""
+    # Nasce desligada; o UPSERT de `ativar` não a lista, então reativar não a liga.
+    conn.execute(
+        "ALTER TABLE mentes_canal ADD COLUMN agenda_ligada INTEGER NOT NULL DEFAULT 0 "
+        "CHECK (agenda_ligada IN (0,1))"
+    )
+    conn.execute("""CREATE TABLE mente_canal_agenda_tentativas (
+        run_id TEXT PRIMARY KEY REFERENCES runs(id),
+        canal_id TEXT NOT NULL,
+        titulo TEXT NOT NULL,
+        publicar_em TEXT,
+        tentativas INTEGER NOT NULL DEFAULT 1,
+        tentada_em TEXT NOT NULL,
+        codigo TEXT,
+        mensagem TEXT)""")
+    conn.execute(
+        "CREATE INDEX idx_mente_canal_agenda_tentativas_canal "
+        "ON mente_canal_agenda_tentativas(canal_id, tentada_em)"
+    )
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -749,6 +771,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     21: _upgrade_v21_to_v22,
     22: _upgrade_v22_to_v23,
     23: _upgrade_v23_to_v24,
+    24: _upgrade_v24_to_v25,
 }
 
 

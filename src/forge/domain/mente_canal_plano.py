@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from forge.domain.board_criativo import Curto, Obrigatorio, Pauta, Texto
 from forge.domain.fluxo_geracao import FluxoId
+from forge.domain.mente_canal_variedade import EixoPauta, OrigemPauta
 
 TipoDecisao = Literal["video", "promocao", "run_reprovada"]
 EstadoDecisao = Literal["pendente", "aprovada", "recusada", "dispensada"]
@@ -66,9 +67,11 @@ class NovaPautaMente(BaseModel):
     referencias: list[Curto] = Field(default_factory=list, max_length=10)
     justificativa: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     licoes: list[int] = Field(default_factory=list, max_length=10)
+    # De onde veio a pauta; fica no snapshot da run (`variedade.origem`), não na pauta.
+    origem: OrigemPauta
 
     def pauta(self) -> Pauta:
-        return Pauta(**self.model_dump(exclude={"fluxo_id", "justificativa", "licoes"}))
+        return Pauta(**self.model_dump(exclude={"fluxo_id", "justificativa", "licoes", "origem"}))
 
 
 class AgendarPublicacao(BaseModel):
@@ -93,6 +96,10 @@ class VerificarTema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     tema: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+    # O eixo que a Mente acha que é; só vale quando o juiz de novidade falha.
+    eixo: EixoPauta
+    titulo: Curto = ""
+    promessa: Texto = ""
     consultas: list[
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
     ] = Field(min_length=1, max_length=5)

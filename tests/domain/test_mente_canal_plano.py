@@ -42,7 +42,8 @@ def test_limite_semanal_por_janela():
 
 
 def _pauta(**kw):
-    base = dict(fluxo_id="padrao", tema="Tema", promessa="Promessa", blocos=["a"], justificativa="porque")
+    base = dict(fluxo_id="padrao", tema="Tema", promessa="Promessa", blocos=["a"], justificativa="porque",
+                origem="criador")
     return {**base, **kw}
 
 

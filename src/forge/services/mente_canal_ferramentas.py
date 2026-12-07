@@ -540,17 +540,28 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
         ),
         Ferramenta(
             "verificar_tema",
-            "Confere no acervo de livros se um tema (curto, até 200 caracteres) tem passagens que "
-            "o sustentam; um juiz de relevância descarta as que não tratam do assunto. A "
-            "verificação vale só nesta execução (numa conversa, no mesmo turno) e gerar_video "
-            "exige exatamente o mesmo texto de tema. Informe 2 a 5 consultas (3 a 300 caracteres "
-            "cada), escritas nas línguas dos livros do acervo (inglês e alemão), não em "
-            "português. Devolve as passagens aprovadas (path, livro, autores, trecho), quantas "
-            "foram recebidas e aprovadas, o juiz (aplicado, desligado ou falhou), as fontes "
-            "distintas, o mínimo exigido e se o tema está sustentado. Sem sustentação, não gere "
-            "o vídeo. Há um teto de verificações por execução (limite_verificacoes): depois dele, "
-            "pare e relate o que achou. Recusa: acervo_indisponivel. "
-            "Não gasta cota." + AVISO_DADOS,
+            "Confere se uma pauta de vídeo longo pode ser feita e se o acervo de livros a sustenta. "
+            "Informe o tema (curto, até 200 caracteres), o eixo (obrigatório: estoicismo, "
+            "autoconhecimento, niilismo-absurdo, etica-digital-ia ou sem_eixo, o que você acha "
+            "que é) e, se já os tiver, título e promessa. Primeiro, antes de qualquer busca, um "
+            "juiz de novidade compara a pauta com os longos do canal e decide o eixo (o seu só "
+            "vale se o juiz falhar) e a família de assunto; o rodízio de eixo e a família são "
+            "conferidos aí. Pauta barrada nesse passo é recusada na hora e não gasta verificação: "
+            "tema_parecido (repete o assunto de um vídeo do canal), familia_repetida (mesma "
+            "família dos longos recentes), eixo_repetido (eixo dos últimos longos) e "
+            "limite_julgamentos (teto de julgamentos por execução: pare e relate). Depois roda as "
+            "consultas no acervo; um juiz de relevância descarta as passagens que não tratam do "
+            "assunto. A verificação vale só nesta execução (numa conversa, no mesmo turno), a "
+            "última do mesmo tema vence, e gerar_video exige exatamente o mesmo texto de tema. "
+            "Informe 2 a 5 consultas (3 a 300 caracteres cada), escritas nas línguas dos livros "
+            "do acervo (inglês e alemão), não em português. Devolve as passagens aprovadas (path, "
+            "livro, autores, trecho), quantas foram recebidas e aprovadas, o juiz (aplicado, "
+            "desligado ou falhou), as fontes distintas, o mínimo exigido, se o tema está "
+            "sustentado e, sustentado, a variedade (eixo, família, autores principais, julgada, "
+            "liberada e a trava, autor_repetido quando o autor principal já é base de vídeos "
+            "recentes). Sem sustentação ou com trava, não gere o vídeo. Há um teto de "
+            "verificações por execução (limite_verificacoes): depois dele, pare e relate o que "
+            "achou. Recusa também: acervo_indisponivel. Não gasta cota." + AVISO_DADOS,
             VerificarTema,
             plano.verificar_tema,
         ),
@@ -568,12 +579,15 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
         Ferramenta(
             "gerar_video",
             "Gera um vídeo longo a partir de uma pauta, pela fila do Studio (você não toca a "
-            "GPU). Informe fluxo_id, tema, promessa, blocos, justificativa e, se houver, as "
-            "lições (ids). É a ferramenta do vídeo do dia (um longo por dia) e do vídeo que o "
-            "criador pede. O tema tem de ter passado por verificar_tema nesta execução (numa conversa, no "
-            "mesmo turno), com o tema exato e sustentado. Recusas: "
+            "GPU). Informe fluxo_id, tema, promessa, blocos, justificativa, a origem da pauta "
+            "(estudo, analise, reserva_acervo ou criador) e, se houver, as lições (ids). É a "
+            "ferramenta do vídeo do dia (um longo por dia) e do vídeo que o criador pede. O tema "
+            "tem de ter passado por verificar_tema nesta execução (numa conversa, no mesmo turno), "
+            "com o tema exato e sustentado; o eixo, a família e os autores são os dessa "
+            "verificação, e o rodízio é reconferido ao criar o vídeo. Recusas: "
             "fluxo_desconhecido, licao_desconhecida, tema_nao_verificado (chame verificar_tema "
-            "antes), sem_acesso, limite_semanal_geracoes (vídeos "
+            "antes), eixo_repetido, autor_repetido, familia_repetida, tema_parecido (a recusa diz "
+            "o que travou e o que está livre), sem_acesso, limite_semanal_geracoes (vídeos "
             "longos em 7 dias), limite_diario_geracoes (meta do dia já cumprida; não vale para "
             "um pedido do criador) e pedido_ja_atendido (um pedido gera um só vídeo)." + _NAO_APROVADO,
             NovaPautaMente,

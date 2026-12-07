@@ -169,12 +169,13 @@ def _plano(db, settings, falsos, *, dono=CONTA, canal=C, verificar=True, **kw):
     return plano
 
 
-def _verificar(plano, tema="Tema"):
-    return plano.verificar_tema(VerificarTema(tema=tema, consultas=["consulta um", "consulta dois"]))
+def _verificar(plano, tema="Tema", eixo="autoconhecimento", consultas=("consulta um", "consulta dois"), **kw):
+    return plano.verificar_tema(VerificarTema(eixo=eixo, tema=tema, consultas=list(consultas), **kw))
 
 
 def _pauta(**kw):
-    base = dict(fluxo_id="padrao", tema="Tema", promessa="Promessa", blocos=["b1"], justificativa="porque")
+    base = dict(fluxo_id="padrao", tema="Tema", promessa="Promessa", blocos=["b1"], justificativa="porque",
+                origem="reserva_acervo")
     return NovaPautaMente(**{**base, **kw})
 
 
@@ -778,7 +779,7 @@ def test_verificar_tema_funde(db, settings, falsos):
         "bbb": [_passagem(2), _passagem(3)],
     }
     plano = _plano(db, settings, falsos, verificar=False)
-    r = plano.verificar_tema(VerificarTema(tema="  Tema X ", consultas=["aaa", "bbb"]))
+    r = plano.verificar_tema(VerificarTema(eixo="autoconhecimento", tema="  Tema X ", consultas=["aaa", "bbb"]))
     assert r["tema"] == "Tema X" and r["consultas"] == ["aaa", "bbb"]
     assert r["fontes_distintas"] == 3 and r["minimo"] == settings.research_min_sources
     assert r["sustentado"] is True
@@ -791,7 +792,7 @@ def test_verificar_tema_funde(db, settings, falsos):
 def test_verificar_tema_sustentado_traz_demanda(db, settings, falsos):
     falsos.demanda = lambda termo: {"termo": termo, "estado": "ok", "demanda": {"total_sugestoes": 5}}
     r = _plano(db, settings, falsos, verificar=False).verificar_tema(
-        VerificarTema(tema="Tema X", consultas=["aaa"]))
+        VerificarTema(eixo="autoconhecimento", tema="Tema X", consultas=["aaa"]))
     assert r["sustentado"] is True and r["demanda"]["demanda"]["total_sugestoes"] == 5
     assert falsos.demandas == ["Tema X"]
 
@@ -802,13 +803,13 @@ def test_verificar_tema_demanda_que_falha_deixa_a_chave_de_fora(db, settings, fa
 
     falsos.demanda = quebra
     r = _plano(db, settings, falsos, verificar=False).verificar_tema(
-        VerificarTema(tema="Tema X", consultas=["aaa"]))
+        VerificarTema(eixo="autoconhecimento", tema="Tema X", consultas=["aaa"]))
     assert r["sustentado"] is True and "demanda" not in r
 
 
 def test_verificar_tema_sem_servico_de_demanda_nao_tem_a_chave(db, settings, falsos):
     r = _plano(db, settings, falsos, verificar=False).verificar_tema(
-        VerificarTema(tema="Tema X", consultas=["aaa"]))
+        VerificarTema(eixo="autoconhecimento", tema="Tema X", consultas=["aaa"]))
     assert "demanda" not in r
 
 
@@ -816,14 +817,14 @@ def test_verificar_tema_nao_sustentado_nao_pesquisa(db, settings, falsos):
     falsos.padrao = [_passagem(1)]
     falsos.demanda = lambda termo: {"estado": "ok"}
     r = _plano(db, settings, falsos, verificar=False).verificar_tema(
-        VerificarTema(tema="Raro", consultas=["aaa"]))
+        VerificarTema(eixo="autoconhecimento", tema="Raro", consultas=["aaa"]))
     assert r["sustentado"] is False and "demanda" not in r and falsos.demandas == []
 
 
 def test_verificar_tema_poucas_fontes_nao_sustenta(db, settings, falsos):
     falsos.padrao = [_passagem(1), _passagem(2)]
     plano = _plano(db, settings, falsos, verificar=False)
-    r = plano.verificar_tema(VerificarTema(tema="Raro", consultas=["aaa"]))
+    r = plano.verificar_tema(VerificarTema(eixo="autoconhecimento", tema="Raro", consultas=["aaa"]))
     assert r["sustentado"] is False and r["fontes_distintas"] == 2
 
 
@@ -831,21 +832,25 @@ def test_verificar_tema_acervo_fora_do_ar(db, settings, falsos):
     falsos.acervo_erro = AcervoIndisponivel("fora")
     with pytest.raises(RecusaRegra) as e:
         _plano(db, settings, falsos, verificar=False).verificar_tema(
-            VerificarTema(tema="T", consultas=["aaa"]))
+            VerificarTema(eixo="autoconhecimento", tema="T", consultas=["aaa"]))
     assert e.value.codigo == "acervo_indisponivel"
 
 
 def test_verificar_tema_valida_entrada():
     with pytest.raises(ValueError):
-        VerificarTema(tema="", consultas=["abc"])
+        VerificarTema(eixo="autoconhecimento", tema="", consultas=["abc"])
     with pytest.raises(ValueError):
-        VerificarTema(tema="t", consultas=[])
+        VerificarTema(eixo="autoconhecimento", tema="t", consultas=[])
     with pytest.raises(ValueError):
-        VerificarTema(tema="t", consultas=["abc"] * 6)
+        VerificarTema(eixo="autoconhecimento", tema="t", consultas=["abc"] * 6)
     with pytest.raises(ValueError):
-        VerificarTema(tema="t", consultas=["ab"])
+        VerificarTema(eixo="autoconhecimento", tema="t", consultas=["ab"])
     with pytest.raises(ValueError):
-        VerificarTema(tema="t", consultas=["abc"], extra=1)
+        VerificarTema(eixo="autoconhecimento", tema="t", consultas=["abc"], extra=1)
+    with pytest.raises(ValueError):
+        VerificarTema(tema="t", consultas=["abc"])  # eixo é obrigatório
+    with pytest.raises(ValueError):
+        VerificarTema(eixo="outro", tema="t", consultas=["abc"])
 
 
 def test_gerar_video_sem_verificar_o_tema_e_recusado(db, settings, falsos):
@@ -933,7 +938,7 @@ def test_pedido_gera_no_maximo_um_video(db, settings, falsos):
 def test_verificar_tema_juiz_reprova_tudo_nao_sustenta(db, settings, falsos):
     falsos.juiz = lambda tema, consultas, passagens: []
     r = _plano(db, settings, falsos, verificar=False).verificar_tema(
-        VerificarTema(tema="Tema", consultas=["aaa"]))
+        VerificarTema(eixo="autoconhecimento", tema="Tema", consultas=["aaa"]))
     assert r["sustentado"] is False and r["juiz"] == "aplicado"
     assert r["recebidas"] == 3 and r["aprovadas"] == 0 and r["passagens"] == []
     assert falsos.julgamentos == [("Tema", ["aaa"], 3)]
@@ -943,7 +948,7 @@ def test_verificar_tema_juiz_aprova_o_bastante_sustenta(db, settings, falsos):
     falsos.padrao = [_passagem(i) for i in range(5)]
     falsos.juiz = lambda tema, consultas, passagens: passagens[:3]
     plano = _plano(db, settings, falsos, verificar=False)
-    r = plano.verificar_tema(VerificarTema(tema="Tema", consultas=["aaa"]))
+    r = plano.verificar_tema(VerificarTema(eixo="autoconhecimento", tema="Tema", consultas=["aaa"]))
     assert r["sustentado"] is True and r["recebidas"] == 5 and r["aprovadas"] == 3
     assert r["fontes_distintas"] == 3 and [p["path"] for p in r["passagens"]] == ["livro/0", "livro/1", "livro/2"]
     plano.gerar_video(_pauta())
@@ -953,7 +958,7 @@ def test_verificar_tema_juiz_aprova_pouco_nao_libera_a_geracao(db, settings, fal
     falsos.padrao = [_passagem(i) for i in range(5)]
     falsos.juiz = lambda tema, consultas, passagens: passagens[:2]
     plano = _plano(db, settings, falsos, verificar=False)
-    assert plano.verificar_tema(VerificarTema(tema="Tema", consultas=["aaa"]))["sustentado"] is False
+    assert plano.verificar_tema(VerificarTema(eixo="autoconhecimento", tema="Tema", consultas=["aaa"]))["sustentado"] is False
     with pytest.raises(RecusaRegra) as e:
         plano.gerar_video(_pauta())
     assert e.value.codigo == "tema_nao_verificado"
@@ -962,14 +967,14 @@ def test_verificar_tema_juiz_aprova_pouco_nao_libera_a_geracao(db, settings, fal
 def test_verificar_tema_juiz_que_falha_cai_para_o_pool_e_avisa(db, settings, falsos):
     falsos.juiz_erro = RuntimeError("modelo fora")
     r = _plano(db, settings, falsos, verificar=False).verificar_tema(
-        VerificarTema(tema="Tema", consultas=["aaa"]))
+        VerificarTema(eixo="autoconhecimento", tema="Tema", consultas=["aaa"]))
     assert r["juiz"] == "falhou" and r["sustentado"] is True and r["aprovadas"] == 3
 
 
 def test_verificar_tema_juiz_desligado_nao_chama_o_juiz(db, settings, falsos):
     settings = settings.model_copy(update={"juiz_relevancia": False})
     r = _plano(db, settings, falsos, verificar=False).verificar_tema(
-        VerificarTema(tema="Tema", consultas=["aaa"]))
+        VerificarTema(eixo="autoconhecimento", tema="Tema", consultas=["aaa"]))
     assert r["juiz"] == "desligado" and falsos.julgamentos == [] and r["sustentado"] is True
 
 
@@ -1076,10 +1081,10 @@ def test_quinta_verificacao_e_recusada_sem_buscar(db, settings, falsos):
     plano = _plano(db, settings, falsos, verificar=False)
     falsos.padrao = [_passagem(1)]  # nenhuma sustenta: todas contam
     for i in range(4):
-        assert plano.verificar_tema(VerificarTema(tema=f"T{i}", consultas=["aaa"]))["sustentado"] is False
+        assert plano.verificar_tema(VerificarTema(eixo="autoconhecimento", tema=f"T{i}", consultas=["aaa"]))["sustentado"] is False
     buscas = len(falsos.consultas)
     with pytest.raises(RecusaRegra) as e:
-        plano.verificar_tema(VerificarTema(tema="T5", consultas=["aaa"]))
+        plano.verificar_tema(VerificarTema(eixo="autoconhecimento", tema="T5", consultas=["aaa"]))
     assert e.value.codigo == "limite_verificacoes" and "pare" in str(e.value).lower()
     assert len(falsos.consultas) == buscas
 
@@ -1087,9 +1092,9 @@ def test_quinta_verificacao_e_recusada_sem_buscar(db, settings, falsos):
 def test_teto_de_verificacoes_vem_da_configuracao(db, settings, falsos):
     settings = settings.model_copy(update={"mente_canal_max_verificacoes": 1})
     plano = _plano(db, settings, falsos, verificar=False)
-    plano.verificar_tema(VerificarTema(tema="T", consultas=["aaa"]))
+    plano.verificar_tema(VerificarTema(eixo="autoconhecimento", tema="T", consultas=["aaa"]))
     with pytest.raises(RecusaRegra) as e:
-        plano.verificar_tema(VerificarTema(tema="T", consultas=["aaa"]))
+        plano.verificar_tema(VerificarTema(eixo="autoconhecimento", tema="T", consultas=["aaa"]))
     assert e.value.codigo == "limite_verificacoes"
 
 
@@ -1101,3 +1106,252 @@ def test_executores_reais_tem_juiz_e_detalhe(db):
     assert ex.julgar_novidade is not None
     assert ex.rotular_familias is not None
     assert ex.detalhe_livro is not None
+
+
+# --- variedade dos longos: juiz de novidade e rodízio ----------------------------------
+from forge.agents.mente_canal_novidade import VereditoNovidade  # noqa: E402
+from forge.repositories.mente_canal_variedade import FamiliasRepository  # noqa: E402
+
+
+def _hist(db, *, eixo=None, autores=None, familia=None, dias=1, titulo=None, status="completed"):
+    """Longo no histórico: sem plano nem citações no disco, eixo e autores vêm do snapshot."""
+    snap = {"variedade": {"eixo": eixo, "autores": autores or {}}}
+    if titulo:
+        snap["pauta_aprovada"] = {"titulo": titulo}
+    rid = _run(db, snapshot=snap, status=status, criada_em=AGORA - timedelta(days=dias))
+    if familia:
+        FamiliasRepository(db).gravar(C, {rid: familia})
+    return rid
+
+
+def _veredito(eixo="autoconhecimento", familia="nova", mesmo=None, motivo="motivo do juiz"):
+    return lambda candidata, historico, janela: VereditoNovidade(
+        eixo=eixo, familia=familia, mesmo_assunto_de=mesmo, motivo=motivo)
+
+
+def _autor(i, autor, livro=None):
+    return Passagem(path=f"{autor}/{i}", book_id=i, book_title=livro or f"Livro de {autor}",
+                    authors=[autor], text=f"trecho {i}")
+
+
+def _snapshot(db, run_id):
+    with db.connection() as conn:
+        return json.loads(conn.execute("SELECT config_snapshot_json FROM runs WHERE id=?",
+                                       (run_id,)).fetchone()[0])
+
+
+def test_tema_parecido_recusa_antes_do_acervo(db, settings, falsos):
+    rid = _hist(db, eixo="estoicismo", titulo="Voltar atrás depois de aceitar um convite")
+    falsos.novidade = _veredito(mesmo=rid, motivo="mesma situação de recusar convite")
+    plano = _plano(db, settings, falsos, verificar=False)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, tema="Voltar atrás num convite")
+    assert e.value.codigo == "tema_parecido"
+    assert "Voltar atrás depois de aceitar um convite" in str(e.value)
+    assert "mesma situação de recusar convite" in str(e.value)
+    assert falsos.consultas == [] and plano._verificacoes == 0 and plano._julgamentos == 1
+
+
+def test_familia_recente_recusa_antes_do_acervo(db, settings, falsos):
+    _hist(db, eixo="estoicismo", familia="lazer", dias=3)
+    _hist(db, eixo="niilismo-absurdo", familia="trabalho", dias=1)
+    falsos.novidade = _veredito(familia="Trabalho")
+    plano = _plano(db, settings, falsos, verificar=False)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano)
+    assert e.value.codigo == "familia_repetida" and "trabalho" in str(e.value)
+    assert falsos.consultas == [] and plano._verificacoes == 0
+
+
+def test_eixo_do_juiz_vence_o_declarado(db, settings, falsos):
+    _hist(db, eixo="estoicismo", dias=2)
+    _hist(db, eixo="estoicismo", dias=1)
+    falsos.novidade = _veredito(eixo="estoicismo")
+    plano = _plano(db, settings, falsos, verificar=False)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, eixo="autoconhecimento")
+    assert e.value.codigo == "eixo_repetido"
+    # a recusa diz o que travou e o que está livre
+    assert "estoicismo" in str(e.value) and "autoconhecimento" in str(e.value)
+    assert "niilismo-absurdo" in str(e.value)
+    assert falsos.consultas == [] and plano._verificacoes == 0
+
+
+def test_juiz_falha_duas_vezes_usa_eixo_declarado_e_nao_trava_familia(db, settings, falsos):
+    _hist(db, eixo="estoicismo", familia="trabalho", dias=1)
+    falsos.novidade = _veredito(familia="trabalho")
+    falsos.novidade_erro = RuntimeError("modelo fora")
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = _verificar(plano, eixo="niilismo-absurdo")
+    assert len(falsos.julgamentos_novidade) == 2 and plano._julgamentos == 2
+    assert r["variedade"]["julgada"] is False and r["variedade"]["familia"] is None
+    assert r["variedade"]["eixo"] == "niilismo-absurdo" and r["variedade"]["liberada"] is True
+    g = plano.gerar_video(_pauta())
+    assert g["novidade"] == "nao_julgada" and g["familia"] is None and g["eixo"] == "niilismo-absurdo"
+    variedade = _snapshot(db, g["run_id"])["variedade"]
+    assert variedade["novidade"] == "nao_julgada" and variedade["familia"] is None
+    assert variedade["eixo"] == "niilismo-absurdo"
+
+
+def test_sem_juiz_nao_tenta_de_novo_e_usa_o_eixo_declarado(db, settings, falsos):
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = _verificar(plano, eixo="estoicismo")
+    assert plano._julgamentos == 0 and falsos.julgamentos_novidade == []
+    assert r["variedade"]["eixo"] == "estoicismo" and r["variedade"]["julgada"] is False
+
+
+def test_teto_de_julgamentos(db, settings, falsos):
+    rid = _hist(db, eixo="estoicismo")
+    falsos.novidade = _veredito(mesmo=rid)
+    plano = _plano(db, settings, falsos, verificar=False)
+    for i in range(settings.mente_canal_max_julgamentos):
+        with pytest.raises(RecusaRegra) as e:
+            _verificar(plano, tema=f"T{i}")
+        assert e.value.codigo == "tema_parecido"
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, tema="T nona")
+    assert e.value.codigo == "limite_julgamentos" and "pare" in str(e.value).lower()
+    assert len(falsos.julgamentos_novidade) == settings.mente_canal_max_julgamentos
+    assert falsos.consultas == [] and plano._verificacoes == 0
+
+
+def test_autor_travado_sai_na_verificacao_e_gerar_recusa(db, settings, falsos):
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 5, "Seneca": 1}, dias=4)
+    _hist(db, eixo="autoconhecimento", autores={"Laozi": 3}, dias=3)
+    _hist(db, eixo="niilismo-absurdo", autores={"Epictetus": 2}, dias=2)
+    falsos.padrao = [_autor(i, "Epictetus") for i in range(3)]
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = _verificar(plano, eixo="etica-digital-ia")
+    assert r["sustentado"] is True
+    assert r["variedade"]["liberada"] is False and r["variedade"]["trava"] == "autor_repetido"
+    assert r["variedade"]["autores_principais"] == ["Epictetus"]
+    assert plano._verificacoes == 1
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "autor_repetido" and "Epictetus" in str(e.value)
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM aprovacoes_pauta").fetchone()[0] == 0
+
+
+def test_mesmo_tema_verificado_de_novo_vale_o_ultimo(db, settings, falsos):
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 5}, dias=3)
+    _hist(db, eixo="autoconhecimento", autores={"Epictetus": 2}, dias=2)
+    falsos.passagens = {
+        "epicteto a": [_autor(i, "Epictetus") for i in range(3)],
+        "seneca b": [_autor(i, "Seneca") for i in range(3)],
+    }
+    plano = _plano(db, settings, falsos, verificar=False)
+    primeira = _verificar(plano, eixo="niilismo-absurdo", consultas=["epicteto a"])
+    assert primeira["variedade"]["trava"] == "autor_repetido"
+    segunda = _verificar(plano, tema=" tema ", eixo="niilismo-absurdo", consultas=["seneca b"])
+    assert segunda["variedade"]["liberada"] is True
+    g = plano.gerar_video(_pauta())
+    assert _snapshot(db, g["run_id"])["variedade"]["autores"] == {"Seneca": 3}
+    # e ao contrário: a última verificação travada vence a liberada anterior
+    _verificar(plano, eixo="niilismo-absurdo", consultas=["epicteto a"])
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "autor_repetido"
+
+
+def test_conversa_gera_com_as_mesmas_regras(db, settings, falsos):
+    with db.transaction(immediate=True) as conn:
+        conn.execute(
+            "INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
+            "VALUES ('conv', ?, 'conversa', 'concluida', 'm', 'x')", (C,))
+    _hist(db, eixo="estoicismo", dias=2)
+    _hist(db, eixo="estoicismo", dias=1)
+    plano = _plano(db, settings, falsos, verificar=False, sessao_id="conv")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, eixo="estoicismo")
+    assert e.value.codigo == "eixo_repetido" and falsos.consultas == []
+    _verificar(plano, eixo="autoconhecimento")
+    g = plano.gerar_video(_pauta())
+    snap = _snapshot(db, g["run_id"])
+    assert snap[MARCA_MENTE] == {"sessao_id": "conv"} and snap["variedade"]["eixo"] == "autoconhecimento"
+
+
+def test_snapshot_leva_variedade_e_passagens(db, settings, falsos):
+    falsos.padrao = [_autor(1, "Seneca"), _autor(2, "Seneca"), _autor(3, "Epictetus")]
+    falsos.novidade = _veredito(eixo="estoicismo", familia="Morte e finitude", motivo="assunto novo")
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = _verificar(plano, titulo="Título candidato", promessa="Promessa candidata")
+    candidata = falsos.julgamentos_novidade[0][0]
+    assert (candidata.tema, candidata.titulo, candidata.promessa) == (
+        "Tema", "Título candidato", "Promessa candidata")
+    assert falsos.julgamentos_novidade[0][2] == settings.mente_canal_janela_familia
+    assert r["variedade"] == {"eixo": "estoicismo", "familia": "morte e finitude",
+                              "autores_principais": ["Seneca"], "julgada": True, "liberada": True,
+                              "trava": None}
+    g = plano.gerar_video(_pauta(origem="estudo"))
+    assert (g["eixo"], g["familia"], g["novidade"]) == ("estoicismo", "morte e finitude", "julgada")
+    assert _snapshot(db, g["run_id"])["variedade"] == {
+        "eixo": "estoicismo", "familia": "morte e finitude", "autores": {"Seneca": 2, "Epictetus": 1},
+        "autores_principais": ["Seneca"], "origem": "estudo", "novidade": "julgada",
+        "motivo": "assunto novo", "passagens": [p.model_dump() for p in falsos.padrao],
+    }
+    assert "origem" not in _snapshot(db, g["run_id"])["pauta_aprovada"]
+
+
+def test_familia_gravada_na_transacao_da_run(db, settings, falsos):
+    falsos.novidade = _veredito(familia="morte")
+    plano = _plano(db, settings, falsos, verificar=False)
+    _verificar(plano)
+    g = plano.gerar_video(_pauta())
+    assert FamiliasRepository(db).familias(C)[g["run_id"]] == "morte"
+
+
+def test_trava_conferida_na_transacao(db, settings, falsos):
+    _hist(db, eixo="estoicismo", dias=2)
+    plano = _plano(db, settings, falsos, verificar=False)
+    assert _verificar(plano, eixo="estoicismo")["variedade"]["liberada"] is True
+    _hist(db, eixo="estoicismo", dias=1, status="queued")  # outro longo do mesmo eixo entra antes da geração
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "eixo_repetido" and "autoconhecimento" in str(e.value)
+    with db.connection() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM aprovacoes_pauta").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 2
+
+
+def test_rotulos_ausentes_sao_preenchidos_antes_do_juiz(db, settings, falsos):
+    a = _hist(db, eixo="estoicismo", dias=3)
+    b = _hist(db, eixo="autoconhecimento", dias=2)
+    _hist(db, eixo="niilismo-absurdo", familia="x", dias=1)
+    falsos.rotulos = lambda itens, familias: {i.chave: f"familia {i.chave[:4]}" for i in itens}
+    falsos.novidade = _veredito(familia="nova")
+    plano = _plano(db, settings, falsos, verificar=False)
+    _verificar(plano)
+    assert len(falsos.rotulagens) == 1
+    itens, familias = falsos.rotulagens[0]
+    assert sorted(i.chave for i in itens) == sorted([a, b]) and familias == ["x"]
+    historico = falsos.julgamentos_novidade[0][1]
+    assert all(i.familia for i in historico)
+    assert FamiliasRepository(db).familias(C)[a] == f"familia {a[:4]}"
+    _verificar(plano, tema="Outro")
+    assert len(falsos.rotulagens) == 1  # já rotulados: nenhuma chamada nova
+
+
+def test_rotulador_que_falha_nao_impede_o_juiz_e_nao_trava_familia(db, settings, falsos):
+    _hist(db, eixo="estoicismo", dias=1)
+
+    def quebra(itens, familias):
+        raise RuntimeError("modelo fora")
+
+    falsos.rotulos = quebra
+    falsos.novidade = _veredito(familia="trabalho")
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = _verificar(plano)
+    assert len(falsos.rotulagens) == 1 and len(falsos.julgamentos_novidade) == 1
+    assert r["sustentado"] is True and r["variedade"]["liberada"] is True
+    assert FamiliasRepository(db).familias(C) == {}
+
+
+def test_sem_verificacao_sobrando_nao_chama_o_juiz(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_verificacoes": 1})
+    falsos.novidade = _veredito()
+    plano = _plano(db, settings, falsos, verificar=False)
+    _verificar(plano, tema="Primeiro")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, tema="Segundo")
+    assert e.value.codigo == "limite_verificacoes" and len(falsos.julgamentos_novidade) == 1

@@ -796,9 +796,9 @@ def test_verificar_tema_em_todos_os_tipos_inclusive_pausada(repo, sid):
             assert "verificar_tema" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
     fs = _montar_plano(repo, sid)
     assert AVISO_DADOS in fs["verificar_tema"].descricao
-    executar_ferramenta(repo, sid, fs, "verificar_tema", {"tema": " T ", "consultas": ["abc", "def"]})
+    executar_ferramenta(repo, sid, fs, "verificar_tema", {"tema": " T ", "eixo": "estoicismo", "consultas": ["abc", "def"]})
     assert _ultimo_passo(repo, sid)["saida"] == {"sustentado": True}
-    executar_ferramenta(repo, sid, fs, "verificar_tema", {"tema": "T", "consultas": []})
+    executar_ferramenta(repo, sid, fs, "verificar_tema", {"tema": "T", "eixo": "estoicismo", "consultas": []})
     assert _ultimo_passo(repo, sid)["estado"] == "erro"
 
 
@@ -831,6 +831,17 @@ def test_pedido_video_so_oferece_leituras_verificar_gerar_e_nota(repo, sid):
         estudos=EstudosEspiao(), experimentos=ExperimentosEspiao(), plano=PlanoEspiao())
     assert set(pausada) == PEDIDO_VIDEO_FERRAMENTAS - {
         "gravar_nota", "gerar_video", "pesquisar_demanda", "buscar_videos"}
+
+
+def test_descricoes_falam_do_rodizio_e_do_juiz_de_novidade(repo, sid):
+    fs = _montar_plano(repo, sid)
+    verificar, gerar = fs["verificar_tema"].descricao, fs["gerar_video"].descricao
+    for codigo in ("tema_parecido", "familia_repetida", "eixo_repetido", "limite_julgamentos", "autor_repetido"):
+        assert codigo in verificar, codigo
+    assert "eixo" in verificar and "não gasta verificação" in verificar
+    for codigo in ("eixo_repetido", "autor_repetido", "familia_repetida", "tema_parecido"):
+        assert codigo in gerar, codigo
+    assert "origem" in gerar and "reserva_acervo" in gerar
 
 
 def test_descricao_de_verificar_tema_fala_da_execucao_e_do_tema_curto(repo, sid):

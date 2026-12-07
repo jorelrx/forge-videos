@@ -176,7 +176,7 @@ def test_preparation_accepts_run_created_by_the_mente(tmp_path):
     """
     from forge.domain.mente_canal_plano import NovaPautaMente
     from forge.infrastructure.config import Settings
-    from forge.services.mente_canal_plano import MARCA_MENTE, ExecutoresMente, PlanoMente
+    from forge.services.mente_canal_plano import MARCA_MENTE, ExecutoresMente, PlanoMente, Verificacao
 
     db = Database(tmp_path / "m.db")
     init_db(db)
@@ -190,9 +190,10 @@ def test_preparation_accepts_run_created_by_the_mente(tmp_path):
                        sessao_id="s1", pedido=True,
                        executores=ExecutoresMente(gerar_lote=nada, publicar=nada, cancelar_agendamento=nada,
                                                   buscar_acervo=nada, julgar_passagens=nada, livros_acervo=nada))
-    plano._temas_verificados.add("tema")
+    plano._verificados["tema"] = Verificacao(eixo="estoicismo", familia=None, autores={}, julgada=False,
+                                             motivo="", passagens=[])
     r = plano.gerar_video(NovaPautaMente(fluxo_id="padrao", tema="Tema", promessa="P", blocos=["b"],
-                                         justificativa="j"))
+                                         justificativa="j", origem="reserva_acervo"))
     with db.connection() as conn:
         bruto = OperacaoRepository(conn).get_run(r["run_id"]).config_snapshot
     assert MARCA_MENTE in bruto

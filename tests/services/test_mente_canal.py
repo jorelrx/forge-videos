@@ -861,7 +861,7 @@ def _executores_com_acervo(n=3):
 
 
 PAUTA = {"fluxo_id": "padrao", "tema": "Tema do pedido", "promessa": "p", "blocos": ["b"],
-         "justificativa": "j"}
+         "justificativa": "j", "origem": "criador"}
 
 
 def test_preparar_pedido_exige_ativa_e_nao_pausada(repo, settings):
@@ -900,7 +900,7 @@ def test_pedido_gera_video_fecha_concluida_sem_relatorio_nem_meta_do_dia(db, rep
     sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
     modelo = ModeloRoteirizado(respostas=[
         AIMessage("", tool_calls=[_chamada("verificar_tema", {
-            "tema": "Tema do pedido", "consultas": ["black holes"]}, "c1")], usage_metadata=_uso(10, 5)),
+            "tema": "Tema do pedido", "eixo": "autoconhecimento", "consultas": ["black holes"]}, "c1")], usage_metadata=_uso(10, 5)),
         AIMessage("", tool_calls=[_chamada("gerar_video", PAUTA, "c2")], usage_metadata=_uso(10, 5)),
         AIMessage("Gerei o vídeo.", usage_metadata=_uso(10, 5)),
     ])
@@ -923,7 +923,7 @@ def test_pedido_recusado_por_falta_de_sustentacao_conclui_sem_gerar(db, repo, se
     sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
     modelo = ModeloRoteirizado(respostas=[
         AIMessage("", tool_calls=[_chamada("verificar_tema", {
-            "tema": "Tema do pedido", "consultas": ["black holes"]}, "c1")], usage_metadata=_uso(10, 5)),
+            "tema": "Tema do pedido", "eixo": "autoconhecimento", "consultas": ["black holes"]}, "c1")], usage_metadata=_uso(10, 5)),
         "O acervo não sustenta esse tema.",
     ])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
@@ -984,7 +984,7 @@ def test_pedido_pausado_no_meio_para_como_os_ciclos(db, repo, settings, ativa):
 
 @pytest.mark.parametrize("ferramenta,args,causa", [
     ("gerar_video", PAUTA, "tema_nao_verificado"),
-    ("verificar_tema", {"tema": "Tema do pedido", "consultas": ["black holes"]}, "acervo_indisponivel"),
+    ("verificar_tema", {"tema": "Tema do pedido", "eixo": "autoconhecimento", "consultas": ["black holes"]}, "acervo_indisponivel"),
 ])
 def test_ciclo_sem_video_do_dia_diz_a_causa_da_recusa(db, repo, settings, ativa, ferramenta, args, causa):
     from forge.services.acervo import AcervoIndisponivel
@@ -1138,7 +1138,7 @@ def _cota(db):
             (CANAL,))]
 
 
-VERIFICACAO = {"tema": "Buracos negros", "consultas": ["black holes"]}
+VERIFICACAO = {"tema": "Buracos negros", "eixo": "autoconhecimento", "consultas": ["black holes"]}
 
 
 def test_verificar_tema_na_sessao_usa_a_demanda_da_sessao_e_registra_cota(

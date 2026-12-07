@@ -5,9 +5,11 @@ import json
 import threading
 from collections.abc import Callable
 from contextlib import nullcontext
+from collections import Counter
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import get_args
 from zoneinfo import ZoneInfo
 
 from forge.domain.atividade import marco_agendamento_cancelado
@@ -15,7 +17,14 @@ from forge.domain.embalagem import Embalagem
 from forge.domain.formato import formato_da_run
 from forge.agents.mente_canal_novidade import PautaCandidata, VereditoNovidade
 from forge.domain.mente_canal_experimentos import EstadoFluxo, TransicaoInvalida
-from forge.domain.mente_canal_variedade import ItemHistorico
+from forge.domain.mente_canal_variedade import (
+    EixoPauta,
+    ItemHistorico,
+    Travas,
+    autores_principais,
+    calcular_travas,
+    conferir_travas,
+)
 from forge.domain.mente_canal_plano import (
     SEMANA,
     AcaoDecisao,
@@ -37,6 +46,7 @@ from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
 from forge.repositories.mente_canal_experimentos import ExperimentosRepository
 from forge.repositories.mente_canal_plano import PlanoRepository
+from forge.repositories.mente_canal_variedade import FamiliasRepository
 from forge.repositories.operacao import OperacaoRepository
 from forge.repositories.shorts import LoteEmAndamento, ShortsRepository
 from forge.services.atividades import registrar_marco
@@ -45,6 +55,7 @@ from forge.services.acervo import Acervo, AcervoIndisponivel, Livro, Passagem
 from forge.services.control_plane import ControlPlaneService
 from forge.services.mente_canal_execucao import RecusaRegra
 from forge.services.mente_canal_experimentos import ExperimentosMente, versao_da_run
+from forge.services.mente_canal_variedade import historico_longos
 from forge.services.publicacao import (
     CanalDesconhecido,
     JaPublicado,
@@ -101,6 +112,27 @@ class ExecutoresMente:
     julgar_novidade: Callable[[PautaCandidata, list[ItemHistorico], int], VereditoNovidade] | None = None
     rotular_familias: Callable[[list[ItemHistorico], list[str]], dict[str, str]] | None = None
     detalhe_livro: Callable[[int], Livro] | None = None
+
+
+@dataclass(frozen=True)
+class Verificacao:
+    """O que `verificar_tema` guardou de um tema sustentado; `gerar_video` usa isto, sem julgar de novo."""
+
+    eixo: str
+    familia: str | None
+    autores: dict[str, int]
+    julgada: bool
+    motivo: str
+    passagens: list[Passagem]
+
+
+def _recusa_de_trava(travas: Travas, codigo: str, mensagem: str) -> RecusaRegra:
+    """A recusa diz o que travou e o que está livre: os eixos livres e, para autor, os travados."""
+    livres = [e for e in get_args(EixoPauta) if e not in travas.eixos_travados]
+    texto = f"{mensagem} Eixos livres agora: {', '.join(livres) or 'nenhum'}."
+    if codigo == "autor_repetido":
+        texto += f" Autores travados agora: {', '.join(sorted(travas.autores_travados))}."
+    return RecusaRegra(codigo, texto)
 
 
 def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -> ExecutoresMente:
@@ -191,9 +223,11 @@ class PlanoMente:
         self.agora = agora
         # Pedido do criador: vídeo extra, fora do vídeo do dia e limitado a um por sessão.
         self.pedido = pedido
-        # Temas que o acervo sustentou nesta sessão (`_normalizar`); `gerar_video` só aceita esses.
-        self._temas_verificados: set[str] = set()
+        # Temas que o acervo sustentou nesta execução (`_normalizar`); `gerar_video` só aceita esses.
+        # O último registro do mesmo tema vence.
+        self._verificados: dict[str, Verificacao] = {}
         self._verificacoes = 0  # chamadas de `verificar_tema` que chegaram ao acervo
+        self._julgamentos = 0  # chamadas ao juiz de novidade nesta execução
 
     @property
     def executores(self) -> ExecutoresMente:
@@ -314,15 +348,94 @@ class PlanoMente:
             saida["listados"] = len(saida["livros"])
         return saida
 
+    # --- variedade dos longos ----------------------------------------------------
+    def _historico(self, conn=None) -> list[ItemHistorico]:
+        return historico_longos(
+            self.db, Path(self.settings.studio_runs_dir), self.canal, agora=self.agora(),
+            dias_tema_falho=self.settings.mente_canal_dias_tema_falho, conn=conn)
+
+    def _travas(self, historico: list[ItemHistorico]) -> Travas:
+        s = self.settings
+        return calcular_travas(
+            historico, max_eixo_seguidos=s.mente_canal_max_eixo_seguidos,
+            max_autor=s.mente_canal_max_autor_na_janela, janela_autor=s.mente_canal_janela_autor,
+            janela_familia=s.mente_canal_janela_familia)
+
+    def _historico_rotulado(self) -> list[ItemHistorico]:
+        """Histórico dos longos com as famílias que faltam preenchidas numa chamada só ao rotulador."""
+        historico = self._historico()
+        sem_familia = [i for i in historico if i.familia is None]
+        rotular = self.executores.rotular_familias
+        if not sem_familia or rotular is None:
+            return historico
+        existentes = list(dict.fromkeys(i.familia for i in historico if i.familia is not None))
+        try:
+            rotulos = rotular(sem_familia, existentes)
+            if rotulos:
+                FamiliasRepository(self.db).gravar(self.canal, rotulos)
+        except Exception as erro:  # noqa: BLE001 - sem rótulo o item só fica fora da janela de família
+            log.warning("mente_canal_familias_nao_rotuladas", canal=self.canal, itens=len(sem_familia),
+                        tipo_erro=type(erro).__name__)
+            return historico
+        return self._historico()
+
+    def _julgar_novidade(self, e: VerificarTema, historico: list[ItemHistorico]) -> VereditoNovidade | None:
+        """Até 2 tentativas, dentro do teto da execução; `None` quando não julgou (falha ou sem juiz)."""
+        julgar = self.executores.julgar_novidade
+        if julgar is None:
+            log.warning("mente_canal_novidade_nao_julgada", canal=self.canal, motivo="sem_juiz")
+            return None
+        candidata = PautaCandidata(tema=e.tema, titulo=e.titulo, promessa=e.promessa)
+        teto = self.settings.mente_canal_max_julgamentos
+        for tentativa in (1, 2):
+            if tentativa > 1 and self._julgamentos >= teto:
+                break
+            self._julgamentos += 1
+            try:
+                return julgar(candidata, historico, self.settings.mente_canal_janela_familia)
+            except Exception as erro:  # noqa: BLE001 - juiz que falha não bloqueia a geração
+                log.warning("mente_canal_juiz_novidade_falhou", canal=self.canal, tentativa=tentativa,
+                            tipo_erro=type(erro).__name__)
+        log.warning("mente_canal_novidade_nao_julgada", canal=self.canal, motivo="falhou")
+        return None
+
+    @staticmethod
+    def _limite_verificacoes(teto: int) -> RecusaRegra:
+        return RecusaRegra(
+            "limite_verificacoes",
+            f"Já houve {teto} verificações nesta execução. Pare de buscar e relate ao criador "
+            "o que encontrou (use catalogo_acervo para saber o que o acervo cobre).")
+
     def verificar_tema(self, e: VerificarTema) -> dict:
-        """Roda as consultas no acervo e diz se o tema tem passagens que o sustentam."""
+        """Julga a novidade e o rodízio; só então roda as consultas no acervo e confere o autor."""
         teto = self.settings.mente_canal_max_verificacoes
         if self._verificacoes >= teto:
+            # Sem verificação sobrando, julgar a pauta só gastaria modelo.
+            raise self._limite_verificacoes(teto)
+        historico = self._historico_rotulado()
+        teto_juiz = self.settings.mente_canal_max_julgamentos
+        if self._julgamentos >= teto_juiz:
             raise RecusaRegra(
-                "limite_verificacoes",
-                f"Já houve {teto} verificações nesta execução. Pare de buscar e relate ao criador "
-                "o que encontrou (use catalogo_acervo para saber o que o acervo cobre).")
-        self._verificacoes += 1
+                "limite_julgamentos",
+                f"Já houve {teto_juiz} julgamentos de novidade nesta execução. Pare de propor pautas "
+                "e relate ao criador o que tentou e o que travou.")
+        veredito = self._julgar_novidade(e, historico)
+        if veredito is not None and veredito.mesmo_assunto_de is not None:
+            parecido = next((i for i in historico if i.chave == veredito.mesmo_assunto_de), None)
+            qual = (f"'{parecido.titulo}' (tema: '{parecido.tema}')" if parecido is not None
+                    else veredito.mesmo_assunto_de)
+            raise RecusaRegra(
+                "tema_parecido",
+                f"A pauta repete o assunto de um vídeo do canal: {qual}. "
+                f"Motivo: {veredito.motivo or 'mesmo assunto'}. Proponha outro assunto.")
+        eixo = veredito.eixo if veredito is not None else e.eixo
+        familia = veredito.familia if veredito is not None else None
+        travas = self._travas(historico)
+        trava = conferir_travas(travas, eixo=eixo, autores={}, familia=familia)
+        if trava is not None:
+            raise _recusa_de_trava(travas, *trava)
+
+        self._verificacoes += 1  # só a pauta que passou do juiz e do rodízio gasta verificação
         por_path: dict[str, Passagem] = {}
         for consulta in e.consultas:
             try:
@@ -343,10 +456,20 @@ class PlanoMente:
         por_path = {p.path: p for p in aprovadas}
         minimo = self.settings.research_min_sources
         sustentado = len(por_path) >= minimo
+        autores: Counter[str] = Counter()
+        trava_autor = None
         if sustentado:
-            self._temas_verificados.add(self._normalizar(e.tema))
+            for passagem in por_path.values():
+                autores.update(a.strip() for a in passagem.authors if a.strip())
+            trava = conferir_travas(travas, eixo=eixo, autores=dict(autores), familia=familia)
+            trava_autor = trava[0] if trava is not None else None
+            # Travada pelo autor também fica registrada: `gerar_video` recusa depois, com a regra.
+            self._verificados[self._normalizar(e.tema)] = Verificacao(
+                eixo=eixo, familia=familia, autores=dict(autores), julgada=veredito is not None,
+                motivo=veredito.motivo if veredito is not None else "", passagens=list(por_path.values()))
         log.info("mente_canal_tema_verificado", canal=self.canal, sessao_id=self.sessao_id,
-                 recebidas=len(pool), fontes=len(por_path), minimo=minimo, juiz=juiz, sustentado=sustentado)
+                 recebidas=len(pool), fontes=len(por_path), minimo=minimo, juiz=juiz, sustentado=sustentado,
+                 eixo=eixo, familia=familia, julgada=veredito is not None, trava=trava_autor)
         saida = {
             "tema": e.tema,
             "consultas": e.consultas,
@@ -362,6 +485,11 @@ class PlanoMente:
             "minimo": minimo,
             "sustentado": sustentado,
         }
+        if sustentado:
+            saida["variedade"] = {
+                "eixo": eixo, "familia": familia, "autores_principais": sorted(autores_principais(autores)),
+                "julgada": veredito is not None, "liberada": trava_autor is None, "trava": trava_autor,
+            }
         # Demanda só para tema que o acervo sustenta; falha ou ausência deixa a chave de fora.
         pesquisar = self.executores.pesquisar_demanda
         if sustentado and pesquisar is not None:
@@ -389,22 +517,39 @@ class PlanoMente:
                 ).fetchall()
             if len(achadas) != len(licoes):
                 raise RecusaRegra("licao_desconhecida", "Alguma lição citada não existe neste canal.")
-        if self._normalizar(e.tema) not in self._temas_verificados:
+        verificacao = self._verificados.get(self._normalizar(e.tema))
+        if verificacao is None:
             raise RecusaRegra(
                 "tema_nao_verificado",
                 "Chame verificar_tema com este tema exato antes de gerar; o acervo precisa sustentá-lo.")
         pauta = e.pauta()
+        novidade = "julgada" if verificacao.julgada else "nao_julgada"
+        variedade = {
+            "eixo": verificacao.eixo, "familia": verificacao.familia, "autores": verificacao.autores,
+            "autores_principais": sorted(autores_principais(verificacao.autores)), "origem": e.origem,
+            "novidade": novidade, "motivo": verificacao.motivo,
+            "passagens": [p.model_dump() for p in verificacao.passagens],
+        }
         estudos = EstudosRepository(self.db)
         criada: dict[str, str] = {}
 
         def criar_run(conn, aprovacao_id: str) -> str:
             self._conferir_pedido_unico(conn)
             self._conferir_limite(conn)
+            # Rodízio reconferido na transação que cria a run; sem rotular (nada de modelo aqui).
+            travas = self._travas(self._historico(conn))
+            trava = conferir_travas(travas, eixo=verificacao.eixo, autores=verificacao.autores,
+                                    familia=verificacao.familia)
+            if trava is not None:
+                raise _recusa_de_trava(travas, *trava)
             _, run = ControlPlaneService.enfileirar(
                 conn, tema=pauta.tema, tese=pauta.promessa, priority=50,
-                config_snapshot={**snapshot_de_pauta(fluxo, pauta, aprovacao_id, 0), **self._marca()},
+                config_snapshot={**snapshot_de_pauta(fluxo, pauta, aprovacao_id, 0), **self._marca(),
+                                 "variedade": variedade},
                 workflow_version=self.workflow_version, git_commit=self.git_commit, canal_id=self.canal,
             )
+            if verificacao.familia is not None:
+                FamiliasRepository(self.db).gravar(self.canal, {run.id: verificacao.familia}, conn=conn)
             for licao_id in licoes:
                 estudos.registrar_aplicacao(self.canal, licao_id, {
                     "tipo": "video", "run_id": run.id, "sessao_id": self.sessao_id,
@@ -421,11 +566,13 @@ class PlanoMente:
         linha = ExperimentosRepository(self.db).versao(self.canal, fluxo.id, fluxo.versao)
         estado = linha["estado"] if linha else "experimental"
         log.info("mente_canal_video_gerado", canal=self.canal, run_id=criada["run_id"], fluxo=fluxo.id,
-                 versao=fluxo.versao, estado_fluxo=estado)
+                 versao=fluxo.versao, estado_fluxo=estado, eixo=verificacao.eixo,
+                 familia=verificacao.familia, novidade=novidade, origem=e.origem)
         return {
             "run_id": criada["run_id"], "aprovacao_id": aprovacao["id"], "fluxo_id": fluxo.id,
             "versao": fluxo.versao, "estado_fluxo": estado,
             "publicacao": "automatica" if estado == "aprovado" else "requer_aprovacao",
+            "eixo": verificacao.eixo, "familia": verificacao.familia, "novidade": novidade,
         }
 
     # --- Shorts derivados -------------------------------------------------------

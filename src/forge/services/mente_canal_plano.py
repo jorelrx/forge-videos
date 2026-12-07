@@ -1142,8 +1142,9 @@ class PlanoMente:
                     "verificacao_vencida",
                     "A verificação desta indicação tem mais de 7 dias: chame verificar_tema com "
                     "indicacao_id e o tema dela antes de gerar.")
-            if ind["id"] not in self._indicacoes_julgadas:
-                self._rejulgar(ind)
+            # Sem registro do tema nesta execução, a novidade é sempre julgada de novo: um veredicto
+            # anterior desta execução sobre a indicação pode ter sido superado por outro (mesmo assunto).
+            self._rejulgar(ind)
         atual = self.indicacoes.obter(self.canal, ind["id"])
         if atual is None or atual["estado"] != "aberta":
             raise RecusaRegra("indicacao_indisponivel", "A indicação saiu do quadro; escolha outra.")
@@ -1195,7 +1196,9 @@ class PlanoMente:
             variedade = {
                 "eixo": eixo, "familia": familia, "autores": autores,
                 "autores_principais": sorted(autores_principais(autores)), "origem": origem,
-                "novidade": novidade, "motivo": (atual["novidade"] or {}).get("motivo") or "",
+                # O motivo só de um juiz desta execução: o de outra execução se passaria por atual.
+                "novidade": novidade,
+                "motivo": ((atual["novidade"] or {}).get("motivo") or "") if julgada else "",
                 "passagens": [p.model_dump() for p in sementes], "indicacao_id": iid,
                 # O estado do rodízio no momento da escolha, para "Por que este vídeo".
                 "travas": {

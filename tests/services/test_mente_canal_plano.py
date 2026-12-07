@@ -2369,6 +2369,7 @@ def test_rejulgamento_que_falha_segue_sem_julgar(db, settings, falsos):
     assert len(falsos.julgamentos_novidade) == 2 and iid not in b._indicacoes_julgadas
     variedade = _snapshot(db, g["run_id"])["variedade"]
     assert variedade["novidade"] == "nao_julgada" and variedade["familia"] == "lazer"
+    assert variedade["motivo"] == ""
     assert FamiliasRepository(db).familias(C)[g["run_id"]] == "lazer"
     # a família gravada segura a trava: outra indicação da mesma família agora é recusada
     outra = _indicacao(db, tema="Outro", verificada_dias=1, passagens=LIVRES, familia="lazer",
@@ -2422,10 +2423,39 @@ def test_verificado_nesta_execucao_nao_rejulga(db, settings, falsos):
     g = b.gerar_video(_pauta(origem=None, indicacao_id=iid))
     assert len(falsos.julgamentos_novidade) == 2  # só os da verificação
     assert g["novidade"] == "nao_julgada"
+    # sem juiz nesta execução, o motivo de um julgamento antigo não vai para o snapshot
+    variedade = _snapshot(db, g["run_id"])["variedade"]
+    assert variedade["novidade"] == "nao_julgada" and variedade["motivo"] == ""
     # o juiz que falhou não apaga o veredicto gravado; a verificação nova vai para a indicação
     ind = _obter(db, iid)
     assert ind["estado"] == "usada" and ind["familia"] == "lazer" and ind["novidade"] == _julgada()
     assert datetime.fromisoformat(ind["verificada_em"]) == AGORA
+
+
+def test_sem_registro_rejulga_mesmo_depois_de_julgar_a_indicacao_nesta_execucao(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES, eixo="autoconhecimento", familia="nova",
+                     novidade=_julgada())
+    _hist(db, eixo="niilismo-absurdo", familia="trabalho", dias=2)
+    rid = _hist(db, eixo="estoicismo", titulo="O mesmo assunto", dias=1)
+    falsos.padrao = list(LIVRES)
+    # 1) a reverificação julga bem, mas trava pela família: a indicação entra em _indicacoes_julgadas
+    falsos.novidade = _veredito(eixo="autoconhecimento", familia="trabalho")
+    b = _produtor(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(b, indicacao_id=iid)
+    assert e.value.codigo == "familia_repetida" and iid in b._indicacoes_julgadas
+    # 2) a verificação do mesmo tema sem indicacao_id acha o mesmo assunto; nada é gravado
+    falsos.novidade = _veredito(eixo="autoconhecimento", familia="trabalho", mesmo=rid)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(b)
+    assert e.value.codigo == "tema_parecido" and _obter(db, iid)["estado"] == "aberta"
+    # 3) sem registro do tema, gerar rejulga e reprova
+    with pytest.raises(RecusaRegra) as e:
+        b.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "tema_parecido" and len(falsos.julgamentos_novidade) == 3
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "tema_parecido"
+    assert _runs(db) == (2, 0)
 
 
 def test_reserva_implicita_travada_na_transacao_fica_aberta(db, settings, falsos):

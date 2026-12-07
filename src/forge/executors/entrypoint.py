@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import importlib
 import json
+import os
 import sys
+from collections.abc import Callable, MutableMapping
 from pathlib import Path
 from typing import Any
 
+from forge.domain.configuracao_modelos import ModeloProducao
 from forge.domain.execucao import FailureClass, FailureDetail, GateFinding, GateResult, RunSnapshot, StageChildResult
 from forge.domain.operacao import StageName
 from forge.infrastructure.config import Settings
@@ -49,6 +52,26 @@ def _implementation(stage: StageName) -> Any:
     return getattr(importlib.import_module(module_name), class_name)()
 
 
+def aplicar_modelo_no_ambiente(
+    modelo: ModeloProducao | None,
+    environ: MutableMapping[str, str] = os.environ,
+    ler_base: Callable[[], Settings] = Settings,
+) -> None:
+    """Faz todo `Settings()` do filho ver o modelo da Produção escolhido na tela."""
+    if modelo is None:
+        return
+    try:
+        provider_env = ler_base().provider
+    except Exception:  # noqa: BLE001 - base ilegível: trata como provider diferente
+        provider_env = None
+    environ["FORGE_PROVIDER"] = modelo.provider
+    environ["FORGE_MODEL"] = modelo.modelo
+    if provider_env != modelo.provider:
+        # Vazio vence o .env (apagar a variável deixaria o arquivo valer de novo) e
+        # `resolved_api_key` cai na chave do provider.
+        environ["FORGE_API_KEY"] = ""
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="forge-stage")
     parser.add_argument("--context", required=True, type=_absolute_context)
@@ -67,6 +90,7 @@ def main(argv: list[str] | None = None) -> int:
                 f"stage flag {stage.value!r} does not match context stage "
                 f"{snapshot.stage.value!r}"
             )
+        aplicar_modelo_no_ambiente(snapshot.modelo_producao)
         implementation = _implementation(stage)
         try:
             settings = Settings()

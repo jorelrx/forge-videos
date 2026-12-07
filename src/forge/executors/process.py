@@ -3,16 +3,21 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+from forge.domain.configuracao_modelos import ModeloProducao, modelo_producao_de
 from forge.domain.execucao import RunSnapshot
 from forge.domain.operacao import StageName, StageResult
 from forge.executors.preparacao import PreparationExecutor
+from forge.infrastructure.logging import get_logger
+from forge.repositories.configuracao_modelos import ConfiguracaoModelosRepository
 from forge.services.subprocesso import SubprocessExecutor
 from forge.services.worker import EventSink, StageContext
 
+logger = get_logger(__name__)
 
 _PROTOCOL_FAILURES = frozenset(
     {
@@ -96,6 +101,7 @@ class StageProcessExecutor:
             config_snapshot=context.run.config_snapshot,
             artifacts=context.artifacts,
             work_items=context.work_items,
+            modelo_producao=self._modelo_producao(context),
         )
         if self.stage is StageName.AUDIO and context.db is not None:
             # Only the parent reads operational history. The child receives
@@ -116,6 +122,18 @@ class StageProcessExecutor:
                 update={"reusable_outputs": reusable_outputs}
             )
         return snapshot
+
+    @staticmethod
+    def _modelo_producao(context: StageContext) -> ModeloProducao | None:
+        # Lido na hora de lançar a etapa: etapa em andamento nunca troca de modelo.
+        if context.db is None:
+            return None
+        try:
+            linha = ConfiguracaoModelosRepository(context.db).ler().get("producao")
+        except sqlite3.Error as erro:
+            logger.warning("configuracao_modelos_ilegivel", erro=str(erro))
+            return None
+        return modelo_producao_de(linha) if linha is not None else None
 
     @staticmethod
     def _write_context(snapshot: RunSnapshot) -> Path:

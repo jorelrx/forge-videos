@@ -135,3 +135,55 @@ def test_exhausted_codex_overload_is_a_retriable_stage_failure(tmp_path, monkeyp
     assert result.failure.code == "codex_unavailable"
     assert result.failure.failure_class is FailureClass.TRANSIENT
     assert result.failure.retriable
+
+
+def _db_com_linha(tmp_path, provider=None, modelo=None):
+    from forge.domain.configuracao_modelos import LinhaModelo
+    from forge.repositories.configuracao_modelos import ConfiguracaoModelosRepository
+    from forge.repositories.connection import Database
+    from forge.repositories.schema import init_db
+
+    db = Database(tmp_path / "f.db")
+    init_db(db)
+    if provider:
+        ConfiguracaoModelosRepository(db).gravar(
+            LinhaModelo("producao", provider, modelo, None, None, "c", "2026-12-07T00:00:00+00:00")
+        )
+    return db
+
+
+def test_snapshot_leva_o_modelo_da_tabela(tmp_path):
+    from forge.domain.configuracao_modelos import ModeloProducao
+
+    context = replace(stage_context(tmp_path), db=_db_com_linha(tmp_path, "claude", "claude-opus-5-5"))
+    snap = StageProcessExecutor(StageName.ROTEIRO, tmp_path / "runs", 90)._snapshot(
+        replace(context, stage_run=context.stage_run.model_copy(update={"stage": StageName.ROTEIRO}))
+    )
+    assert snap.modelo_producao == ModeloProducao(provider="claude", modelo="claude-opus-5-5")
+
+
+def test_sem_linha_snapshot_sem_modelo(tmp_path):
+    context = replace(stage_context(tmp_path), db=_db_com_linha(tmp_path))
+    context = replace(context, stage_run=context.stage_run.model_copy(update={"stage": StageName.ROTEIRO}))
+    snap = StageProcessExecutor(StageName.ROTEIRO, tmp_path / "runs", 90)._snapshot(context)
+    assert snap.modelo_producao is None
+
+
+def test_sem_db_snapshot_sem_modelo(tmp_path):
+    snap = StageProcessExecutor(StageName.AUDIO, tmp_path / "runs", 90)._snapshot(stage_context(tmp_path))
+    assert snap.modelo_producao is None
+
+
+def test_banco_ilegivel_snapshot_sem_modelo(tmp_path, monkeypatch):
+    import sqlite3
+
+    from forge.repositories.configuracao_modelos import ConfiguracaoModelosRepository
+
+    def quebra(self):
+        raise sqlite3.OperationalError("locked")
+
+    monkeypatch.setattr(ConfiguracaoModelosRepository, "ler", quebra)
+    context = replace(stage_context(tmp_path), db=_db_com_linha(tmp_path))
+    context = replace(context, stage_run=context.stage_run.model_copy(update={"stage": StageName.ROTEIRO}))
+    snap = StageProcessExecutor(StageName.ROTEIRO, tmp_path / "runs", 90)._snapshot(context)
+    assert snap.modelo_producao is None

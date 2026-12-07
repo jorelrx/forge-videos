@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from forge.domain.configuracao_modelos import ModeloProducao
 from forge.domain.fluxo_geracao import FluxoGeracao
 from forge.domain.formato import PerfilFormato, formato_da_run, perfil_de
 from forge.domain.pauta import PautaEpisodio
@@ -139,6 +140,7 @@ class RunSnapshot(BaseModel):
     artifacts: list[Artifact]
     work_items: list[WorkItem]
     reusable_outputs: list[ReusableOutput] = Field(default_factory=list)
+    modelo_producao: ModeloProducao | None = None
 
     @property
     def fluxo_geracao(self) -> FluxoGeracao | None:

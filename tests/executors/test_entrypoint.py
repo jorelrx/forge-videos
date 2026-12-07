@@ -120,3 +120,82 @@ def test_entrypoint_grava_chamadas_do_modelo_da_etapa(tmp_path, monkeypatch, cap
     linhas = [json.loads(l) for l in capsys.readouterr().out.splitlines() if l.strip()]
     assert any(l["kind"] == "llm.call" for l in linhas)
     assert list((run_dir / "chamadas").glob("001-roteiro-*.json"))
+
+
+def test_ambiente_do_filho_ve_o_modelo():
+    from forge.domain.configuracao_modelos import ModeloProducao
+    from forge.infrastructure.config import Settings
+
+    env = {"FORGE_MODEL": "gpt-6.1-sol"}
+    entrypoint.aplicar_modelo_no_ambiente(
+        ModeloProducao(provider="claude", modelo="claude-opus-5-5"), env, lambda: Settings(_env_file=None)
+    )
+    assert env["FORGE_PROVIDER"] == "claude" and env["FORGE_MODEL"] == "claude-opus-5-5"
+
+
+def test_sem_modelo_nao_mexe_no_ambiente():
+    env = {"FORGE_MODEL": "x"}
+    entrypoint.aplicar_modelo_no_ambiente(None, env)
+    assert env == {"FORGE_MODEL": "x"}
+
+
+def test_mesmo_provider_preserva_chave_generica():
+    from forge.domain.configuracao_modelos import ModeloProducao
+    from forge.infrastructure.config import Settings
+
+    env = {"FORGE_API_KEY": "sk-x"}
+    entrypoint.aplicar_modelo_no_ambiente(
+        ModeloProducao(provider="openai", modelo="m"), env, lambda: Settings(_env_file=None, provider="openai")
+    )
+    assert env["FORGE_API_KEY"] == "sk-x"
+
+
+def test_provider_diferente_zera_chave_generica():
+    from forge.domain.configuracao_modelos import ModeloProducao
+    from forge.infrastructure.config import Settings
+
+    env = {"FORGE_API_KEY": "sk-x"}
+    entrypoint.aplicar_modelo_no_ambiente(
+        ModeloProducao(provider="anthropic", modelo="m"), env, lambda: Settings(_env_file=None, provider="openai")
+    )
+    assert env["FORGE_API_KEY"] == ""
+
+
+def test_todo_settings_do_filho_ve_o_modelo_e_nao_herda_chave_do_env(tmp_path, monkeypatch):
+    from forge.domain.configuracao_modelos import ModeloProducao
+    from forge.infrastructure.config import Settings
+
+    arquivo = tmp_path / ".env"
+    arquivo.write_text("FORGE_API_KEY=sk-x"+chr(10)+"FORGE_PROVIDER=openai"+chr(10)+"FORGE_MODEL=gpt-6.1-sol"+chr(10), encoding="utf-8")
+    # setenv antes de delenv: o monkeypatch grava a ausência original e a restaura no fim.
+    for nome in ("FORGE_API_KEY", "FORGE_PROVIDER", "FORGE_MODEL"):
+        monkeypatch.setenv(nome, "x")
+        monkeypatch.delenv(nome)
+    entrypoint.aplicar_modelo_no_ambiente(
+        ModeloProducao(provider="anthropic", modelo="claude-opus-5-5"),
+        ler_base=lambda: Settings(_env_file=arquivo),
+    )
+    s = Settings(_env_file=arquivo)
+    assert s.provider == "anthropic"
+    assert s.resolved_model == "claude-opus-5-5"
+    assert not s.api_key
+
+
+def test_base_ilegivel_conta_como_provider_diferente():
+    from forge.domain.configuracao_modelos import ModeloProducao
+
+    def quebra():
+        raise ValueError("x")
+
+    env = {"FORGE_API_KEY": "sk-x"}
+    entrypoint.aplicar_modelo_no_ambiente(ModeloProducao(provider="claude", modelo="m"), env, quebra)
+    assert env["FORGE_API_KEY"] == ""
+
+
+def test_contexto_antigo_sem_campo_valida(tmp_path):
+    snap = RunSnapshot(
+        run_id="r", video_id="v", tema="t", tese=None, stage=StageName.ROTEIRO, attempt=1,
+        output_root=tmp_path, run_dir=tmp_path / "r", config_snapshot={}, artifacts=[], work_items=[],
+    )
+    bruto = snap.model_dump_json(exclude={"modelo_producao"})
+    assert RunSnapshot.model_validate_json(bruto).modelo_producao is None

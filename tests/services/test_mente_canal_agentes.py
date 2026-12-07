@@ -134,14 +134,12 @@ def test_pedido_recebe_o_tema(db, repo, settings):
     assert "ultimo_relatorio" in c and "experimentos" not in c
 
 
-@pytest.mark.parametrize("tipo", ["ciclo_diario", "ciclo_semanal", "ciclo_manual"])
-def test_tipo_legado_recebe_o_contexto_antigo(db, repo, settings, tipo):
+@pytest.mark.parametrize("tipo", ["ciclo_diario", "ciclo_semanal", "ciclo_manual", "conversa"])
+def test_tipo_sem_agente_nao_tem_contexto(db, repo, settings, tipo):
+    # Os legados ficam só legíveis no Histórico; a conversa vai só com o histórico dela.
     sid = _sessao(repo, "produtor")  # uma sessão qualquer: o tipo passado é o que decide
-    c = _contexto(db, repo, settings, tipo, sid)
-    assert set(c) == {
-        "hoje", "notas", "ultimo_relatorio", "licoes", "referencias", "experimentos",
-        "rebaixamentos_recentes", "decisoes_pendentes", "recusas_recentes", "uso_semana",
-    }
+    with pytest.raises(ValueError, match="contexto de agente"):
+        _contexto(db, repo, settings, tipo, sid)
 
 
 def test_mensagens_delega_o_contexto(db, repo, settings):
@@ -157,12 +155,14 @@ def test_mensagens_delega_o_contexto(db, repo, settings):
 # --- prompts e regra de término ------------------------------------------------
 
 
-def test_prompt_sessao_cobre_agentes_pedido_e_legados():
+def test_prompt_sessao_cobre_agentes_e_pedido_e_nao_os_legados():
     for agente in ("produtor", "shorts", "estudos", "experimentos", "analista"):
         assert PROMPT_SESSAO[agente] == f"mente_canal_agente_{agente}"
     assert PROMPT_SESSAO["pedido_video"] == "mente_canal_pedido_video"
-    assert {"ciclo_diario", "ciclo_semanal", "ciclo_manual"} <= set(PROMPT_SESSAO)
-    assert "conversa" not in PROMPT_SESSAO
+    assert set(PROMPT_SESSAO) == {"produtor", "shorts", "estudos", "experimentos", "analista", "pedido_video"}
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_ciclo_manual"):
+        with pytest.raises(FileNotFoundError):
+            load_prompt(nome)
 
 
 def test_prompts_dos_agentes_existem_e_citam_o_termino():
@@ -298,17 +298,10 @@ def test_analista_sem_relatorio_falha(repo):
 
 
 @pytest.mark.parametrize("tipo", ["ciclo_diario", "ciclo_semanal", "ciclo_manual"])
-def test_legados_mantem_as_regras_de_hoje(repo, tipo):
-    from forge.domain.mente_canal import Relatorio
-
+def test_legados_nao_tem_regra_de_termino(repo, tipo):
+    # Nada cria nem roda um `ciclo_*`: sem relatório e com o vídeo do dia pendente, nada é cobrado.
     sid = _sessao(repo, "produtor")
-    assert _regra(repo, tipo, sid, _plano_falso(pendente=True))[1] == "sem_relatorio"
-    repo.gravar_relatorio(CANAL, sid, Relatorio(resumo="r", achados=[]))
-    fim = _regra(repo, tipo, sid, _plano_falso(pendente=True))
-    if tipo == "ciclo_manual":
-        assert fim is None
-    else:
-        assert fim[:2] == ("falhou", "sem_video_do_dia")
+    assert _regra(repo, tipo, sid, _plano_falso(pendente=True)) is None
 
 
 def test_causa_autor_descartado_em_verificacao_nao_sustentada(repo):

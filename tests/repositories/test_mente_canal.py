@@ -151,9 +151,6 @@ def test_notas_relatorio_ciclo_e_listagem(repo):
     repo.gravar_relatorio("UC1", sid, rel)
     u = repo.ultimo_relatorio("UC1")
     assert u["sessao_id"] == sid and u["relatorio"]["resumo"] == "r"
-    repo.ativar("UC1", "p")
-    repo.marcar_ciclo_diario("UC1", date(2026, 11, 26))
-    assert repo.estado("UC1").ultimo_ciclo_diario == date(2026, 11, 26)
     repo.fechar_sessao(sid, "concluida", Uso())
     s2 = repo.abrir_sessao("UC1", "conversa", "p", "m")
     lista = repo.sessoes("UC1", None, 10, None)

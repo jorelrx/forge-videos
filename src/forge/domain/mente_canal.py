@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -122,4 +121,3 @@ class EstadoMente(BaseModel):
     dono: str
     ativa: bool
     pausada: bool
-    ultimo_ciclo_diario: date | None = None

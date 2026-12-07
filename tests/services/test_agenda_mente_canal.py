@@ -1,27 +1,41 @@
 from __future__ import annotations
 
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from forge.domain.mente_canal import EstadoMente
+from forge.domain.mente_canal_agentes import AGENTES
 from forge.infrastructure.config import Settings
 from forge.repositories.mente_canal import MenteRepository
 from forge.services.agenda_mente_canal import (
     AgendadorMente,
-    ciclos_devidos,
-    proximo_ciclo,
-    tipo_do_ciclo,
+    agentes_devidos,
+    hora_do_agente,
+    proximo_do_agente,
 )
 
 SP = ZoneInfo("America/Sao_Paulo")
+# Quinta 26/11/2026, 09:00 local; o domingo (dia do Experimentos por padrão) é 29/11.
+AGORA = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
+DOMINGO = datetime(2026, 11, 29, 9, 5, tzinfo=UTC)  # 06:05 local
+SEM_EXPERIMENTOS = tuple(a for a in AGENTES if a != "experimentos")
 
 
 def _estado(**kw) -> EstadoMente:
-    base = dict(canal_id="UC1", dono="p", ativa=True, pausada=False, ultimo_ciclo_diario=None)
+    base = dict(canal_id="UC1", dono="p", ativa=True, pausada=False)
     base.update(kw)
     return EstadoMente(**base)
+
+
+def _marcas(**por_agente) -> dict:
+    """Marcas de um canal: todo agente ligado e nunca rodado, salvo o que vier em `por_agente`."""
+    saida = {a: {"ligado": True, "ultimo_dia": None} for a in AGENTES}
+    for agente, marca in por_agente.items():
+        saida[agente] = {**saida[agente], **marca}
+    return saida
 
 
 @pytest.fixture
@@ -42,34 +56,114 @@ class _FilaFalsa:
             raise self.erro
 
 
-def test_devido_depois_da_hora_e_uma_vez_por_dia():
-    e = _estado()
-    assert ciclos_devidos([e], datetime(2026, 11, 26, 8, 59, tzinfo=UTC), hora=6, fuso=SP) == []
-    assert ciclos_devidos([e], datetime(2026, 11, 26, 9, 0, tzinfo=UTC), hora=6, fuso=SP) == ["UC1"]
-    feito = e.model_copy(update={"ultimo_ciclo_diario": date(2026, 11, 26)})
-    assert ciclos_devidos([feito], datetime(2026, 11, 26, 20, 0, tzinfo=UTC), hora=6, fuso=SP) == []
+def _dois_canais(db):
+    repo = MenteRepository(db)
+    repo.ativar("UC1", "p")
+    repo.ativar("UC2", "p")
+    return repo
 
 
-def test_dia_perdido_nao_e_recuperado():
-    e = _estado(ultimo_ciclo_diario=date(2026, 11, 24))
-    agora = datetime(2026, 11, 26, 13, 0, tzinfo=UTC)  # 10:00 local
-    assert ciclos_devidos([e], agora, hora=6, fuso=SP) == ["UC1"]
+# --- funções puras --------------------------------------------------------------
 
 
-def test_inativa_ou_pausada_nao_devida():
-    agora = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
-    assert ciclos_devidos([_estado(ativa=False)], agora, hora=6, fuso=SP) == []
-    assert ciclos_devidos([_estado(pausada=True)], agora, hora=6, fuso=SP) == []
-    assert proximo_ciclo(_estado(ativa=False), agora, hora=6, fuso=SP) is None
-    assert proximo_ciclo(_estado(pausada=True), agora, hora=6, fuso=SP) is None
+def test_hora_propria_do_agente(settings):
+    s = settings.model_copy(update={"mente_canal_horas_agentes": {"analista": 22, "shorts": 9}})
+    assert hora_do_agente("analista", s) == 22
+    assert hora_do_agente("shorts", s) == 9
+    assert hora_do_agente("produtor", s) == 6  # fora do dicionário: a hora do ciclo
+    mentes = [_estado()]
+    marcas = {"UC1": _marcas()}
+    # 10:00 local: o Shorts (9h) e os de 6h já devem; o Analista (22h) ainda não.
+    dez = datetime(2026, 11, 26, 13, 0, tzinfo=UTC)
+    assert agentes_devidos(mentes, marcas, dez, settings=s, fuso=SP) == [
+        ("UC1", "produtor"), ("UC1", "shorts"), ("UC1", "estudos"),
+    ]
+    oito = datetime(2026, 11, 26, 11, 0, tzinfo=UTC)
+    assert agentes_devidos(mentes, marcas, oito, settings=s, fuso=SP) == [
+        ("UC1", "produtor"), ("UC1", "estudos"),
+    ]
+    noite = datetime(2026, 11, 27, 1, 0, tzinfo=UTC)  # 22:00 local do dia 26
+    assert ("UC1", "analista") in agentes_devidos(mentes, marcas, noite, settings=s, fuso=SP)
 
 
-def test_proximo_ciclo():
-    agora = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)  # 09:00 local
-    feito = _estado(ultimo_ciclo_diario=date(2026, 11, 26))
-    assert proximo_ciclo(feito, agora, hora=6, fuso=SP) == datetime(2026, 11, 27, 6, 0, tzinfo=SP)
+def test_devidos_na_ordem_do_dia_e_uma_vez_por_agente(settings):
+    mentes = [_estado(), _estado(canal_id="UC2")]
+    marcas = {"UC1": _marcas(), "UC2": _marcas()}
+    cedo = datetime(2026, 11, 26, 8, 59, tzinfo=UTC)  # 05:59 local
+    assert agentes_devidos(mentes, marcas, cedo, settings=settings, fuso=SP) == []
+    devidos = agentes_devidos(mentes, marcas, AGORA, settings=settings, fuso=SP)
+    assert devidos == [("UC1", a) for a in SEM_EXPERIMENTOS] + [("UC2", a) for a in SEM_EXPERIMENTOS]
+    # Marcado hoje, o agente não volta no mesmo dia; os demais seguem devidos.
+    hoje = date(2026, 11, 26)
+    marcas["UC1"] = _marcas(produtor={"ultimo_dia": hoje}, shorts={"ultimo_dia": hoje})
+    assert agentes_devidos(mentes[:1], marcas, AGORA, settings=settings, fuso=SP) == [
+        ("UC1", "estudos"), ("UC1", "analista"),
+    ]
+
+
+def test_inativa_ou_pausada_nao_devida(settings):
+    marcas = {"UC1": _marcas()}
+    assert agentes_devidos([_estado(ativa=False)], marcas, AGORA, settings=settings, fuso=SP) == []
+    assert agentes_devidos([_estado(pausada=True)], marcas, AGORA, settings=settings, fuso=SP) == []
+    for estado in (_estado(ativa=False), _estado(pausada=True)):
+        assert proximo_do_agente("produtor", marcas["UC1"]["produtor"], estado, AGORA,
+                                 settings=settings, fuso=SP) is None
+
+
+def test_experimentos_so_no_dia_dele(settings):
+    mentes = [_estado()]
+    marcas = {"UC1": _marcas()}
+    assert ("UC1", "experimentos") not in agentes_devidos(mentes, marcas, AGORA, settings=settings, fuso=SP)
+    assert agentes_devidos(mentes, marcas, DOMINGO, settings=settings, fuso=SP) == [
+        ("UC1", a) for a in AGENTES
+    ]
+    # O dia do Experimentos é o do ciclo semanal configurado.
+    quinta = settings.model_copy(update={"mente_canal_dia_ciclo_semanal": 3})
+    assert ("UC1", "experimentos") in agentes_devidos(mentes, marcas, AGORA, settings=quinta, fuso=SP)
+
+
+def test_agente_desligado_nao_e_agendado(settings):
+    marcas = {"UC1": _marcas(estudos={"ligado": False})}
+    devidos = agentes_devidos([_estado()], marcas, AGORA, settings=settings, fuso=SP)
+    assert ("UC1", "estudos") not in devidos and ("UC1", "produtor") in devidos
+    assert proximo_do_agente("estudos", marcas["UC1"]["estudos"], _estado(), AGORA,
+                             settings=settings, fuso=SP) is None
+
+
+def test_dia_perdido_nao_e_recuperado(settings):
+    # Último dia antigo: só o de hoje é devido, uma vez; os dias perdidos não viram rodadas.
+    marcas = {"UC1": _marcas(produtor={"ultimo_dia": date(2026, 11, 20)})}
+    assert agentes_devidos([_estado()], marcas, AGORA, settings=settings, fuso=SP).count(("UC1", "produtor")) == 1
+    # Perdido o horário de ontem, o próximo é hoje (já passou: o tique o pega), não ontem.
+    assert proximo_do_agente("produtor", marcas["UC1"]["produtor"], _estado(), AGORA,
+                             settings=settings, fuso=SP) == datetime(2026, 11, 26, 6, 0, tzinfo=SP)
+
+
+def test_proximo_do_agente(settings):
+    feito = {"ligado": True, "ultimo_dia": date(2026, 11, 26)}
+    assert proximo_do_agente("produtor", feito, _estado(), AGORA, settings=settings, fuso=SP) == datetime(
+        2026, 11, 27, 6, 0, tzinfo=SP)
     cedo = datetime(2026, 11, 26, 5, 0, tzinfo=UTC)  # 02:00 local
-    assert proximo_ciclo(_estado(), cedo, hora=6, fuso=SP) == datetime(2026, 11, 26, 6, 0, tzinfo=SP)
+    nunca = {"ligado": True, "ultimo_dia": None}
+    assert proximo_do_agente("produtor", nunca, _estado(), cedo, settings=settings, fuso=SP) == datetime(
+        2026, 11, 26, 6, 0, tzinfo=SP)
+    s = settings.model_copy(update={"mente_canal_horas_agentes": {"analista": 22}})
+    assert proximo_do_agente("analista", nunca, _estado(), cedo, settings=s, fuso=SP) == datetime(
+        2026, 11, 26, 22, 0, tzinfo=SP)
+
+
+def test_proximo_do_experimentos_e_o_dia_dele(settings):
+    nunca = {"ligado": True, "ultimo_dia": None}
+    # Quinta: o próximo Experimentos é o domingo.
+    assert proximo_do_agente("experimentos", nunca, _estado(), AGORA, settings=settings, fuso=SP) == datetime(
+        2026, 11, 29, 6, 0, tzinfo=SP)
+    # No domingo já rodado, o próximo é o domingo seguinte.
+    feito = {"ligado": True, "ultimo_dia": date(2026, 11, 29)}
+    assert proximo_do_agente("experimentos", feito, _estado(), DOMINGO, settings=settings, fuso=SP) == datetime(
+        2026, 12, 6, 6, 0, tzinfo=SP)
+
+
+# --- agendador -------------------------------------------------------------------
 
 
 def test_fuso_invalido_falha_na_construcao(db):
@@ -78,42 +172,108 @@ def test_fuso_invalido_falha_na_construcao(db):
         AgendadorMente(s, db=db)
 
 
-def test_rodar_uma_vez_marca_antes_e_nao_repete(db, settings):
-    repo = MenteRepository(db)
-    repo.ativar("UC1", "p")
-    fila = _FilaFalsa(erro=RuntimeError("falhou"))
-    ag = AgendadorMente(settings, db=db, fila=fila)
-    agora = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
-    assert ag.rodar_uma_vez(agora) == ["UC1"]
-    assert repo.estado("UC1").ultimo_ciclo_diario == date(2026, 11, 26)
-    assert ag.rodar_uma_vez(agora) == []
-    assert fila.acordados == ["UC1"]
-
-
-def test_tique_nao_executa_sessao(db, settings):
+def test_rodar_uma_vez_enfileira_os_agentes_do_dia_e_acorda_uma_vez(db, settings):
     repo = _dois_canais(db)
     fila = _FilaFalsa()
     ag = AgendadorMente(settings, db=db, fila=fila)
-    assert ag.rodar_uma_vez(AGORA) == ["UC1", "UC2"]
-    assert fila.acordados == ["UC1", "UC2"]
+    disparados = ag.rodar_uma_vez(AGORA)
+    assert disparados == [("UC1", a) for a in SEM_EXPERIMENTOS] + [("UC2", a) for a in SEM_EXPERIMENTOS]
+    assert fila.acordados == ["UC1", "UC2"]  # um acordar por canal, não por agente
     for canal in ("UC1", "UC2"):
-        [sessao] = repo.fila(canal)["na_fila"]
-        linha = repo.sessao(canal, sessao["id"])
-        assert linha["estado"] == "na_fila" and linha["tipo"] == "ciclo_diario"
+        na_fila = repo.fila(canal)["na_fila"]
+        assert [s["tipo"] for s in na_fila] == list(SEM_EXPERIMENTOS)
+        linha = repo.sessao(canal, na_fila[0]["id"])
         # Um relógio só: a entrada na fila é o instante do tique.
         assert linha["enfileirada_em"] == AGORA.isoformat(timespec="microseconds")
+        assert {a: m["ultimo_dia"] for a, m in repo.agentes(canal).items()} == {
+            a: (date(2026, 11, 26) if a != "experimentos" else None) for a in AGENTES
+        }
+    # Segunda volta no mesmo dia: nada.
+    assert ag.rodar_uma_vez(AGORA) == []
+    assert fila.acordados == ["UC1", "UC2"]
+
+
+def test_marca_antes_de_preparar(db, settings, monkeypatch):
+    repo = _dois_canais(db)
+    from forge.services import agenda_mente_canal as mod
+
+    original = mod.preparar_agente
+    chamadas = []
+
+    def preparar(repo_, s, canal, agente, conta, **kw):
+        chamadas.append((canal, agente))
+        if (canal, agente) == ("UC1", "produtor"):
+            raise RuntimeError("banco travado")
+        return original(repo_, s, canal, agente, conta, **kw)
+
+    monkeypatch.setattr(mod, "preparar_agente", preparar)
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
+    disparados = ag.rodar_uma_vez(AGORA)
+    # O preparo que levantou não derruba o tique: os outros agentes e o outro canal seguem.
+    assert ("UC1", "produtor") not in disparados and ("UC1", "shorts") in disparados
+    assert fila.acordados == ["UC1", "UC2"]
+    # Marcado antes: a falha não se repete a cada minuto no mesmo dia.
+    assert repo.agentes("UC1")["produtor"]["ultimo_dia"] == date(2026, 11, 26)
+    chamadas.clear()
+    assert ag.rodar_uma_vez(AGORA) == []
+    assert chamadas == []
+
+
+def test_excecao_ao_marcar_nao_aborta_o_tick(db, settings, monkeypatch):
+    repo = _dois_canais(db)
+    original = MenteRepository.marcar_agente
+
+    def marcar(self, canal, agente, dia):
+        if canal == "UC1":
+            raise RuntimeError("locked")
+        return original(self, canal, agente, dia)
+
+    monkeypatch.setattr(MenteRepository, "marcar_agente", marcar)
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
+    assert ag.rodar_uma_vez(AGORA) == [("UC2", a) for a in SEM_EXPERIMENTOS]
+    assert fila.acordados == ["UC2"]
+    assert repo.fila("UC1")["na_fila"] == []  # sem marca, nada enfileirado
+
+
+def test_value_error_e_recusa_do_preparo_so_logam(db, settings, monkeypatch):
+    _dois_canais(db)
+    from forge.services import agenda_mente_canal as mod
+
+    original = mod.preparar_agente
+
+    def preparar(repo_, s, canal, agente, conta, **kw):
+        if canal == "UC1":
+            raise ValueError("modelo mal configurado")
+        if agente == "shorts":
+            raise mod.MentePausada(canal)
+        return original(repo_, s, canal, agente, conta, **kw)
+
+    monkeypatch.setattr(mod, "preparar_agente", preparar)
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
+    assert ag.rodar_uma_vez(AGORA) == [("UC2", a) for a in SEM_EXPERIMENTOS if a != "shorts"]
+    assert fila.acordados == ["UC2"]
+
+
+def test_falha_ao_acordar_nao_aborta_o_tick(db, settings):
+    repo = _dois_canais(db)
+    fila = _FilaFalsa(erro=RuntimeError("falhou"))
+    ag = AgendadorMente(settings, db=db, fila=fila)
+    assert len(ag.rodar_uma_vez(AGORA)) == 2 * len(SEM_EXPERIMENTOS)
+    assert fila.acordados == ["UC1", "UC2"]
+    assert len(repo.fila("UC2")["na_fila"]) == len(SEM_EXPERIMENTOS)
 
 
 def test_sem_executor_so_enfileira(db, settings):
     repo = _dois_canais(db)
     ag = AgendadorMente(settings, db=db)
-    assert ag.rodar_uma_vez(AGORA) == ["UC1", "UC2"]
-    assert len(repo.fila("UC1")["na_fila"]) == 1
+    assert len(ag.rodar_uma_vez(AGORA)) == 2 * len(SEM_EXPERIMENTOS)
+    assert len(repo.fila("UC1")["na_fila"]) == len(SEM_EXPERIMENTOS)
 
 
 def test_agendador_usa_as_settings_efetivas(db, settings):
-    from types import SimpleNamespace
-
     repo = MenteRepository(db)
     repo.ativar("UC1", "p")
     efetivas = settings.model_copy(update={"mente_canal_provider": "openai", "mente_canal_model": "gpt-x",
@@ -121,45 +281,62 @@ def test_agendador_usa_as_settings_efetivas(db, settings):
                                            "mente_canal_preco_saida_usd_mtok": 2.0})
     modelos = SimpleNamespace(settings=lambda: efetivas)
     ag = AgendadorMente(settings, db=db, fila=_FilaFalsa(), modelos=modelos)
-    assert ag.rodar_uma_vez(datetime(2026, 11, 26, 12, 0, tzinfo=UTC)) == ["UC1"]
-    [sessao] = repo.fila("UC1")["na_fila"]
-    linha = repo.sessao("UC1", sessao["id"])
-    assert (linha["provider"], linha["modelo"]) == ("openai", "gpt-x")
+    assert ag.rodar_uma_vez(AGORA)
+    for sessao in repo.fila("UC1")["na_fila"]:
+        linha = repo.sessao("UC1", sessao["id"])
+        assert (linha["provider"], linha["modelo"]) == ("openai", "gpt-x")
+        assert (linha["preco_entrada_usd_mtok"], linha["preco_saida_usd_mtok"]) == (1.0, 2.0)
 
 
-def test_canal_ocupado_enfileira_o_ciclo(db, settings):
-    repo = MenteRepository(db)
-    repo.ativar("UC1", "p")
-    repo.ativar("UC2", "p")
-    # UC1 ocupada: o ciclo do dia entra na fila atrás da sessão em andamento.
-    rodando = repo.abrir_sessao("UC1", "ciclo_manual", None, "m")
+def test_canal_ocupado_enfileira_os_agentes(db, settings):
+    repo = _dois_canais(db)
+    # UC1 ocupada: os agentes do dia entram na fila atrás da sessão em andamento.
+    rodando = repo.abrir_sessao("UC1", "conversa", "p", "m")
     fila = _FilaFalsa()
     ag = AgendadorMente(settings, db=db, fila=fila)
-    disparados = ag.rodar_uma_vez(datetime(2026, 11, 26, 12, 0, tzinfo=UTC))
-    assert disparados == ["UC1", "UC2"]
+    ag.rodar_uma_vez(AGORA)
     assert fila.acordados == ["UC1", "UC2"]
-    assert repo.fila("UC1")["rodando"] == {"id": rodando, "tipo": "ciclo_manual"}
-    assert [s["tipo"] for s in repo.fila("UC1")["na_fila"]] == ["ciclo_diario"]
-    assert repo.estado("UC1").ultimo_ciclo_diario == date(2026, 11, 26)
+    assert repo.fila("UC1")["rodando"] == {"id": rodando, "tipo": "conversa"}
+    assert [s["tipo"] for s in repo.fila("UC1")["na_fila"]] == list(SEM_EXPERIMENTOS)
+
+
+def test_rodada_ja_na_fila_nao_duplica(db, settings):
+    repo = MenteRepository(db)
+    repo.ativar("UC1", "p")
+    from forge.services.mente_canal import preparar_agente
+
+    # "Rodar agora" antes do horário não marca o dia: o tique devolve a mesma sessão (índice único).
+    antes = preparar_agente(repo, settings, "UC1", "produtor", "p", agora=AGORA)
+    AgendadorMente(settings, db=db, fila=_FilaFalsa()).rodar_uma_vez(AGORA)
+    produtores = [s for s in repo.fila("UC1")["na_fila"] if s["tipo"] == "produtor"]
+    assert [s["id"] for s in produtores] == [antes]
 
 
 def test_pausada_entre_a_lista_e_o_preparo_nao_acorda(db, settings, monkeypatch):
     repo = _dois_canais(db)
     from forge.services import agenda_mente_canal as mod
 
-    original = mod.preparar_ciclo
+    original = mod.preparar_agente
 
-    def preparar(repo_, s, canal, tipo, conta, **kw):
+    def preparar(repo_, s, canal, agente, conta, **kw):
         if canal == "UC1":
             repo_.pausar(canal, "p")
-        return original(repo_, s, canal, tipo, conta, **kw)
+        return original(repo_, s, canal, agente, conta, **kw)
 
-    monkeypatch.setattr(mod, "preparar_ciclo", preparar)
+    monkeypatch.setattr(mod, "preparar_agente", preparar)
     fila = _FilaFalsa()
     ag = AgendadorMente(settings, db=db, fila=fila)
-    assert ag.rodar_uma_vez(AGORA) == ["UC2"]
+    assert ag.rodar_uma_vez(AGORA) == [("UC2", a) for a in SEM_EXPERIMENTOS]
     assert fila.acordados == ["UC2"]
     assert repo.fila("UC1")["na_fila"] == []
+
+
+def test_domingo_enfileira_o_experimentos(db, settings):
+    repo = MenteRepository(db)
+    repo.ativar("UC1", "p")
+    ag = AgendadorMente(settings, db=db, fila=_FilaFalsa())
+    assert ag.rodar_uma_vez(DOMINGO) == [("UC1", a) for a in AGENTES]
+    assert [s["tipo"] for s in repo.fila("UC1")["na_fila"]] == list(AGENTES)
 
 
 def test_parar_encerra_a_thread(db, settings):
@@ -171,95 +348,7 @@ def test_parar_encerra_a_thread(db, settings):
     assert not ag.is_alive()
 
 
-def _dois_canais(db):
-    repo = MenteRepository(db)
-    repo.ativar("UC1", "p")
-    repo.ativar("UC2", "p")
-    return repo
-
-
-AGORA = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
-
-
-def test_excecao_inesperada_no_preparo_nao_aborta_o_tick(db, settings, monkeypatch):
-    _dois_canais(db)
-    from forge.services import agenda_mente_canal as mod
-
-    original = mod.preparar_ciclo
-
-    def preparar(repo, s, canal, tipo, conta, **kw):
-        if canal == "UC1":
-            raise RuntimeError("banco travado")
-        return original(repo, s, canal, tipo, conta, **kw)
-
-    monkeypatch.setattr(mod, "preparar_ciclo", preparar)
-    fila = _FilaFalsa()
-    ag = AgendadorMente(settings, db=db, fila=fila)
-    assert ag.rodar_uma_vez(AGORA) == ["UC2"]
-    assert fila.acordados == ["UC2"]
-
-
-def test_excecao_ao_marcar_nao_aborta_o_tick(db, settings, monkeypatch):
-    repo = _dois_canais(db)
-    original = MenteRepository.marcar_ciclo_diario
-
-    def marcar(self, canal, dia):
-        if canal == "UC1":
-            raise RuntimeError("locked")
-        return original(self, canal, dia)
-
-    monkeypatch.setattr(MenteRepository, "marcar_ciclo_diario", marcar)
-    fila = _FilaFalsa()
-    ag = AgendadorMente(settings, db=db, fila=fila)
-    assert ag.rodar_uma_vez(AGORA) == ["UC2"]
-    assert fila.acordados == ["UC2"]
-    assert repo.estado("UC2").ultimo_ciclo_diario == date(2026, 11, 26)
-
-
-def test_value_error_do_preparo_segue_para_o_proximo(db, settings, monkeypatch):
-    _dois_canais(db)
-    from forge.services import agenda_mente_canal as mod
-
-    original = mod.preparar_ciclo
-
-    def preparar(repo, s, canal, tipo, conta, **kw):
-        if canal == "UC1":
-            raise ValueError("modelo mal configurado")
-        return original(repo, s, canal, tipo, conta, **kw)
-
-    monkeypatch.setattr(mod, "preparar_ciclo", preparar)
-    fila = _FilaFalsa()
-    ag = AgendadorMente(settings, db=db, fila=fila)
-    assert ag.rodar_uma_vez(AGORA) == ["UC2"]
-    assert fila.acordados == ["UC2"]
-
-
-def test_domingo_roda_semanal_e_resto_diario():
-    assert tipo_do_ciclo(date(2026, 11, 29), dia_semanal=6) == "ciclo_semanal"
-    assert tipo_do_ciclo(date(2026, 11, 30), dia_semanal=6) == "ciclo_diario"
-
-
-def test_agendador_abre_sessao_semanal_no_dia(db, settings):
-    repo = MenteRepository(db)
-    repo.ativar("UC1", "p")
-    fila = _FilaFalsa()
-    ag = AgendadorMente(settings, db=db, fila=fila)
-    agora = datetime(2026, 11, 29, 9, 5, tzinfo=UTC)  # domingo 06:05 local
-    assert ag.rodar_uma_vez(agora) == ["UC1"]
-    [sessao] = repo.fila("UC1")["na_fila"]
-    assert sessao["tipo"] == "ciclo_semanal"
-    assert repo.estado("UC1").ultimo_ciclo_diario == date(2026, 11, 29)
-    assert ag.rodar_uma_vez(agora) == []
-    assert fila.acordados == ["UC1"]
-
-
-def test_prompt_semanal_existe():
-    from forge.prompts.loader import load_prompt
-
-    assert load_prompt("mente_canal_ciclo_semanal").strip()
-
-
-def test_sistema_trata_json_do_ciclo_como_dado():
+def test_sistema_trata_json_do_pedido_como_dado():
     from forge.prompts.loader import load_prompt
 
     assert "bloco JSON anexado ao pedido do ciclo" in load_prompt("mente_canal_sistema")

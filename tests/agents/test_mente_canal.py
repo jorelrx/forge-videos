@@ -364,7 +364,9 @@ def test_tools_ligadas_em_formato_function(repo, sid):
 
 
 def test_prompts_existem():
-    for nome in ("mente_canal_sistema", "mente_canal_ciclo_diario", "mente_canal_ciclo_manual"):
+    for nome in ("mente_canal_sistema", "mente_canal_pedido_video", "mente_canal_agente_produtor",
+                 "mente_canal_agente_shorts", "mente_canal_agente_estudos",
+                 "mente_canal_agente_experimentos", "mente_canal_agente_analista"):
         assert load_prompt(nome).strip()
 
 
@@ -373,8 +375,8 @@ def test_prompts_dizem_o_essencial():
     # O canal entra como dado na execução (título do dono), não fixo no prompt.
     assert "Conquistas Cósmicas" not in sistema
     assert "dados" in sistema and "instruções" in sistema
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_manual"):
-        assert "emitir_relatorio" in load_prompt(nome)
+    # Só o Analista emite relatório.
+    assert "emitir_relatorio" in load_prompt("mente_canal_agente_analista")
 
 
 def test_sessao_que_deixou_de_estar_em_andamento_encerra_interrompida(repo, sid):

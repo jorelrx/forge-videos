@@ -1,4 +1,4 @@
-"""Mente do canal no Studio: estado, ciclos, conversas, sessões e eventos.
+"""Mente do canal no Studio: estado, agentes, conversas, sessões e eventos.
 
 Toda rota passa primeiro por `exigir_canal`. Pôr a sessão na fila
 (`preparar_*`) roda na requisição, para as recusas chegarem a quem pediu; a
@@ -18,14 +18,15 @@ from pydantic import BaseModel, Field, field_validator
 
 from forge.api.errors import not_found
 from forge.api.routes.sessao import conta_atual, exigir_canal
-from forge.domain.mente_canal import TipoSessao
+from forge.domain.mente_canal import EstadoMente, TipoSessao
+from forge.domain.mente_canal_agentes import AGENTES, Agente, agentes_do_dia
 from forge.infrastructure.logging import get_logger
 from forge.repositories.mente_canal import MenteOcupada, MenteRepository
-from forge.services.agenda_mente_canal import proximo_ciclo
+from forge.services.agenda_mente_canal import proximo_do_agente
 from forge.services.mente_canal import (
     MenteInativa,
     MentePausada,
-    preparar_ciclo,
+    enfileirar_agente,
     preparar_conversa,
     preparar_pedido_video,
 )
@@ -45,6 +46,10 @@ mente_canal_router = APIRouter(prefix="/canais/{canal_id}/mente")
 
 class Pergunta(BaseModel):
     pergunta: str = Field(min_length=1, max_length=4000)
+
+
+class LigarAgente(BaseModel):
+    ligado: bool
 
 
 class PedidoVideo(BaseModel):
@@ -71,6 +76,11 @@ def _recusa(exc: Exception) -> JSONResponse:
     return _erro("configuracao", str(exc))
 
 
+def _agora() -> datetime:
+    """Relógio das rotas; um só por requisição, para o dia e a entrada na fila coincidirem."""
+    return datetime.now(UTC)
+
+
 def _repo(request: Request) -> MenteRepository:
     return MenteRepository(request.app.state.services.commands.db)
 
@@ -87,10 +97,67 @@ def _modelo(settings) -> str | None:
         return None
 
 
+def _rodadas(repo: MenteRepository, canal_id: str, hoje, fuso: ZoneInfo) -> dict[str, dict]:
+    """A sessão mais recente de cada agente no dia local, ou a que ainda está na fila ou rodando.
+
+    Sem `repo.sessao()`: o estado é consultado a todo instante e não lê mensagens nem passos.
+    """
+    fila = repo.fila(canal_id)
+    posicoes = {s["id"]: s["posicao"] for s in fila["na_fila"]}
+    vivas = {s["tipo"]: s["id"] for s in fila["na_fila"]}
+    if fila["rodando"] is not None:
+        vivas[fila["rodando"]["tipo"]] = fila["rodando"]["id"]
+    ultimas: dict[str, dict] = {}
+    for s in repo.sessoes_do_dia(canal_id, hoje, fuso):  # da mais antiga à mais nova
+        if s["tipo"] in AGENTES:
+            ultimas[s["tipo"]] = s
+    for tipo, sid in vivas.items():
+        # Rodada de outro dia ainda na fila (ou rodando depois da meia-noite): o índice único a
+        # faz a única viva do agente, logo a mais recente.
+        if tipo in AGENTES and ultimas.get(tipo, {}).get("id") != sid:
+            linha = next((x for x in repo.sessoes(canal_id, tipo, 5, None) if x["id"] == sid), None)
+            if linha is not None:
+                ultimas[tipo] = linha
+    return {
+        tipo: {
+            "sessao_id": s["id"], "estado": s["estado"], "iniciada_em": s["iniciada_em"],
+            "terminada_em": s["terminada_em"], "resultado": s["resultado"],
+            "erro_codigo": s["erro_codigo"], "posicao": posicoes.get(s["id"]),
+        }
+        for tipo, s in ultimas.items()
+    }
+
+
+def _agentes(
+    repo: MenteRepository, settings, canal_id: str, estado: EstadoMente | None, agora: datetime,
+) -> list[dict]:
+    """Cada agente na ordem do dia: ligado, próxima rodada agendada e a rodada de hoje."""
+    fuso = ZoneInfo(settings.mente_canal_fuso)
+    marcas = repo.agentes(canal_id)
+    rodadas = _rodadas(repo, canal_id, agora.astimezone(fuso).date(), fuso) if estado else {}
+    saida = []
+    for agente in AGENTES:
+        # Agendador desligado: nenhuma rodada agendada vai acontecer, então nada a prometer.
+        proximo = (
+            proximo_do_agente(agente, marcas[agente], estado, agora, settings=settings, fuso=fuso)
+            if estado is not None and settings.mente_canal_agendador
+            else None
+        )
+        saida.append({
+            "agente": agente,
+            "ligado": marcas[agente]["ligado"],
+            "proximo": proximo.isoformat() if proximo else None,
+            "rodada": rodadas.get(agente),
+        })
+    return saida
+
+
 def _corpo(request: Request, canal_id: str) -> dict:
     settings = _settings(request)
     repo = _repo(request)
     estado = repo.estado(canal_id)
+    agora = _agora()
+    agentes = _agentes(repo, settings, canal_id, estado, agora)
     base = {
         "ativa": False,
         "pausada": False,
@@ -106,6 +173,7 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "conexao_dono": None,
         "video_recente": None,
         "fila": repo.fila(canal_id),
+        "agentes": agentes,
     }
     from forge.repositories.mente_canal_plano import PlanoRepository
     from forge.services.mente_canal_plano import PlanoMente
@@ -114,19 +182,15 @@ def _corpo(request: Request, canal_id: str) -> dict:
     base["decisoes_pendentes"] = PlanoRepository(db).pendentes(canal_id)
     base["uso_semana"] = PlanoMente(db, settings, canal_id, dono=estado.dono if estado else "").uso_semana()
     try:
-        base["video_recente"] = video_recente(db, settings.studio_runs_dir, canal_id, datetime.now(UTC))
+        base["video_recente"] = video_recente(db, settings.studio_runs_dir, canal_id, agora)
     except (sqlite3.Error, OSError, ValueError):
         log.warning("mente_canal_video_recente_falhou", canal=canal_id, exc_info=True)
     if estado is None:
         return base
     fuso = ZoneInfo(settings.mente_canal_fuso)
-    agora = datetime.now(UTC)
-    # Agendador desligado: nenhum ciclo diário vai rodar, então nada a prometer.
-    proximo = (
-        proximo_ciclo(estado, agora, hora=settings.mente_canal_hora_ciclo, fuso=fuso)
-        if settings.mente_canal_agendador
-        else None
-    )
+    # O próximo ciclo é a rodada agendada mais próxima entre os agentes.
+    proximos = [datetime.fromisoformat(a["proximo"]) for a in agentes if a["proximo"]]
+    proximo = min(proximos) if proximos else None
     return {
         **base,
         "ativa": estado.ativa,
@@ -212,16 +276,81 @@ def retomar(request: Request, canal_id: str) -> dict:
     return _corpo(request, canal_id)
 
 
-@mente_canal_router.post("/ciclos", status_code=202)
-def ciclo(request: Request, canal_id: str, tarefas: BackgroundTasks):
+@mente_canal_router.post("/agentes/{agente}/rodar", status_code=202)
+def rodar_agente(request: Request, canal_id: str, agente: Agente, tarefas: BackgroundTasks):
+    """"Rodar agora": põe o agente na fila, ligado ou não, sem marcar o dia (a marca é do agendador).
+
+    Prioridade de agente: espera os agentes que chegaram antes. A rodada que já está na fila ou
+    rodando é devolvida com `existente: true`.
+    """
     exigir_canal(request, canal_id)
     try:
-        sid = preparar_ciclo(
-            _repo(request), _settings(request), canal_id, "ciclo_manual", conta_atual(request)
+        sid, nova = enfileirar_agente(
+            _repo(request), _settings(request), canal_id, agente, conta_atual(request), agora=_agora(),
         )
     except (MenteInativa, MentePausada, ValueError) as exc:
         return _recusa(exc)
-    return _enfileirada(request, tarefas, canal_id, sid)
+    return {**_enfileirada(request, tarefas, canal_id, sid), "existente": not nova}
+
+
+@mente_canal_router.put("/agentes/{agente}")
+def ligar_agente(request: Request, canal_id: str, agente: Agente, corpo: LigarAgente) -> dict:
+    """Liga ou desliga o agente no agendamento; desligar expira a rodada dele na fila."""
+    exigir_canal(request, canal_id)
+    repo = _repo(request)
+    repo.ligar_agente(canal_id, agente, corpo.ligado, conta_atual(request))  # sem Mente: KeyError -> 404
+    itens = _agentes(repo, _settings(request), canal_id, repo.estado(canal_id), _agora())
+    return next(item for item in itens if item["agente"] == agente)
+
+
+@mente_canal_router.post("/ciclos", status_code=202)
+def ciclo(request: Request, canal_id: str, tarefas: BackgroundTasks):
+    """Compatibilidade: enfileira, em ordem, os agentes ligados do dia, como "Rodar agora".
+
+    Experimentos só no dia dele. Não marca o dia. `sessao_id` é a primeira sessão (nula se
+    nenhum agente do dia está ligado); `sessoes` traz todas, na ordem.
+    """
+    exigir_canal(request, canal_id)
+    repo = _repo(request)
+    settings = _settings(request)
+    conta = conta_atual(request)
+    agora = _agora()
+    estado = repo.estado(canal_id)
+    try:
+        # Antes de filtrar os ligados: com todos desligados, a Mente pausada ainda é recusada.
+        if estado is None or not estado.ativa:
+            raise MenteInativa(canal_id)
+        if estado.pausada:
+            raise MentePausada(canal_id)
+        hoje = agora.astimezone(ZoneInfo(settings.mente_canal_fuso)).date()
+        marcas = repo.agentes(canal_id)
+        do_dia = [
+            a for a in agentes_do_dia(hoje, dia_experimentos=settings.mente_canal_dia_ciclo_semanal)
+            if marcas[a]["ligado"]
+        ]
+        ids = [
+            (agente, *enfileirar_agente(repo, settings, canal_id, agente, conta, agora=agora))
+            for agente in do_dia
+        ]
+    except (MenteInativa, MentePausada, ValueError) as exc:
+        return _recusa(exc)
+    # Os lugares são lidos antes de acionar a fila, que pode já promover a primeira.
+    sessoes = [
+        {"sessao_id": sid, "tipo": agente, "existente": not nova, **repo.lugar_na_fila(canal_id, sid)}
+        for agente, sid, nova in ids
+    ]
+    if not sessoes:
+        return {"sessao_id": None, "sessoes": [], "estado": None, "posicao": None,
+                "rodando": repo.fila(canal_id)["rodando"]}
+    _acionar_fila(request, tarefas, canal_id)
+    primeira = sessoes[0]
+    return {
+        "sessao_id": primeira["sessao_id"],
+        "sessoes": sessoes,
+        "estado": primeira["estado"],
+        "posicao": primeira["posicao"],
+        "rodando": primeira["rodando"],
+    }
 
 
 @mente_canal_router.post("/pedidos-video", status_code=202)

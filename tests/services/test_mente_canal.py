@@ -16,7 +16,7 @@ from forge.services.mente_canal import (
     MenteInativa,
     MentePausada,
     executar_sessao,
-    preparar_ciclo,
+    preparar_agente,
     preparar_conversa,
 )
 from forge.repositories.mente_canal_estudos import EstudosRepository
@@ -86,24 +86,24 @@ def _iniciar(repo, sid):
     return repo.iniciar_sessao(CANAL, sid, hoje=_hoje(), fuso=SP, agora=datetime.now(UTC))
 
 
-def test_preparar_ciclo_exige_ativa_e_nao_pausada(repo, settings):
+def test_preparar_agente_enfileira_com_o_agora_recebido(repo, settings):
     with pytest.raises(MenteInativa):
-        preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+        preparar_agente(repo, settings, CANAL, "analista", DONO)
     repo.ativar(CANAL, DONO)
     repo.pausar(CANAL, DONO)
     with pytest.raises(MentePausada):
-        preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+        preparar_agente(repo, settings, CANAL, "analista", DONO)
     repo.retomar(CANAL, DONO)
     agora = datetime(2026, 12, 7, 13, 0, tzinfo=UTC)
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", None, agora=agora)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", None, agora=agora)
     linha = _linha(repo, sid)
     assert linha["estado"] == "na_fila"
     assert linha["enfileirada_em"] == "2026-12-07T13:00:00.000000+00:00"
-    assert linha["tipo"] == "ciclo_diario"
+    assert linha["tipo"] == "produtor"
     assert linha["modelo"] == "claude-sonnet-5-5"
     # Outra sessão já em andamento não recusa mais: a nova entra na fila atrás.
     assert _iniciar(repo, sid) in ("iniciada", "expirada")
-    outra = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    outra = preparar_agente(repo, settings, CANAL, "analista", DONO)
     assert repo.lugar_na_fila(CANAL, outra)["estado"] == "na_fila"
 
 
@@ -121,8 +121,8 @@ def test_conversa_permitida_com_mente_pausada(repo, settings):
     ]
 
 
-def test_ciclo_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, ativa):
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+def test_analista_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, ativa):
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     repo.gravar_nota(CANAL, sid, "nota antiga")
     modelo = ModeloRoteirizado(respostas=[
         AIMessage(content="", tool_calls=[_chamada("resumo_canal")], usage_metadata=_uso(1000, 100)),
@@ -151,13 +151,13 @@ def test_ciclo_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, at
     assert isinstance(primeira[0], SystemMessage)
     assert primeira[0].content.startswith(load_prompt("mente_canal_sistema"))
     assert isinstance(primeira[1], HumanMessage)
-    prompt = load_prompt("mente_canal_ciclo_manual")
+    prompt = load_prompt("mente_canal_agente_analista")
     assert primeira[1].content.startswith(prompt + "\n\n")
     contexto = json.loads(primeira[1].content[len(prompt) + 2:])
     assert set(contexto) == {
-        "hoje", "notas", "ultimo_relatorio", "licoes", "referencias",
-        "experimentos", "rebaixamentos_recentes",
+        "hoje", "notas", "ultimo_relatorio", "experimentos",
         "decisoes_pendentes", "recusas_recentes", "uso_semana",
+        "resultados_do_dia", "dia_de_experimentos",
     }
     assert [n["texto"] for n in contexto["notas"]] == ["nota antiga"]
     assert contexto["ultimo_relatorio"] is None
@@ -165,22 +165,32 @@ def test_ciclo_completo_grava_relatorio_e_fecha_concluida(db, repo, settings, at
     assert {"emitir_relatorio", "gravar_nota"} <= nomes
 
 
-def test_ciclo_diario_usa_prompt_diario(db, repo, settings, ativa):
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", None)
-    modelo = ModeloRoteirizado(respostas=["sem relatório"])
+def test_produtor_usa_o_prompt_dele(db, repo, settings, ativa):
+    sid = preparar_agente(repo, settings, CANAL, "produtor", None)
+    modelo = ModeloRoteirizado(respostas=["sem vídeo"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
-    assert modelo.recebidas[0][1].content.startswith(load_prompt("mente_canal_ciclo_diario"))
+    assert modelo.recebidas[0][1].content.startswith(load_prompt("mente_canal_agente_produtor"))
+
+
+def test_sessao_legada_nao_roda_mais(db, repo, settings, ativa):
+    # `ciclo_*` só é legível no Histórico; uma linha antiga que chegue à execução falha sem custo.
+    sid = repo.abrir_sessao(CANAL, "ciclo_diario", None, "claude-sonnet-5-5")
+    modelo = ModeloRoteirizado(respostas=["nunca"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert (linha["estado"], linha["erro_codigo"]) == ("falhou", "tipo_legado")
+    assert modelo.recebidas == []
 
 
 def test_ciclo_sem_relatorio_falha(db, repo, settings, ativa):
     # Um relatório de outra sessão não conta para esta.
-    anterior = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    anterior = preparar_agente(repo, settings, CANAL, "analista", DONO)
     executar_sessao(db, settings, CANAL, anterior, leitores=_leitores(), modelo=ModeloRoteirizado(
         respostas=[AIMessage(content="", tool_calls=[_chamada("emitir_relatorio", RELATORIO)]), "ok"]
     ))
     assert _linha(repo, anterior)["estado"] == "concluida"
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     modelo = ModeloRoteirizado(respostas=["Acabei, sem relatório."])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     linha = _linha(repo, sid)
@@ -189,12 +199,12 @@ def test_ciclo_sem_relatorio_falha(db, repo, settings, ativa):
 
 
 def test_teto_diario_gasto_nao_chama_modelo(db, repo, settings, ativa):
-    anterior = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    anterior = preparar_agente(repo, settings, CANAL, "analista", DONO)
     _iniciar(repo, anterior)
     repo.registrar_gasto(anterior, 0, 0, 5.0)
     repo.fechar_sessao(anterior, "concluida", Uso())
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     modelo = ModeloRoteirizado(respostas=["nunca"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     linha = _linha(repo, sid)
@@ -206,7 +216,7 @@ def test_teto_diario_gasto_nao_chama_modelo(db, repo, settings, ativa):
 
 def test_credencial_reconectar_nao_chama_modelo(db, repo, settings, ativa):
     for codigo in ("reconectar", "sem_autorizacao"):
-        sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+        sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
         modelo = ModeloRoteirizado(respostas=["nunca"])
         executar_sessao(
             db, settings, CANAL, sid, modelo=modelo,
@@ -220,7 +230,7 @@ def test_credencial_reconectar_nao_chama_modelo(db, repo, settings, ativa):
 
 def test_dono_sem_acesso_ao_canal_falha_sem_acesso(db, repo, settings, ativa):
     # Leitores reais: o dono não tem linha em acesso_canais.
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     modelo = ModeloRoteirizado(respostas=["nunca"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo)
     linha = _linha(repo, sid)
@@ -232,7 +242,7 @@ def test_dono_sem_acesso_ao_canal_falha_sem_acesso(db, repo, settings, ativa):
 def test_modelo_sem_chave_falha_configuracao(db, repo, ativa, monkeypatch):
     monkeypatch.delenv("FORGE_ANTHROPIC_API_KEY", raising=False)
     settings = Settings(_env_file=None, mente_canal_provider="anthropic", anthropic_api_key=None)
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     executar_sessao(db, settings, CANAL, sid, leitores=_leitores())
     linha = _linha(repo, sid)
     assert linha["estado"] == "falhou"
@@ -277,7 +287,7 @@ def test_conversa_com_mente_pausada_roda_sem_gravar_nota(db, repo, settings, ati
 
 
 def test_ciclo_pausado_durante_sessao_fecha_pausada(db, repo, settings, ativa):
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
 
     def resumo(inicio, fim):
         repo.pausar(CANAL, DONO)
@@ -294,7 +304,7 @@ def test_ciclo_pausado_durante_sessao_fecha_pausada(db, repo, settings, ativa):
 
 
 def test_excecao_inesperada_fecha_erro_interno(db, repo, settings, ativa):
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
 
     def explode():
         raise RuntimeError("boom")
@@ -313,7 +323,7 @@ def test_executar_sessao_inexistente_nao_levanta(db, settings, ativa):
 
 
 def test_executar_sessao_ja_fechada_nao_chama_modelo_nem_reescreve(db, repo, settings, ativa):
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     _iniciar(repo, sid)
     repo.fechar_sessao(sid, "falhou", Uso(), "interrompida")
     antes = _linha(repo, sid)
@@ -325,7 +335,7 @@ def test_executar_sessao_ja_fechada_nao_chama_modelo_nem_reescreve(db, repo, set
 
 def test_executar_sessao_de_outro_canal_recusada(db, repo, settings, ativa):
     repo.ativar("UC2", DONO)
-    sid = preparar_ciclo(repo, settings, "UC2", "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, "UC2", "analista", DONO)
     modelo = ModeloRoteirizado(respostas=["nunca"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     assert modelo.recebidas == []
@@ -361,7 +371,7 @@ def test_executar_sessao_promove_com_o_agora_recebido(db, repo, settings, ativa)
 
 def test_agente_de_outro_dia_expira_sem_chamar_o_modelo(db, repo, settings, ativa):
     ontem = datetime.now(UTC) - timedelta(days=1)
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", None, agora=ontem)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", None, agora=ontem)
     modelo = ModeloRoteirizado(respostas=["nunca"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     assert modelo.recebidas == []
@@ -412,7 +422,7 @@ def test_modelo_e_preco_gravados_na_entrada_da_fila(db, repo, ativa, monkeypatch
 def test_sessao_varrida_no_meio_para_sem_nova_chamada(db, repo, settings, ativa):
     from forge.repositories.mente_canal import liberar_sessoes_orfas
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
 
     def resumo(inicio, fim):
         liberar_sessoes_orfas(db)  # uma subida da API no meio do ciclo
@@ -451,7 +461,7 @@ def _settings_openai(**kw):
 def test_modelo_sem_preco_recusado_no_preparo(repo, ativa):
     settings = _settings_openai()
     with pytest.raises(ValueError, match="FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK") as e:
-        preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+        preparar_agente(repo, settings, CANAL, "analista", DONO)
     assert "FORGE_MENTE_CANAL_PRECO_SAIDA_USD_MTOK" in str(e.value)
     with pytest.raises(ValueError, match="FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK"):
         preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
@@ -459,7 +469,7 @@ def test_modelo_sem_preco_recusado_no_preparo(repo, ativa):
 
 
 def test_preparo_grava_provider_modelo_e_preco(repo, ativa):
-    sid = preparar_ciclo(repo, Settings(_env_file=None), CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, Settings(_env_file=None), CANAL, "analista", DONO)
     s = repo.sessao_resumo(CANAL, sid)
     assert (s["provider"], s["modelo"]) == ("claude", "claude-sonnet-5-5")
     assert s["preco_entrada_usd_mtok"] == 2.0
@@ -467,7 +477,7 @@ def test_preparo_grava_provider_modelo_e_preco(repo, ativa):
 
 
 def test_execucao_usa_a_sessao_nao_as_settings_de_agora(db, repo, ativa, monkeypatch):
-    sid = preparar_ciclo(repo, Settings(_env_file=None), CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, Settings(_env_file=None), CANAL, "analista", DONO)
     de_agora = Settings(
         _env_file=None, mente_canal_provider="anthropic", anthropic_api_key="k",
         mente_canal_model="claude-opus-5-5",
@@ -643,13 +653,13 @@ def settings_estudos(tmp_path):
                     mente_canal_estudos_dir=tmp_path / "estudos")
 
 
-def _contexto_do_ciclo(modelo, prompt="mente_canal_ciclo_manual") -> dict:
+def _contexto_do_ciclo(modelo, prompt="mente_canal_agente_analista") -> dict:
     texto = modelo.recebidas[0][1].content
     return json.loads(texto[len(load_prompt(prompt)) + 2:])
 
 
-def test_ciclo_estuda_canal_e_registra_licao(db, repo, settings_estudos, ativa):
-    sid = preparar_ciclo(repo, settings_estudos, CANAL, "ciclo_manual", DONO)
+def test_estudos_estuda_canal_e_registra_licao(db, repo, settings_estudos, ativa):
+    sid = preparar_agente(repo, settings_estudos, CANAL, "estudos", DONO)
     coletor = ColetorFalso()
     estudos = EstudosMente(
         EstudosRepository(db), coletor, CANAL, sessao_id=sid, orcamento=None,
@@ -660,7 +670,6 @@ def test_ciclo_estuda_canal_e_registra_licao(db, repo, settings_estudos, ativa):
         AIMessage(content="", tool_calls=[_chamada("estudar_canal", {"canal_id": REF})]),
         AIMessage(content="", tool_calls=[_chamada("estudar_video", {"video_id": "videoUm0001"}, "c2")]),
         AIMessage(content="", tool_calls=[_chamada("registrar_licao", licao, "c3")]),
-        AIMessage(content="", tool_calls=[_chamada("emitir_relatorio", RELATORIO, "c4")]),
         "feito",
     ])
     executar_sessao(db, settings_estudos, CANAL, sid, modelo=modelo, leitores=_leitores(),
@@ -669,8 +678,7 @@ def test_ciclo_estuda_canal_e_registra_licao(db, repo, settings_estudos, ativa):
     linha = _linha(repo, sid)
     assert linha["estado"] == "concluida"
     assert [(p["ferramenta"], p["estado"]) for p in linha["passos"]] == [
-        ("estudar_canal", "ok"), ("estudar_video", "ok"),
-        ("registrar_licao", "ok"), ("emitir_relatorio", "ok"),
+        ("estudar_canal", "ok"), ("estudar_video", "ok"), ("registrar_licao", "ok"),
     ]
     nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
     assert {"estudar_canal", "estudar_video", "registrar_licao", "listar_estudos"} <= nomes
@@ -692,7 +700,7 @@ def test_cota_do_ciclo_esgotada_encerra_sessao(db, repo, tmp_path, ativa, monkey
         return coletor
 
     monkeypatch.setattr("forge.services.mente_canal.coletor_real", coletor_real)
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "estudos", DONO)
     modelo = ModeloRoteirizado(respostas=[
         AIMessage(content="", tool_calls=[
             _chamada("estudar_canal", {"canal_id": REF}),
@@ -723,11 +731,11 @@ def test_contexto_do_ciclo_leva_licoes_e_referencias(db, repo, settings, ativa):
                                    conta=None)
     estudos_repo.gravar_licao("UC2", None, "de outro canal", "baixa", 1, ["v9"])
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
-    modelo = ModeloRoteirizado(respostas=["sem relatório"])
+    sid = preparar_agente(repo, settings, CANAL, "estudos", DONO)
+    modelo = ModeloRoteirizado(respostas=["sem estudo"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
 
-    contexto = _contexto_do_ciclo(modelo)
+    contexto = _contexto_do_ciclo(modelo, "mente_canal_agente_estudos")
     assert [(lc["id"], lc["regra"]) for lc in contexto["licoes"]] == [
         (licao_id, "Gancho com pergunta")
     ]
@@ -751,12 +759,12 @@ def test_contexto_do_ciclo_traz_experimentos_e_rebaixamentos(db, repo, settings,
     ))
     svc.decidir(novo["fluxo_id"], novo["versao"], "rebaixar", conta=DONO, motivo="piorou a retenção")
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_semanal", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "experimentos", DONO)
     modelo = ModeloRoteirizado(respostas=["sem relatório"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
 
     texto = modelo.recebidas[0][1].content
-    contexto = _contexto_do_ciclo(modelo, "mente_canal_ciclo_semanal")
+    contexto = _contexto_do_ciclo(modelo, "mente_canal_agente_experimentos")
     assert "piorou a retenção" in texto and novo["fluxo_id"] in texto
     assert [(r["fluxo_id"], r["motivo"]) for r in contexto["rebaixamentos_recentes"]] == [
         (novo["fluxo_id"], "piorou a retenção")
@@ -768,11 +776,10 @@ def test_contexto_do_ciclo_traz_experimentos_e_rebaixamentos(db, repo, settings,
 
 
 def test_prompts_falam_de_demanda_e_coleta_aberta():
-    diario = load_prompt("mente_canal_ciclo_diario")
-    assert "pesquisar_demanda" in diario and "sem volume de busca" in diario
-    assert diario.index("pesquisar_demanda") < diario.index("Verifique o tema no acervo")
-    for nome in ("mente_canal_ciclo_semanal", "mente_canal_pedido_video"):
-        assert "pesquisar_demanda" in load_prompt(nome)
+    produtor = load_prompt("mente_canal_agente_produtor")
+    assert "pesquisar_demanda" in produtor and "sem volume de busca" in produtor
+    assert produtor.index("pesquisar_demanda") < produtor.index("Verifique o tema no acervo")
+    assert "pesquisar_demanda" in load_prompt("mente_canal_pedido_video")
     sistema = load_prompt("mente_canal_sistema")
     assert "replays relativos, não retenção" in sistema
     assert "evidência no texto de uma análise ou lição" in sistema
@@ -780,9 +787,11 @@ def test_prompts_falam_de_demanda_e_coleta_aberta():
 
 def test_prompts_falam_de_experimentos():
     assert "nunca aprova, rebaixa nem promove" in load_prompt("mente_canal_sistema")
-    assert "atualizar_placar" in load_prompt("mente_canal_ciclo_diario")
-    semanal = load_prompt("mente_canal_ciclo_semanal")
-    assert "no máximo um fluxo por semana" in semanal and "rebaixou" in semanal
+    assert "atualizar_placar" in load_prompt("mente_canal_agente_analista")
+    semanal = load_prompt("mente_canal_agente_experimentos")
+    # O Experimentos roda uma vez por semana: um fluxo por sessão é um por semana.
+    assert "atualizar_placar" in semanal
+    assert "no máximo um fluxo" in semanal and "rebaixou" in semanal
     assert semanal.index("analise_fluxos") < semanal.index("criar_fluxo")
 
 
@@ -803,7 +812,7 @@ def _run_da_mente(db, *, status, sessao="s0"):
 
 def test_ciclo_sincroniza_e_leva_contexto(db, repo, settings, ativa):
     run_id = _run_da_mente(db, status="failed")
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     visto = {}
 
     class Espiao(ModeloRoteirizado):
@@ -815,10 +824,10 @@ def test_ciclo_sincroniza_e_leva_contexto(db, repo, settings, ativa):
                     ).fetchall()
             return super().invoke(*a, **k)
 
-    modelo = Espiao(respostas=["sem relatório"])
+    modelo = Espiao(respostas=["sem vídeo"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     assert [(d[0], d[1]) for d in visto["decisoes"]] == [("run_reprovada", run_id)]
-    contexto = _contexto_do_ciclo(modelo, "mente_canal_ciclo_diario")
+    contexto = _contexto_do_ciclo(modelo, "mente_canal_agente_produtor")
     assert [(d["tipo"], d["run_id"]) for d in contexto["decisoes_pendentes"]] == [("run_reprovada", run_id)]
     assert set(contexto["decisoes_pendentes"][0]) == {"id", "tipo", "titulo", "run_id", "fluxo_id", "versao"}
     assert contexto["recusas_recentes"] == []
@@ -848,7 +857,7 @@ def test_sincronizacao_que_falha_nao_derruba_a_sessao(db, repo, settings, ativa,
         raise RuntimeError("falhou")
 
     monkeypatch.setattr(PlanoMente, "sincronizar_decisoes", quebra)
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     modelo = _modelo_que_emite_relatorio()
     with capture_logs() as logs:
         executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
@@ -867,7 +876,7 @@ def test_contexto_do_plano_que_falha_nao_derruba_o_ciclo(db, repo, settings, ati
         raise RuntimeError("falhou")
 
     monkeypatch.setattr(PlanoMente, "decisoes", quebra)
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     modelo = _modelo_que_emite_relatorio()
     with capture_logs() as logs:
         executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
@@ -881,7 +890,7 @@ def test_contexto_do_plano_que_falha_nao_derruba_o_ciclo(db, repo, settings, ati
 
 def test_agendar_pela_ferramenta_grava_passo_de_recusa(db, repo, settings, ativa):
     run_id = _run_da_mente(db, status="completed")
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     quando = (datetime.now(UTC) + timedelta(days=3)).isoformat()
     modelo = ModeloRoteirizado(respostas=[
         AIMessage("", tool_calls=[_chamada("agendar_publicacao", {"run_id": run_id, "publicar_em": quando})],
@@ -897,44 +906,42 @@ def test_agendar_pela_ferramenta_grava_passo_de_recusa(db, repo, settings, ativa
 def test_prompts_falam_de_plano_e_execucao():
     sistema = load_prompt("mente_canal_sistema")
     assert "12 horas" in sistema and "recusou" in sistema and "contorná-la" in sistema
-    assert "agendar_publicacao" in load_prompt("mente_canal_ciclo_diario")
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal"):
-        prompt = load_prompt(nome)
-        assert "aprovar_short" in prompt and "gerar_shorts_derivados" in prompt
-        assert "propostas_short" in prompt
-    assert "propor_promocao" in load_prompt("mente_canal_ciclo_semanal")
-    assert "agende" in load_prompt("mente_canal_ciclo_manual")
+    produtor = load_prompt("mente_canal_agente_produtor")
+    assert "agendar_publicacao" in produtor and "Agende" in produtor
+    shorts = load_prompt("mente_canal_agente_shorts")
+    assert "aprovar_short" in shorts and "gerar_shorts_derivados" in shorts
+    assert "propostas_short" in shorts
+    assert "propor_promocao" in load_prompt("mente_canal_agente_experimentos")
 
 
-@pytest.mark.parametrize("tipo", ["ciclo_diario", "ciclo_semanal"])
-def test_ciclo_diario_sem_video_do_dia_falha(db, repo, settings, ativa, tipo):
+def test_produtor_sem_video_do_dia_falha(db, repo, settings, ativa):
     settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
-    sid = preparar_ciclo(repo, settings, CANAL, tipo, DONO)
-    executar_sessao(db, settings, CANAL, sid, modelo=_modelo_que_emite_relatorio(), leitores=_leitores())
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
+    executar_sessao(db, settings, CANAL, sid, modelo=ModeloRoteirizado(respostas=["fim"]), leitores=_leitores())
     linha = repo.sessao(CANAL, sid)
     assert linha["estado"] == "falhou" and linha["erro_codigo"] == "sem_video_do_dia"
 
 
-def test_ciclo_manual_nao_exige_video_do_dia(db, repo, settings, ativa):
+def test_analista_nao_exige_video_do_dia(db, repo, settings, ativa):
     settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "analista", DONO)
     executar_sessao(db, settings, CANAL, sid, modelo=_modelo_que_emite_relatorio(), leitores=_leitores())
     assert repo.sessao(CANAL, sid)["estado"] == "concluida"
 
 
-def test_ciclo_diario_com_video_do_dia_conclui(db, repo, settings, ativa):
+def test_produtor_com_video_do_dia_conclui(db, repo, settings, ativa):
     settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
     _run_da_mente(db, status="queued")  # vídeo longo da Mente criado hoje
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
-    modelo = _modelo_que_emite_relatorio()
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
+    modelo = ModeloRoteirizado(respostas=["Meta do dia cumprida."])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     assert repo.sessao(CANAL, sid)["estado"] == "concluida"
-    uso = _contexto_do_ciclo(modelo, "mente_canal_ciclo_diario")["uso_semana"]
+    uso = _contexto_do_ciclo(modelo, "mente_canal_agente_produtor")["uso_semana"]
     assert uso["geracoes_hoje"] == 1 and uso["meta_dia"] == 1
 
 
 def test_prompts_mandam_gerar_o_video_do_dia():
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema"):
+    for nome in ("mente_canal_agente_produtor", "mente_canal_sistema"):
         assert "vídeo do dia" in load_prompt(nome)
 
 
@@ -1049,7 +1056,7 @@ def test_pedido_sem_tema_leva_pedido_nulo(db, repo, settings, ativa):
 
 
 def test_prompts_mandam_verificar_o_tema_no_acervo():
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema"):
+    for nome in ("mente_canal_agente_produtor", "mente_canal_sistema"):
         assert "verificar_tema" in load_prompt(nome)
     pedido = load_prompt("mente_canal_pedido_video")
     assert "verificar_tema" in pedido and "gerar_video" in pedido and "uma vez" in pedido
@@ -1092,7 +1099,7 @@ def test_ciclo_sem_video_do_dia_diz_a_causa_da_recusa(db, repo, settings, ativa,
             gerar_lote=executores.gerar_lote, publicar=executores.publicar,
             cancelar_agendamento=executores.cancelar_agendamento, buscar_acervo=fora,
             julgar_passagens=executores.julgar_passagens, livros_acervo=executores.livros_acervo)
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     modelo = ModeloRoteirizado(respostas=[
         AIMessage("", tool_calls=[_chamada(ferramenta, args, "c1")], usage_metadata=_uso(10, 5)),
         AIMessage("", tool_calls=[_chamada("emitir_relatorio", RELATORIO, "c2")], usage_metadata=_uso(10, 5)),
@@ -1111,7 +1118,7 @@ def test_ciclo_sem_video_do_dia_diz_a_causa_da_recusa(db, repo, settings, ativa,
 def test_causa_familia_repetida_no_erro_da_sessao(db, repo, settings, ativa, codigo, ferramenta):
     from forge.services.mente_canal import _causa_da_falta_de_video
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     repo.adicionar_passo(sid, ferramenta, {}, {"recusado": codigo, "mensagem": "m"}, "recusado", 1)
     assert codigo in _causa_da_falta_de_video(repo, CANAL, sid)
 
@@ -1134,7 +1141,7 @@ def test_causa_verificacao_ok_travada_pelo_rodizio(db, repo, settings, ativa):
     from forge.services.mente_canal import _causa_da_falta_de_video
     from forge.services.mente_canal_execucao import Ferramenta, executar_ferramenta
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     ferramentas = {"verificar_tema": Ferramenta("verificar_tema", "d", VerificarTema,
                                                 lambda e: _verificacao_travada())}
     executar_ferramenta(repo, sid, ferramentas, "verificar_tema",
@@ -1145,7 +1152,7 @@ def test_causa_verificacao_ok_travada_pelo_rodizio(db, repo, settings, ativa):
 def test_causa_verificacao_ok_liberada_nao_e_causa(db, repo, settings, ativa):
     from forge.services.mente_canal import _causa_da_falta_de_video
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     saida = _verificacao_travada()
     saida["variedade"].update(liberada=True, trava=None)
     repo.adicionar_passo(sid, "verificar_tema", {}, saida, "ok", 1)
@@ -1158,7 +1165,7 @@ def test_causa_verificacao_ok_liberada_nao_e_causa(db, repo, settings, ativa):
 def test_causa_limite_diz_a_ultima_recusa_de_variedade(db, repo, settings, ativa, limite, anterior):
     from forge.services.mente_canal import _causa_da_falta_de_video
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     repo.adicionar_passo(sid, "verificar_tema", {}, {"recusado": "eixo_repetido", "mensagem": "m"}, "recusado", 1)
     if anterior == "autor_repetido":
         repo.adicionar_passo(sid, "verificar_tema", {}, _verificacao_travada(), "ok", 1)
@@ -1172,7 +1179,7 @@ def test_causa_limite_diz_a_ultima_recusa_de_variedade(db, repo, settings, ativa
 def test_causa_limite_sem_recusa_de_variedade_antes(db, repo, settings, ativa):
     from forge.services.mente_canal import _causa_da_falta_de_video
 
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     repo.adicionar_passo(sid, "verificar_tema", {}, {"sustentado": False, "passagens": []}, "ok", 1)
     repo.adicionar_passo(sid, "verificar_tema", {}, {"recusado": "limite_verificacoes", "mensagem": "m"},
                          "recusado", 1)
@@ -1182,15 +1189,14 @@ def test_causa_limite_sem_recusa_de_variedade_antes(db, repo, settings, ativa):
 
 def test_ciclo_sem_video_do_dia_sem_recusa_nao_cita_causa(db, repo, settings, ativa):
     settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     executar_sessao(db, settings, CANAL, sid, modelo=_modelo_que_emite_relatorio(), leitores=_leitores())
     erro = _linha(repo, sid)["erro"]
     assert "tema_nao_verificado" not in erro and "acervo_indisponivel" not in erro
 
 
 def test_prompts_dizem_que_o_tema_e_curto_e_igual_nos_dois_passos():
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_pedido_video",
-                 "mente_canal_sistema", "mente_canal_agente_produtor"):
+    for nome in ("mente_canal_pedido_video", "mente_canal_sistema", "mente_canal_agente_produtor"):
         texto = load_prompt(nome)
         assert "200 caracteres" in texto and "exatamente o mesmo" in texto, nome
         if nome != "mente_canal_pedido_video":
@@ -1198,8 +1204,7 @@ def test_prompts_dizem_que_o_tema_e_curto_e_igual_nos_dois_passos():
 
 
 def test_prompts_mandam_consultar_o_catalogo_e_limitam_as_verificacoes():
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_pedido_video",
-                 "mente_canal_sistema", "mente_canal_agente_produtor"):
+    for nome in ("mente_canal_pedido_video", "mente_canal_sistema", "mente_canal_agente_produtor"):
         texto = load_prompt(nome)
         assert "catalogo_acervo" in texto, nome
         assert "max_verificacoes" in texto or "verificações" in texto, nome
@@ -1215,12 +1220,12 @@ class _AbertoFalso:
 
 
 def _ciclo_com_aberto(db, repo, settings, aberto):
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     estudos = EstudosMente(
         EstudosRepository(db), ColetorFalso(), CANAL, sessao_id=sid, orcamento=None,
         settings=settings, agora=lambda: datetime.now(UTC), aberto=aberto,
     )
-    modelo = ModeloRoteirizado(respostas=["sem relatório"])
+    modelo = ModeloRoteirizado(respostas=["sem vídeo"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(), estudos=estudos)
     return sid, modelo
 
@@ -1228,14 +1233,14 @@ def _ciclo_com_aberto(db, repo, settings, aberto):
 def test_contexto_mostra_coleta_bloqueada(db, repo, settings, ativa):
     ate = (datetime.now(UTC) + timedelta(hours=3)).isoformat()
     _, modelo = _ciclo_com_aberto(db, repo, settings, _AbertoFalso(ate))
-    assert _contexto_do_ciclo(modelo)["coleta_aberta"] == f"bloqueada até {ate}"
+    assert _contexto_do_ciclo(modelo, "mente_canal_agente_produtor")["coleta_aberta"] == f"bloqueada até {ate}"
 
 
 def test_contexto_sem_bloqueio_nao_traz_coleta(db, repo, settings, ativa):
     passado = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
     for aberto in (_AbertoFalso(None), _AbertoFalso(passado)):
         _, modelo = _ciclo_com_aberto(db, repo, settings, aberto)
-        assert "coleta_aberta" not in _contexto_do_ciclo(modelo)
+        assert "coleta_aberta" not in _contexto_do_ciclo(modelo, "mente_canal_agente_produtor")
 
 
 def test_estudos_da_sessao_montam_coletor_aberto_e_cota_zero(db, settings, monkeypatch):
@@ -1311,7 +1316,7 @@ VERIFICACAO = {"tema": "Buracos negros", "eixo": "autoconhecimento", "consultas"
 def test_verificar_tema_na_sessao_usa_a_demanda_da_sessao_e_registra_cota(
         db, repo, settings, ativa, monkeypatch):
     coletor, ligada, leitores = _sessao_com_coleta_aberta(monkeypatch, settings)
-    sid = preparar_ciclo(repo, ligada, CANAL, "ciclo_manual", DONO)
+    sid = preparar_agente(repo, ligada, CANAL, "produtor", DONO)
     modelo = ModeloRoteirizado(respostas=[
         AIMessage("", tool_calls=[_chamada("verificar_tema", VERIFICACAO, "c1")]),
         "fim",
@@ -1363,46 +1368,30 @@ def test_coletor_aberto_que_falha_ao_montar_deixa_a_sessao_sem_ferramentas_abert
     assert not {"pesquisar_demanda", "buscar_videos", "ler_comentarios"} & set(fs)
 
 
-def test_prompts_dos_ciclos_citam_estado_variedade_e_origem():
-    for nome in (
-        "mente_canal_ciclo_diario",
-        "mente_canal_ciclo_semanal",
-        "mente_canal_ciclo_manual",
-        "mente_canal_pedido_video",
-        "mente_canal_agente_produtor",
-    ):
+def test_prompts_do_produtor_citam_estado_variedade_e_origem():
+    for nome in ("mente_canal_pedido_video", "mente_canal_agente_produtor"):
         texto = load_prompt(nome)
         assert "estado_variedade" in texto, nome
         assert "origem" in texto, nome
         assert "reserva_acervo" in texto, nome
     pedido = load_prompt("mente_canal_pedido_video")
     assert "`criador`" in pedido and "origem" in pedido
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_agente_produtor"):
-        assert "liberada" in load_prompt(nome), nome
-    # o pedido só gera com a pauta liberada pelo rodízio, como os ciclos
+    assert "liberada" in load_prompt("mente_canal_agente_produtor")
+    # o pedido só gera com a pauta liberada pelo rodízio, como o Produtor
     assert "`variedade.liberada: true`" in pedido
     # tema do criador não sustentado: não gera; tema livre: tenta a próxima fonte (sem contradição)
     assert "(com `tema: null`, tente outra pauta antes de desistir)" not in pedido
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema",
-                 "mente_canal_agente_produtor"):
+    for nome in ("mente_canal_sistema", "mente_canal_agente_produtor"):
         assert "descartadas_por_autor" in load_prompt(nome), nome
-    for nome in (
-        "mente_canal_agente_produtor",
-        "mente_canal_sistema",
-        "mente_canal_ciclo_diario",
-        "mente_canal_ciclo_semanal",
-        "mente_canal_ciclo_manual",
-        "mente_canal_pedido_video",
-    ):
+    for nome in ("mente_canal_agente_produtor", "mente_canal_sistema", "mente_canal_pedido_video"):
         for linha in load_prompt(nome).splitlines():
             for frase in linha.split(". "):
                 assert not ("limite_julgamentos" in frase and "tente outra pauta" in frase), nome
     assert "estado_variedade" in load_prompt("mente_canal_sistema")
 
 
-def test_prompts_dos_ciclos_nao_dizem_que_gerar_video_recusa_tema_parecido():
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_ciclo_manual",
-                 "mente_canal_agente_produtor"):
+def test_prompts_do_produtor_nao_dizem_que_gerar_video_recusa_tema_parecido():
+    for nome in ("mente_canal_agente_produtor", "mente_canal_pedido_video"):
         for frase in load_prompt(nome).replace("\n", " ").split(". "):
             if "gerar_video` recusar" in frase:
                 assert "tema parecido" not in frase and "tema_parecido" not in frase, (nome, frase)

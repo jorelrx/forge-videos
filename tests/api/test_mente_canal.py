@@ -103,7 +103,7 @@ def test_estado_diz_a_conexao_atual_do_dono(client, tmp_path):
     assert client.get(BASE).json()["conexao_dono"] == "ok"
 
 
-def test_ativar_e_rodar_ciclo_grava_sessao(client):
+def test_ativar_e_rodar_o_analista_grava_sessao(client):
     _roteirizar(client, _ciclo_ok())
     ativada = client.post(BASE + "/ativar")
     assert ativada.status_code == 200, ativada.text
@@ -111,13 +111,13 @@ def test_ativar_e_rodar_ciclo_grava_sessao(client):
     assert ativada.json()["dono"] == "pessoa"
     assert ativada.json()["proximo_ciclo"] is not None
 
-    r = client.post(BASE + "/ciclos")
+    r = client.post(BASE + "/agentes/analista/rodar")
     assert r.status_code == 202, r.text
     sid = r.json()["sessao_id"]
 
     sessao = client.get(f"{BASE}/sessoes/{sid}").json()
     assert sessao["estado"] == "concluida"
-    assert sessao["tipo"] == "ciclo_manual"
+    assert sessao["tipo"] == "analista"
     assert [p["ferramenta"] for p in sessao["passos"]] == ["resumo_canal", "emitir_relatorio"]
     assert [m["papel"] for m in sessao["mensagens"]] == ["mente"]
 
@@ -146,9 +146,10 @@ def test_ciclo_pausada_409(client):
     assert pausada.status_code == 200
     assert pausada.json()["pausada"] is True
     assert pausada.json()["proximo_ciclo"] is None
-    r = client.post(BASE + "/ciclos")
-    assert r.status_code == 409
-    assert _codigo(r) == "mente_pausada"
+    for caminho in ("/ciclos", "/agentes/analista/rodar"):
+        r = client.post(BASE + caminho)
+        assert r.status_code == 409
+        assert _codigo(r) == "mente_pausada"
     retomada = client.post(BASE + "/retomar")
     assert retomada.json()["pausada"] is False
 
@@ -163,10 +164,11 @@ def test_pedidos_com_sessao_em_andamento_entram_na_fila(client, services):
     repo = MenteRepository(services.commands.db)
     sid = repo.abrir_sessao(CANAL, "ciclo_diario", None, "claude-sonnet-5-5")
     rodando = {"id": sid, "tipo": "ciclo_diario"}
-    r = client.post(BASE + "/ciclos")
+    r = client.post(BASE + "/agentes/analista/rodar")
     assert r.status_code == 202, r.text
     ciclo = r.json()["sessao_id"]
-    assert r.json() == {"sessao_id": ciclo, "estado": "na_fila", "posicao": 1, "rodando": rodando}
+    assert r.json() == {"sessao_id": ciclo, "estado": "na_fila", "posicao": 1, "rodando": rodando,
+                        "existente": False}
     r = client.post(BASE + "/conversas", json={"pergunta": "Oi?"})
     assert r.status_code == 202, r.text
     conversa = r.json()["sessao_id"]
@@ -181,7 +183,7 @@ def test_pedidos_com_sessao_em_andamento_entram_na_fila(client, services):
     assert estado["fila"] == {"rodando": rodando, "na_fila": [
         {"id": conversa, "tipo": "conversa", "posicao": 1},
         {"id": pedido, "tipo": "pedido_video", "posicao": 2},
-        {"id": ciclo, "tipo": "ciclo_manual", "posicao": 3},
+        {"id": ciclo, "tipo": "analista", "posicao": 3},
     ]}
 
 
@@ -200,7 +202,8 @@ def test_rota_acorda_o_executor_quando_existe(client):
     client.post(BASE + "/ativar")
     ids = []
     for caminho, corpo in [
-        ("/ciclos", None), ("/pedidos-video", {"tema": None}), ("/conversas", {"pergunta": "Oi?"}),
+        ("/agentes/produtor/rodar", None), ("/pedidos-video", {"tema": None}),
+        ("/conversas", {"pergunta": "Oi?"}),
     ]:
         r = client.post(BASE + caminho, json=corpo)
         assert r.status_code == 202, r.text
@@ -221,7 +224,7 @@ def test_detalhe_da_sessao_na_fila_traz_posicao(client, services):
     repo = MenteRepository(services.commands.db)
     sid = repo.abrir_sessao(CANAL, "conversa", "pessoa", "claude-sonnet-5-5")
     rodando = {"id": sid, "tipo": "conversa"}
-    ciclo = client.post(BASE + "/ciclos").json()["sessao_id"]
+    ciclo = client.post(BASE + "/agentes/analista/rodar").json()["sessao_id"]
     conversa = client.post(BASE + "/conversas", json={"pergunta": "Oi?"}).json()["sessao_id"]
     assert client.get(f"{BASE}/sessoes/{conversa}").json()["fila"] == {"posicao": 1, "rodando": rodando}
     assert client.get(f"{BASE}/sessoes/{ciclo}").json()["fila"] == {"posicao": 2, "rodando": rodando}
@@ -250,6 +253,8 @@ def test_conversa_continua_na_mesma_sessao(client):
     ]
     assert len(modelo.recebidas) == 2
     assert client.get(BASE + "/sessoes", params={"tipo": "conversa"}).json()["sessoes"][0]["id"] == sid
+    assert client.get(BASE + "/sessoes", params={"tipo": "analista"}).json()["sessoes"] == []
+    # Tipo legado continua filtrável no Histórico.
     assert client.get(BASE + "/sessoes", params={"tipo": "ciclo_manual"}).json()["sessoes"] == []
 
 
@@ -269,9 +274,10 @@ def test_modelo_mal_configurado_409(client):
     settings.mente_canal_provider = "openai"
     settings.mente_canal_model = None
     assert client.get(BASE).json()["modelo"] is None
-    r = client.post(BASE + "/ciclos")
-    assert r.status_code == 409
-    assert _codigo(r) == "configuracao"
+    for caminho in ("/ciclos", "/agentes/produtor/rodar"):
+        r = client.post(BASE + caminho)
+        assert r.status_code == 409
+        assert _codigo(r) == "configuracao"
     r = client.post(BASE + "/conversas", json={"pergunta": "Oi?"})
     assert r.status_code == 409
     assert _codigo(r) == "configuracao"
@@ -302,10 +308,13 @@ def test_canal_sem_acesso_recusado(client):
     for metodo, caminho in [
         ("get", ""), ("post", "/ativar"), ("post", "/pausar"), ("post", "/retomar"),
         ("post", "/ciclos"), ("get", "/sessoes"), ("get", "/sessoes/x"), ("get", "/eventos"),
+        ("post", "/agentes/produtor/rodar"),
     ]:
         r = getattr(client, metodo)(fora + caminho)
         assert r.status_code == insights.status_code, (metodo, caminho, r.text)
     r = client.post(fora + "/conversas", json={"pergunta": "Oi?"})
+    assert r.status_code == insights.status_code
+    r = client.put(fora + "/agentes/produtor", json={"ligado": False})
     assert r.status_code == insights.status_code
 
 
@@ -328,7 +337,7 @@ def test_orfa_liberada_na_subida(services, api_factory):
     assert sessao["estado"] == "falhou"
     assert sessao["erro_codigo"] == "interrompida"
     _roteirizar(client, _ciclo_ok())
-    assert client.post(BASE + "/ciclos").status_code == 202
+    assert client.post(BASE + "/agentes/analista/rodar").status_code == 202
 
 
 def test_post_sem_origem_403(client):
@@ -353,7 +362,9 @@ def test_modelo_sem_preco_409_configuracao(client):
     settings.mente_canal_provider = "openai"
     settings.mente_canal_model = "gpt-x"
     settings.openai_api_key = "k-teste"
-    for caminho, corpo in [("/ciclos", None), ("/conversas", {"pergunta": "Oi?"})]:
+    for caminho, corpo in [
+        ("/ciclos", None), ("/agentes/analista/rodar", None), ("/conversas", {"pergunta": "Oi?"}),
+    ]:
         r = client.post(BASE + caminho, json=corpo)
         assert r.status_code == 409, r.text
         assert _codigo(r) == "configuracao"
@@ -436,3 +447,189 @@ def test_pedido_de_video_canal_sem_acesso_404(client, services):
     insights = client.get("/api/canais/UC9/resumo")
     r = client.post("/api/canais/UC9/mente/pedidos-video", json={"tema": None})
     assert r.status_code == insights.status_code == 404
+
+
+# --- agentes: rodar agora, ligar e desligar, /ciclos -------------------------------
+from datetime import UTC, datetime  # noqa: E402
+from zoneinfo import ZoneInfo  # noqa: E402
+
+from forge.domain.mente_canal_agentes import AGENTES  # noqa: E402
+
+SEGUNDA = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)  # segunda, 09:00 em São Paulo
+DOMINGO = datetime(2026, 11, 29, 12, 0, tzinfo=UTC)
+
+
+def _com_fila_falsa(client) -> _FilaFalsa:
+    fila = _FilaFalsa()
+    client.app.state.fila_mente = fila
+    return fila
+
+
+def _relogio(monkeypatch, agora: datetime) -> None:
+    monkeypatch.setattr("forge.api.routes.mente_canal._agora", lambda: agora)
+
+
+def test_rodar_agora_enfileira_o_agente(client, services):
+    fila = _com_fila_falsa(client)
+    client.post(BASE + "/ativar")
+    r = client.post(BASE + "/agentes/produtor/rodar")
+    assert r.status_code == 202, r.text
+    corpo = r.json()
+    assert corpo == {"sessao_id": corpo["sessao_id"], "estado": "na_fila", "posicao": 1, "rodando": None,
+                     "existente": False}
+    repo = MenteRepository(services.commands.db)
+    linha = repo.sessao(CANAL, corpo["sessao_id"])
+    assert (linha["tipo"], linha["prioridade"], linha["conta_id"]) == ("produtor", 1, "pessoa")
+    assert fila.acordados == [CANAL]
+    # "Rodar agora" não marca o dia: a marca é só do agendador.
+    assert repo.agentes(CANAL)["produtor"]["ultimo_dia"] is None
+    assert client.post(BASE + "/agentes/nenhum/rodar").status_code == 422
+
+
+def test_rodar_agora_duas_vezes_devolve_a_mesma(client):
+    fila = _com_fila_falsa(client)
+    client.post(BASE + "/ativar")
+    primeira = client.post(BASE + "/agentes/analista/rodar").json()
+    segunda = client.post(BASE + "/agentes/analista/rodar")
+    assert segunda.status_code == 202, segunda.text
+    assert segunda.json()["sessao_id"] == primeira["sessao_id"]
+    assert (primeira["existente"], segunda.json()["existente"]) == (False, True)
+    assert [s["tipo"] for s in client.get(BASE).json()["fila"]["na_fila"]] == ["analista"]
+    assert fila.acordados == [CANAL, CANAL]
+
+
+def test_rodar_agora_pausada_409(client):
+    r = client.post(BASE + "/agentes/produtor/rodar")
+    assert r.status_code == 409 and _codigo(r) == "mente_inativa"
+    client.post(BASE + "/ativar")
+    client.post(BASE + "/pausar")
+    r = client.post(BASE + "/agentes/produtor/rodar")
+    assert r.status_code == 409 and _codigo(r) == "mente_pausada"
+    client.post(BASE + "/retomar")
+    settings = client.app.state.services.settings
+    settings.mente_canal_provider = "openai"
+    settings.mente_canal_model = None
+    r = client.post(BASE + "/agentes/produtor/rodar")
+    assert r.status_code == 409 and _codigo(r) == "configuracao"
+
+
+def test_rodar_agora_com_agente_desligado_roda(client):
+    _com_fila_falsa(client)
+    client.post(BASE + "/ativar")
+    assert client.put(BASE + "/agentes/estudos", json={"ligado": False}).status_code == 200
+    r = client.post(BASE + "/agentes/estudos/rodar")
+    assert r.status_code == 202, r.text
+    assert r.json()["estado"] == "na_fila"
+    assert client.get(f"{BASE}/sessoes/{r.json()['sessao_id']}").json()["tipo"] == "estudos"
+
+
+def test_desligar_agente_grava_evento_e_some_do_agendamento(client, monkeypatch):
+    _com_fila_falsa(client)
+    _relogio(monkeypatch, SEGUNDA)
+    assert client.put(BASE + "/agentes/shorts", json={"ligado": False}).status_code == 404  # sem Mente
+    client.post(BASE + "/ativar")
+    na_fila = client.post(BASE + "/agentes/shorts/rodar").json()["sessao_id"]
+    r = client.put(BASE + "/agentes/shorts", json={"ligado": False})
+    assert r.status_code == 200, r.text
+    assert r.json()["agente"] == "shorts" and r.json()["ligado"] is False and r.json()["proximo"] is None
+    # A rodada que estava na fila expira ao desligar.
+    assert r.json()["rodada"]["sessao_id"] == na_fila
+    assert r.json()["rodada"]["estado"] == "expirada"
+    eventos = client.get(BASE + "/eventos").json()["eventos"]
+    assert (eventos[0]["acao"], eventos[0]["detalhe"], eventos[0]["conta_id"]) == (
+        "agente_desligado", "shorts", "pessoa")
+    agentes = {a["agente"]: a for a in client.get(BASE).json()["agentes"]}
+    assert agentes["shorts"]["proximo"] is None and agentes["produtor"]["proximo"] is not None
+    # Desligado sai do /ciclos (e do agendador, que lê a mesma marca).
+    tipos = [s["tipo"] for s in client.post(BASE + "/ciclos").json()["sessoes"]]
+    assert "shorts" not in tipos
+    ligado = client.put(BASE + "/agentes/shorts", json={"ligado": True})
+    assert ligado.json()["ligado"] is True and ligado.json()["proximo"] is not None
+    assert client.put(BASE + "/agentes/nenhum", json={"ligado": True}).status_code == 422
+    assert client.put(BASE + "/agentes/shorts", json={}).status_code == 422
+
+
+def test_ciclos_enfileira_os_agentes_do_dia(client, services, monkeypatch):
+    fila = _com_fila_falsa(client)
+    _relogio(monkeypatch, SEGUNDA)
+    client.post(BASE + "/ativar")
+    r = client.post(BASE + "/ciclos")
+    assert r.status_code == 202, r.text
+    corpo = r.json()
+    tipos = [s["tipo"] for s in corpo["sessoes"]]
+    assert tipos == ["produtor", "shorts", "estudos", "analista"]
+    assert corpo["sessao_id"] == corpo["sessoes"][0]["sessao_id"]
+    assert (corpo["estado"], corpo["posicao"], corpo["rodando"]) == ("na_fila", 1, None)
+    assert [s["posicao"] for s in corpo["sessoes"]] == [1, 2, 3, 4]
+    assert fila.acordados == [CANAL]
+    repo = MenteRepository(services.commands.db)
+    for s in corpo["sessoes"]:
+        linha = repo.sessao(CANAL, s["sessao_id"])
+        assert linha["enfileirada_em"] == SEGUNDA.isoformat(timespec="microseconds")
+    # Como "Rodar agora": não marca o dia.
+    assert all(m["ultimo_dia"] is None for m in repo.agentes(CANAL).values())
+    # Repetido, devolve as mesmas sessões (índice único por agente).
+    de_novo = client.post(BASE + "/ciclos").json()
+    assert [s["sessao_id"] for s in de_novo["sessoes"]] == [s["sessao_id"] for s in corpo["sessoes"]]
+
+
+def test_ciclos_no_domingo_inclui_o_experimentos(client, monkeypatch):
+    _com_fila_falsa(client)
+    _relogio(monkeypatch, DOMINGO)
+    client.post(BASE + "/ativar")
+    assert [s["tipo"] for s in client.post(BASE + "/ciclos").json()["sessoes"]] == list(AGENTES)
+
+
+def test_ciclos_pausada_409_mesmo_sem_agente_ligado(client):
+    _com_fila_falsa(client)
+    client.post(BASE + "/ativar")
+    for agente in AGENTES:
+        client.put(f"{BASE}/agentes/{agente}", json={"ligado": False})
+    vazio = client.post(BASE + "/ciclos")
+    assert vazio.status_code == 202, vazio.text
+    assert vazio.json()["sessao_id"] is None and vazio.json()["sessoes"] == []
+    client.post(BASE + "/pausar")
+    r = client.post(BASE + "/ciclos")
+    assert r.status_code == 409 and _codigo(r) == "mente_pausada"
+
+
+def test_estado_traz_os_agentes_com_a_rodada_de_hoje(client, services, monkeypatch):
+    from forge.domain.mente_canal import Uso
+
+    _com_fila_falsa(client)
+    corpo = client.get(BASE).json()
+    assert [a["agente"] for a in corpo["agentes"]] == list(AGENTES)
+    assert all(a["ligado"] and a["proximo"] is None and a["rodada"] is None for a in corpo["agentes"])
+
+    client.post(BASE + "/ativar")
+    repo = MenteRepository(services.commands.db)
+    # Uma rodada do Analista já fechada hoje e outra na fila depois dela: vale a mais recente.
+    agora = datetime.now(UTC)
+    feita, _ = repo.enfileirar_sessao(CANAL, "produtor", None, "m", agora=agora)
+    sp = ZoneInfo("America/Sao_Paulo")
+    assert repo.iniciar_sessao(CANAL, feita, hoje=agora.astimezone(sp).date(), fuso=sp, agora=agora) == "iniciada"
+    repo.adicionar_mensagem(feita, "mente", "Vídeo do dia gerado.")
+    repo.fechar_sessao(feita, "concluida", Uso())
+    analista = client.post(BASE + "/agentes/analista/rodar").json()["sessao_id"]
+    corpo = client.get(BASE).json()
+    agentes = {a["agente"]: a for a in corpo["agentes"]}
+    assert [a["agente"] for a in corpo["agentes"]] == list(AGENTES)
+    produtor = agentes["produtor"]["rodada"]
+    assert produtor["sessao_id"] == feita and produtor["estado"] == "concluida"
+    assert produtor["resultado"] == "Vídeo do dia gerado." and produtor["posicao"] is None
+    assert produtor["terminada_em"] is not None and produtor["iniciada_em"] is not None
+    assert set(produtor) == {"sessao_id", "estado", "iniciada_em", "terminada_em", "resultado",
+                             "erro_codigo", "posicao"}
+    assert agentes["analista"]["rodada"]["sessao_id"] == analista
+    assert agentes["analista"]["rodada"]["posicao"] == 1
+    assert agentes["shorts"]["rodada"] is None
+    proximos = [a["proximo"] for a in corpo["agentes"] if a["proximo"]]
+    assert corpo["proximo_ciclo"] == min(proximos, key=datetime.fromisoformat)
+
+
+def test_estado_sem_agendador_nao_promete_proximo_de_agente(client):
+    client.app.state.services.settings.mente_canal_agendador = False
+    client.post(BASE + "/ativar")
+    corpo = client.get(BASE).json()
+    assert corpo["proximo_ciclo"] is None
+    assert all(a["proximo"] is None for a in corpo["agentes"])

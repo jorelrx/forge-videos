@@ -1,8 +1,8 @@
 """O que cada agente da Mente lê e quando a sessão dele cumpriu a tarefa.
 
-Sessão legada (`ciclo_*`) recebe o contexto de antes dos agentes, sem mudança. Cada agente
-recebe só os blocos do seu trabalho (tabela `BLOCOS`) e as notas que ele mesmo escreveu.
-`regra_de_termino` decide, por código, se uma sessão que o modelo encerrou fez o que devia.
+Cada agente recebe só os blocos do seu trabalho (tabela `BLOCOS`) e as notas que ele mesmo
+escreveu. `regra_de_termino` decide, por código, se uma sessão que o modelo encerrou fez o que
+devia. Os tipos legados (`ciclo_*`) ficam só legíveis no Histórico: nada os cria nem os roda.
 """
 
 from __future__ import annotations
@@ -111,20 +111,6 @@ def _configuracao(plano, experimentos, estudos):
     return None
 
 
-def _contexto_legado(repo, estudos_repo, canal, hoje, experimentos, plano, estudos, agora) -> dict:
-    return {
-        "hoje": hoje.isoformat(),
-        "notas": repo.notas(canal),
-        "ultimo_relatorio": repo.ultimo_relatorio(canal),
-        "licoes": estudos_repo.licoes(canal, 20),
-        "referencias": estudos_repo.referencias(canal, "lista"),
-        "experimentos": resumo_experimentos(experimentos),
-        "rebaixamentos_recentes": ExperimentosRepository(estudos_repo.db).rebaixamentos(canal, 10),
-        **contexto_do_plano(plano),
-        **contexto_da_coleta_aberta(estudos, agora),
-    }
-
-
 def _bloco_guardado(nome: str, canal: str, produzir) -> dict:
     """Bloco calculado por código: falha vira log e a sessão segue sem ele."""
     try:
@@ -148,11 +134,11 @@ def contexto_da_sessao(
     estudos: EstudosMente | None = None,
     agora: datetime | None = None,
 ) -> dict:
-    """Blocos de contexto da sessão."""
+    """Blocos de contexto da sessão de um agente (ou do pedido); outro tipo não tem contexto."""
     agora = agora or datetime.now(UTC)
     agente = agente_da_sessao(tipo)
     if agente is None:
-        return _contexto_legado(repo, estudos_repo, canal, hoje, experimentos, plano, estudos, agora)
+        raise ValueError(f"sessão do tipo {tipo} não tem contexto de agente")
 
     blocos = BLOCOS[agente]
     contexto: dict = {"hoje": hoje.isoformat(), "notas": repo.notas(canal, **filtro_de_notas(tipo))}
@@ -189,9 +175,6 @@ def contexto_da_sessao(
 
 
 # --- término ------------------------------------------------------------------
-
-# Tipos que cobram o vídeo longo do dia (o semanal tomava o lugar do diário no domingo).
-TIPOS_COM_VIDEO_DO_DIA = frozenset({"produtor", "ciclo_diario", "ciclo_semanal"})
 
 CAUSAS_DA_FALTA_DE_VIDEO = frozenset({
     "acervo_indisponivel", "tema_nao_verificado", "eixo_repetido", "autor_repetido", "tema_parecido",
@@ -299,15 +282,6 @@ def regra_de_termino(
 
     Só vale para o loop que terminou `concluida`. Pedido e conversa terminam com uma mensagem.
     """
-    if tipo.startswith("ciclo_"):
-        # Legados: só os ciclos prestam contas por relatório; o manual não cobra o vídeo do dia.
-        if _sem_relatorio(repo, canal, sessao_id):
-            return ("falhou", "sem_relatorio", None)
-        if tipo in TIPOS_COM_VIDEO_DO_DIA and plano is not None and plano.video_do_dia_pendente():
-            return ("falhou", "sem_video_do_dia",
-                    "O ciclo terminou sem gerar o vídeo longo do dia."
-                    + _causa_da_falta_de_video(repo, canal, sessao_id))
-        return None
     if tipo == "produtor":
         if plano is not None and plano.video_do_dia_pendente():
             return ("falhou", "sem_video_do_dia",

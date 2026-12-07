@@ -1,4 +1,4 @@
-"""Sessões da Mente do canal: preparo de ciclo e conversa, e a execução que sempre fecha.
+"""Sessões da Mente do canal: preparo de agente, pedido e conversa, e a execução que sempre fecha.
 
 `preparar_*` roda no caminho da requisição (ou do agendador) e só põe a sessão
 na fila do canal: as recusas (`MenteInativa`, `MentePausada`, e `MenteOcupada`
@@ -14,7 +14,6 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import Literal
 from zoneinfo import ZoneInfo
 
 from langchain_core.language_models import BaseChatModel
@@ -44,7 +43,6 @@ from forge.services.mente_canal_agentes import (  # noqa: F401 - reexporta o que
     CAUSAS_DA_FALTA_DE_VIDEO,
     PEDIDO_COM_TEMA,
     PEDIDO_TEMA_LIVRE,
-    TIPOS_COM_VIDEO_DO_DIA,
     _causa_da_falta,
     _causa_da_falta_de_video,
     contexto_da_sessao,
@@ -62,13 +60,11 @@ from forge.services.mente_canal_ferramentas import (
 
 log = get_logger(__name__)
 
-# Prompt do pedido de cada tipo de sessão (a conversa não tem: vai só com o histórico).
+# Prompt do pedido de cada tipo de sessão (a conversa não tem: vai só com o histórico). Os tipos
+# legados (`ciclo_*`) ficam só legíveis no Histórico: nada os cria nem os roda.
 PROMPT_SESSAO: dict[str, str] = {
     **{agente: f"mente_canal_agente_{agente}" for agente in AGENTES},
     "pedido_video": "mente_canal_pedido_video",
-    "ciclo_diario": "mente_canal_ciclo_diario",
-    "ciclo_manual": "mente_canal_ciclo_manual",
-    "ciclo_semanal": "mente_canal_ciclo_semanal",
 }
 
 
@@ -101,30 +97,25 @@ def _modelo_com_preco(settings) -> tuple[str, str, tuple[float, float]]:
     return settings.mente_canal_provider, modelo, preco
 
 
+def _enfileirar(
+    repo: MenteRepository, settings, canal, tipo, conta, *,
+    agora: datetime | None = None, mensagem: str | None = None,
+) -> tuple[str, bool]:
+    """Enfileira a sessão com o modelo e o preço de agora, presos a ela desde a entrada.
+
+    Devolve o id e se a sessão é nova (`False`: a rodada do agente que já estava na fila).
+    """
+    provider, modelo, preco = _modelo_com_preco(settings)
+    return repo.enfileirar_sessao(
+        canal, tipo, conta, modelo, provider=provider, preco=preco, agora=agora, mensagem=mensagem,
+    )
+
+
 def _abrir(
     repo: MenteRepository, settings, canal, tipo, conta, *,
     agora: datetime | None = None, mensagem: str | None = None,
 ) -> str:
-    """Enfileira a sessão com o modelo e o preço de agora, presos a ela desde a entrada."""
-    provider, modelo, preco = _modelo_com_preco(settings)
-    sessao_id, _ = repo.enfileirar_sessao(
-        canal, tipo, conta, modelo, provider=provider, preco=preco, agora=agora, mensagem=mensagem,
-    )
-    return sessao_id
-
-
-def preparar_ciclo(
-    repo: MenteRepository,
-    settings,
-    canal: str,
-    tipo: Literal["ciclo_diario", "ciclo_manual", "ciclo_semanal"],
-    conta: str | None,
-    agora: datetime | None = None,
-) -> str:
-    estado = _exigir_ativa(repo, canal)
-    if estado.pausada:
-        raise MentePausada(canal)
-    return _abrir(repo, settings, canal, tipo, conta, agora=agora)
+    return _enfileirar(repo, settings, canal, tipo, conta, agora=agora, mensagem=mensagem)[0]
 
 
 def preparar_agente(
@@ -140,10 +131,27 @@ def preparar_agente(
 
     Uma rodada do agente já na fila ou em andamento é devolvida no lugar de outra (índice único).
     """
+    return enfileirar_agente(repo, settings, canal, agente, conta, agora=agora)[0]
+
+
+def enfileirar_agente(
+    repo: MenteRepository,
+    settings,
+    canal: str,
+    agente: Agente,
+    conta: str | None,
+    *,
+    agora: datetime | None = None,
+) -> tuple[str, bool]:
+    """Como `preparar_agente`, mas diz também se a sessão é nova ou a rodada que já existia.
+
+    A novidade vem da mesma transação que enfileira (`enfileirar_sessao`), nunca de uma
+    consulta antes dela. Não marca o dia: a marca diária é só do agendador.
+    """
     estado = _exigir_ativa(repo, canal)
     if estado.pausada:
         raise MentePausada(canal)
-    return _abrir(repo, settings, canal, agente, conta, agora=agora)
+    return _enfileirar(repo, settings, canal, agente, conta, agora=agora)
 
 
 def preparar_pedido_video(
@@ -322,6 +330,9 @@ def _executar(
     execucao.tipo = tipo
     if estado is None or not estado.ativa:
         return _Desfecho("falhou", "inativa")
+    if tipo != "conversa" and tipo not in PROMPT_SESSAO:
+        # Tipo legado (`ciclo_*`) ou desconhecido: sem prompt nem contexto, falha antes de qualquer custo.
+        return _Desfecho("falhou", "tipo_legado", f"Sessão do tipo {tipo} não roda mais.")
 
     # A sessão fica presa ao modelo e preço do preparo: tudo daqui em diante usa estas settings.
     preco_sessao = (

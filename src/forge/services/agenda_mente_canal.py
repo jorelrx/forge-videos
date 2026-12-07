@@ -1,5 +1,6 @@
-"""Agendador do ciclo diário da Mente do canal.
+"""Agendador dos agentes da Mente do canal.
 
+Cada agente tem o próprio horário e a própria marca diária (`mente_canal_agentes`).
 O tique só enfileira e acorda o executor da fila (`services/mente_canal_fila.py`):
 nenhuma sessão roda na thread do agendador.
 """
@@ -8,17 +9,18 @@ from __future__ import annotations
 
 import threading
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from forge.domain.mente_canal import EstadoMente
+from forge.domain.mente_canal_agentes import AGENTES, Agente, agentes_do_dia
 from forge.infrastructure.logging import get_logger
 from forge.repositories.connection import Database
 from forge.repositories.mente_canal import MenteRepository
 from forge.services.mente_canal import (
     MenteInativa,
     MentePausada,
-    preparar_ciclo,
+    preparar_agente,
 )
 
 if TYPE_CHECKING:
@@ -26,43 +28,76 @@ if TYPE_CHECKING:
 
 log = get_logger(__name__)
 
+# Do dia de hoje até o mesmo dia da semana seguinte: cobre o agente de um dia só (Experimentos).
+_DIAS_A_PROCURAR = 8
+
 
 def _elegivel(estado: EstadoMente) -> bool:
     return estado.ativa and not estado.pausada
 
 
-def tipo_do_ciclo(
-    dia: date, *, dia_semanal: int
-) -> Literal["ciclo_diario", "ciclo_semanal"]:
-    """No dia da semana configurado o ciclo do dia é o semanal; nos demais, o diário."""
-    return "ciclo_semanal" if dia.weekday() == dia_semanal else "ciclo_diario"
+def hora_do_agente(agente: Agente, settings) -> int:
+    """Hora local do agente; fora de `mente_canal_horas_agentes`, a hora do ciclo."""
+    return settings.mente_canal_horas_agentes.get(agente, settings.mente_canal_hora_ciclo)
 
 
-def ciclos_devidos(
-    mentes: list[EstadoMente], agora: datetime, *, hora: int, fuso: ZoneInfo
-) -> list[str]:
-    """Canais cujo ciclo do dia ainda não rodou e cuja hora local já chegou.
+def _do_dia(dia: date, settings) -> tuple[Agente, ...]:
+    return agentes_do_dia(dia, dia_experimentos=settings.mente_canal_dia_ciclo_semanal)
 
-    Dia perdido não é recuperado: no máximo um ciclo por dia local.
+
+def agentes_devidos(
+    mentes: list[EstadoMente],
+    marcas: dict[str, dict[Agente, dict]],
+    agora: datetime,
+    *,
+    settings,
+    fuso: ZoneInfo,
+) -> list[tuple[str, Agente]]:
+    """Agentes cuja rodada do dia ainda não foi marcada e cuja hora local já chegou.
+
+    Mente ativa e não pausada, agente ligado e do dia; por canal, na ordem de `AGENTES`.
+    Dia perdido não é recuperado: no máximo uma rodada por agente e dia local.
     """
     local = agora.astimezone(fuso)
-    if local.hour < hora:
-        return []
     hoje = local.date()
-    return [m.canal_id for m in mentes if _elegivel(m) and m.ultimo_ciclo_diario != hoje]
+    do_dia = _do_dia(hoje, settings)
+    devidos: list[tuple[str, Agente]] = []
+    for mente in mentes:
+        if not _elegivel(mente):
+            continue
+        do_canal = marcas.get(mente.canal_id, {})
+        for agente in AGENTES:
+            marca = do_canal.get(agente, {"ligado": True, "ultimo_dia": None})
+            if (
+                agente in do_dia
+                and marca["ligado"]
+                and marca["ultimo_dia"] != hoje
+                and local.hour >= hora_do_agente(agente, settings)
+            ):
+                devidos.append((mente.canal_id, agente))
+    return devidos
 
 
-def proximo_ciclo(
-    estado: EstadoMente, agora: datetime, *, hora: int, fuso: ZoneInfo
+def proximo_do_agente(
+    agente: Agente,
+    marca: dict,
+    estado: EstadoMente,
+    agora: datetime,
+    *,
+    settings,
+    fuso: ZoneInfo,
 ) -> datetime | None:
-    """Próximo horário do ciclo diário; `None` se inativa ou pausada."""
-    if not _elegivel(estado):
+    """Próxima rodada agendada do agente; `None` se a Mente está inativa ou pausada, ou ele desligado."""
+    if not _elegivel(estado) or not marca["ligado"]:
         return None
-    local = agora.astimezone(fuso)
-    dia = local.date()
-    if estado.ultimo_ciclo_diario == dia:
-        dia = dia + timedelta(days=1)
-    return datetime(dia.year, dia.month, dia.day, hora, 0, tzinfo=fuso)
+    hoje = agora.astimezone(fuso).date()
+    inicio = hoje + timedelta(days=1) if marca["ultimo_dia"] == hoje else hoje
+    hora = hora_do_agente(agente, settings)
+    for n in range(_DIAS_A_PROCURAR):
+        dia = inicio + timedelta(days=n)
+        if agente in _do_dia(dia, settings):
+            return datetime(dia.year, dia.month, dia.day, hora, 0, tzinfo=fuso)
+    return None  # pragma: no cover - todo agente roda ao menos uma vez por semana
 
 
 class AgendadorMente(threading.Thread):
@@ -77,7 +112,7 @@ class AgendadorMente(threading.Thread):
     ) -> None:
         super().__init__(name="agendador-mente-canal", daemon=True)
         self.settings = settings
-        # `ModelosEfetivos`: o ciclo usa o modelo escolhido na tela; sem ele, as `settings` da subida.
+        # `ModelosEfetivos`: o agente usa o modelo escolhido na tela; sem ele, as `settings` da subida.
         self.modelos = modelos
         self.intervalo = intervalo
         # Sem executor (testes) a sessão só fica na fila; a varredura do executor a acharia.
@@ -90,43 +125,48 @@ class AgendadorMente(threading.Thread):
     def parar(self) -> None:
         self._parar.set()
 
-    def rodar_uma_vez(self, agora: datetime) -> list[str]:
+    def rodar_uma_vez(self, agora: datetime) -> list[tuple[str, Agente]]:
         repo = MenteRepository(self.db)
-        devidos = ciclos_devidos(
-            repo.ativas(), agora, hora=self.settings.mente_canal_hora_ciclo, fuso=self.fuso
-        )
+        mentes = repo.ativas()
+        marcas = {m.canal_id: repo.agentes(m.canal_id) for m in mentes if _elegivel(m)}
+        devidos = agentes_devidos(mentes, marcas, agora, settings=self.settings, fuso=self.fuso)
+        if not devidos:
+            return []
         hoje = agora.astimezone(self.fuso).date()
-        disparados: list[str] = []
-        for canal in devidos:
+        settings = self.modelos.settings() if self.modelos is not None else self.settings
+        disparados: list[tuple[str, Agente]] = []
+        for canal, agente in devidos:
             try:
-                if self._disparar(repo, canal, hoje, agora):
-                    disparados.append(canal)
-            except Exception as e:  # noqa: BLE001 - um canal não derruba os demais
+                if self._disparar(repo, settings, canal, agente, hoje, agora):
+                    disparados.append((canal, agente))
+            except Exception as e:  # noqa: BLE001 - um agente não derruba os demais
                 log.exception(
-                    "mente_canal_ciclo_erro", canal=canal, tipo_erro=type(e).__name__
+                    "mente_canal_agente_erro", canal=canal, agente=agente, tipo_erro=type(e).__name__
                 )
+        # Um acordar por canal com algo na fila, depois de enfileirar os agentes do dia em ordem.
+        if self.fila is not None:
+            for canal in dict.fromkeys(c for c, _ in disparados):
+                try:
+                    self.fila.acordar(canal)
+                except Exception as e:  # noqa: BLE001 - a sessão já está na fila; a varredura a acha
+                    log.exception("mente_canal_agente_acordar_falhou", canal=canal, tipo_erro=type(e).__name__)
         return disparados
 
-    def _disparar(self, repo: MenteRepository, canal: str, hoje, agora: datetime) -> bool:
+    def _disparar(
+        self, repo: MenteRepository, settings, canal: str, agente: Agente, hoje: date, agora: datetime,
+    ) -> bool:
         # Marca antes de preparar: falha não repete a cada minuto no mesmo dia.
-        repo.marcar_ciclo_diario(canal, hoje)
-        tipo = tipo_do_ciclo(hoje, dia_semanal=self.settings.mente_canal_dia_ciclo_semanal)
-        settings = self.modelos.settings() if self.modelos is not None else self.settings
+        repo.marcar_agente(canal, agente, hoje)
         try:
             # O instante do tique é o da entrada na fila: um relógio só para o dia.
-            sessao_id = preparar_ciclo(repo, settings, canal, tipo, None, agora=agora)
+            sessao_id = preparar_agente(repo, settings, canal, agente, None, agora=agora)
         except (MenteInativa, MentePausada) as e:
-            log.info("mente_canal_ciclo_recusado", canal=canal, motivo=type(e).__name__)
+            log.info("mente_canal_agente_recusado", canal=canal, agente=agente, motivo=type(e).__name__)
             return False
         except ValueError as e:  # modelo da Mente mal configurado
-            log.error("mente_canal_ciclo_config_invalida", canal=canal, erro=str(e))
+            log.error("mente_canal_agente_config_invalida", canal=canal, agente=agente, erro=str(e))
             return False
-        log.info("mente_canal_ciclo_enfileirado", canal=canal, sessao_id=sessao_id, tipo=tipo)
-        if self.fila is not None:
-            try:
-                self.fila.acordar(canal)
-            except Exception as e:  # noqa: BLE001 - a sessão já está na fila; a varredura a acha
-                log.exception("mente_canal_ciclo_erro", canal=canal, tipo_erro=type(e).__name__)
+        log.info("mente_canal_agente_enfileirado", canal=canal, agente=agente, sessao_id=sessao_id)
         return True
 
     def run(self) -> None:

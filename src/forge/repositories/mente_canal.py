@@ -113,13 +113,12 @@ def _marco_da_sessao(row, estado, ferramentas, custo, terminada_em, erro_codigo,
 
 
 def _estado(row: sqlite3.Row) -> EstadoMente:
-    ciclo = row["ultimo_ciclo_diario"]
+    # A coluna do ciclo diário antigo fica na tabela, sem leitura: a marca diária é por agente.
     return EstadoMente(
         canal_id=row["canal_id"],
         dono=row["dono"],
         ativa=bool(row["ativa"]),
         pausada=bool(row["pausada"]),
-        ultimo_ciclo_diario=date.fromisoformat(ciclo) if ciclo else None,
     )
 
 
@@ -203,13 +202,6 @@ class MenteRepository:
                 (conta, canal),
             ).fetchone()
         return row["titulo"] if row else None
-
-    def marcar_ciclo_diario(self, canal: str, dia: date) -> None:
-        with self.db.transaction(immediate=True) as conn:
-            conn.execute(
-                "UPDATE mentes_canal SET ultimo_ciclo_diario=? WHERE canal_id=?",
-                (dia.isoformat(), canal),
-            )
 
     def eventos(self, canal: str, limite: int = 50) -> list[dict]:
         with self.db.connection() as conn:

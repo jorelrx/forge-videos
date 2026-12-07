@@ -1,4 +1,4 @@
-import { textoDoErro } from "../components/mente-log";
+import { textoDoErro } from "./mente-erros";
 import type { Agente, ItemAgente, TipoSessao } from "./mente";
 
 export const ROTULO_AGENTE: Record<Agente, string> = {

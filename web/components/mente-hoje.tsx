@@ -25,10 +25,10 @@ import { useReferencias } from "./use-referencias";
 /** Erros de sessão que só se resolvem vinculando o canal de novo. */
 const ERRO_CONEXAO: Record<string, { texto: string }> = {
   reconectar: {
-    texto: "A conexão do YouTube expirou e a Mente não conseguiu ler o canal na última rodada. Reconecte o canal pelo aviso no topo da página para os próximas rodadas funcionarem.",
+    texto: "A conexão do YouTube expirou e a Mente não conseguiu ler o canal na última rodada. Reconecte o canal pelo aviso no topo da página para as próximas rodadas funcionarem.",
   },
   sem_autorizacao: {
-    texto: "O canal não autorizou a leitura do YouTube Analytics, e a Mente depende dela para ler o desempenho. Reconecte o canal pelo aviso no topo da página para os próximas rodadas funcionarem.",
+    texto: "O canal não autorizou a leitura do YouTube Analytics, e a Mente depende dela para ler o desempenho. Reconecte o canal pelo aviso no topo da página para as próximas rodadas funcionarem.",
   },
 };
 

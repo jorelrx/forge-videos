@@ -154,4 +154,17 @@ describe("texto da Mente no resultado", () => {
     expect(within(resultado).getAllByRole("listitem")).toHaveLength(2);
     expect(resultado.textContent).not.toContain("**");
   });
+
+  it("pedido na fila diz atrás de Produtor", async () => {
+    const user = userEvent.setup();
+    const f = fontes(ATIVA, {
+      sessao: vi.fn(async () => detalhe({ estado: "na_fila", terminada_em: null, fila: { posicao: 1, rodando: { id: "x", tipo: "produtor" } } })),
+    });
+    render(<Mente canal="UC1" fontes={f} />);
+    await abrirFormulario(user);
+    await user.click(screen.getByRole("button", { name: "Enviar pedido" }));
+    expect(await screen.findByText("Na fila, atrás de Produtor")).not.toBeNull();
+    expect(screen.queryByText("Nenhum vídeo gerado")).toBeNull();
+  });
+
 });

@@ -195,6 +195,53 @@ describe("Perguntar à Mente", () => {
   });
 });
 
+describe("conversa na fila", () => {
+  it("pergunta na fila diz atrás de quem", async () => {
+    const user = userEvent.setup();
+    montar(fontes({
+      sessao: vi.fn(async () => detalhe({ estado: "na_fila", terminada_em: null, fila: { posicao: 1, rodando: { id: "x", tipo: "produtor" } } })),
+    }));
+    await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Oi");
+    await user.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText("Na fila, atrás de Produtor")).not.toBeNull();
+    expect(screen.queryByText(/pensando/i)).toBeNull();
+    expect((screen.getByRole("button", { name: "Enviar" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("sem rodando diz começando", async () => {
+    const user = userEvent.setup();
+    montar(fontes({
+      sessao: vi.fn(async () => detalhe({ estado: "na_fila", terminada_em: null, fila: { posicao: 1, rodando: null } })),
+    }));
+    await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Oi");
+    await user.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText("Na fila, começando…")).not.toBeNull();
+  });
+
+  it("passa a pensando quando começa", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const sessao = vi.fn<FontesMente["sessao"]>()
+      .mockResolvedValueOnce(detalhe({ estado: "na_fila", terminada_em: null, fila: { posicao: 1, rodando: { id: "x", tipo: "estudos" } } }))
+      .mockResolvedValue(detalhe({ estado: "em_andamento", terminada_em: null }));
+    montar(fontes({ sessao }));
+    await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Oi");
+    await user.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText("Na fila, atrás de Estudos")).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(await screen.findByText(/pensando/i)).not.toBeNull();
+    expect(screen.queryByText(/Na fila/)).toBeNull();
+  });
+
+  it("expirada mostra o motivo", async () => {
+    const user = userEvent.setup();
+    montar(fontes({ sessao: vi.fn(async () => detalhe({ estado: "expirada", erro_codigo: "mente_pausada" })) }));
+    await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Oi");
+    await user.click(screen.getByRole("button", { name: "Enviar" }));
+    expect(await screen.findByText(/pausada antes da rodada/)).not.toBeNull();
+  });
+});
+
 describe("markdown da Mente na conversa", () => {
   it("renderiza negrito e lista nas mensagens da Mente", async () => {
     const user = userEvent.setup();

@@ -6,7 +6,8 @@ import Link from "next/link";
 import { mensagemDeErro, type FontesMente, type SessaoDetalhe } from "../lib/mente";
 import { urlRunPlano } from "../lib/mente-plano";
 import { IconClose } from "./icons";
-import { textoDoErro } from "./mente-log";
+import { textoDaFila } from "./mente-conversa";
+import { textoDoErro } from "../lib/mente-erros";
 
 /** Sessão em andamento é relida neste intervalo. */
 const INTERVALO_MS = 2000;
@@ -61,7 +62,7 @@ export function MentePedidoVideo({ canal, fontes, onFechar, onVerNoLog, onMudou 
         if (!montado) return;
         setSessao(lido);
         setAvisoLeitura("");
-        if (lido.estado === "em_andamento") reler(); else aoMudar.current();
+        if (lido.estado === "em_andamento" || lido.estado === "na_fila") reler(); else aoMudar.current();
       } catch {
         if (!montado) return;
         setAvisoLeitura("Não foi possível atualizar o pedido; tentando de novo.");
@@ -95,8 +96,9 @@ export function MentePedidoVideo({ canal, fontes, onFechar, onVerNoLog, onMudou 
     setAvisoLeitura("");
   }
 
-  const emAndamento = !!sessaoId && (!sessao || sessao.estado === "em_andamento");
-  const gerado = sessao && sessao.estado !== "em_andamento" ? videoGerado(sessao) : null;
+  const naFila = sessao?.estado === "na_fila";
+  const emAndamento = !!sessaoId && (!sessao || sessao.estado === "em_andamento" || naFila);
+  const gerado = sessao && !emAndamento ? videoGerado(sessao) : null;
   const mensagem = sessao ? ultimaMensagemDaMente(sessao) : "";
 
   return <section className="panel mente-pedido" aria-labelledby="mente-pedido-titulo">
@@ -122,10 +124,11 @@ export function MentePedidoVideo({ canal, fontes, onFechar, onVerNoLog, onMudou 
       </div>
     </>}
 
-    {emAndamento && <p className="mente-conversa-estado" role="status">Pedido em andamento…</p>}
+    {naFila && <p className="mente-conversa-estado" role="status">{textoDaFila(sessao?.fila)}</p>}
+    {emAndamento && !naFila && <p className="mente-conversa-estado" role="status">Pedido em andamento…</p>}
     {avisoLeitura && <p className="mente-falha">{avisoLeitura}</p>}
 
-    {sessao && sessao.estado !== "em_andamento" && <div className="mente-pedido-resultado" aria-live="polite">
+    {sessao && !emAndamento && <div className="mente-pedido-resultado" aria-live="polite">
       {gerado ? <>
         <h3>Vídeo gerado</h3>
         {gerado.tema && <p>{gerado.tema}</p>}
@@ -133,6 +136,7 @@ export function MentePedidoVideo({ canal, fontes, onFechar, onVerNoLog, onMudou 
       </> : <>
         <h3>Nenhum vídeo gerado</h3>
         {mensagem && <TextoMente texto={mensagem}/>}
+        {sessao.estado === "expirada" && <p className="mente-falha">{sessao.erro_codigo ? textoDoErro(sessao.erro_codigo) : "O pedido expirou na fila."}</p>}
         {sessao.estado === "falhou" && sessao.erro_codigo && <p className="mente-falha">{textoDoErro(sessao.erro_codigo)}</p>}
         {sessao.estado === "orcamento_esgotado" && <p className="mente-falha">O limite de custo foi atingido antes do fim do pedido.</p>}
       </>}

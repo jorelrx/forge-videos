@@ -17,7 +17,7 @@ import { MentePedidoVideo } from "./mente-pedido-video";
 
 type Painel = { tipo: "conversa" } | { tipo: "porque"; runId: string } | null;
 
-/** Enquanto há sessão em andamento, o estado é relido neste intervalo. */
+/** Com sessão em andamento ou fila não vazia, o estado é relido neste intervalo. */
 const INTERVALO_ANDAMENTO_MS = 5000;
 
 export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?: FontesMente }) {

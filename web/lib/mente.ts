@@ -141,7 +141,7 @@ export interface SessaoDetalhe extends SessaoResumo {
   mensagens: MensagemMente[];
   passos: PassoMente[];
   /** Só sessão `na_fila`: o lugar e quem roda agora. */
-  fila?: { posicao: number; rodando: TipoSessao | null } | null;
+  fila?: { posicao: number | null; rodando: { id: string; tipo: TipoSessao } | null } | null;
 }
 
 /** Ativar, pausar e retomar ficam registrados por conta (`GET .../eventos`). */

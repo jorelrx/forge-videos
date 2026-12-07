@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MenteLog } from "./mente-log";
 import type { FontesMente, SessaoDetalhe, SessaoResumo } from "../lib/mente";
@@ -248,4 +248,44 @@ describe("pedidos de vídeo no Log", () => {
     expect(screen.getByText("+1")).not.toBeNull();
     expect(screen.getAllByText("Ciclo diário", { selector: ".badge" })).toHaveLength(2);
   });
+
+  it("filtra por agente", async () => {
+    const user = userEvent.setup();
+    const f = fontes();
+    render(<MenteLog canal="UC1" fontes={f} />);
+    await screen.findByLabelText("Tipo");
+    await user.selectOptions(screen.getByLabelText("Tipo"), "estudos");
+    expect(f.sessoes).toHaveBeenLastCalledWith("UC1", "estudos", undefined);
+    expect(screen.getByRole("option", { name: "Só Estudos" })).not.toBeNull();
+    expect(screen.getByRole("option", { name: "Só Produtor" })).not.toBeNull();
+    expect(screen.getByRole("option", { name: "Ciclos antigos: diários" })).not.toBeNull();
+  });
+
+  it("lista ciclo diário antigo com o rótulo antigo", async () => {
+    const f = fontes({ sessoes: vi.fn(async () => ({ sessoes: [resumo({ tipo: "ciclo_diario" })], proximo: null })) });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    expect(await screen.findByText("Ciclo diário")).not.toBeNull();
+  });
+
+  it("sessão na fila mostra Na fila", async () => {
+    const f = fontes({
+      sessoes: vi.fn(async () => ({ sessoes: [resumo({ tipo: "estudos", estado: "na_fila", terminada_em: null })], proximo: null })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    expect(await screen.findByText("Na fila")).not.toBeNull();
+    expect(screen.getByText("Estudos")).not.toBeNull();
+  });
+
+  it("sessão na fila aberta é relida como a em andamento", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const sessao = vi.fn<FontesMente["sessao"]>()
+      .mockResolvedValueOnce(detalhe({ tipo: "estudos", estado: "na_fila", terminada_em: null }))
+      .mockResolvedValue(detalhe({ tipo: "estudos", estado: "concluida" }));
+    const f = fontes({ sessao, sessoes: vi.fn(async () => ({ sessoes: [resumo({ tipo: "estudos", estado: "na_fila" })], proximo: null })) });
+    render(<MenteLog canal="UC1" fontes={f} sessaoInicial="s1" />);
+    await waitFor(() => expect(sessao).toHaveBeenCalledTimes(1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    await waitFor(() => expect(sessao).toHaveBeenCalledTimes(2));
+  });
+
 });

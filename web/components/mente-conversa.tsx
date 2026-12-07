@@ -4,7 +4,8 @@ import React, { useEffect, useRef, useState } from "react";
 import { TextoMente } from "./texto-mente";
 import { mensagemDeErro, type FontesMente, type SessaoDetalhe } from "../lib/mente";
 import { IconClose } from "./icons";
-import { textoDoErro } from "./mente-log";
+import { textoDoErro } from "../lib/mente-erros";
+import { rotuloSessao } from "../lib/mente-agentes";
 
 /** Sessão em andamento é relida neste intervalo. */
 const INTERVALO_MS = 2000;
@@ -18,6 +19,11 @@ interface Props {
   onVerNoLog: (sessaoId: string) => void;
   /** Texto sugerido por outra parte da página; cada `n` novo preenche a caixa e põe o foco nela, sem enviar. */
   rascunho?: { texto: string; n: number } | null;
+}
+
+/** "Na fila, atrás de Produtor": o lugar da sessão enquanto ela espera; sem `rodando`, ainda sem posição. */
+export function textoDaFila(fila: SessaoDetalhe["fila"]): string {
+  return fila?.rodando ? `Na fila, atrás de ${rotuloSessao(fila.rodando.tipo)}` : "Na fila, começando…";
 }
 
 export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog, rascunho = null }: Props) {
@@ -56,7 +62,7 @@ export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog, ras
         if (!montado || meu !== pedido.current) return;
         setSessao(lido);
         setAvisoLeitura("");
-        terminada.current = lido.estado !== "em_andamento";
+        terminada.current = lido.estado !== "em_andamento" && lido.estado !== "na_fila";
         if (!terminada.current) reler();
       } catch {
         if (!montado || meu !== pedido.current) return;
@@ -76,7 +82,8 @@ export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog, ras
 
   if (!aberto) return null;
 
-  const emAndamento = !!sessaoId && (!sessao || sessao.estado === "em_andamento");
+  const naFila = sessao?.estado === "na_fila";
+  const emAndamento = !!sessaoId && (!sessao || sessao.estado === "em_andamento" || naFila);
   const vazio = texto.trim().length === 0;
   const longo = texto.length > LIMITE;
   const bloqueado = enviando || emAndamento || vazio || longo;
@@ -127,7 +134,9 @@ export function MenteConversa({ canal, fontes, aberto, onFechar, onVerNoLog, ras
           {m.papel === "mente" ? <TextoMente texto={m.texto}/> : <p>{m.texto}</p>}
         </li>)}
       </ol> : !sessaoId && <p className="empty-state">Pergunte algo sobre o canal. Cada conversa vira uma sessão no Log.</p>}
-      {emAndamento && <p className="mente-conversa-estado" role="status">A Mente está pensando…</p>}
+      {naFila && <p className="mente-conversa-estado" role="status">{textoDaFila(sessao?.fila)}</p>}
+      {emAndamento && !naFila && <p className="mente-conversa-estado" role="status">A Mente está pensando…</p>}
+      {sessao?.estado === "expirada" && <p className="mente-falha">{sessao.erro_codigo ? textoDoErro(sessao.erro_codigo) : "A pergunta expirou na fila."}</p>}
       {sessao?.estado === "falhou" && sessao.erro_codigo && <p className="mente-falha">{textoDoErro(sessao.erro_codigo)}</p>}
       {sessao?.estado === "orcamento_esgotado" && <p className="mente-falha">O limite de custo foi atingido antes da resposta.</p>}
     </div>

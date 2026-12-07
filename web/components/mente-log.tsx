@@ -6,6 +6,8 @@ import {
   formatarDataHora, formatarUsd, type AcaoMente, type EstadoSessao, type EventoMente, type FontesMente,
   type SessaoDetalhe, type SessaoResumo, type TipoSessao,
 } from "../lib/mente";
+import { rotuloSessao } from "../lib/mente-agentes";
+import { textoDoErro } from "../lib/mente-erros";
 
 /** Sessão aberta e ainda em andamento é relida neste intervalo. */
 const INTERVALO_SESSAO_MS = 2000;
@@ -14,18 +16,18 @@ type Filtro = "todos" | TipoSessao | "acoes";
 
 const FILTROS: { id: Filtro; rotulo: string }[] = [
   { id: "todos", rotulo: "Todos os tipos" },
-  { id: "ciclo_diario", rotulo: "Só ciclos diários" },
-  { id: "ciclo_manual", rotulo: "Só ciclos manuais" },
-  { id: "ciclo_semanal", rotulo: "Só ciclos semanais" },
+  { id: "produtor", rotulo: "Só Produtor" },
+  { id: "shorts", rotulo: "Só Shorts" },
+  { id: "estudos", rotulo: "Só Estudos" },
+  { id: "experimentos", rotulo: "Só Experimentos" },
+  { id: "analista", rotulo: "Só Analista" },
   { id: "pedido_video", rotulo: "Só pedidos de vídeo" },
   { id: "conversa", rotulo: "Só conversas" },
+  { id: "ciclo_diario", rotulo: "Ciclos antigos: diários" },
+  { id: "ciclo_semanal", rotulo: "Ciclos antigos: semanais" },
+  { id: "ciclo_manual", rotulo: "Ciclos antigos: manuais" },
   { id: "acoes", rotulo: "Suas ações" },
 ];
-
-const TIPOS: Record<TipoSessao, string> = {
-  produtor: "Produtor", shorts: "Shorts", estudos: "Estudos", experimentos: "Experimentos", analista: "Analista",
-  ciclo_diario: "Ciclo diário", ciclo_manual: "Ciclo manual", ciclo_semanal: "Ciclo semanal", pedido_video: "Pedido de vídeo", conversa: "Conversa",
-};
 
 const ESTADOS: Record<EstadoSessao, string> = {
   em_andamento: "Em andamento", concluida: "Concluída", falhou: "Falhou", pausada: "Pausada",
@@ -38,37 +40,6 @@ const ACOES: Record<AcaoMente, string> = {
   referencia_descartada: "descartou a referência", referencia_removida: "removeu a referência",
   agente_ligado: "ligou o agente", agente_desligado: "desligou o agente",
 };
-
-const ERROS: Record<string, string> = {
-  reconectar: "A conexão com o YouTube expirou. Reconecte a conta para a Mente voltar a ler o canal.",
-  sem_autorizacao: "A conta conectada não autorizou a leitura das métricas (YouTube Analytics).",
-  sem_acesso: "A conta conectada não tem acesso a este canal.",
-  configuracao: "Configuração da Mente incompleta (modelo ou chave ausente).",
-  custo_dia: "O limite de custo do dia foi atingido.",
-  custo_ciclo: "A sessão parou ao atingir o limite de custo por ciclo.",
-  tokens: "A sessão parou ao atingir o limite de tokens por ciclo.",
-  ferramentas: "A sessão parou ao atingir o limite de ferramentas por ciclo.",
-  interrompida: "A API foi reiniciada no meio da sessão e ela foi encerrada.",
-  recusa_modelo: "O modelo recusou a resposta.",
-  resposta_truncada: "A resposta do modelo veio cortada antes do fim.",
-  erro_modelo: "O modelo devolveu um erro.",
-  sem_relatorio: "A sessão terminou sem emitir o relatório.",
-  sem_short: "O agente terminou sem aprovar um Short nem abrir um lote.",
-  sem_estudo: "O agente terminou sem estudar nada: as ferramentas de estudo foram recusadas.",
-  sem_placar: "O agente terminou sem ler o placar dos experimentos.",
-  dia_vencido: "A rodada esperou na fila até o dia virar e expirou.",
-  mente_pausada: "A Mente foi pausada antes da rodada começar.",
-  agente_desligado: "O agente foi desligado antes de a rodada começar.",
-  relatorio_ja_emitido: "O relatório do dia já tinha sido emitido nesta sessão.",
-  sem_video_do_dia: "O ciclo terminou sem gerar o vídeo longo do dia.",
-  erro_interno: "Erro interno ao executar a sessão.",
-  inativa: "A Mente foi desativada durante a sessão.",
-  limite_passos: "A sessão parou ao atingir o limite de passos.",
-};
-
-export function textoDoErro(codigo: string): string {
-  return ERROS[codigo] ?? `Falha não reconhecida (${codigo}).`;
-}
 
 function formatarMs(ms: number): string {
   if (ms < 1000) return `${Math.round(ms)} ms`;
@@ -177,7 +148,7 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
           tokens_saida: lido.tokens_saida, custo_usd: lido.custo_usd, ferramentas: lido.passos.length,
           erro_codigo: lido.erro_codigo, erro: lido.erro,
         } : r)));
-        andamentoLido.current = lido.estado === "em_andamento" ? lido.id : null;
+        andamentoLido.current = lido.estado === "em_andamento" || lido.estado === "na_fila" ? lido.id : null;
         if (andamentoLido.current) reler();
       } catch {
         if (!montado || meu !== pedidoDetalhe.current) return;
@@ -218,7 +189,7 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
             : <ul>{sessoes.map((s) => <li key={s.id}>
               <button type="button" className="mente-log-linha" aria-current={aberta === s.id ? "true" : undefined}
                 onClick={() => abrir(s.id)}>
-                <span className="mente-log-tipo badge">{TIPOS[s.tipo] ?? s.tipo}</span>
+                <span className="mente-log-tipo badge">{rotuloSessao(s.tipo)}</span>
                 <time dateTime={s.iniciada_em}>{formatarDataHora(s.iniciada_em)}</time>
                 <span>{formatarDuracao(s.iniciada_em, s.terminada_em)}</span>
                 <span className="mente-log-estado" data-estado={s.estado}>{ESTADOS[s.estado] ?? s.estado}</span>
@@ -247,7 +218,7 @@ export function MenteLog({ canal, fontes, sessaoInicial }: { canal: string; font
 function DetalheSessao({ sessao }: { sessao: SessaoDetalhe }) {
   return <div className="mente-log-conteudo">
     <header>
-      <h3>{TIPOS[sessao.tipo] ?? sessao.tipo}</h3>
+      <h3>{rotuloSessao(sessao.tipo)}</h3>
       <p className="mente-explica">
         <time dateTime={sessao.iniciada_em}>{formatarDataHora(sessao.iniciada_em)}</time>
         {" · "}{ESTADOS[sessao.estado] ?? sessao.estado}

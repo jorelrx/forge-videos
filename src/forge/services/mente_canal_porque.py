@@ -375,7 +375,8 @@ def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) ->
         acervo = _acervo_da_indicacao(linha_indicacao.get("verificacao"))
     ids_licoes = entrada.get("licoes") if isinstance(entrada.get("licoes"), list) else []
     if linha_indicacao is not None:
-        ids_licoes = [*ids_licoes, *_dict(linha_indicacao.get("evidencia")).get("licoes", [])]
+        da_evidencia = _dict(linha_indicacao.get("evidencia")).get("licoes")
+        ids_licoes = [*ids_licoes, *(da_evidencia if isinstance(da_evidencia, list) else [])]
     pesquisas = [r for r in (_resumo_demanda(_dict(p["saida"]), _dict(p["entrada"]))
                              for p in antes if p["ferramenta"] == "pesquisar_demanda" and p["estado"] == "ok")
                  if r is not None] if not derivado else []

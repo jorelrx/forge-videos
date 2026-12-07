@@ -408,3 +408,54 @@ def test_lista_usada_traz_a_run(client, services):
     item = _por_id(client.get(BASE + "/indicacoes?estado=usada"))[iid]
     assert item["estado"] == "usada" and item["trava"] is None
     assert item["run"] == {"id": run_id, "titulo": "t"}
+
+
+def _sessao_pedido(services, sid, estado):
+    with services.commands.db.transaction(immediate=True) as c:
+        c.execute("INSERT INTO mente_canal_sessoes (id, canal_id, tipo, estado, modelo, iniciada_em) "
+                  "VALUES (?, ?, 'pedido_video', ?, 'm', 'x')", (sid, CANAL, estado))
+
+
+def _indicacao_do_pedido(services, sid, tema):
+    return IndicacoesRepository(services.commands.db).criar(
+        CANAL, origem="criador", tema=tema, evidencia={"pedido": tema}, verificacao=None, novidade=None,
+        eixo=None, familia=None, sessao_id=sid, agente="pedido_video", pedido_sessao_id=sid, agora=AGORA_REAL)
+
+
+def test_lista_marca_o_pedido_em_andamento_sem_trava_e_fora_das_abertas(client, services):
+    _sessao_pedido(services, "pf", "na_fila")
+    _sessao_pedido(services, "pa", "em_andamento")
+    na_fila = _indicacao_do_pedido(services, "pf", "Pedido na fila")
+    rodando = _indicacao_do_pedido(services, "pa", "Pedido rodando")
+    livre = _indicar(services, tema="Livre")
+    r = client.get(BASE + "/indicacoes")
+    itens = _por_id(r)
+    assert itens[na_fila]["pedido_em_andamento"] is True and itens[rodando]["pedido_em_andamento"] is True
+    # Nunca verificada: sem trava falsa de autor.
+    assert itens[na_fila]["trava"] is None and itens[rodando]["trava"] is None
+    assert itens[livre]["pedido_em_andamento"] is False
+    assert r.json()["abertas"] == 1
+
+
+def test_lista_com_passagem_ilegivel_nao_quebra(client, services):
+    iid = _indicar(services, tema="Ilegível")
+    db = services.commands.db
+    with db.connection() as conn:
+        verificacao = json.loads(conn.execute(
+            "SELECT verificacao_json FROM mente_canal_indicacoes WHERE id=?", (iid,)).fetchone()[0])
+    verificacao["passagens"] = [*verificacao["passagens"], {"path": "ruim"}, 7]
+    with db.transaction(immediate=True) as c:
+        c.execute("UPDATE mente_canal_indicacoes SET verificacao_json=? WHERE id=?",
+                  (json.dumps(verificacao), iid))
+    r = client.get(BASE + "/indicacoes")
+    assert r.status_code == 200 and _por_id(r)[iid]["trava"] is None
+
+
+def test_lista_diz_quando_a_reprovada_e_do_mesmo_assunto(client, services):
+    mesmo = _indicar(services, tema="Mesmo", novidade={
+        "julgada": True, "motivo": "repete", "mesmo_assunto_de": "yt:zzzzzzzzzzz", "julgada_em": None})
+    novo = _indicar(services, tema="Novo", novidade={
+        "julgada": True, "motivo": "novo", "mesmo_assunto_de": None, "julgada_em": None})
+    itens = _por_id(client.get(BASE + "/indicacoes"))
+    assert itens[mesmo]["novidade"]["mesmo_assunto"] is True
+    assert itens[novo]["novidade"]["mesmo_assunto"] is False

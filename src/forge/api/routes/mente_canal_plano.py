@@ -166,7 +166,9 @@ def listar_indicacoes(request: Request, canal_id: str, estado: EstadoIndicacao |
     itens = indicacoes_para_tela(
         plano.db, Path(plano.settings.studio_runs_dir), canal_id, linhas,
         trava=(lambda ind: plano.trava_da_indicacao(ind, travas)) if travas is not None else None)
-    return {"indicacoes": itens, "abertas": len(repo.abertas(canal_id))}
+    # A indicação do pedido do criador é do pedido, não do quadro: fica fora da contagem.
+    abertas = sum(1 for i in repo.abertas(canal_id) if i["pedido_sessao_id"] is None)
+    return {"indicacoes": itens, "abertas": abertas}
 
 
 @mente_canal_plano_router.post("/indicacoes/{indicacao_id}/descartar")

@@ -799,6 +799,10 @@ class PlanoEspiao:
         self.chamadas.append(("verificar_tema", e.tema, e.consultas))
         return {"sustentado": True}
 
+    def pedido_aberto(self):
+        # Como o real: a indicação do pedido existe e ainda está aberta.
+        return getattr(self, "indicacao_pedido", None) is not None and not getattr(self, "pedido_fechado", False)
+
     def indicar_pauta(self, e):
         self.chamadas.append(("indicar_pauta", e.tema, e.origem))
         return {"indicacao_id": "i" * 32}
@@ -1080,6 +1084,18 @@ def test_verificar_no_pedido_com_tema_recusa_com_a_mente_pausada(repo, sid):
     sem_tema.indicacao_pedido = _ID
     executar_ferramenta(repo, sid, fs_sem, "verificar_tema", _VERIFICAR)
     assert _ultimo_passo(repo, sid)["saida"]["recusado"] == "mente_pausada"
+
+
+def test_verificar_no_pedido_com_a_indicacao_fechada_nao_trava_na_pausa(repo, sid):
+    # Fechada a indicação do pedido, verificar_tema sem id não a mira mais: é leitura de novo.
+    plano = PlanoEspiao()
+    plano.indicacao_pedido = _ID
+    plano.pedido_fechado = True
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="pedido_video", pausada=False, plano=plano)
+    repo.pausar("UC1", "pessoa")
+    executar_ferramenta(repo, sid, fs, "verificar_tema", _VERIFICAR)
+    passo = _ultimo_passo(repo, sid)
+    assert passo["estado"] == "ok" and passo["saida"] == {"sustentado": True}
 
 
 def test_descricao_de_verificar_tema_fala_da_execucao_e_do_tema_curto(repo, sid):

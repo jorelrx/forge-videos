@@ -46,9 +46,16 @@ def indicacoes_para_tela(db, runs_dir: Path, canal: str, linhas: list[dict], *,
             else:
                 runs_ids.add(outro)
 
+    pedidos_ids = {ind["pedido_sessao_id"] for ind in linhas if ind.get("pedido_sessao_id")}
     licoes: dict[int, str] = {}
     estudados: dict[str, str] = {}
+    pedidos_vivos: set[str] = set()
     with db.connection() as conn:
+        if pedidos_ids:
+            # Lido aqui, não inferido de "aberta + pedido": a varredura do quadro pode ter falhado.
+            pedidos_vivos = {r["id"] for r in conn.execute(
+                f"SELECT id FROM mente_canal_sessoes WHERE id IN ({_marcas(len(pedidos_ids))}) "
+                "AND estado IN ('na_fila','em_andamento')", tuple(sorted(pedidos_ids)))}
         if licoes_ids:
             for r in conn.execute(
                     f"SELECT id, regra FROM mente_canal_licoes WHERE canal_id=? AND id IN ({_marcas(len(licoes_ids))})",
@@ -86,7 +93,9 @@ def indicacoes_para_tela(db, runs_dir: Path, canal: str, linhas: list[dict], *,
             "livros": [l.get("titulo") for l in verificacao.get("livros", []) if isinstance(l, dict)],
             "verificada_em": ind.get("verificada_em"),
             "novidade": {"julgada": nov.get("julgada"), "motivo": nov.get("motivo"),
-                         "julgada_em": nov.get("julgada_em"), "mesmo_assunto_de_titulo": outro_titulo},
+                         "julgada_em": nov.get("julgada_em"), "mesmo_assunto": isinstance(outro, str),
+                         "mesmo_assunto_de_titulo": outro_titulo},
+            "pedido_em_andamento": ind.get("pedido_sessao_id") in pedidos_vivos,
             "evidencia": {
                 "licoes": [{"id": i, "texto": licoes[i]} for i in _inteiros(e.get("licoes")) if i in licoes],
                 "videos": [{"video_id": v, "titulo": estudados[v]} for v in _textos(e.get("videos"))

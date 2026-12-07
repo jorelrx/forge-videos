@@ -142,6 +142,16 @@ def test_fechar_pedidos_orfaos(repo, db):
     assert repo.obter("UC1", b)["estado"] == "aberta"
 
 
+def test_fechar_pedidos_orfaos_mantem_na_fila_e_fecha_sessao_inexistente(repo, db):
+    _sessao(db, "s3", "na_fila")
+    fila = _criar(repo, tema="fila", origem="criador", pedido_sessao_id="s3")
+    sumida = _criar(repo, tema="sumida", origem="criador", pedido_sessao_id="nao-existe")
+    assert repo.fechar_pedidos_orfaos("UC1", agora=AGORA) == 1
+    assert repo.obter("UC1", fila)["estado"] == "aberta"
+    s = repo.obter("UC1", sumida)
+    assert s["estado"] == "reprovada" and s["motivo_codigo"] == "pedido_encerrado"
+
+
 def test_listar_filtra_estados_e_ordena(repo):
     a = _criar(repo, tema="a", agora=AGORA - timedelta(hours=2))
     b = _criar(repo, tema="b", agora=AGORA - timedelta(hours=1))

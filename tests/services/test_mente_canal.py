@@ -1080,6 +1080,43 @@ def test_pedido_pausado_no_meio_para_como_os_ciclos(db, repo, settings, ativa):
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(resumo_canal=resumo),
                     executores=_executores_com_acervo())
     assert _linha(repo, sid)["estado"] == "pausada" and len(modelo.recebidas) == 1
+    # A indicação do pedido fecha no fim da sessão, também na pausa.
+    ind = IndicacoesRepository(db).do_pedido(sid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "pedido_sem_video"
+
+
+def test_pedido_que_esgota_o_orcamento_fecha_a_indicacao(db, repo, settings, ativa):
+    from forge.domain.mente_canal_agentes import TetosParciais
+    from forge.services.mente_canal import preparar_pedido_video
+
+    settings = settings.model_copy(update={
+        "mente_canal_tetos_agentes": {"produtor": TetosParciais(max_ferramentas=1)}})
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("ler_notas", {}, f"c{i}")], usage_metadata=_uso(10, 5))
+        for i in range(3)
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    executores=_executores_com_acervo())
+    assert _linha(repo, sid)["estado"] == "orcamento_esgotado"
+    ind = IndicacoesRepository(db).do_pedido(sid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "pedido_sem_video"
+
+
+def test_pedido_com_excecao_no_loop_fecha_a_indicacao(db, repo, settings, ativa, monkeypatch):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    def quebra(*a, **kw):
+        raise RuntimeError("loop caiu")
+
+    monkeypatch.setattr("forge.services.mente_canal.executar_loop", quebra)
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
+    executar_sessao(db, settings, CANAL, sid, modelo=ModeloRoteirizado(respostas=["nunca"]),
+                    leitores=_leitores(), executores=_executores_com_acervo())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou" and linha["erro_codigo"] == "erro_interno"
+    ind = IndicacoesRepository(db).do_pedido(sid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "pedido_sem_video"
 
 
 @pytest.mark.parametrize("ferramenta,args,causa", [
@@ -1493,8 +1530,8 @@ def test_produtor_sem_video_falha_com_causa(db, repo, settings, ativa, monkeypat
 
 @pytest.mark.parametrize("codigo", [
     "verificacao_vencida", "indicacao_indisponivel", "indicacao_obrigatoria", "indicacao_do_pedido",
-    "tema_diferente_da_indicacao"])
-def test_produtor_sem_video_cita_verificacao_vencida(db, repo, settings, ativa, monkeypatch, codigo):
+    "tema_diferente_da_indicacao", "indicacao_descartada"])
+def test_produtor_sem_video_cita_causa_do_quadro(db, repo, settings, ativa, monkeypatch, codigo):
     from forge.services.mente_canal import preparar_agente
 
     monkeypatch.setattr("forge.services.mente_canal_plano.PlanoMente.gerar_video", _verificar_recusa(codigo))

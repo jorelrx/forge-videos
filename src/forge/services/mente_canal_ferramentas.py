@@ -609,7 +609,7 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             "verificar_tema com indicacao_id antes de gerar). liberadas: true (padrão) lista só as que "
             "o rodízio de agora deixa gerar; false lista todas, com a trava de cada uma. Sempre diz "
             "quantas estão abertas e travadas; limite 1 a 20 (padrão 10), e `cortadas` diz quantas "
-            "ficaram de fora por tamanho. Só lê o banco: não gasta cota nem modelo." + AVISO_DADOS,
+            "ficaram de fora pelo limite ou por tamanho. Só lê o banco: não gasta cota nem modelo." + AVISO_DADOS,
             EntradaIndicacoes,
             lambda e: plano.quadro_de_indicacoes(liberadas=e.liberadas, limite=e.limite),
         ),
@@ -780,8 +780,10 @@ def _verificacao_grava_no_quadro(e: BaseModel, tipo: str, plano: PlanoMente | No
     ou é do Estudos e do Analista, que gravam a reprovada por `tema_parecido`."""
     if getattr(e, "indicacao_id", None) is not None or tipo in TIPOS_QUE_INDICAM:
         return True
-    # Lida na hora da chamada: a indicação do pedido é aberta depois da montagem.
-    return getattr(plano, "indicacao_pedido", None) is not None
+    # Lida na hora da chamada: a indicação do pedido é aberta depois da montagem, e só é mirada
+    # (`_alvo_da_verificacao`) enquanto está aberta; fechada, a verificação volta a ser leitura.
+    pedido_aberto = getattr(plano, "pedido_aberto", None)
+    return callable(pedido_aberto) and bool(pedido_aberto())
 
 
 # Ferramentas de leitura que escrevem só em certos casos (entrada, tipo da sessão, plano): ficam

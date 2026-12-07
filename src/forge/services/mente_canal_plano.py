@@ -569,7 +569,17 @@ class PlanoMente:
             "o que encontrou (use catalogo_acervo para saber o que o acervo cobre).")
 
     # --- quadro de indicações ------------------------------------------------------
-    def _verificacao_gravavel(self, v: Verificacao) -> dict:
+    def _no_quadro(self, acao: str, indicacao_id: str | None, escrever: Callable[[], bool]) -> bool:
+        """Escrita no quadro durante uma verificação: falha do banco vira log e `False`, nunca troca a
+        recusa nem a resposta que quem chamou espera (a varredura e a próxima verificação a refazem)."""
+        try:
+            return escrever()
+        except sqlite3.Error as erro:
+            log.warning("mente_canal_indicacao_nao_gravada", canal=self.canal, sessao_id=self.sessao_id,
+                        acao=acao, indicacao_id=indicacao_id, tipo_erro=type(erro).__name__)
+            return False
+
+    def _verificacao_gravavel(self, v: Verificacao, agora: datetime) -> dict:
         """A verificação como a indicação grava: todas as aprovadas, sem o filtro de autor (ele é do momento)."""
         autores = contar_autores(v.aprovadas)
         livros: dict[int, str] = {}
@@ -581,7 +591,7 @@ class PlanoMente:
             "autores": autores,
             "autores_principais": sorted(autores_principais(autores)),
             "passagens": [p.model_dump() for p in v.aprovadas],
-            "verificada_em": self.agora().isoformat(),
+            "verificada_em": agora.isoformat(),
         }
 
     def _novidade_gravavel(self, v: Verificacao, mesmo_assunto_de: str | None = None) -> dict:
@@ -671,16 +681,19 @@ class PlanoMente:
             log.warning("mente_canal_indicacao_nao_gravada", canal=self.canal, sessao_id=self.sessao_id,
                         modo=modo, indicacao_id=alvo["id"] if alvo else None, tipo_erro=type(erro).__name__)
 
-    def _gravar_reverificacao(self, alvo: dict, v: Verificacao, julgou: bool) -> bool:
-        """A verificação nova vai para a indicação; o veredicto só quando o juiz respondeu agora."""
+    def _gravar_reverificacao(self, alvo: dict, v: Verificacao, julgou: bool, agora: datetime) -> bool:
+        """A verificação nova vai para a indicação; o veredicto só quando o juiz respondeu agora.
+
+        Falha do banco devolve `False` (log `mente_canal_indicacao_nao_gravada`), como indicação que saiu."""
         if julgou or not (alvo["novidade"] or {}).get("julgada"):
             eixo, familia, novidade = v.eixo, v.familia, self._novidade_gravavel(v)
         else:
             # Juiz que falhou não apaga o veredicto gravado (nem a família que segura o rodízio).
             eixo, familia, novidade = alvo["eixo"], alvo["familia"], alvo["novidade"]
-        gravou = self.indicacoes.atualizar_verificacao(
+        verificacao = self._verificacao_gravavel(v, agora)
+        gravou = self._no_quadro("reverificar", alvo["id"], lambda: self.indicacoes.atualizar_verificacao(
             self.canal, alvo["id"], tema=v.tema, titulo=v.titulo, promessa=v.promessa, eixo=eixo,
-            familia=familia, verificacao=self._verificacao_gravavel(v), novidade=novidade, agora=self.agora())
+            familia=familia, verificacao=verificacao, novidade=novidade, agora=agora))
         if gravou and julgou:
             self._indicacoes_julgadas.add(alvo["id"])
         return gravou
@@ -704,7 +717,8 @@ class PlanoMente:
         except RecusaRegra as recusa:
             if alvo is not None and alvo["pedido_sessao_id"] == self.sessao_id \
                     and recusa.codigo in RECUSAS_QUE_FECHAM_O_PEDIDO:
-                self.fechar_indicacao_do_pedido(recusa.codigo, str(recusa))
+                self._no_quadro("fechar_pedido", alvo["id"],
+                                lambda: self.fechar_indicacao_do_pedido(recusa.codigo, str(recusa)))
             raise
 
     def _verificar_com_alvo(self, e: VerificarTema, alvo: dict | None) -> dict:
@@ -717,10 +731,12 @@ class PlanoMente:
                 self._conferir_quadro(chave)
             except RecusaRegra as recusa:
                 self._verificados.pop(chave, None)
-                if alvo is not None and recusa.codigo == "tema_parecido":
-                    # O assunto já foi reprovado: a indicação aberta do mesmo tema sai do quadro também.
-                    self.indicacoes.fechar(self.canal, alvo["id"], "reprovada", codigo="tema_parecido",
-                                           motivo=str(recusa), agora=self.agora())
+                if alvo is not None:
+                    # O assunto já foi reprovado, ou a gêmea descartada pelo criador barra o tema para
+                    # sempre: a indicação aberta do mesmo tema nunca mais passaria, e sai do quadro.
+                    self._no_quadro("fechar", alvo["id"], lambda: self.indicacoes.fechar(
+                        self.canal, alvo["id"], "reprovada", codigo=recusa.codigo, motivo=str(recusa),
+                        agora=self.agora()))
                 raise
         # A indicação já verificada guarda tema, título e promessa; a nunca verificada (a do pedido)
         # adota os da entrada.
@@ -753,9 +769,10 @@ class PlanoMente:
             if trava is not None:
                 # Rodízio e família nunca reprovam indicação: ela fica aberta, com o veredicto novo.
                 self._verificados.pop(chave, None)
-                if alvo is not None and veredito is not None and self.indicacoes.atualizar_novidade(
-                        self.canal, alvo["id"], eixo=eixo, familia=familia,
-                        novidade=self._novidade_gravavel(base), agora=agora):
+                if alvo is not None and veredito is not None and self._no_quadro(
+                        "atualizar_novidade", alvo["id"], lambda: self.indicacoes.atualizar_novidade(
+                            self.canal, alvo["id"], eixo=eixo, familia=familia,
+                            novidade=self._novidade_gravavel(base), agora=agora)):
                     self._indicacoes_julgadas.add(alvo["id"])
                 raise _recusa_de_trava(travas, *trava)
 
@@ -809,18 +826,19 @@ class PlanoMente:
         if alvo is not None:
             # O destino da indicação conta as aprovadas antes do filtro de autor: a trava não a reprova.
             if len(aprovadas) >= minimo:
-                self._gravar_reverificacao(alvo, verificacao, veredito is not None)
+                self._gravar_reverificacao(alvo, verificacao, veredito is not None, agora)
             else:
-                self.indicacoes.fechar(self.canal, alvo["id"], "reprovada", codigo="nao_sustentado",
-                                       motivo="O acervo não sustenta mais o tema.", agora=agora)
+                self._no_quadro("fechar", alvo["id"], lambda: self.indicacoes.fechar(
+                    self.canal, alvo["id"], "reprovada", codigo="nao_sustentado",
+                    motivo="O acervo não sustenta mais o tema.", agora=agora))
             if alvo["pedido_sessao_id"] == self.sessao_id:
                 # O pedido não espera por outra rodada: sem sementes livres ou com trava, fecha na hora.
                 if trava_agora is not None and modo == "gerar":
-                    self.fechar_indicacao_do_pedido(
-                        trava_agora, f"O tema do pedido está travado pelo rodízio: {trava_agora}.")
+                    self._no_quadro("fechar_pedido", alvo["id"], lambda: self.fechar_indicacao_do_pedido(
+                        trava_agora, f"O tema do pedido está travado pelo rodízio: {trava_agora}."))
                 elif not sustentado and len(aprovadas) >= minimo:
-                    self.fechar_indicacao_do_pedido(
-                        "autor_repetido", "As passagens do tema são de autores travados no rodízio.")
+                    self._no_quadro("fechar_pedido", alvo["id"], lambda: self.fechar_indicacao_do_pedido(
+                        "autor_repetido", "As passagens do tema são de autores travados no rodízio."))
         log.info("mente_canal_tema_verificado", canal=self.canal, sessao_id=self.sessao_id, modo=modo,
                  indicacao_id=alvo["id"] if alvo else None, recebidas=len(pool), aprovadas=len(aprovadas),
                  descartadas_por_autor=descartadas_por_autor, fontes=len(sementes), minimo=minimo, juiz=juiz,
@@ -903,6 +921,7 @@ class PlanoMente:
 
         Tema já aberto no quadro levanta `IndicacaoDuplicada` (com o id da existente).
         """
+        agora = self.agora()
         with self.db.transaction(immediate=True) as conn:
             if com_teto:
                 abertas = IndicacoesRepository.contar_abertas(self.canal, ORIGENS_COM_TETO, conn=conn)
@@ -914,10 +933,10 @@ class PlanoMente:
             iid = self.indicacoes.criar(
                 self.canal, origem=origem, tema=tema, titulo=titulo or verificacao.titulo,
                 promessa=promessa or verificacao.promessa, angulo=angulo, evidencia=evidencia,
-                verificacao=self._verificacao_gravavel(verificacao),
+                verificacao=self._verificacao_gravavel(verificacao, agora),
                 novidade=self._novidade_gravavel(verificacao), eixo=verificacao.eixo,
                 familia=verificacao.familia, sessao_id=self.sessao_id, agente=self.tipo_sessao,
-                agora=self.agora(), conn=conn)
+                agora=agora, conn=conn)
         if verificacao.julgada:
             self._indicacoes_julgadas.add(iid)
         if com_teto:
@@ -948,6 +967,13 @@ class PlanoMente:
         return self.indicacoes.fechar(self.canal, self.indicacao_pedido, "reprovada", codigo=codigo,
                                       motivo=motivo[:500] or None, agora=self.agora())
 
+    def pedido_aberto(self) -> bool:
+        """A indicação do pedido desta sessão existe e ainda está aberta (lida agora, no banco)."""
+        if self.indicacao_pedido is None:
+            return False
+        ind = self.indicacoes.obter(self.canal, self.indicacao_pedido)
+        return ind is not None and ind["estado"] == "aberta"
+
     # --- quadro filtrado pelas travas -------------------------------------------------
     def travas_agora(self) -> Travas:
         """Travas do histórico de agora, sem rotular (nada de modelo)."""
@@ -955,12 +981,24 @@ class PlanoMente:
 
     @staticmethod
     def _sementes(ind: dict, travas: Travas) -> list[Passagem]:
-        """As passagens gravadas, sem as de autores todos travados agora (o filtro R9 no consumo)."""
-        passagens = [Passagem.model_validate(p) for p in (ind.get("verificacao") or {}).get("passagens", [])]
+        """As passagens gravadas, sem as de autores todos travados agora (o filtro R9 no consumo).
+
+        Passagem gravada que não valida é pulada com log, como o JSON ilegível no repositório."""
+        brutas = (ind.get("verificacao") or {}).get("passagens")
+        passagens: list[Passagem] = []
+        for bruta in brutas if isinstance(brutas, list) else []:
+            try:
+                passagens.append(Passagem.model_validate(bruta))
+            except ValueError:
+                log.warning("mente_canal_indicacao_passagem_ilegivel", indicacao=ind.get("id"))
         return sem_autores_travados(passagens, travas.autores_travados)[0]
 
     def trava_da_indicacao(self, ind: dict, travas: Travas) -> tuple[str, str] | None:
-        """R9 sobre as passagens gravadas: sementes abaixo do mínimo é `autor_repetido`, senão as travas."""
+        """R9 sobre as passagens gravadas: sementes abaixo do mínimo é `autor_repetido`, senão as travas.
+
+        Indicação nunca verificada (a do pedido) não tem passagens para travar: `None`."""
+        if ind.get("verificacao") is None:
+            return None
         sementes = self._sementes(ind, travas)
         if len(sementes) < self.settings.research_min_sources:
             return ("autor_repetido", "Os autores das passagens desta indicação estão travados no rodízio.")
@@ -987,14 +1025,15 @@ class PlanoMente:
                 continue
             itens.append(self._item_do_quadro(ind, trava, liberadas, agora, validade_verificacao,
                                               self._sementes(ind, travas)))
+        # `cortadas` conta as que o `limite` e o tamanho deixaram de fora: listadas + cortadas = filtradas.
+        filtradas = len(itens)
         itens = itens[:limite]
-        total = len(itens)
-        saida = {"indicacoes": itens, "abertas": len(abertas), "travadas": travadas, "listadas": total,
-                 "cortadas": 0}
+        saida = {"indicacoes": itens, "abertas": len(abertas), "travadas": travadas, "listadas": len(itens),
+                 "cortadas": filtradas - len(itens)}
         while itens and len(json.dumps(saida, ensure_ascii=False)) > LIMITE_JSON_INDICACOES:
             itens.pop()  # descarta as mais antigas
             saida["listadas"] = len(itens)
-            saida["cortadas"] = total - len(itens)
+            saida["cortadas"] = filtradas - len(itens)
         return saida
 
     @staticmethod
@@ -1066,7 +1105,7 @@ class PlanoMente:
         except IndicacaoDuplicada as erro:
             raise RecusaRegra(
                 "indicacao_duplicada", f"Este tema já está aberto no quadro (indicação {erro.existente}).") from None
-        gravada = self._verificacao_gravavel(verificacao)
+        gravada = self._verificacao_gravavel(verificacao, self.agora())
         # Rodízio e família nunca reprovam: a trava só diz se o Produtor poderia usá-la agora.
         trava = self.trava_da_indicacao(
             {"verificacao": gravada, "eixo": verificacao.eixo, "familia": verificacao.familia},
@@ -1195,7 +1234,7 @@ class PlanoMente:
                 # A verificação desta execução vai para a indicação; título e promessa ficam os dela.
                 gravar = replace(registro, tema=ind["tema"], titulo=ind["titulo"] or registro.titulo,
                                  promessa=ind["promessa"] or registro.promessa)
-                if not self._gravar_reverificacao(ind, gravar, registro.julgada):
+                if not self._gravar_reverificacao(ind, gravar, registro.julgada, self.agora()):
                     raise RecusaRegra("indicacao_indisponivel", "A indicação saiu do quadro; escolha outra.")
         else:
             if not dentro_do_prazo(_instante_de(ind["verificada_em"]), self.agora(),
@@ -1254,6 +1293,10 @@ class PlanoMente:
             if not dentro_do_prazo(_instante_de(atual["criada_em"]), self.agora(), validade):
                 criada["vencida"] = True  # fechada depois da transação, que esta recusa desfaz
                 raise RecusaRegra("indicacao_indisponivel", "Esta indicação venceu no quadro; escolha outra.")
+            if atual["verificacao"] is None:
+                # A trava de uma indicação nunca verificada é `None`: sem verificação não há sementes.
+                raise RecusaRegra("tema_nao_verificado",
+                                  "Esta indicação ainda não foi verificada: chame verificar_tema com indicacao_id.")
             self._conferir_pedido_unico(conn)
             self._conferir_limite(conn)
             # Rodízio reconferido na transação que cria a run; sem rotular (nada de modelo aqui).

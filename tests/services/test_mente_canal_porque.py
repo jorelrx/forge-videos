@@ -435,3 +435,18 @@ def test_porque_com_indicacao_inexistente_fica_sem_indicacao(db, runs_dir):
     sid = _sessao(db)
     run = _run(db, snapshot=_snap(sid, variedade={"indicacao_id": "nao-existe"}))
     assert porque_da_execucao(db, runs_dir, C, run)["indicacao"] is None
+
+
+@pytest.mark.parametrize("licoes", [None, 5, "abc", {"x": 1}])
+def test_porque_tolera_licoes_da_evidencia_que_nao_sao_lista(db, runs_dir, licoes):
+    import json
+
+    ind, _ = _indicacao(db)
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE mente_canal_indicacoes SET evidencia_json=? WHERE id=?",
+                     (json.dumps({"licoes": licoes}), ind))
+    sid = _sessao(db, "produtor")
+    run = _run(db, snapshot=_snap(sid, variedade={"origem": "estudo", "indicacao_id": ind}))
+    _passo(db, sid, "gerar_video", {"justificativa": "J", "licoes": []}, {"run_id": run})
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["licoes"] == [] and p["indicacao"]["evidencia"]["licoes"] == []

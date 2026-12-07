@@ -1854,6 +1854,17 @@ def test_reverificar_indicacao_atualiza_verificacao(db, settings, falsos):
     assert iid in plano._indicacoes_julgadas
 
 
+def test_reverificar_grava_o_instante_da_chamada_sem_reler_o_relogio(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=8)
+    falsos.novidade = _veredito()
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    passos = iter(range(100))
+    plano.agora = lambda: AGORA + timedelta(seconds=next(passos))  # cada leitura do relógio avança
+    _verificar(plano, indicacao_id=iid)
+    ind = _obter(db, iid)
+    assert ind["verificacao"]["verificada_em"] == ind["novidade"]["julgada_em"]
+
+
 def test_reverificar_com_juiz_que_falha_mantem_o_veredito_gravado(db, settings, falsos):
     gravada = {"julgada": True, "motivo": "antigo", "mesmo_assunto_de": None,
                "julgada_em": (AGORA - timedelta(days=8)).isoformat(), "sessao_id": "s1"}
@@ -2273,7 +2284,8 @@ def test_quadro_fica_abaixo_do_limite(db, settings, falsos):
     r = _quadro_do(db, settings, falsos, limite=20)
     assert len(json.dumps(r, ensure_ascii=False)) <= 7000
     assert r["cortadas"] > 0 and r["listadas"] == len(r["indicacoes"]) and r["abertas"] == 25
-    assert r["listadas"] + r["cortadas"] == 20
+    # As cortadas pelo `limite` contam também: listadas + cortadas fecha com o total filtrado.
+    assert r["listadas"] + r["cortadas"] == 25
     # descarta as mais antigas: a mais nova fica
     assert r["indicacoes"][0]["tema"].startswith("tema 24")
 
@@ -2291,6 +2303,88 @@ def test_manter_quadro_vence_e_fecha_pedidos_orfaos(db, settings, falsos):
     assert _obter(db, viva)["estado"] == "aberta"
     o = _obter(db, orfa)
     assert o["estado"] == "reprovada" and o["motivo_codigo"] == "pedido_encerrado"
+
+
+def test_quadro_conta_as_cortadas_pelo_limite(db, settings, falsos):
+    for i in range(5):
+        _aberta(db, tema=f"t{i}")
+    r = _quadro_do(db, settings, falsos, limite=2)
+    assert (r["listadas"], r["cortadas"], r["abertas"]) == (2, 3, 5)
+
+
+def _passagens_ilegiveis(db, iid, valor):
+    with db.connection() as conn:
+        verificacao = json.loads(conn.execute(
+            "SELECT verificacao_json FROM mente_canal_indicacoes WHERE id=?", (iid,)).fetchone()[0])
+    verificacao["passagens"] = valor(verificacao["passagens"])
+    with db.transaction(immediate=True) as c:
+        c.execute("UPDATE mente_canal_indicacoes SET verificacao_json=? WHERE id=?", (json.dumps(verificacao), iid))
+
+
+def test_passagem_ilegivel_e_pulada_no_quadro_e_no_gerar(db, settings, falsos):
+    iid = _aberta(db, tema="Tema", eixo="niilismo", familia="x")
+    _passagens_ilegiveis(db, iid, lambda ps: [*ps, {"path": "ruim"}, 7])
+    r = _quadro_do(db, settings, falsos)
+    assert [i["id"] for i in r["indicacoes"]] == [iid]
+    g = _produtor(db, settings, falsos).gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert len(_snapshot(db, g["run_id"])["variedade"]["passagens"]) == 3
+
+
+def test_passagens_que_nao_sao_lista_nao_quebram(db, settings, falsos):
+    iid = _aberta(db, tema="Tema", eixo="niilismo")
+    _passagens_ilegiveis(db, iid, lambda ps: {"x": 1})
+    plano = _plano(db, settings, falsos, verificar=False)
+    trava = plano.trava_da_indicacao(_obter(db, iid), plano.travas_agora())
+    assert trava is not None and trava[0] == "autor_repetido"
+
+
+def test_indicacao_nunca_verificada_nao_tem_trava(db, settings, falsos):
+    _hist(db, eixo="estoicismo", autores={"A": 5}, dias=1)
+    iid = _aberta(db, tema="pedido", pedido="p1", verificada=False)
+    plano = _plano(db, settings, falsos, verificar=False)
+    assert plano.trava_da_indicacao(_obter(db, iid), plano.travas_agora()) is None
+
+
+def test_reverificar_indicacao_com_gemea_descartada_reprova(db, settings, falsos):
+    repo = IndicacoesRepository(db)
+    gemea = _indicacao(db, verificada_dias=1)
+    repo.descartar(C, gemea, CONTA, "não quero", AGORA)
+    alvo = _indicacao(db, verificada_dias=1)  # mesmo tema, aberta depois do descarte
+    falsos.novidade = _veredito()
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, indicacao_id=alvo)
+    assert e.value.codigo == "indicacao_descartada"
+    ind = _obter(db, alvo)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "indicacao_descartada"
+
+
+def test_falha_do_banco_ao_fechar_nao_troca_a_recusa(db, settings, falsos, monkeypatch):
+    import sqlite3
+
+    repo = IndicacoesRepository(db)
+    gemea = _indicacao(db, verificada_dias=1)
+    repo.fechar(C, gemea, "reprovada", codigo="tema_parecido", motivo="repete", agora=AGORA)
+    alvo = _indicacao(db, verificada_dias=1)
+
+    def travado(*a, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(IndicacoesRepository, "fechar", travado)
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, indicacao_id=alvo)
+    assert e.value.codigo == "tema_parecido"
+    assert _obter(db, alvo)["estado"] == "aberta"
+
+
+def test_pedido_aberto_so_enquanto_a_indicacao_do_pedido_esta_aberta(db, settings, falsos):
+    sem = _plano(db, settings, falsos, verificar=False, tipo_sessao="pedido_video", sessao_id="p2", pedido=True)
+    assert sem.pedido_aberto() is False
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    assert plano.pedido_aberto() is True
+    plano.fechar_indicacao_do_pedido("nao_sustentado", "x")
+    assert plano.pedido_aberto() is False
 
 
 # --- gerar_video consome uma indicação ------------------------------------------------------
@@ -2734,6 +2828,28 @@ def test_pedido_sustentado_mas_travado_reprova_com_o_codigo_da_trava(db, setting
     assert e.value.codigo == "eixo_repetido" and falsos.consultas == []
     ind = _obter(db, iid)
     assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "eixo_repetido"
+
+
+def test_pedido_sustentado_mas_travado_pelo_autor_depois_do_acervo_reprova(db, settings, falsos):
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 5, "Seneca": 1}, dias=4)
+    _hist(db, eixo="autoconhecimento", autores={"Laozi": 3}, dias=3)
+    _hist(db, eixo="niilismo-absurdo", autores={"Epictetus": 2}, dias=2)
+    falsos.padrao = [_coautor(i, "Epictetus", "Arrian") for i in range(3)]
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    r = _verificar(plano, tema="Recusar convites", eixo="etica-digital-ia")
+    assert r["sustentado"] is True and r["variedade"]["trava"] == "autor_repetido"
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "autor_repetido"
+
+
+def test_pedido_so_de_autor_travado_reprova_com_autor_repetido(db, settings, falsos):
+    _epicteto_travado(db)
+    falsos.padrao = [_autor(i, "Epictetus") for i in range(3)]
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    r = _verificar(plano, tema="Recusar convites", eixo="niilismo-absurdo")
+    assert r["sustentado"] is False
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "autor_repetido"
 
 
 def test_recusa_de_forma_nao_fecha_o_pedido(db, settings, falsos):

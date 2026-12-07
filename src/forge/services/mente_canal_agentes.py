@@ -191,7 +191,7 @@ CAUSAS_DA_FALTA_DE_VIDEO = frozenset({
     "familia_repetida", "limite_julgamentos", "limite_verificacoes",
     # Quadro de indicações (Fase 3).
     "verificacao_vencida", "indicacao_indisponivel", "indicacao_obrigatoria", "indicacao_do_pedido",
-    "tema_diferente_da_indicacao",
+    "tema_diferente_da_indicacao", "indicacao_descartada",
 })
 # Recusas e travas do rodízio e da novidade: a causa de fundo quando a execução bate num limite.
 _CAUSAS_DE_VARIEDADE = frozenset({"eixo_repetido", "autor_repetido", "tema_parecido", "familia_repetida"})

@@ -211,7 +211,12 @@ def test_v21_cria_tabela_e_colunas_da_sessao(v1_db):
     assert {"escopo", "provider", "modelo", "atualizado_por", "atualizado_em"} <= cfg
 
 
+def _desfazer_v24(conn) -> None:
+    conn.execute("DROP TABLE mente_canal_indicacoes")
+
+
 def _desfazer_v23(conn) -> None:
+    _desfazer_v24(conn)
     conn.execute("DROP INDEX idx_mente_canal_agente_unico")
     conn.execute("DROP INDEX idx_mente_canal_sessoes_fila")
     conn.execute("DROP TABLE mente_canal_agentes")
@@ -235,8 +240,7 @@ def test_migracao_v23_cria_fila_e_semeia_marcas(tmp_path):
             "VALUES ('s1', 'UC1', 'conversa', 'concluida', 'm', '2026-12-06T10:00:00+00:00'), "
             "('s2', 'UC1', 'ciclo_diario', 'concluida', 'm', '2026-12-07T10:00:00+00:00')"
         )
-    assert LATEST_SCHEMA_VERSION == 23
-    assert migrate(db) == 23
+    assert migrate(db) == LATEST_SCHEMA_VERSION
     with db.connection() as conn:
         marcas = {
             (r["canal_id"], r["agente"]): (r["ligado"], r["ultimo_dia"])

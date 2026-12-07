@@ -61,7 +61,7 @@ def test_migracao_9_para_10_cria_tabelas(tmp_path):
                   "mente_canal_mensagens", "mente_canal_sessoes", "mente_canal_eventos",
                   "mentes_canal", "shorts_propostas", "shorts_lotes"):
             conn.execute(f"DROP TABLE {t}")
-        for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_familias", "mente_canal_agentes"):
+        for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_indicacoes", "mente_canal_familias", "mente_canal_agentes"):
             conn.execute(f"DROP TABLE {_t}")
         conn.execute("UPDATE schema_version SET version = 9")
     assert migrate(db) == LATEST_SCHEMA_VERSION

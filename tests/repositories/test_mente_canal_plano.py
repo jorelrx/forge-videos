@@ -69,7 +69,7 @@ def test_migracao_v14_preserva_aprovacoes(tmp_path):
         conn.execute("INSERT INTO contas (id, nome) VALUES (?, 'n')", (CONTA,))
         _run(conn, "r1")
         conn.execute("INSERT INTO aprovacoes_pauta VALUES ('a1', ?, ?, 3, '{}', 'padrao', 'r1', 'x')", (CONTA, C))
-        for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_familias"):
+        for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_indicacoes", "mente_canal_familias"):
             conn.execute(f"DROP TABLE {_t}")
         for _c in ("views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):

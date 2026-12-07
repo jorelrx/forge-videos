@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 23
+LATEST_SCHEMA_VERSION = 24
 
 SCHEMA_SQL = (
     """
@@ -677,6 +677,54 @@ def _upgrade_v22_to_v23(conn: sqlite3.Connection) -> None:
         )
 
 
+def _upgrade_v23_to_v24(conn: sqlite3.Connection) -> None:
+    """Quadro de indicações de pauta da Mente."""
+    conn.execute("""CREATE TABLE mente_canal_indicacoes (
+        id TEXT PRIMARY KEY,
+        canal_id TEXT NOT NULL,
+        origem TEXT NOT NULL CHECK(origem IN ('estudo','analise','reserva_acervo','criador')),
+        estado TEXT NOT NULL CHECK(estado IN ('aberta','usada','reprovada','descartada','vencida')),
+        tema TEXT NOT NULL CHECK(length(tema) BETWEEN 1 AND 200),
+        tema_chave TEXT NOT NULL,
+        titulo TEXT NOT NULL DEFAULT '',
+        promessa TEXT NOT NULL DEFAULT '',
+        angulo TEXT NOT NULL DEFAULT '',
+        eixo TEXT,
+        familia TEXT,
+        evidencia_json TEXT NOT NULL DEFAULT '{}',
+        verificacao_json TEXT,
+        verificada_em TEXT,
+        novidade_json TEXT,
+        julgada_em TEXT,
+        sessao_id TEXT,
+        agente TEXT,
+        pedido_sessao_id TEXT,
+        run_id TEXT,
+        motivo_codigo TEXT,
+        motivo TEXT,
+        decidida_por TEXT,
+        criada_em TEXT NOT NULL,
+        atualizada_em TEXT NOT NULL,
+        fechada_em TEXT)""")
+    conn.execute(
+        "CREATE INDEX idx_mente_canal_indicacoes_estado "
+        "ON mente_canal_indicacoes(canal_id, estado, criada_em)"
+    )
+    # Um tema aberto uma vez só por canal; a indicação do pedido do criador fica de fora.
+    conn.execute(
+        "CREATE UNIQUE INDEX idx_mente_canal_indicacoes_tema ON mente_canal_indicacoes(canal_id, tema_chave) "
+        "WHERE estado='aberta' AND pedido_sessao_id IS NULL"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX idx_mente_canal_indicacoes_pedido ON mente_canal_indicacoes(pedido_sessao_id) "
+        "WHERE pedido_sessao_id IS NOT NULL"
+    )
+    conn.execute(
+        "CREATE UNIQUE INDEX idx_mente_canal_indicacoes_run ON mente_canal_indicacoes(run_id) "
+        "WHERE run_id IS NOT NULL"
+    )
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -700,6 +748,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     20: _upgrade_v20_to_v21,
     21: _upgrade_v21_to_v22,
     22: _upgrade_v22_to_v23,
+    23: _upgrade_v23_to_v24,
 }
 
 

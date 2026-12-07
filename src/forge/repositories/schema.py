@@ -32,6 +32,7 @@ TABLES = {
     "demanda_termos",
     "mente_canal_familias",
     "mente_canal_agentes",
+    "mente_canal_indicacoes",
     "schema_version",
     "videos",
     "runs",

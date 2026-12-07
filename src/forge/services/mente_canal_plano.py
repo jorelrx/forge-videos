@@ -666,8 +666,12 @@ class PlanoMente:
         if alvo is None or alvo["pedido_sessao_id"] is None:  # o pedido do criador pula o quadro
             try:
                 self._conferir_quadro(chave)
-            except RecusaRegra:
+            except RecusaRegra as recusa:
                 self._verificados.pop(chave, None)
+                if alvo is not None and recusa.codigo == "tema_parecido":
+                    # O assunto já foi reprovado: a indicação aberta do mesmo tema sai do quadro também.
+                    self.indicacoes.fechar(self.canal, alvo["id"], "reprovada", codigo="tema_parecido",
+                                           motivo=str(recusa), agora=self.agora())
                 raise
         # A indicação já verificada guarda tema, título e promessa; a nunca verificada (a do pedido)
         # adota os da entrada.

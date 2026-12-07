@@ -1892,6 +1892,21 @@ def test_reverificar_tema_parecido_reprova_a_indicacao(db, settings, falsos):
     assert linha["id"] == iid and linha["estado"] == "reprovada" and linha["motivo_codigo"] == "tema_parecido"
 
 
+
+def test_reverificar_tema_ja_reprovado_fecha_a_aberta_sem_juiz(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=2)  # aberta; depois o Estudos reprova o mesmo tema pelo assunto
+    rid = _hist(db, eixo="estoicismo")
+    falsos.novidade = _veredito(mesmo=rid)
+    with pytest.raises(RecusaRegra):
+        _verificar(_plano(db, settings, falsos, verificar=False, tipo_sessao="estudos"))
+    assert _obter(db, iid)["estado"] == "aberta" and len(falsos.julgamentos_novidade) == 1
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, indicacao_id=iid)
+    assert e.value.codigo == "tema_parecido" and len(falsos.julgamentos_novidade) == 1
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "tema_parecido"
+
 def test_reverificar_indicacao_travada_fica_aberta(db, settings, falsos):
     _hist(db, eixo="estoicismo", familia="trabalho", dias=1)
     iid = _indicacao(db, verificada_dias=8)

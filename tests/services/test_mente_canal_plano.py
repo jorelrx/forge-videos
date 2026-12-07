@@ -1654,16 +1654,44 @@ def test_trabalho_de_short_gera_lote_para_longo_sem_lote(db, settings, falsos):
     assert r == {"acao": "gerar_lote", "run_id": rid, "tema": "t"}
 
 
-def test_trabalho_de_short_pula_lote_gerando_e_lote_desatualizado(db, settings, falsos):
+def test_trabalho_de_short_pula_gerando_e_gera_para_o_proximo(db, settings, falsos):
     novo = _longo_da_mente(db, settings, dias=1)
     antigo = _longo_da_mente(db, settings, dias=2)
     ShortsRepository(db).reservar_lote(novo, sha_roteiro(Path(settings.studio_runs_dir) / novo))
     r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
     assert r["acao"] == "gerar_lote" and r["run_id"] == antigo
-    _lote_pronto(db, settings, antigo)
-    (Path(settings.studio_runs_dir) / antigo / "video" / "roteiro.json").write_text('{"x": 2}', encoding="utf-8")
+
+
+def test_trabalho_de_short_so_gerando_e_sem_origem_aproveitavel(db, settings, falsos):
+    rid = _longo_da_mente(db, settings)
+    ShortsRepository(db).reservar_lote(rid, sha_roteiro(Path(settings.studio_runs_dir) / rid))
     r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
-    assert r == {"acao": "nada", "motivo": "sem_longo_concluido"}
+    assert r == {"acao": "nada", "motivo": "sem_origem_aproveitavel"}
+
+
+def test_trabalho_de_short_lote_falhou_gera_outro(db, settings, falsos):
+    rid = _longo_da_mente(db, settings)
+    repo = ShortsRepository(db)
+    repo.falhar_lote(repo.reservar_lote(rid, sha_roteiro(Path(settings.studio_runs_dir) / rid)), "erro")
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r == {"acao": "gerar_lote", "run_id": rid, "tema": "t"}
+
+
+def test_trabalho_de_short_lote_desatualizado_gera_outro(db, settings, falsos):
+    rid = _longo_da_mente(db, settings)
+    _lote_pronto(db, settings, rid)
+    (Path(settings.studio_runs_dir) / rid / "video" / "roteiro.json").write_text('{"x": 2}', encoding="utf-8")
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r["acao"] == "gerar_lote" and r["run_id"] == rid
+
+
+def test_trabalho_de_short_propostas_esgotadas_gera_outro(db, settings, falsos):
+    rid = _longo_da_mente(db, settings)
+    ShortsRepository(db).descartar(_lote_pronto(db, settings, rid))
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    assert r["acao"] == "gerar_lote" and r["run_id"] == rid
+    # E o lote novo é aceito para uma run que já tem lotes concluídos.
+    assert _plano(db, settings, falsos, verificar=False).gerar_shorts_derivados(rid)["estado"] == "gerando"
 
 
 def test_trabalho_de_short_ignora_run_do_criador_e_longo_antigo(db, settings, falsos):

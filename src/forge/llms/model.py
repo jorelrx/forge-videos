@@ -143,8 +143,6 @@ def invoke_with_thinking(model, messages, *, run_dir=None, etapa="llm", subfase=
     return resp
 
 
-
-
 def build_chat_model(settings: Settings) -> BaseChatModel:
     modelo = settings.resolved_model
     if settings.provider == "codex":

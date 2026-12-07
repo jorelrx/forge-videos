@@ -1,0 +1,96 @@
+from datetime import datetime, timezone
+
+from forge.agents.mente_canal_novidade import (
+    PautaCandidata,
+    RotulosFamilia,
+    VereditoNovidade,
+    julgar_novidade,
+    rotular_familias,
+)
+from forge.domain.mente_canal_variedade import ItemHistorico
+
+
+class _ModeloQueEspia:
+    def __init__(self, resposta):
+        self.resposta = resposta
+        self.prompt = None
+
+    def with_structured_output(self, schema):
+        pai = self
+
+        class _S:
+            def invoke(self, messages):
+                pai.prompt = messages[0].content
+                return pai.resposta
+
+        return _S()
+
+
+def _item(chave, tema="tema", titulo="titulo", familia=None):
+    return ItemHistorico(
+        chave=chave, tema=tema, titulo=titulo, eixo="estoicismo", familia=familia,
+        autores={}, quando=datetime(2026, 12, 1, tzinfo=timezone.utc),
+        conta_no_rodizio=True, run_id=chave,
+    )
+
+
+def _veredicto(**kw):
+    base = dict(eixo="estoicismo", familia="Relações do dia a dia", mesmo_assunto_de=None,
+                motivo="ok")
+    base.update(kw)
+    return VereditoNovidade(**base)
+
+
+def test_juiz_recebe_familias_existentes_e_recentes():
+    hist = [_item(f"r{i}", tema=f"tema-{i}", familia=f"fam-{i % 2}") for i in range(8)]
+    modelo = _ModeloQueEspia(_veredicto())
+    julgar_novidade(modelo, PautaCandidata(tema="nova"), hist, janela_familia=5)
+    p = modelo.prompt
+    assert "fam-0" in p and "fam-1" in p
+    assert p.count("[RECENTE]") == 5
+    linha = next(l for l in p.splitlines() if "tema-5" in l)
+    assert "[RECENTE]" not in linha
+    assert "tema-4" in next(l for l in p.splitlines() if "[RECENTE]" in l and "tema-4" in l)
+
+
+def test_juiz_corta_tema_e_titulo_em_120():
+    hist = [_item("r0", tema="t" * 300, titulo="u" * 300)]
+    modelo = _ModeloQueEspia(_veredicto())
+    julgar_novidade(modelo, PautaCandidata(tema="x"), hist, janela_familia=5)
+    assert "t" * 120 in modelo.prompt and "t" * 121 not in modelo.prompt
+    assert "u" * 120 in modelo.prompt and "u" * 121 not in modelo.prompt
+
+
+def test_juiz_devolve_veredito():
+    hist = [_item("r0")]
+    v = _veredicto(mesmo_assunto_de="r0", motivo="igual")
+    got = julgar_novidade(_ModeloQueEspia(v), PautaCandidata(tema="x"), hist, janela_familia=5)
+    assert got.mesmo_assunto_de == "r0"
+    assert got.eixo == "estoicismo"
+    assert got.familia == "relações do dia a dia"
+    assert got.motivo == "igual"
+
+
+def test_mesmo_assunto_de_desconhecido_vira_none():
+    hist = [_item("r0")]
+    v = _veredicto(mesmo_assunto_de="nao-existe")
+    got = julgar_novidade(_ModeloQueEspia(v), PautaCandidata(tema="x"), hist, janela_familia=5)
+    assert got.mesmo_assunto_de is None
+
+
+def test_familia_cortada_em_80():
+    v = _veredicto(familia="A" * 200)
+    assert len(v.familia) == 80
+    got = julgar_novidade(_ModeloQueEspia(v), PautaCandidata(tema="x"), [], janela_familia=5)
+    assert len(got.familia) <= 80
+
+
+def test_rotulador_so_rotula_os_pedidos():
+    itens = [_item("a", tema="tema a"), _item("b", tema="tema b")]
+    modelo = _ModeloQueEspia(
+        RotulosFamilia(rotulos={"a": "  Foco   Interior ", "zzz": "outra", "b": "Vida  Digital"})
+    )
+    got = rotular_familias(modelo, itens, ["foco interior"])
+    assert got == {"a": "foco interior", "b": "vida digital"}
+    assert "foco interior" in modelo.prompt
+    assert "tema a" in modelo.prompt

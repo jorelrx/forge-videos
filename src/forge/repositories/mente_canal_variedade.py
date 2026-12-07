@@ -14,12 +14,14 @@ class FamiliasRepository:
     def __init__(self, db) -> None:
         self.db = db
 
-    def familias(self, canal: str) -> dict[str, str]:
-        """Chave do vídeo para família."""
-        with self.db.connection() as conn:
-            rows = conn.execute(
-                "SELECT chave, familia FROM mente_canal_familias WHERE canal_id=?", (canal,)
-            ).fetchall()
+    def familias(self, canal: str, *, conn: sqlite3.Connection | None = None) -> dict[str, str]:
+        """Chave do vídeo para família. Com `conn`, lê pela conexão de quem chama."""
+        sql = "SELECT chave, familia FROM mente_canal_familias WHERE canal_id=?"
+        if conn is not None:
+            rows = conn.execute(sql, (canal,)).fetchall()
+        else:
+            with self.db.connection() as c:
+                rows = c.execute(sql, (canal,)).fetchall()
         return {r["chave"]: r["familia"] for r in rows}
 
     def gravar(self, canal: str, rotulos: dict[str, str], *, conn: sqlite3.Connection | None = None) -> None:

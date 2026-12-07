@@ -6,7 +6,7 @@ import { ApiError } from "../lib/api";
 import { numeroCompacto } from "../lib/graficos";
 import { ROTULO_CURTO_METRICA } from "../lib/fluxos";
 import { rotuloEstadoFluxo, urlRunPlano } from "../lib/mente-plano";
-import { fontesPorque, ROTULO_ORIGEM_TEMA, type FontesPorque, type PorqueVideo, type ResumoDemanda } from "../lib/mente-porque";
+import { fontesPorque, fraseTravas, ROTULO_ORIGEM_TEMA, type FontesPorque, type PorqueVideo, type ResumoDemanda } from "../lib/mente-porque";
 import { useReferencias } from "./use-referencias";
 import { TextoMente } from "./texto-mente";
 import { IconClose } from "./icons";
@@ -110,6 +110,9 @@ export function MentePorque({ canal, runId, fontes = fontesPorque, onFechar, onA
                   && <p>Autores principais: {dados.variedade.autores_principais.join(", ")}</p>}
                 {dados.variedade.novidade === "julgada" && <p>Novidade: julgada</p>}
                 {dados.variedade.novidade === "nao_julgada" && <p>Novidade não julgada (o juiz falhou)</p>}
+                {dados.variedade.novidade === "julgada" && dados.variedade.motivo
+                  && <p>Motivo do juiz: {dados.variedade.motivo}</p>}
+                {dados.variedade.travas && <p>Travas no momento: {fraseTravas(dados.variedade.travas)}</p>}
               </div>}
             </Passo>
             <Passo titulo="3. O acervo sustenta?">

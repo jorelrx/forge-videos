@@ -75,6 +75,39 @@ describe("MentePorque", () => {
     expect(screen.queryByText(/^Eixo:/)).toBeNull();
   });
 
+  it("mostra o motivo do juiz e as travas do momento da escolha", async () => {
+    montar({ ...COMPLETO, variedade: { origem: "estudo", eixo: "estoicismo", familia: "morte",
+      autores_principais: ["Seneca"], novidade: "julgada", motivo: "Assunto novo no canal.",
+      travas: { eixos_travados: ["autoconhecimento"], autores_travados: ["Epictetus", "Laozi"],
+        familias_recentes: ["trabalho", "lazer"] } } });
+    await screen.findByRole("heading", { name: "2. Por que este tema" });
+    expect(screen.getByText("Motivo do juiz: Assunto novo no canal.")).not.toBeNull();
+    expect(screen.getByText("Travas no momento: eixos autoconhecimento; autores Epictetus, Laozi; "
+      + "famílias recentes trabalho, lazer")).not.toBeNull();
+  });
+
+  it("travas vazias dizem nenhuma e partes vazias somem", async () => {
+    montar({ ...COMPLETO, variedade: { origem: "estudo", eixo: "estoicismo", familia: null,
+      autores_principais: [], novidade: "julgada", motivo: null,
+      travas: { eixos_travados: [], autores_travados: ["Epictetus"], familias_recentes: [] } } });
+    await screen.findByRole("heading", { name: "2. Por que este tema" });
+    expect(screen.getByText("Travas no momento: autores Epictetus")).not.toBeNull();
+    expect(screen.queryByText(/Motivo do juiz/)).toBeNull();
+  });
+
+  it("travas sem nada travado dizem nenhuma; run antiga sem travas não mostra a linha", async () => {
+    const { unmount } = montar({ ...COMPLETO, variedade: { origem: "estudo", eixo: "estoicismo", familia: null,
+      autores_principais: [], novidade: "julgada", motivo: "m",
+      travas: { eixos_travados: [], autores_travados: [], familias_recentes: [] } } });
+    await screen.findByRole("heading", { name: "2. Por que este tema" });
+    expect(screen.getByText("Travas no momento: nenhuma")).not.toBeNull();
+    unmount();
+    montar({ ...COMPLETO, variedade: { origem: "estudo", eixo: "estoicismo", familia: null,
+      autores_principais: [], novidade: "julgada", motivo: "m" } });
+    await screen.findByRole("heading", { name: "2. Por que este tema" });
+    expect(screen.queryByText(/Travas no momento/)).toBeNull();
+  });
+
   it("sem variedade não mostra o bloco", async () => {
     montar(COMPLETO);
     await screen.findByRole("heading", { name: "2. Por que este tema" });

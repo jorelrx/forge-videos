@@ -53,6 +53,23 @@ export interface PorqueVariedade {
   autores_principais: string[];
   novidade: string | null;
   motivo: string | null;
+  /** O rodízio no momento da escolha; ausente ou nulo em run anterior a ele. */
+  travas?: PorqueTravas | null;
+}
+
+export interface PorqueTravas {
+  eixos_travados: string[];
+  autores_travados: string[];
+  familias_recentes: string[];
+}
+
+/** "eixos x; autores y; famílias recentes z", sem as partes vazias; nada travado é "nenhuma". */
+export function fraseTravas(t: PorqueTravas): string {
+  const partes: string[] = [];
+  if (t.eixos_travados.length > 0) partes.push(`eixos ${t.eixos_travados.join(", ")}`);
+  if (t.autores_travados.length > 0) partes.push(`autores ${t.autores_travados.join(", ")}`);
+  if (t.familias_recentes.length > 0) partes.push(`famílias recentes ${t.familias_recentes.join(", ")}`);
+  return partes.join("; ") || "nenhuma";
 }
 
 export const ROTULO_ORIGEM_TEMA: Record<string, string> = {

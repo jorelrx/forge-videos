@@ -153,6 +153,11 @@ class Settings(BaseSettings):
     mente_canal_dias_tema_falho: int = Field(7, ge=1)
     mente_canal_max_julgamentos: int = Field(8, ge=1)
     mente_canal_reserva_livros: int = Field(8, ge=1)
+    # Quadro de indicações: validade da verificação e da indicação, e tetos por rodada e abertas.
+    mente_canal_validade_verificacao_dias: int = Field(7, ge=1)
+    mente_canal_validade_indicacao_dias: int = Field(30, ge=1)
+    mente_canal_max_indicacoes_rodada: int = Field(3, ge=0)
+    mente_canal_max_indicacoes_abertas: int = Field(20, ge=0)
     mente_canal_max_shorts_semana: int = Field(7, ge=0)  # Shorts derivados em 7 dias, teto próprio
     mente_canal_max_publicacoes_semana: int = Field(14, ge=0)
     # Coleta aberta (yt-dlp, sem credencial): pausa entre chamadas, tempo de

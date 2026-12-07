@@ -17,6 +17,7 @@ from forge.domain.embalagem import Embalagem
 from forge.domain.formato import formato_da_run
 from forge.agents.mente_canal_novidade import PautaCandidata, VereditoNovidade
 from forge.domain.mente_canal_experimentos import EstadoFluxo, TransicaoInvalida
+from forge.domain.mente_canal_indicacoes import chave_do_tema, sem_autores_travados
 from forge.domain.mente_canal_variedade import (
     EixoPauta,
     ItemHistorico,
@@ -329,7 +330,7 @@ class PlanoMente:
     # --- verificação no acervo ----------------------------------------------------
     @staticmethod
     def _normalizar(tema: str) -> str:
-        return tema.strip().casefold()
+        return chave_do_tema(tema)
 
     def catalogo_acervo(self) -> dict:
         """Os livros do acervo, para a Mente escolher tema entre o que eles cobrem."""
@@ -580,12 +581,8 @@ class PlanoMente:
         # Passagem só de autor travado não pode sustentar a pauta nem semear a pesquisa da run:
         # sai antes da contagem. Passagem sem autor, ou com algum autor livre, fica.
         travados = travas.autores_travados
-        descartadas_por_autor = 0
-        for path, passagem in list(por_path.items()):
-            nomes = {a.strip() for a in passagem.authors if a.strip()}
-            if nomes and nomes <= travados:
-                del por_path[path]
-                descartadas_por_autor += 1
+        sobreviventes, descartadas_por_autor = sem_autores_travados(list(por_path.values()), travados)
+        por_path = {p.path: p for p in sobreviventes}
         minimo = self.settings.research_min_sources
         sustentado = len(por_path) >= minimo
         autores: Counter[str] = Counter()

@@ -36,6 +36,7 @@ AcaoEvento = Literal[
     "agendamento_cancelado",
     "agente_ligado",
     "agente_desligado",
+    "indicacao_descartada",
 ]
 
 TituloAchado = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]

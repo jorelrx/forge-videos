@@ -38,6 +38,7 @@ const ACOES: Record<AcaoMente, string> = {
   ativar: "ativou a Mente", pausar: "pausou a Mente", retomar: "retomou a Mente",
   referencia_adicionada: "adicionou a referência", referencia_aceita: "aceitou a referência",
   referencia_descartada: "descartou a referência", referencia_removida: "removeu a referência",
+  indicacao_descartada: "descartou a pauta indicada",
   agente_ligado: "ligou o agente", agente_desligado: "desligou o agente",
 };
 

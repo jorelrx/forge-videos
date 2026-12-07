@@ -14,7 +14,7 @@ export type EstadoSessao =
 export type Confianca = "baixa" | "media" | "alta";
 export type AcaoMente =
   | "ativar" | "pausar" | "retomar" | "agente_ligado" | "agente_desligado"
-  | "referencia_adicionada" | "referencia_aceita" | "referencia_descartada" | "referencia_removida";
+  | "referencia_adicionada" | "referencia_aceita" | "referencia_descartada" | "referencia_removida" | "indicacao_descartada";
 
 export interface Achado {
   titulo: string;

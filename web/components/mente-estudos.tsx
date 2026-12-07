@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { formatarDataHora, mensagemDeErro, rotuloAmostra, rotuloConfianca } from "../lib/mente";
 import { MenteDemanda } from "./mente-demanda";
+import { MenteIndicacoes } from "./mente-indicacoes";
 import { MenteHeatmap } from "./mente-heatmap";
 import {
   CAMPOS_ANALISE, formatarSegundos, type EstadoColetaAberta, fontesEstudos, formatarNumero, rotuloFrequencia, rotuloOrigem, rotuloOutlier, urlCanal,
@@ -10,13 +11,14 @@ import {
   type LicaoEstudo, type Referencia, type Retrato, type VideoEstudado,
 } from "../lib/mente-estudos";
 
-type Vista = "canais" | "videos" | "licoes" | "demanda";
+type Vista = "canais" | "videos" | "licoes" | "demanda" | "pautas";
 
 const VISTAS: { id: Vista; rotulo: string }[] = [
   { id: "canais", rotulo: "Canais" },
   { id: "videos", rotulo: "Vídeos" },
   { id: "licoes", rotulo: "Lições" },
   { id: "demanda", rotulo: "Demanda" },
+  { id: "pautas", rotulo: "Pautas indicadas" },
 ];
 
 type SituacaoColeta = "ativa" | "bloqueada" | "inativa";
@@ -201,6 +203,7 @@ export function MenteEstudos({ canal }: { canal: string }) {
     </div>
 
     {vista === "demanda" ? <MenteDemanda canal={canal}/>
+      : vista === "pautas" ? <MenteIndicacoes canal={canal}/>
       : canais === null || videos === null ? <p className="empty-state" role="status">Carregando…</p>
       : vazio ? <p className="empty-state">
         A Mente ainda não estudou nenhum canal. Adicione referências acima; o ciclo semanal estuda a lista.</p>

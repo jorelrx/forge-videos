@@ -1,0 +1,83 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MenteIndicacoes } from "./mente-indicacoes";
+import type { Indicacao } from "../lib/mente-indicacoes";
+
+afterEach(() => cleanup());
+
+const ind = (extra: Partial<Indicacao> = {}): Indicacao => ({
+  id: "a".repeat(32), estado: "aberta", origem: "estudo", agente: "estudos", tema: "Origem das marés",
+  titulo: "Por que o mar sobe", promessa: "p", angulo: "a", eixo: "cosmos", familia: "mecanica",
+  autores_principais: ["Kepler"], livros: ["Astronomia Nova"], verificada_em: "2026-12-07T10:00:00+00:00",
+  novidade: { julgada: true, motivo: "ninguém tratou disso", julgada_em: null, mesmo_assunto_de_titulo: null },
+  evidencia: {
+    licoes: [{ id: 3, texto: "Abrir com pergunta" }], videos: [{ video_id: "v1", titulo: "Vídeo estudado" }],
+    dado_canal: null, ideia_board: null, demanda: null, pedido: null,
+  },
+  trava: { codigo: "eixo_repetido", mensagem: "eixo" }, run: null, motivo_codigo: null, motivo: null,
+  decidida_por: null, criada_em: "2026-12-07T09:00:00+00:00", fechada_em: null, ...extra,
+} as Indicacao);
+
+const fontes = (lista: Indicacao[] = [ind()]) => ({
+  listar: vi.fn(async () => ({ indicacoes: lista, abertas: lista.length })),
+  descartar: vi.fn(async () => ind({ estado: "descartada" })),
+});
+
+describe("MenteIndicacoes", () => {
+  it("lista as abertas com evidência e link", async () => {
+    render(<MenteIndicacoes canal="UC1" fontes={fontes()}/>);
+    expect(await screen.findByText("Origem das marés")).toBeTruthy();
+    expect(screen.getByText(/Abrir com pergunta/)).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Vídeo estudado" });
+    expect(link.getAttribute("href")).toContain("v1");
+    expect(screen.getByText(/ninguém tratou disso/)).toBeTruthy();
+    expect(screen.getByText("Eixo travado agora")).toBeTruthy();
+    expect(screen.getByText(/Kepler/)).toBeTruthy();
+  });
+
+  it("descartar pede confirmação, manda o motivo e relê", async () => {
+    const user = userEvent.setup();
+    const f = fontes();
+    render(<MenteIndicacoes canal="UC1" fontes={f}/>);
+    await user.click(await screen.findByRole("button", { name: /^Descartar/ }));
+    expect(f.descartar).not.toHaveBeenCalled();
+    await user.type(screen.getByLabelText("Motivo (opcional)"), "repetido");
+    await user.click(screen.getByRole("button", { name: "Confirmar descarte" }));
+    await waitFor(() => expect(f.descartar).toHaveBeenCalledWith("UC1", "a".repeat(32), "repetido"));
+    await waitFor(() => expect(f.listar).toHaveBeenCalledTimes(2));
+  });
+
+  it("filtro de estado chama a fonte com o estado", async () => {
+    const user = userEvent.setup();
+    const f = fontes();
+    render(<MenteIndicacoes canal="UC1" fontes={f}/>);
+    await screen.findByText("Origem das marés");
+    expect(f.listar).toHaveBeenLastCalledWith("UC1", "aberta");
+    await user.selectOptions(screen.getByLabelText("Estado"), "usada");
+    await waitFor(() => expect(f.listar).toHaveBeenLastCalledWith("UC1", "usada"));
+    await user.selectOptions(screen.getByLabelText("Estado"), "todas");
+    await waitFor(() => expect(f.listar).toHaveBeenLastCalledWith("UC1", undefined));
+  });
+
+  it("fechada mostra o motivo e não oferece descartar", async () => {
+    const f = fontes([ind({ estado: "reprovada", trava: null, motivo_codigo: "nao_sustentado", motivo: "poucas fontes" })]);
+    render(<MenteIndicacoes canal="UC1" fontes={f}/>);
+    expect(await screen.findByText(/O acervo não sustentou/)).toBeTruthy();
+    expect(screen.getByText(/poucas fontes/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Descartar/ })).toBeNull();
+  });
+
+  it("usada liga à execução", async () => {
+    const f = fontes([ind({ estado: "usada", trava: null, run: { id: "run1", titulo: "Vídeo gerado" } })]);
+    render(<MenteIndicacoes canal="UC1" fontes={f}/>);
+    const link = await screen.findByRole("link", { name: /Abrir execução/ });
+    expect(link.getAttribute("href")).toContain("run=run1");
+  });
+
+  it("falha ao listar mostra a mensagem", async () => {
+    const f = { listar: vi.fn(async () => { throw new Error("x"); }), descartar: vi.fn() };
+    render(<MenteIndicacoes canal="UC1" fontes={f as never}/>);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Não foi possível carregar as pautas/);
+  });
+});

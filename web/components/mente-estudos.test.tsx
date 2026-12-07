@@ -333,4 +333,16 @@ describe("aba Estudos da Mente", () => {
     const campo = await screen.findByLabelText("Canal do YouTube (link, @handle ou ID)");
     expect(campo.classList.contains("input")).toBe(true);
   });
+
+  it("vista Pautas indicadas aparece mesmo sem nada estudado", async () => {
+    const user = userEvent.setup();
+    instalar(padrao({
+      "GET /estudos/canais": () => ({ canais: [] }), "GET /estudos/videos": () => ({ videos: [] }),
+      "GET /indicacoes": () => ({ indicacoes: [], abertas: 0 }),
+    }));
+    render(<MenteEstudos canal="UC1"/>);
+    await user.click(await screen.findByRole("button", { name: "Pautas indicadas" }));
+    expect(await screen.findByLabelText("Estado")).toBeTruthy();
+    expect(screen.queryByText(/ainda não estudou nenhum canal/)).toBeNull();
+  });
 });

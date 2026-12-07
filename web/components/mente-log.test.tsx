@@ -208,6 +208,18 @@ describe("aba Log da Mente", () => {
     expect(screen.getByText(/^ligou o agente$/)).not.toBeNull();
   });
 
+  it("suas ações mostram o descarte de pauta", async () => {
+    const user = userEvent.setup();
+    const f = fontes({
+      eventos: vi.fn(async () => ({ eventos: [
+        { conta_id: "pessoa", acao: "indicacao_descartada" as const, detalhe: "ab12", criado_em: "2026-11-26T10:00:00+00:00" },
+      ] })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    await user.selectOptions(await screen.findByLabelText("Tipo"), "acoes");
+    expect(await screen.findByText(/descartou a pauta indicada/)).not.toBeNull();
+  });
+
   it("filtro Suas ações mostra quem pausou", async () => {
     const user = userEvent.setup();
     const f = fontes({

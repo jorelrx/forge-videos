@@ -18,7 +18,8 @@ function Evidencia({ canal, i }: { canal: string; i: Indicacao }) {
   const itens: React.ReactNode[] = [];
   e.licoes.forEach((l) => itens.push(<li key={"l" + l.id}>Lição: {l.texto}</li>));
   e.videos.forEach((v) => itens.push(<li key={"v" + v.video_id}>Vídeo estudado:{" "}
-    <a href={urlVideoDoCanal(canal, v.video_id)}>{v.titulo}</a></li>));
+    <a href={`https://www.youtube.com/watch?v=${encodeURIComponent(v.video_id)}`}
+      target="_blank" rel="noreferrer noopener">{v.titulo}</a></li>));
   if (e.dado_canal) {
     const d = e.dado_canal;
     const alvo = d.video_id ? <> <a href={urlVideoDoCanal(canal, d.video_id)}>{d.video_titulo ?? d.video_id}</a></> : null;
@@ -32,7 +33,7 @@ function Evidencia({ canal, i }: { canal: string; i: Indicacao }) {
 }
 
 function Item({ canal, i, ocupado, aoDescartar }: {
-  canal: string; i: Indicacao; ocupado: boolean; aoDescartar: (id: string, motivo: string) => Promise<void>;
+  canal: string; i: Indicacao; ocupado: boolean; aoDescartar: (id: string, motivo: string) => Promise<boolean>;
 }) {
   const [confirmando, setConfirmando] = useState(false);
   const [motivo, setMotivo] = useState("");
@@ -63,9 +64,9 @@ function Item({ canal, i, ocupado, aoDescartar }: {
     {i.estado === "aberta" && (confirmando
       ? <div className="mente-indicacao-confirma">
         <label>Motivo (opcional)
-          <input type="text" value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)}/></label>
+          <input type="text" className="input" value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)}/></label>
         <button type="button" className="btn btn-sm" disabled={ocupado}
-          onClick={() => void aoDescartar(i.id, motivo.trim()).then(() => setConfirmando(false))}>Confirmar descarte</button>
+          onClick={() => void aoDescartar(i.id, motivo.trim()).then((ok) => { if (ok) setConfirmando(false); })}>Confirmar descarte</button>
         <button type="button" className="btn btn-sm" onClick={() => { setConfirmando(false); setMotivo(""); }}>Cancelar</button>
       </div>
       : <button type="button" className="btn btn-sm" aria-label={`Descartar ${nome}`}
@@ -96,14 +97,16 @@ export function MenteIndicacoes({ canal, fontes = fontesIndicacoes }: { canal: s
 
   useEffect(() => { setLista(null); void carregar(filtro); }, [carregar, filtro]);
 
-  async function descartar(id: string, motivo: string) {
+  async function descartar(id: string, motivo: string): Promise<boolean> {
     setOcupado(true);
     try {
       await fontes.descartar(canal, id, motivo || undefined);
       setErro("");
       await carregar(filtro);
+      return true;
     } catch (e) {
       setErro(mensagemDeErro(e, "Não foi possível descartar a pauta."));
+      return false;
     } finally {
       setOcupado(false);
     }

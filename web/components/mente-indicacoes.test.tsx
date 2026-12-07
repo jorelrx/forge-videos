@@ -30,7 +30,8 @@ describe("MenteIndicacoes", () => {
     expect(await screen.findByText("Origem das marés")).toBeTruthy();
     expect(screen.getByText(/Abrir com pergunta/)).toBeTruthy();
     const link = screen.getByRole("link", { name: "Vídeo estudado" });
-    expect(link.getAttribute("href")).toContain("v1");
+    expect(link.getAttribute("href")).toBe("https://www.youtube.com/watch?v=v1");
+    expect(link.getAttribute("target")).toBe("_blank");
     expect(screen.getByText(/ninguém tratou disso/)).toBeTruthy();
     expect(screen.getByText("Eixo travado agora")).toBeTruthy();
     expect(screen.getByText(/Kepler/)).toBeTruthy();
@@ -46,6 +47,25 @@ describe("MenteIndicacoes", () => {
     await user.click(screen.getByRole("button", { name: "Confirmar descarte" }));
     await waitFor(() => expect(f.descartar).toHaveBeenCalledWith("UC1", "a".repeat(32), "repetido"));
     await waitFor(() => expect(f.listar).toHaveBeenCalledTimes(2));
+  });
+
+  it("dado do canal liga à página do vídeo do canal", async () => {
+    const f = fontes([ind({ evidencia: { ...ind().evidencia, videos: [], licoes: [],
+      dado_canal: { video_id: "own1", video_titulo: "Meu vídeo", medida: "views", periodo: "28d", amostra: 5 } } })]);
+    render(<MenteIndicacoes canal="UC1" fontes={f}/>);
+    const link = await screen.findByRole("link", { name: "Meu vídeo" });
+    expect(link.getAttribute("href")).toBe("/canais/UC1/videos/own1");
+  });
+
+  it("falha ao descartar mantém a confirmação aberta", async () => {
+    const user = userEvent.setup();
+    const f = fontes();
+    f.descartar = vi.fn(async () => { throw new Error("x"); });
+    render(<MenteIndicacoes canal="UC1" fontes={f}/>);
+    await user.click(await screen.findByRole("button", { name: /^Descartar/ }));
+    await user.click(screen.getByRole("button", { name: "Confirmar descarte" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Não foi possível descartar a pauta/);
+    expect(screen.getByRole("button", { name: "Confirmar descarte" })).toBeTruthy();
   });
 
   it("filtro de estado chama a fonte com o estado", async () => {

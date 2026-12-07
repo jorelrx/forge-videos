@@ -1506,7 +1506,7 @@ class PlanoMente:
         """Runs do canal com o que a fila e o calendário precisam; snapshot ilegível é pulado."""
         with self.db.connection() as conn:
             linhas = conn.execute(
-                "SELECT r.id, r.status, r.config_snapshot_json, v.tema FROM runs r "
+                "SELECT r.id, r.status, r.created_at, r.config_snapshot_json, v.tema FROM runs r "
                 "JOIN videos v ON v.id = r.video_id WHERE r.canal_id=? ORDER BY r.created_at, r.id",
                 (self.canal,),
             ).fetchall()
@@ -1519,7 +1519,7 @@ class PlanoMente:
                 continue
             saida.append({
                 "id": linha["id"], "status": linha["status"], "snapshot": snapshot,
-                "tema": linha["tema"], "mente": MARCA_MENTE in snapshot,
+                "tema": linha["tema"], "mente": MARCA_MENTE in snapshot, "criada_em": linha["created_at"],
             })
         return saida
 

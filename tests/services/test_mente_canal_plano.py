@@ -2920,3 +2920,54 @@ def test_verificar_outra_indicacao_no_pedido_recusa(db, settings, falsos):
         _verificar(plano, tema="Do Estudos", indicacao_id=outra)
     assert e.value.codigo == "indicacao_do_pedido" and falsos.consultas == []
     assert _obter(db, outra)["estado"] == "aberta" and _obter(db, iid)["estado"] == "aberta"
+
+
+# --- carry-in da Fase 3 (F3-R7) ---------------------------------------------------------------
+def _travar_escrita(monkeypatch):
+    import sqlite3
+
+    def travado(*a, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(IndicacoesRepository, "atualizar_verificacao", travado)
+
+
+def test_gerar_com_banco_travado_na_reverificacao_nao_diz_que_a_indicacao_saiu(db, settings, falsos, monkeypatch):
+    import sqlite3
+
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES)
+    plano = _produtor(db, settings, falsos)
+    _verificar(plano, indicacao_id=iid)
+    _travar_escrita(monkeypatch)
+    with pytest.raises(sqlite3.OperationalError):
+        plano.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert _obter(db, iid)["estado"] == "aberta" and _runs(db) == (0, 0)
+
+
+def test_gerar_com_indicacao_que_saiu_na_reverificacao_continua_recusando(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES)
+    plano = _produtor(db, settings, falsos)
+    _verificar(plano, indicacao_id=iid)
+    IndicacoesRepository(db).descartar(C, iid, CONTA, None, AGORA)
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "indicacao_indisponivel"
+
+
+def test_pedido_verificado_cuja_escrita_se_perdeu_ainda_gera(db, settings, falsos, monkeypatch):
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    with monkeypatch.context() as m:
+        _travar_escrita(m)
+        _verificar(plano, tema="Recusar convites")  # a escrita no quadro se perde (log), o registro fica
+    assert _obter(db, iid)["verificacao"] is None
+    r = plano.gerar_video(_pauta(tema="Recusar convites", origem="criador"))
+    assert r["indicacao_id"] == iid and _obter(db, iid)["estado"] == "usada"
+
+
+@pytest.mark.parametrize("lixo", [None, 7, 1.5, "licoes", {"a": 1}])
+def test_licoes_da_evidencia_que_nao_sao_lista_nao_derrubam_a_geracao(db, settings, falsos, lixo):
+    iid = _indicacao(db, verificada_dias=1, passagens=LIVRES, evidencia={"licoes": lixo})
+    plano = _produtor(db, settings, falsos)
+    _verificar(plano, indicacao_id=iid)
+    r = plano.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert _obter(db, iid)["estado"] == "usada" and r["indicacao_id"] == iid

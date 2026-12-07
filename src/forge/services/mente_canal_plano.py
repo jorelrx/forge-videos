@@ -681,19 +681,25 @@ class PlanoMente:
             log.warning("mente_canal_indicacao_nao_gravada", canal=self.canal, sessao_id=self.sessao_id,
                         modo=modo, indicacao_id=alvo["id"] if alvo else None, tipo_erro=type(erro).__name__)
 
-    def _gravar_reverificacao(self, alvo: dict, v: Verificacao, julgou: bool, agora: datetime) -> bool:
+    def _gravar_reverificacao(self, alvo: dict, v: Verificacao, julgou: bool, agora: datetime, *,
+                              proteger: bool = True) -> bool:
         """A verificação nova vai para a indicação; o veredicto só quando o juiz respondeu agora.
 
-        Falha do banco devolve `False` (log `mente_canal_indicacao_nao_gravada`), como indicação que saiu."""
+        Falha do banco devolve `False` (log `mente_canal_indicacao_nao_gravada`), como indicação que saiu.
+        Com `proteger=False` (o caminho de `gerar_video`) o erro do banco sobe como está: `False` fica só
+        para a indicação que não está mais aberta, e uma trava passageira não a dá por perdida."""
         if julgou or not (alvo["novidade"] or {}).get("julgada"):
             eixo, familia, novidade = v.eixo, v.familia, self._novidade_gravavel(v)
         else:
             # Juiz que falhou não apaga o veredicto gravado (nem a família que segura o rodízio).
             eixo, familia, novidade = alvo["eixo"], alvo["familia"], alvo["novidade"]
         verificacao = self._verificacao_gravavel(v, agora)
-        gravou = self._no_quadro("reverificar", alvo["id"], lambda: self.indicacoes.atualizar_verificacao(
-            self.canal, alvo["id"], tema=v.tema, titulo=v.titulo, promessa=v.promessa, eixo=eixo,
-            familia=familia, verificacao=verificacao, novidade=novidade, agora=agora))
+        def escrever() -> bool:
+            return self.indicacoes.atualizar_verificacao(
+                self.canal, alvo["id"], tema=v.tema, titulo=v.titulo, promessa=v.promessa, eixo=eixo,
+                familia=familia, verificacao=verificacao, novidade=novidade, agora=agora)
+
+        gravou = self._no_quadro("reverificar", alvo["id"], escrever) if proteger else escrever()
         if gravou and julgou:
             self._indicacoes_julgadas.add(alvo["id"])
         return gravou
@@ -1198,6 +1204,7 @@ class PlanoMente:
         registro, a verificação gravada tem de ter menos de 7 dias e a novidade é julgada de novo.
         """
         indicacao_id = e.indicacao_id
+        perdida = False
         if self.indicacao_pedido is not None:
             # O pedido com tema gera pela própria indicação, e só por ela.
             if indicacao_id is None:
@@ -1207,14 +1214,17 @@ class PlanoMente:
                                   "Este pedido gera pela indicação do tema do criador; não escolha outra.")
         if indicacao_id is not None:
             ind = self._indicacao_disponivel(indicacao_id)
-            if ind["verificacao"] is None:
+            # Nunca verificada no quadro: só passa se esta execução a verificou e a escrita se perdeu (o tema
+            # gravado é o do pedido; a verificação o troca), e então a escrita se refaz abaixo.
+            perdida = ind["verificacao"] is None and self._verificados.get(chave_do_tema(e.tema)) is not None
+            if ind["verificacao"] is None and not perdida:
                 raise RecusaRegra(
                     "tema_nao_verificado",
                     "Esta indicação ainda não foi verificada: chame verificar_tema com indicacao_id antes.")
-            if chave_do_tema(ind["tema"]) != chave_do_tema(e.tema):
+            if not perdida and chave_do_tema(ind["tema"]) != chave_do_tema(e.tema):
                 raise RecusaRegra("tema_diferente_da_indicacao",
                                   f"A indicação é sobre '{ind['tema']}'; gere com esse tema exato.")
-            registro = self._verificados.get(chave_do_tema(ind["tema"]))
+            registro = self._verificados.get(chave_do_tema(e.tema if perdida else ind["tema"]))
             criada = False
         else:
             # Compatibilidade: sem indicação, a pauta nasce de uma verificação desta execução.
@@ -1232,9 +1242,10 @@ class PlanoMente:
         if registro is not None:
             if not criada:
                 # A verificação desta execução vai para a indicação; título e promessa ficam os dela.
-                gravar = replace(registro, tema=ind["tema"], titulo=ind["titulo"] or registro.titulo,
-                                 promessa=ind["promessa"] or registro.promessa)
-                if not self._gravar_reverificacao(ind, gravar, registro.julgada, self.agora()):
+                gravar = registro if perdida else replace(
+                    registro, tema=ind["tema"], titulo=ind["titulo"] or registro.titulo,
+                    promessa=ind["promessa"] or registro.promessa)
+                if not self._gravar_reverificacao(ind, gravar, registro.julgada, self.agora(), proteger=False):
                     raise RecusaRegra("indicacao_indisponivel", "A indicação saiu do quadro; escolha outra.")
         else:
             if not dentro_do_prazo(_instante_de(ind["verificada_em"]), self.agora(),
@@ -1334,7 +1345,8 @@ class PlanoMente:
                 FamiliasRepository(self.db).gravar(self.canal, {run.id: familia}, conn=conn)
             # As lições da pauta e as da evidência da indicação, sem repetir; a da evidência que
             # sumiu do canal fica de fora (KeyError aqui viraria `sem_acesso`).
-            da_evidencia = [i for i in (atual["evidencia"] or {}).get("licoes", [])
+            licoes_gravadas = (atual["evidencia"] or {}).get("licoes")
+            da_evidencia = [i for i in (licoes_gravadas if isinstance(licoes_gravadas, list) else [])
                             if isinstance(i, int) and not isinstance(i, bool)]
             aplicar = list(dict.fromkeys([*licoes, *da_evidencia]))
             if aplicar:

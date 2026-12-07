@@ -234,6 +234,47 @@ def test_linha_velha_da_propria_candidata_nao_ocupa_dia_nem_limite(db, settings)
     assert agenda.passo() == {"run_id": r1, "publicar_em": AMANHA_18.isoformat(), "codigo": None}
 
 
+def test_falhou_com_upload_iniciado_ocupa_o_dia_e_o_limite(db, settings):
+    settings = settings.model_copy(update={"mente_canal_max_publicacoes_semana": 2})
+    falsos = FalsosAgenda()
+    _estado_fluxo(db, "aprovado")
+    parado, r1, r2 = _liberadas(db, settings, 3)
+    _gravar(_dir(settings, parado), EstadoPublicacao(
+        etapa="falhou", titulo="Parado", upload_uri="https://up/1", publicar_em=_z(AMANHA_18),
+        erro="Upload terminou sem id de vídeo na resposta do YouTube", erro_codigo="youtube_error"))
+    PlanoRepository(db).registrar_publicacao(
+        C, parado, sessao_id=None, publicar_em=AMANHA_18, titulo="Parado", quando=AGORA)
+    plano = _agenda(db, settings, falsos).plano()
+    assert [i["run_id"] for i in plano] == [r1, r2]
+    assert _quando(plano[0]["publicar_em"]) == AMANHA_18 + timedelta(days=1)
+    # Com o limite de 2 em 7 dias e o parado contando, o segundo só cabe uma semana depois do parado.
+    assert _quando(plano[1]["publicar_em"]) == AMANHA_18 + timedelta(days=7)
+
+
+def test_falhou_com_upload_do_criador_ocupa_o_dia(db, settings):
+    falsos = FalsosAgenda()
+    _estado_fluxo(db, "aprovado")
+    do_criador = _run_pronta(db, settings, marca=False)
+    _gravar(_dir(settings, do_criador), EstadoPublicacao(
+        etapa="falhou", titulo="t", upload_uri="https://up/1", publicar_em=_z(AMANHA_18)))
+    sem_upload = _run_pronta(db, settings, marca=False)
+    _gravar(_dir(settings, sem_upload), EstadoPublicacao(
+        etapa="falhou", titulo="t", publicar_em=_z(AMANHA_18 + timedelta(days=1))))
+    _liberadas(db, settings, 1)
+    assert _quando(_agenda(db, settings, falsos).plano()[0]["publicar_em"]) == AMANHA_18 + timedelta(days=1)
+
+
+def test_snapshot_que_nao_e_objeto_nao_derruba_o_plano(db, settings):
+    _estado_fluxo(db, "aprovado")
+    (r1,) = _liberadas(db, settings, 1)
+    estranho = _run_pronta(db, settings)
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE runs SET config_snapshot_json=? WHERE id=?", (json.dumps(["mente_canal"]), estranho))
+    agenda = _agenda(db, settings, FalsosAgenda())
+    assert [i["run_id"] for i in agenda.plano()] == [r1]
+    assert agenda.passo()["run_id"] == r1
+
+
 def test_envio_interrompido_vira_retomar_envio(db, settings):
     falsos = FalsosAgenda()
     _estado_fluxo(db, "aprovado")

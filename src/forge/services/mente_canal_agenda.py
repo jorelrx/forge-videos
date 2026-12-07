@@ -49,6 +49,11 @@ def _instante(texto: str | None) -> datetime | None:
     return quando if quando.tzinfo is not None else quando.replace(tzinfo=UTC)
 
 
+def _nada_subiu(estado: EstadoPublicacao) -> bool:
+    """Envio que falhou antes de qualquer byte: sem `upload_uri` e sem `video_id`."""
+    return estado.etapa == "falhou" and not estado.upload_uri and not estado.video_id
+
+
 def _iso(quando: datetime | None) -> str | None:
     return quando.isoformat() if quando is not None else None
 
@@ -93,13 +98,11 @@ class AgendaMente:
         legivel, estado = self._ler(run_id)
         if not legivel:
             return None
-        if estado is not None and not (
-            estado.etapa == "falhou" and not estado.upload_uri and not estado.video_id
-        ):
+        if estado is not None and not _nada_subiu(estado):
             return None
         try:
             formato = formato_da_run(run["snapshot"])
-        except ValueError:
+        except (ValueError, TypeError, AttributeError):  # snapshot que não é objeto também
             log.warning("mente_canal_agenda_run_ilegivel", canal=self.canal, run_id=run_id)
             return None
         try:
@@ -144,11 +147,12 @@ class AgendaMente:
             try:
                 if formato_da_run(run["snapshot"]) != "longo":
                     continue
-            except ValueError:
+            except (ValueError, TypeError, AttributeError):
                 continue
             longos.add(run["id"])
             legivel, estado = self._ler(run["id"])
-            if not legivel or estado is None or not estado.publicar_em or estado.etapa == "falhou":
+            # Envio que falhou com `upload_uri` ocupa o dia: retomado, publica na data gravada.
+            if not legivel or estado is None or not estado.publicar_em or _nada_subiu(estado):
                 continue
             quando = _instante(estado.publicar_em)
             if quando is not None and quando > agora:

@@ -1636,7 +1636,8 @@ class PlanoMente:
     def publicacoes_de_pe(self, exceto: Collection[str] = ()) -> list[tuple[str, datetime]]:
         """(run, `publicar_em`) das publicações da Mente ainda de pé.
 
-        Fora: agendamento cancelado, envio que falhou sem `video_id` (nada chegou ao YouTube) e
+        Fora: agendamento cancelado, envio que falhou sem `upload_uri` nem `video_id` (nada chegou
+        ao YouTube) e
         as runs de `exceto` (a linha de uma run que volta a ser candidata é resto de uma tentativa).
         """
         saida = []
@@ -1646,7 +1647,10 @@ class PlanoMente:
             estado = self._publicacao(linha["run_id"])
             if estado is not None and estado.agendamento_cancelado_em:
                 continue
-            if estado is not None and estado.etapa == "falhou" and not estado.video_id:
+            # Só "nada chegou ao YouTube" sai: com `upload_uri` os bytes podem ter subido todos
+            # (upload sem id na resposta), e a retomada publica na data gravada.
+            if (estado is not None and estado.etapa == "falhou"
+                    and not estado.upload_uri and not estado.video_id):
                 continue
             saida.append((linha["run_id"], datetime.fromisoformat(linha["publicar_em"])))
         return saida

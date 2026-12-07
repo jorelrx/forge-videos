@@ -660,6 +660,20 @@ def test_publicacao_que_falhou_sem_video_nao_conta_no_limite(db, settings, falso
     assert plano._datas_publicadas(exceto={run_id}) == []
 
 
+def test_publicacao_que_falhou_com_upload_iniciado_conta_no_limite(db, settings, falsos):
+    """Todos os bytes podem ter subido ("Upload terminou sem id"): retomada publica na data gravada."""
+    plano = _plano(db, settings, falsos)
+    run_id = _run_pronta(db, settings)
+    quando = AGORA + timedelta(hours=30)
+    _gravar(Path(settings.studio_runs_dir) / run_id, EstadoPublicacao(
+        etapa="falhou", titulo="t", upload_uri="https://up/1", canal_id=C,
+        publicar_em=quando.strftime("%Y-%m-%dT%H:%M:%SZ")))
+    PlanoRepository(db).registrar_publicacao(
+        C, run_id, sessao_id=None, publicar_em=quando, titulo="t", quando=AGORA)
+    assert plano.uso_semana()["publicacoes_7_dias"] == 1
+    assert plano._datas_publicadas() == [quando]
+
+
 def test_upload_ja_iniciado_nao_e_reagendado(db, settings, falsos):
     _estado_fluxo(db, "aprovado")
     run_id = _run_pronta(db, settings)

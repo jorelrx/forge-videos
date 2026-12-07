@@ -2672,3 +2672,118 @@ def test_indicacao_do_pedido_de_outra_sessao_recusa(db, settings, falsos):
     with pytest.raises(RecusaRegra) as e:
         plano.gerar_video(_pauta(origem=None, indicacao_id=iid))
     assert e.value.codigo == "indicacao_do_pedido" and _obter(db, iid)["estado"] == "aberta"
+
+
+# --- pedido com tema vira indicação do criador ---------------------------------------------
+TEXTO_PEDIDO = "um vídeo sobre convites"
+
+
+def _plano_do_pedido(db, settings, falsos, texto=TEXTO_PEDIDO):
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="pedido_video", sessao_id="p1", pedido=True)
+    return plano, plano.abrir_indicacao_do_pedido(texto)
+
+
+def test_pedido_com_tema_gera_pela_indicacao_do_pedido(db, settings, falsos):
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    ind = _obter(db, iid)
+    assert ind["origem"] == "criador" and ind["pedido_sessao_id"] == "p1" and ind["verificacao"] is None
+    assert ind["evidencia"]["pedido"] == TEXTO_PEDIDO and plano.indicacao_pedido == iid
+    assert plano.abrir_indicacao_do_pedido(TEXTO_PEDIDO) == iid  # idempotente
+    _verificar(plano, tema="Recusar convites")
+    r = plano.gerar_video(_pauta(tema="Recusar convites", origem="criador"))
+    ind = _obter(db, iid)
+    assert r["indicacao_id"] == iid and ind["estado"] == "usada" and ind["run_id"] == r["run_id"]
+    assert ind["tema"] == "Recusar convites" and ind["origem"] == "criador"
+
+
+def test_pedido_recusado_pela_familia_reprova_na_hora(db, settings, falsos):
+    _hist(db, eixo="estoicismo", familia="lazer", dias=3)
+    _hist(db, eixo="niilismo-absurdo", familia="trabalho", dias=1)
+    falsos.novidade = _veredito(familia="Trabalho")
+    estudos = _indicacao(db, tema="Do Estudos", origem="estudo", verificada_dias=1, passagens=LIVRES)
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, tema="Recusar convites")
+    assert e.value.codigo == "familia_repetida"
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "familia_repetida"
+    assert "trabalho" in ind["motivo"]
+    abertas = [i["id"] for i in IndicacoesRepository(db).listar(C, estados=["aberta"])]
+    assert iid not in abertas
+    with pytest.raises(RecusaRegra) as e2:  # com a do Estudos: o pedido não escolhe outra
+        plano.gerar_video(_pauta(tema="Do Estudos", indicacao_id=estudos, origem="criador"))
+    assert e2.value.codigo == "indicacao_do_pedido"
+
+
+def test_pedido_nao_sustentado_reprova(db, settings, falsos):
+    falsos.padrao = [_passagem(0)]
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    r = _verificar(plano, tema="Recusar convites")
+    assert r["sustentado"] is False
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "nao_sustentado"
+
+
+def test_pedido_sustentado_mas_travado_reprova_com_o_codigo_da_trava(db, settings, falsos):
+    _hist(db, eixo="estoicismo", autores={"Autor": 5}, familia="lazer", dias=2)
+    _hist(db, eixo="estoicismo", autores={"Autor": 2}, dias=1)
+    falsos.novidade = _veredito(eixo="estoicismo", familia="nova")
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    try:
+        r = _verificar(plano, tema="Recusar convites")
+    except RecusaRegra as e:
+        assert e.codigo == "eixo_repetido"
+    else:
+        assert r["variedade"]["trava"] == "eixo_repetido"
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "eixo_repetido"
+
+
+def test_recusa_de_forma_nao_fecha_o_pedido(db, settings, falsos):
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    _verificar(plano, tema="Recusar convites")
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(tema="Recusar convites", origem="criador", fluxo_id="nao-existe"))
+    assert e.value.codigo == "fluxo_desconhecido" and _obter(db, iid)["estado"] == "aberta"
+    r = plano.gerar_video(_pauta(tema="Recusar convites", origem="criador"))
+    assert _obter(db, iid)["estado"] == "usada" and _obter(db, iid)["run_id"] == r["run_id"]
+
+
+def test_gerar_antes_de_verificar_nao_mata_o_pedido(db, settings, falsos):
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(tema=TEXTO_PEDIDO, origem="criador"))
+    assert e.value.codigo == "tema_nao_verificado" and _obter(db, iid)["estado"] == "aberta"
+    _verificar(plano, tema=TEXTO_PEDIDO)
+    r = plano.gerar_video(_pauta(tema=TEXTO_PEDIDO, origem="criador"))
+    assert _obter(db, iid)["estado"] == "usada" and r["run_id"]
+
+
+def test_pedido_no_teto_semanal_reprova_com_o_codigo(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_geracoes_semana": 1})
+    _run(db, snapshot={MARCA_MENTE: {"sessao_id": "s1"}})
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    _verificar(plano, tema="Recusar convites")
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(tema="Recusar convites", origem="criador"))
+    assert e.value.codigo == "limite_semanal_geracoes"
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "limite_semanal_geracoes"
+
+
+def test_indicar_criador_no_pedido_com_tema_recusa(db, settings, falsos):
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    _verificar(plano, tema="Outro tema")
+    with pytest.raises(RecusaRegra) as e:
+        plano.indicar_pauta(IndicarPauta(tema="Outro tema", origem="criador", ideia_board=IDEIA))
+    assert e.value.codigo == "indicacao_do_pedido"
+
+
+def test_fechar_indicacao_do_pedido(db, settings, falsos):
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    assert plano.fechar_indicacao_do_pedido("pedido_sem_video", "sem vídeo") is True
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "pedido_sem_video"
+    assert plano.fechar_indicacao_do_pedido("outro", "x") is False
+    sem = _plano(db, settings, falsos, verificar=False, tipo_sessao="pedido_video", sessao_id="p2", pedido=True)
+    assert sem.fechar_indicacao_do_pedido("pedido_sem_video", "x") is False  # sem tema: nada a fechar

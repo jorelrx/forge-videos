@@ -170,7 +170,10 @@ def contexto_da_sessao(
         contexto["dia_de_experimentos"] = dia is not None and hoje.weekday() == dia
     if tipo == "pedido_video":
         # O tema é do criador (o pedido dele), não texto de terceiros.
-        contexto["pedido"] = {"tema": _tema_do_pedido(repo, sessao_id)}
+        pedido = None
+        if plano is not None and _tema_do_pedido(repo, sessao_id) is not None:
+            pedido = plano.indicacao_pedido
+        contexto["pedido"] = {"tema": _tema_do_pedido(repo, sessao_id), "indicacao_id": pedido}
     return contexto
 
 
@@ -215,6 +218,28 @@ def _barra_do_passo(passo: dict, codigos: frozenset[str] | None) -> tuple[str, s
     return barra
 
 
+def _ultima_barra(
+    repo: MenteRepository, canal: str, sessao_id: str, ferramentas: frozenset[str],
+    codigos: frozenset[str] | None,
+) -> tuple[list[dict], dict, tuple[str, str]] | None:
+    """Os passos dessas ferramentas, o último e a barra dele, quando uma regra o barrou."""
+    sessao = repo.sessao(canal, sessao_id) or {}
+    passos = [p for p in sessao.get("passos", []) if p["ferramenta"] in ferramentas]
+    if not passos:
+        return None
+    barra = _barra_do_passo(passos[-1], codigos)
+    return (passos, passos[-1], barra) if barra is not None else None
+
+
+def codigo_da_falta(
+    repo: MenteRepository, canal: str, sessao_id: str, ferramentas: frozenset[str],
+    codigos: frozenset[str] | None,
+) -> str | None:
+    """O código da regra que barrou o último passo dessas ferramentas, ou `None`."""
+    achada = _ultima_barra(repo, canal, sessao_id, ferramentas, codigos)
+    return achada[2][0] if achada is not None else None
+
+
 def _causa_da_falta(
     repo: MenteRepository, canal: str, sessao_id: str, ferramentas: frozenset[str],
     codigos: frozenset[str] | None,
@@ -224,15 +249,10 @@ def _causa_da_falta(
     `codigos=None` aceita qualquer código de recusa. Quando o último é um limite da execução, diz
     também a última recusa de variedade que veio antes dele.
     """
-    sessao = repo.sessao(canal, sessao_id) or {}
-    passos = [p for p in sessao.get("passos", []) if p["ferramenta"] in ferramentas]
-    if not passos:
+    achada = _ultima_barra(repo, canal, sessao_id, ferramentas, codigos)
+    if achada is None:
         return ""
-    ultimo = passos[-1]
-    barra = _barra_do_passo(ultimo, codigos)
-    if barra is None:
-        return ""
-    codigo, como = barra
+    passos, ultimo, (codigo, como) = achada
     if codigo in _LIMITES_DA_EXECUCAO:
         anterior = next(
             (b[0] for b in (_barra_do_passo(p, codigos) for p in reversed(passos[:-1]))

@@ -45,6 +45,9 @@ from forge.services.mente_canal_agentes import (  # noqa: F401 - reexporta o que
     PEDIDO_TEMA_LIVRE,
     _causa_da_falta,
     _causa_da_falta_de_video,
+    _FERRAMENTAS_DO_VIDEO,
+    _tema_do_pedido,
+    codigo_da_falta,
     contexto_da_sessao,
     regra_de_termino,
 )
@@ -312,6 +315,16 @@ def _mensagens(
     return [sistema, HumanMessage(texto)]
 
 
+def _fechar_indicacao_do_pedido(plano: PlanoMente, repo: MenteRepository, canal: str, sessao_id: str) -> None:
+    """Fim da sessão, qualquer desfecho: a indicação do pedido ainda aberta fecha `reprovada`."""
+    try:
+        codigo = codigo_da_falta(repo, canal, sessao_id, _FERRAMENTAS_DO_VIDEO, None) or "pedido_sem_video"
+        plano.fechar_indicacao_do_pedido(codigo, "O pedido terminou sem gerar o vídeo.")
+    except Exception as e:  # noqa: BLE001 - a varredura do quadro fecha a que sobrar
+        log.warning("mente_canal_pedido_nao_fechado", canal=canal, sessao_id=sessao_id,
+                    tipo_erro=type(e).__name__)
+
+
 def _executar(
     db,
     settings,
@@ -393,7 +406,7 @@ def _executar(
     plano = PlanoMente(
         db, settings, canal, dono=estado.dono, sessao_id=sessao_id, executores=executores,
         workflow_version=workflow_version, git_commit=git_commit, agora=agora,
-        pedido=tipo == "pedido_video",
+        pedido=tipo == "pedido_video", tipo_sessao=tipo,
     )
     _ligar_demanda_ao_plano(plano, estudos, repo, canal)
     try:
@@ -409,45 +422,53 @@ def _executar(
         log.warning(
             "mente_canal_quadro_falhou", canal=canal, sessao_id=sessao_id, tipo_erro=type(e).__name__,
         )
-    ferramentas = montar_ferramentas(
-        leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada,
-        estudos=estudos, experimentos=experimentos, plano=plano,
-        fuso=fuso,
-    )
-
-    def pausada() -> bool:
-        atual = repo.estado(canal)
-        return bool(atual and atual.pausada) and tipo != "conversa"
-
-    def sessao_viva() -> bool:
-        atual = repo.sessao_resumo(canal, sessao_id)
-        return atual is not None and atual["estado"] == "em_andamento"
-
-    # O contexto do início fica com a execução: a regra de término julga contra o que a sessão viu.
-    contexto = None if tipo == "conversa" else contexto_da_sessao(
-        tipo, repo=repo, estudos_repo=estudos_repo, canal=canal, sessao_id=sessao_id, hoje=hoje,
-        fuso=fuso, experimentos=experimentos, plano=plano, estudos=estudos, agora=agora(),
-    )
-    resultado = executar_loop(
-        modelo,
-        ferramentas,
-        _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos, plano,
-                   estudos, agora(), fuso, contexto=contexto),
-        repo=repo,
-        sessao_id=sessao_id,
-        orcamento=orcamento,
-        pausada=pausada,
-        sessao_viva=sessao_viva,
-    )
-    if resultado.estado == "concluida":
-        # O modelo encerrou: o código confere se a tarefa da sessão foi feita.
-        fim = regra_de_termino(
-            tipo, repo=repo, canal=canal, sessao_id=sessao_id, plano=plano, estudos=estudos,
-            contexto=contexto,
+    tema_do_pedido = _tema_do_pedido(repo, sessao_id) if tipo == "pedido_video" else None
+    if tema_do_pedido is not None:
+        # O tema do criador entra no quadro como indicação sua, antes de qualquer ferramenta.
+        plano.abrir_indicacao_do_pedido(tema_do_pedido)
+    try:
+        ferramentas = montar_ferramentas(
+            leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada,
+            estudos=estudos, experimentos=experimentos, plano=plano,
+            fuso=fuso,
         )
-        if fim is not None:
-            return _Desfecho(*fim)
-    return _Desfecho(resultado.estado, resultado.erro_codigo, resultado.erro)
+
+        def pausada() -> bool:
+            atual = repo.estado(canal)
+            return bool(atual and atual.pausada) and tipo != "conversa"
+
+        def sessao_viva() -> bool:
+            atual = repo.sessao_resumo(canal, sessao_id)
+            return atual is not None and atual["estado"] == "em_andamento"
+
+        # O contexto do início fica com a execução: a regra de término julga contra o que a sessão viu.
+        contexto = None if tipo == "conversa" else contexto_da_sessao(
+            tipo, repo=repo, estudos_repo=estudos_repo, canal=canal, sessao_id=sessao_id, hoje=hoje,
+            fuso=fuso, experimentos=experimentos, plano=plano, estudos=estudos, agora=agora(),
+        )
+        resultado = executar_loop(
+            modelo,
+            ferramentas,
+            _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos, plano,
+                       estudos, agora(), fuso, contexto=contexto),
+            repo=repo,
+            sessao_id=sessao_id,
+            orcamento=orcamento,
+            pausada=pausada,
+            sessao_viva=sessao_viva,
+        )
+        if resultado.estado == "concluida":
+            # O modelo encerrou: o código confere se a tarefa da sessão foi feita.
+            fim = regra_de_termino(
+                tipo, repo=repo, canal=canal, sessao_id=sessao_id, plano=plano, estudos=estudos,
+                contexto=contexto,
+            )
+            if fim is not None:
+                return _Desfecho(*fim)
+        return _Desfecho(resultado.estado, resultado.erro_codigo, resultado.erro)
+    finally:
+        if tema_do_pedido is not None:
+            _fechar_indicacao_do_pedido(plano, repo, canal, sessao_id)
 
 
 def executar_sessao(

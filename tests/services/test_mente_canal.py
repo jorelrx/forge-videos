@@ -20,6 +20,7 @@ from forge.services.mente_canal import (
     preparar_conversa,
 )
 from forge.repositories.mente_canal_estudos import EstudosRepository
+from forge.repositories.mente_canal_indicacoes import IndicacoesRepository
 from forge.services.mente_canal_coleta import Coleta, ResultadoTranscricao
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_ferramentas import LeitoresMente
@@ -1040,7 +1041,7 @@ def test_pedido_leva_contexto_com_tema_e_sem_emitir_relatorio(db, repo, settings
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
                     executores=_executores_com_acervo())
     contexto = _contexto_do_ciclo(modelo, "mente_canal_pedido_video")
-    assert contexto["pedido"] == {"tema": "Tema do pedido"}
+    assert contexto["pedido"] == {"tema": "Tema do pedido", "indicacao_id": IndicacoesRepository(db).do_pedido(sid)["id"]}
     assert {"uso_semana", "decisoes_pendentes", "recusas_recentes", "licoes"} <= set(contexto)
     nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
     assert "emitir_relatorio" not in nomes and {"verificar_tema", "gerar_video"} <= nomes
@@ -1053,7 +1054,7 @@ def test_pedido_sem_tema_leva_pedido_nulo(db, repo, settings, ativa):
     modelo = ModeloRoteirizado(respostas=["ok"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
                     executores=_executores_com_acervo())
-    assert _contexto_do_ciclo(modelo, "mente_canal_pedido_video")["pedido"] == {"tema": None}
+    assert _contexto_do_ciclo(modelo, "mente_canal_pedido_video")["pedido"] == {"tema": None, "indicacao_id": None}
 
 
 def test_prompts_mandam_verificar_o_tema_no_acervo():
@@ -1548,3 +1549,81 @@ def test_conversa_usa_os_tetos_globais(db, repo, settings, ativa):
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     linha = _linha(repo, sid)
     assert linha["erro_codigo"] == "ferramentas" and len(linha["passos"]) == 2
+
+
+def test_pedido_com_tema_gera_pela_indicacao_na_sessao(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO contas(id, nome) VALUES (?, ?)", (DONO, DONO))
+        conn.execute("INSERT INTO acesso_canais(conta_id, canal_id, titulo) VALUES (?, ?, 't')", (DONO, CANAL))
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("verificar_tema", {
+            "tema": "Tema do pedido", "eixo": "autoconhecimento", "consultas": ["black holes"]}, "c1")],
+            usage_metadata=_uso(10, 5)),
+        AIMessage("", tool_calls=[_chamada("gerar_video", PAUTA, "c2")], usage_metadata=_uso(10, 5)),
+        "Gerei.",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    executores=_executores_com_acervo())
+    ind = IndicacoesRepository(db).do_pedido(sid)
+    assert ind["estado"] == "usada" and ind["origem"] == "criador" and ind["run_id"]
+    assert ind["evidencia"]["pedido"] == "Tema do pedido"
+
+
+def test_pedido_que_termina_sem_video_fecha_a_indicacao(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_pedido_video
+
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, "Tema do pedido")
+    modelo = ModeloRoteirizado(respostas=["Não consegui gerar."])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    executores=_executores_com_acervo())
+    assert _linha(repo, sid)["estado"] == "concluida"
+    ind = IndicacoesRepository(db).do_pedido(sid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "pedido_sem_video"
+    contexto = _contexto_do_ciclo(modelo, "mente_canal_pedido_video")
+    assert contexto["pedido"]["indicacao_id"] == ind["id"]
+
+
+def test_pedido_sem_tema_nao_cria_indicacao_e_usa_o_quadro(db, repo, settings, ativa):
+    from forge.services.acervo import Passagem
+    from forge.services.mente_canal import preparar_pedido_video
+
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO contas(id, nome) VALUES (?, ?)", (DONO, DONO))
+        conn.execute("INSERT INTO acesso_canais(conta_id, canal_id, titulo) VALUES (?, ?, 't')", (DONO, CANAL))
+    passagens = [Passagem(path=f"l/{i}", book_id=i, book_title=f"L{i}", authors=[f"A{i}"], text="t")
+                 for i in range(3)]
+    agora = datetime.now(UTC)
+    quadro = IndicacoesRepository(db).criar(
+        CANAL, origem="estudo", tema="Tema do quadro", evidencia={},
+        verificacao={"consultas": ["c"], "livros": [], "autores": {}, "autores_principais": [],
+                     "passagens": [p.model_dump() for p in passagens], "verificada_em": agora.isoformat()},
+        novidade=None, eixo="autoconhecimento", familia="x", sessao_id=None, agente="estudos", agora=agora)
+    sid = preparar_pedido_video(repo, settings, CANAL, DONO, None)
+    pauta = {**PAUTA, "tema": "Tema do quadro", "indicacao_id": quadro}
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("gerar_video", pauta, "c1")], usage_metadata=_uso(10, 5)),
+        "Gerei.",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(),
+                    executores=_executores_com_acervo())
+    assert IndicacoesRepository(db).do_pedido(sid) is None
+    assert IndicacoesRepository(db).obter(CANAL, quadro)["estado"] == "usada"
+    with db.connection() as conn:
+        snap = json.loads(conn.execute(
+            "SELECT config_snapshot_json FROM runs WHERE canal_id=?", (CANAL,)).fetchone()[0])
+    assert snap["mente_canal"] == {"sessao_id": sid, "pedido": True}
+    assert _contexto_do_ciclo(modelo, "mente_canal_pedido_video")["pedido"] == {
+        "tema": None, "indicacao_id": None}
+
+
+def test_sessao_vence_as_indicacoes_antigas_no_inicio(db, repo, settings, ativa):
+    agora = datetime.now(UTC)
+    velha = IndicacoesRepository(db).criar(
+        CANAL, origem="estudo", tema="Velha", evidencia={}, verificacao=None, novidade=None, eixo=None,
+        familia=None, sessao_id=None, agente="estudos", agora=agora - timedelta(days=31))
+    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
+    executar_sessao(db, settings, CANAL, sid, modelo=ModeloRoteirizado(respostas=["fim"]), leitores=_leitores())
+    assert IndicacoesRepository(db).obter(CANAL, velha)["estado"] == "vencida"

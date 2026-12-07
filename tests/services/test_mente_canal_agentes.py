@@ -131,7 +131,7 @@ def test_pedido_recebe_o_tema(db, repo, settings):
     sid, _ = repo.enfileirar_sessao(CANAL, "pedido_video", "dono", "m", agora=AGORA,
                                     mensagem=PEDIDO_COM_TEMA + "o sol")
     c = _contexto(db, repo, settings, "pedido_video", sid)
-    assert c["pedido"] == {"tema": "o sol"}
+    assert c["pedido"] == {"tema": "o sol", "indicacao_id": None}
     assert "ultimo_relatorio" in c and "experimentos" not in c
 
 

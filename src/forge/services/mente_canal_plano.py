@@ -20,6 +20,7 @@ from forge.domain.mente_canal_experimentos import EstadoFluxo, TransicaoInvalida
 from forge.domain.mente_canal_indicacoes import (
     ORIGEM_DO_AGENTE,
     ORIGENS_COM_TETO,
+    RECUSAS_QUE_FECHAM_O_PEDIDO,
     TIPOS_QUE_INDICAM,
     FinalidadeVerificacao,
     IndicarPauta,
@@ -594,7 +595,11 @@ class PlanoMente:
         """A indicação que esta verificação reverifica, já conferida; `None` sem alvo."""
         indicacao_id = e.indicacao_id
         if indicacao_id is None:
-            return None
+            # No pedido com tema, a verificação sem id é a da indicação do pedido enquanto ela está aberta.
+            if self.indicacao_pedido is None:
+                return None
+            ind = self.indicacoes.obter(self.canal, self.indicacao_pedido)
+            return ind if ind is not None and ind["estado"] == "aberta" else None
         ind = self.indicacoes.obter(self.canal, indicacao_id)
         if ind is None or ind["estado"] != "aberta":
             raise RecusaRegra("indicacao_indisponivel",
@@ -689,6 +694,15 @@ class PlanoMente:
         # Antes do rotulador: sem julgamento sobrando, rotular o histórico só gastaria modelo.
         self._limite_julgamentos()
         alvo = self._alvo_da_verificacao(e)
+        try:
+            return self._verificar_com_alvo(e, alvo)
+        except RecusaRegra as recusa:
+            if alvo is not None and alvo["pedido_sessao_id"] == self.sessao_id \
+                    and recusa.codigo in RECUSAS_QUE_FECHAM_O_PEDIDO:
+                self.fechar_indicacao_do_pedido(recusa.codigo, str(recusa))
+            raise
+
+    def _verificar_com_alvo(self, e: VerificarTema, alvo: dict | None) -> dict:
         modo: FinalidadeVerificacao = "indicar" if self.tipo_sessao in TIPOS_QUE_INDICAM else e.finalidade
         # Daqui em diante a pauta é julgada de novo: se não passar, um registro anterior do mesmo
         # tema deixa de valer (só limite e acervo fora do ar o mantêm, porque não a julgaram).
@@ -794,6 +808,14 @@ class PlanoMente:
             else:
                 self.indicacoes.fechar(self.canal, alvo["id"], "reprovada", codigo="nao_sustentado",
                                        motivo="O acervo não sustenta mais o tema.", agora=agora)
+            if alvo["pedido_sessao_id"] == self.sessao_id:
+                # O pedido não espera por outra rodada: sem sementes livres ou com trava, fecha na hora.
+                if trava_agora is not None and modo == "gerar":
+                    self.fechar_indicacao_do_pedido(
+                        trava_agora, f"O tema do pedido está travado pelo rodízio: {trava_agora}.")
+                elif not sustentado and len(aprovadas) >= minimo:
+                    self.fechar_indicacao_do_pedido(
+                        "autor_repetido", "As passagens do tema são de autores travados no rodízio.")
         log.info("mente_canal_tema_verificado", canal=self.canal, sessao_id=self.sessao_id, modo=modo,
                  indicacao_id=alvo["id"] if alvo else None, recebidas=len(pool), aprovadas=len(aprovadas),
                  descartadas_por_autor=descartadas_por_autor, fontes=len(sementes), minimo=minimo, juiz=juiz,
@@ -897,6 +919,30 @@ class PlanoMente:
             self._indicacoes_criadas += 1
         return iid
 
+    # --- indicação do pedido de vídeo com tema -------------------------------------------
+    def abrir_indicacao_do_pedido(self, texto: str) -> str:
+        """A indicação `criador` do pedido desta sessão, sem verificação; idempotente por sessão."""
+        existente = self.indicacoes.do_pedido(self.sessao_id) if self.sessao_id else None
+        if existente is not None:
+            self.indicacao_pedido = existente["id"]
+            return existente["id"]
+        texto = texto.strip()
+        evidencia = {"licoes": [], "videos": [], "dado_canal": None, "ideia_board": None, "demanda": None,
+                     "pedido": texto, "conversa": None}
+        iid = self.indicacoes.criar(
+            self.canal, origem="criador", tema=texto[:200], evidencia=evidencia, verificacao=None,
+            novidade=None, eixo=None, familia=None, sessao_id=self.sessao_id, agente=self.tipo_sessao,
+            pedido_sessao_id=self.sessao_id, agora=self.agora())
+        self.indicacao_pedido = iid
+        return iid
+
+    def fechar_indicacao_do_pedido(self, codigo: str, motivo: str) -> bool:
+        """Fecha `reprovada` a indicação do pedido se ainda está aberta; sem indicação, nada a fechar."""
+        if self.indicacao_pedido is None:
+            return False
+        return self.indicacoes.fechar(self.canal, self.indicacao_pedido, "reprovada", codigo=codigo,
+                                      motivo=motivo[:500] or None, agora=self.agora())
+
     # --- quadro filtrado pelas travas -------------------------------------------------
     def travas_agora(self) -> Travas:
         """Travas do histórico de agora, sem rotular (nada de modelo)."""
@@ -985,6 +1031,9 @@ class PlanoMente:
         if e.origem not in origens_da_sessao(self.tipo_sessao):
             permitidas = ", ".join(sorted(origens_da_sessao(self.tipo_sessao)))
             raise RecusaRegra("origem_nao_permitida", f"Nesta sessão a origem só pode ser: {permitidas}.")
+        if e.origem == "criador" and self.indicacao_pedido is not None:
+            raise RecusaRegra("indicacao_do_pedido",
+                              "O tema do criador já é a indicação deste pedido; verifique-o e gere o vídeo.")
         chave = self._normalizar(e.tema)
         verificacao = self._verificados.get(chave)
         if verificacao is None:
@@ -1104,8 +1153,16 @@ class PlanoMente:
         `verificar_tema` desta execução (ou `None`) e se a novidade foi julgada nesta execução. Sem
         registro, a verificação gravada tem de ter menos de 7 dias e a novidade é julgada de novo.
         """
-        if e.indicacao_id is not None:
-            ind = self._indicacao_disponivel(e.indicacao_id)
+        indicacao_id = e.indicacao_id
+        if self.indicacao_pedido is not None:
+            # O pedido com tema gera pela própria indicação, e só por ela.
+            if indicacao_id is None:
+                indicacao_id = self.indicacao_pedido
+            elif indicacao_id != self.indicacao_pedido:
+                raise RecusaRegra("indicacao_do_pedido",
+                                  "Este pedido gera pela indicação do tema do criador; não escolha outra.")
+        if indicacao_id is not None:
+            ind = self._indicacao_disponivel(indicacao_id)
             if ind["verificacao"] is None:
                 raise RecusaRegra(
                     "tema_nao_verificado",
@@ -1151,6 +1208,16 @@ class PlanoMente:
         return atual, registro, atual["id"] in self._indicacoes_julgadas
 
     def gerar_video(self, e: NovaPautaMente) -> dict:
+        try:
+            return self._gerar_video(e)
+        except RecusaRegra as recusa:
+            # Recusa da pauta encerra o pedido; recusa de forma ou de ordem deixa tentar de novo.
+            if self.indicacao_pedido is not None and e.indicacao_id in (None, self.indicacao_pedido) \
+                    and recusa.codigo in RECUSAS_QUE_FECHAM_O_PEDIDO:
+                self.fechar_indicacao_do_pedido(recusa.codigo, str(recusa))
+            raise
+
+    def _gerar_video(self, e: NovaPautaMente) -> dict:
         self._conferir_limite()
         fluxo = FluxosGeracaoRepository(self.db).obter(e.fluxo_id, canal_id=self.canal)
         if fluxo is None:

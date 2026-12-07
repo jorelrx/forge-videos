@@ -9,6 +9,7 @@ from pathlib import Path
 from forge.infrastructure.config import get_settings
 from forge.repositories.connection import Database
 from forge.repositories.schema import SCHEMA_VERSION, init_db
+from forge.services.configuracao_modelos import ModelosEfetivos
 from forge.services.preflight import check_preflight
 from forge.services.redacao import Redactor
 
@@ -73,7 +74,11 @@ def main(argv: list[str] | None = None) -> int:
         init_db(db)
         print(f"SQLite schema {SCHEMA_VERSION} applied")
 
-    report = check_preflight(settings)
+    # O preflight julga o provider efetivo (escolha da tela por cima do .env), não só o .env.
+    efetivas = settings
+    if args.migrate or settings.studio_db_path.exists():
+        efetivas = ModelosEfetivos(Database(settings.studio_db_path), settings).settings()
+    report = check_preflight(efetivas)
 
     if args.json:
         output = _serialize_for_json(report, redactor)

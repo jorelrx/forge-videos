@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from forge.agents.mente_canal_novidade import (
     PautaCandidata,
+    RotuloFamilia,
     RotulosFamilia,
     VereditoNovidade,
     julgar_novidade,
@@ -88,9 +89,47 @@ def test_familia_cortada_em_80():
 def test_rotulador_so_rotula_os_pedidos():
     itens = [_item("a", tema="tema a"), _item("b", tema="tema b")]
     modelo = _ModeloQueEspia(
-        RotulosFamilia(rotulos={"a": "  Foco   Interior ", "zzz": "outra", "b": "Vida  Digital"})
+        RotulosFamilia(rotulos=[
+            RotuloFamilia(chave="a", familia="  Foco   Interior "),
+            RotuloFamilia(chave="zzz", familia="outra"),
+            RotuloFamilia(chave="[b]", familia="Vida  Digital"),
+        ])
     )
     got = rotular_familias(modelo, itens, ["foco interior"])
     assert got == {"a": "foco interior", "b": "vida digital"}
     assert "foco interior" in modelo.prompt
     assert "tema a" in modelo.prompt
+
+
+def test_chave_com_colchetes_ainda_resolve():
+    hist = [_item("r0")]
+    v = _veredicto(mesmo_assunto_de=" [r0] ")
+    got = julgar_novidade(_ModeloQueEspia(v), PautaCandidata(tema="x"), hist, janela_familia=5)
+    assert got.mesmo_assunto_de == "r0"
+
+
+def test_chaves_vao_sem_colchetes_no_prompt():
+    modelo = _ModeloQueEspia(_veredicto())
+    julgar_novidade(modelo, PautaCandidata(tema="x"), [_item("yt:abc")], janela_familia=5)
+    assert "chave: yt:abc" in modelo.prompt and "[yt:abc]" not in modelo.prompt
+
+
+def test_schemas_sem_mapa_aberto_no_codex():
+    from forge.services.codex import _strict_schema
+
+    for modelo in (RotulosFamilia, VereditoNovidade):
+        fechado = _strict_schema(modelo.model_json_schema())
+
+        def objetos(no):
+            if isinstance(no, dict):
+                if no.get("type") == "object":
+                    yield no
+                for v in no.values():
+                    yield from objetos(v)
+            elif isinstance(no, list):
+                for v in no:
+                    yield from objetos(v)
+
+        nos = list(objetos(fechado))
+        assert nos
+        assert all(n.get("additionalProperties") is False for n in nos)

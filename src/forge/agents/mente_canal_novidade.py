@@ -50,8 +50,19 @@ class VereditoNovidade(BaseModel):
         return v[:_MAX_MOTIVO] if isinstance(v, str) else v
 
 
+class RotuloFamilia(BaseModel):
+    chave: str
+    familia: str
+
+
 class RotulosFamilia(BaseModel):
-    rotulos: dict[str, str]
+    rotulos: list[RotuloFamilia]
+
+
+def _limpar_chave(chave: str | None) -> str | None:
+    if chave is None:
+        return None
+    return chave.strip().strip("[]").strip()
 
 
 def _familias_distintas(historico: list[ItemHistorico]) -> list[str]:
@@ -69,7 +80,7 @@ def _fmt_familias(familias: list[str]) -> str:
 def _fmt_historico(historico: list[ItemHistorico], janela_familia: int) -> str:
     linhas = []
     for i, item in enumerate(historico):
-        base = f"[{item.chave}] tema: {_cortar(item.tema)} | título: {_cortar(item.titulo)}"
+        base = f"chave: {item.chave} | tema: {_cortar(item.tema)} | título: {_cortar(item.titulo)}"
         if i < janela_familia:
             fam = normalizar_familia(item.familia) if item.familia else "(sem família)"
             base = f"[RECENTE] {base} | família: {fam}"
@@ -98,7 +109,7 @@ def julgar_novidade(
         etapa="mente_canal", subfase="novidade",
     )
     chaves = {i.chave for i in historico}
-    parecido = veredicto.mesmo_assunto_de
+    parecido = _limpar_chave(veredicto.mesmo_assunto_de)
     if parecido is not None and parecido not in chaves:
         logger.info("Juiz apontou vídeo desconhecido", chave=parecido)
         parecido = None
@@ -121,7 +132,7 @@ def rotular_familias(
     prompt = load_prompt("mente_canal_familias").format(
         familias=_fmt_familias([normalizar_familia(f) for f in familias_existentes]),
         itens="\n".join(
-            f"- [{i.chave}] tema: {_cortar(i.tema)} | título: {_cortar(i.titulo)}" for i in itens
+            f"- chave: {i.chave} | tema: {_cortar(i.tema)} | título: {_cortar(i.titulo)}" for i in itens
         ),
     )
     resposta = invoke_structured(
@@ -130,8 +141,9 @@ def rotular_familias(
     )
     pedidos = {i.chave for i in itens}
     saida: dict[str, str] = {}
-    for chave, rotulo in resposta.rotulos.items():
-        familia = _familia(rotulo)
+    for r in resposta.rotulos:
+        chave = _limpar_chave(r.chave)
+        familia = _familia(r.familia)
         if chave in pedidos and familia:
             saida[chave] = familia
     return saida

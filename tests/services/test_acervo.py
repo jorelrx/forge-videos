@@ -130,3 +130,33 @@ def test_livros_com_acervo_fora_do_ar_levanta():
 
     with pytest.raises(AcervoIndisponivel):
         _acervo(handler).livros()
+
+
+def test_livro_traz_autores():
+    def handler(request):
+        assert request.url.path == "/books/7514"
+        return httpx.Response(200, json={
+            "id": 7514, "title": "Meditations", "authors": ["Marcus Aurelius"],
+            "languages": ["en"], "subjects": ["Stoicism"], "subtitle": "x", "url": "u",
+            "summaries": ["resumo"],
+        })
+
+    livro = _acervo(handler).livro(7514)
+
+    assert (livro.id, livro.title, livro.authors) == (7514, "Meditations", ["Marcus Aurelius"])
+
+
+def test_livro_inexistente_levanta_keyerror():
+    def handler(request):
+        return httpx.Response(404, json={"detail": "not found"})
+
+    with pytest.raises(KeyError):
+        _acervo(handler).livro(1)
+
+
+def test_livro_com_acervo_fora_do_ar_levanta():
+    def handler(request):
+        return httpx.Response(503)
+
+    with pytest.raises(AcervoIndisponivel):
+        _acervo(handler).livro(1)

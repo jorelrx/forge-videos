@@ -61,6 +61,29 @@ class Falsos:
     julgamentos: list = field(default_factory=list)
     demanda: object = None  # termo -> dict; None = sem serviço de demanda
     demandas: list = field(default_factory=list)
+    novidade: object = None  # (candidata, historico, janela) -> VereditoNovidade; None = sem juiz
+    novidade_erro: Exception | None = None
+    julgamentos_novidade: list = field(default_factory=list)
+    rotulos: object = None  # (itens, familias) -> dict; None = sem rotulador
+    rotulagens: list = field(default_factory=list)
+    detalhes: dict = field(default_factory=dict)  # book_id -> Livro
+    detalhes_pedidos: list = field(default_factory=list)
+
+    def _novidade(self, candidata, historico, janela):
+        self.julgamentos_novidade.append((candidata, historico, janela))
+        if self.novidade_erro is not None:
+            raise self.novidade_erro
+        return self.novidade(candidata, historico, janela)
+
+    def _rotulos(self, itens, familias):
+        self.rotulagens.append((itens, familias))
+        return self.rotulos(itens, familias)
+
+    def _detalhe(self, book_id):
+        self.detalhes_pedidos.append(book_id)
+        if book_id not in self.detalhes:
+            raise KeyError(book_id)
+        return self.detalhes[book_id]
 
     def _demanda(self, termo) -> dict:
         self.demandas.append(termo)
@@ -102,6 +125,9 @@ class Falsos:
             julgar_passagens=self._julgar,
             livros_acervo=self._livros,
             pesquisar_demanda=self._demanda if self.demanda is not None else None,
+            julgar_novidade=self._novidade if self.novidade is not None else None,
+            rotular_familias=self._rotulos if self.rotulos is not None else None,
+            detalhe_livro=self._detalhe,
         )
 
 
@@ -1065,3 +1091,13 @@ def test_teto_de_verificacoes_vem_da_configuracao(db, settings, falsos):
     with pytest.raises(RecusaRegra) as e:
         plano.verificar_tema(VerificarTema(tema="T", consultas=["aaa"]))
     assert e.value.codigo == "limite_verificacoes"
+
+
+def test_executores_reais_tem_juiz_e_detalhe(db):
+    from forge.services.mente_canal_plano import executores_reais
+
+    ex = executores_reais(db, Settings(_env_file=None), C, CONTA)
+
+    assert ex.julgar_novidade is not None
+    assert ex.rotular_familias is not None
+    assert ex.detalhe_livro is not None

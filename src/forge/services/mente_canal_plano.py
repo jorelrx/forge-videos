@@ -13,7 +13,9 @@ from zoneinfo import ZoneInfo
 from forge.domain.atividade import marco_agendamento_cancelado
 from forge.domain.embalagem import Embalagem
 from forge.domain.formato import formato_da_run
+from forge.agents.mente_canal_novidade import PautaCandidata, VereditoNovidade
 from forge.domain.mente_canal_experimentos import EstadoFluxo, TransicaoInvalida
+from forge.domain.mente_canal_variedade import ItemHistorico
 from forge.domain.mente_canal_plano import (
     SEMANA,
     AcaoDecisao,
@@ -94,6 +96,11 @@ class ExecutoresMente:
     # termo -> resultado de `DemandaService.pesquisar` (None = pulado, como na pausa). A sessão
     # injeta o serviço dela (`PlanoMente.usar_demanda`); fora de sessão não há demanda.
     pesquisar_demanda: Callable[[str], dict | None] | None = None
+    # Variedade dos longos: juiz de novidade (candidata, histórico, janela de família), rotulador de
+    # famílias (itens, famílias existentes) e detalhe de livro (`/books/{id}`, com autores).
+    julgar_novidade: Callable[[PautaCandidata, list[ItemHistorico], int], VereditoNovidade] | None = None
+    rotular_familias: Callable[[list[ItemHistorico], list[str]], dict[str, str]] | None = None
+    detalhe_livro: Callable[[int], Livro] | None = None
 
 
 def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -> ExecutoresMente:
@@ -140,11 +147,29 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
             aprovadas, _ = julgar_relevancia(build_chat_model(settings), tema, passagens, queries=consultas)
         return aprovadas
 
+    def _slot():
+        # Mesmo modelo do escritor; no LM Studio disputa a GPU, então vai pelo broker.
+        return montar_broker(settings).exclusivo("llm") if settings.provider == "lm-studio" else nullcontext()
+
+    def julgar_nov(candidata: PautaCandidata, historico: list[ItemHistorico], janela: int) -> VereditoNovidade:
+        from forge.agents.mente_canal_novidade import julgar_novidade
+
+        with _slot():
+            return julgar_novidade(build_chat_model(settings), candidata, historico, janela_familia=janela)
+
+    def rotular(itens: list[ItemHistorico], familias: list[str]) -> dict[str, str]:
+        from forge.agents.mente_canal_novidade import rotular_familias
+
+        with _slot():
+            return rotular_familias(build_chat_model(settings), itens, familias)
+
     # Sem `pesquisar_demanda`: a demanda de `verificar_tema` é a da sessão (cota registrada e
     # teto de chamadas abertas único), injetada por `PlanoMente.usar_demanda`.
     return ExecutoresMente(
         gerar_lote=gerar, publicar=publicar, cancelar_agendamento=cancelar,
         buscar_acervo=buscar, julgar_passagens=julgar, livros_acervo=lambda: cliente().livros(),
+        julgar_novidade=julgar_nov, rotular_familias=rotular,
+        detalhe_livro=lambda book_id: cliente().livro(book_id),
     )
 
 

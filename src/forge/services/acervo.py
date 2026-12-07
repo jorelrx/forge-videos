@@ -134,6 +134,22 @@ class Acervo:
         dados = self._get("/books", {})
         return [Livro(**livro) for livro in dados.get("books", [])]
 
+    def livro(self, book_id: int) -> Livro:
+        """Um livro com autores (`GET /books/{id}`); `/books` não os traz.
+
+        Livro inexistente levanta `KeyError`; acervo fora do ar, `AcervoIndisponivel`.
+        """
+        rota = f"/books/{book_id}"
+        try:
+            resp = self._client.get(rota)
+            if resp.status_code == 404:
+                raise KeyError(book_id)
+            resp.raise_for_status()
+            return Livro(**resp.json())
+        except (httpx.HTTPError, ValueError) as e:
+            logger.error("Acervo request failed", rota=rota, error=str(e))
+            raise AcervoIndisponivel(f"acervo não respondeu em {rota}: {e}") from e
+
     def descobrir(self, q: str, *, limite: int = 5) -> list[Candidato]:
         """Obras que o acervo *poderia* ter mas não tem.
 

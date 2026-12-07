@@ -1102,7 +1102,6 @@ def test_ciclo_sem_video_do_dia_diz_a_causa_da_recusa(db, repo, settings, ativa,
     sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
     modelo = ModeloRoteirizado(respostas=[
         AIMessage("", tool_calls=[_chamada(ferramenta, args, "c1")], usage_metadata=_uso(10, 5)),
-        AIMessage("", tool_calls=[_chamada("emitir_relatorio", RELATORIO, "c2")], usage_metadata=_uso(10, 5)),
         "fim",
     ])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(), executores=executores)
@@ -1190,7 +1189,7 @@ def test_causa_limite_sem_recusa_de_variedade_antes(db, repo, settings, ativa):
 def test_ciclo_sem_video_do_dia_sem_recusa_nao_cita_causa(db, repo, settings, ativa):
     settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
     sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
-    executar_sessao(db, settings, CANAL, sid, modelo=_modelo_que_emite_relatorio(), leitores=_leitores())
+    executar_sessao(db, settings, CANAL, sid, modelo=ModeloRoteirizado(respostas=["fim"]), leitores=_leitores())
     erro = _linha(repo, sid)["erro"]
     assert "tema_nao_verificado" not in erro and "acervo_indisponivel" not in erro
 

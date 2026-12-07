@@ -627,6 +627,34 @@ def test_estado_traz_os_agentes_com_a_rodada_de_hoje(client, services, monkeypat
     assert corpo["proximo_ciclo"] == min(proximos, key=datetime.fromisoformat)
 
 
+def test_estado_traz_a_rodada_mais_recente_do_mesmo_agente(client, services):
+    from forge.domain.mente_canal import Uso
+
+    _com_fila_falsa(client)
+    client.post(BASE + "/ativar")
+    repo = MenteRepository(services.commands.db)
+    sp = ZoneInfo("America/Sao_Paulo")
+    agora = datetime.now(UTC)
+    primeira, _ = repo.enfileirar_sessao(CANAL, "analista", None, "m", agora=agora)
+    assert repo.iniciar_sessao(CANAL, primeira, hoje=agora.astimezone(sp).date(), fuso=sp, agora=agora) == "iniciada"
+    repo.fechar_sessao(primeira, "concluida", Uso())
+    segunda = client.post(BASE + "/agentes/analista/rodar").json()["sessao_id"]
+    rodada = {a["agente"]: a for a in client.get(BASE).json()["agentes"]}["analista"]["rodada"]
+    assert (rodada["sessao_id"], rodada["estado"], rodada["posicao"]) == (segunda, "na_fila", 1)
+
+
+def test_estado_traz_a_rodada_de_outro_dia_ainda_na_fila(client, services):
+    from datetime import timedelta
+
+    _com_fila_falsa(client)
+    client.post(BASE + "/ativar")
+    repo = MenteRepository(services.commands.db)
+    ontem = datetime.now(UTC) - timedelta(days=2)
+    sid, _ = repo.enfileirar_sessao(CANAL, "estudos", None, "m", agora=ontem)
+    rodada = {a["agente"]: a for a in client.get(BASE).json()["agentes"]}["estudos"]["rodada"]
+    assert (rodada["sessao_id"], rodada["estado"], rodada["posicao"]) == (sid, "na_fila", 1)
+
+
 def test_estado_sem_agendador_nao_promete_proximo_de_agente(client):
     client.app.state.services.settings.mente_canal_agendador = False
     client.post(BASE + "/ativar")

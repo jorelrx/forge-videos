@@ -133,11 +133,10 @@ class AgendadorMente(threading.Thread):
         if not devidos:
             return []
         hoje = agora.astimezone(self.fuso).date()
-        settings = self.modelos.settings() if self.modelos is not None else self.settings
         disparados: list[tuple[str, Agente]] = []
         for canal, agente in devidos:
             try:
-                if self._disparar(repo, settings, canal, agente, hoje, agora):
+                if self._disparar(repo, canal, agente, hoje, agora):
                     disparados.append((canal, agente))
             except Exception as e:  # noqa: BLE001 - um agente não derruba os demais
                 log.exception(
@@ -153,10 +152,11 @@ class AgendadorMente(threading.Thread):
         return disparados
 
     def _disparar(
-        self, repo: MenteRepository, settings, canal: str, agente: Agente, hoje: date, agora: datetime,
+        self, repo: MenteRepository, canal: str, agente: Agente, hoje: date, agora: datetime,
     ) -> bool:
-        # Marca antes de preparar: falha não repete a cada minuto no mesmo dia.
+        # Marca antes de preparar (e de ler o modelo): falha não repete a cada minuto no mesmo dia.
         repo.marcar_agente(canal, agente, hoje)
+        settings = self.modelos.settings() if self.modelos is not None else self.settings
         try:
             # O instante do tique é o da entrada na fila: um relógio só para o dia.
             sessao_id = preparar_agente(repo, settings, canal, agente, None, agora=agora)

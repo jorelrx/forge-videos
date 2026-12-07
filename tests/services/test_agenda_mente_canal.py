@@ -288,6 +288,22 @@ def test_agendador_usa_as_settings_efetivas(db, settings):
         assert (linha["preco_entrada_usd_mtok"], linha["preco_saida_usd_mtok"]) == (1.0, 2.0)
 
 
+def test_settings_efetivas_que_falham_marcam_e_nao_abortam_o_tique(db, settings):
+    repo = _dois_canais(db)
+
+    def quebra():
+        raise RuntimeError("configuração ilegível")
+
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila, modelos=SimpleNamespace(settings=quebra))
+    assert ag.rodar_uma_vez(AGORA) == []
+    assert fila.acordados == []
+    # Marcado antes de ler o modelo: a falha não se repete no mesmo dia.
+    assert all(m["ultimo_dia"] == date(2026, 11, 26) for a, m in repo.agentes("UC2").items()
+               if a != "experimentos")
+    assert ag.rodar_uma_vez(AGORA) == []
+
+
 def test_canal_ocupado_enfileira_os_agentes(db, settings):
     repo = _dois_canais(db)
     # UC1 ocupada: os agentes do dia entram na fila atrás da sessão em andamento.

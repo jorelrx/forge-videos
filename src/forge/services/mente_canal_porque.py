@@ -142,6 +142,7 @@ ROTULO_SINAL: dict[str, str] = {
     "analise_fluxos": "Análise por fluxo",
     "atualizar_placar": "Números do YouTube",
     "catalogo_acervo": "Catálogo do acervo",
+    "estado_variedade": "Estado da variedade",
     "ler_notas": "Notas da Mente",
     "linha_do_tempo": "Linha do tempo",
     "listar_referencias": "Referências",

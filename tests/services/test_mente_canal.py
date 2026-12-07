@@ -1013,6 +1013,17 @@ def test_ciclo_sem_video_do_dia_diz_a_causa_da_recusa(db, repo, settings, ativa,
     assert causa in linha["erro"]
 
 
+@pytest.mark.parametrize("codigo", [
+    "eixo_repetido", "autor_repetido", "tema_parecido", "familia_repetida", "limite_julgamentos"])
+@pytest.mark.parametrize("ferramenta", ["verificar_tema", "gerar_video"])
+def test_causa_familia_repetida_no_erro_da_sessao(db, repo, settings, ativa, codigo, ferramenta):
+    from forge.services.mente_canal import _causa_da_falta_de_video
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    repo.adicionar_passo(sid, ferramenta, {}, {"recusado": codigo, "mensagem": "m"}, "recusado", 1)
+    assert codigo in _causa_da_falta_de_video(repo, CANAL, sid)
+
+
 def test_ciclo_sem_video_do_dia_sem_recusa_nao_cita_causa(db, repo, settings, ativa):
     settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
     sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)

@@ -539,6 +539,17 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             lambda e: plano.catalogo_acervo(),
         ),
         Ferramenta(
+            "estado_variedade",
+            "O que o rodízio do canal trava agora: eixos travados e livres, autores travados, "
+            "famílias recentes, os últimos longos (tema, eixo, família, autores) e a reserva, os "
+            "livros do acervo que nunca viraram vídeo ou foram usados há mais tempo, para uma pauta "
+            "de reserva. Chame antes de escolher tema: o código barra o que ela lista como travado "
+            "(eixo_repetido, autor_repetido, familia_repetida). Não gasta cota. "
+            "Recusa: acervo_indisponivel." + AVISO_DADOS,
+            EntradaVazia,
+            lambda e: plano.estado_variedade(),
+        ),
+        Ferramenta(
             "verificar_tema",
             "Confere se uma pauta de vídeo longo pode ser feita e se o acervo de livros a sustenta. "
             "Informe o tema (curto, até 200 caracteres), o eixo (obrigatório: estoicismo, "
@@ -639,7 +650,7 @@ PEDIDO_VIDEO = frozenset({
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
     "analise_fluxos", "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
-    "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
+    "estado_variedade", "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
 })
 
 # Ferramentas que escrevem, gastam cota ou geram trabalho. A montagem já as omite com a Mente

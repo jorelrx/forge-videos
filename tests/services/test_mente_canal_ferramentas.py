@@ -704,7 +704,9 @@ def test_nenhuma_ferramenta_muda_estado_de_fluxo(repo, sid):
 
 # --- plano e execução (Fase 4) ---------------------------------------------
 
-PLANO_LEITURA = {"listar_decisoes", "calendario", "propostas_short", "verificar_tema", "catalogo_acervo"}
+PLANO_LEITURA = {
+    "listar_decisoes", "calendario", "propostas_short", "verificar_tema", "catalogo_acervo", "estado_variedade",
+}
 PLANO_ESCRITA = {
     "gerar_video", "gerar_shorts_derivados", "aprovar_short", "agendar_publicacao", "propor_promocao",
 }
@@ -736,6 +738,9 @@ class PlanoEspiao:
 
     def catalogo_acervo(self):
         return {"livros": [{"titulo": "T"}], "total": 1}
+
+    def estado_variedade(self):
+        return {"eixos_travados": []}
 
     def verificar_tema(self, e):
         self.chamadas.append(("verificar_tema", e.tema, e.consultas))
@@ -817,7 +822,7 @@ PEDIDO_VIDEO_FERRAMENTAS = {
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
     "analise_fluxos", "listar_decisoes", "calendario", "verificar_tema", "gerar_video",
-    "catalogo_acervo", "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
+    "catalogo_acervo", "estado_variedade", "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
 }
 
 
@@ -1318,3 +1323,17 @@ def test_historico_compacto_sem_taxa_quando_a_origem_e_mista():
     assert h["d7"]["comentarios_mil"] is None and h["d7"]["curtidas_mil"] is None
     assert h["d7"]["inscritos_mil"] is None and h["d7"]["views"] == 1000
     assert h["d28"]["comentarios_mil"] == 5.0
+
+
+def test_estado_variedade_existe_pausada_e_no_pedido(repo, sid):
+    from forge.services.mente_canal_ferramentas import ESCRITA, PEDIDO_VIDEO
+
+    assert "estado_variedade" in PEDIDO_VIDEO and "estado_variedade" not in ESCRITA
+    for tipo in ("ciclo_manual", "ciclo_diario", "ciclo_semanal", "pedido_video", "conversa"):
+        for pausada in (False, True):
+            assert "estado_variedade" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
+    fs = _montar_plano(repo, sid)
+    assert AVISO_DADOS in fs["estado_variedade"].descricao
+    assert "antes de escolher" in fs["estado_variedade"].descricao
+    executar_ferramenta(repo, sid, fs, "estado_variedade", {})
+    assert _ultimo_passo(repo, sid)["saida"] == {"eixos_travados": []}

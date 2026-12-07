@@ -1355,3 +1355,87 @@ def test_sem_verificacao_sobrando_nao_chama_o_juiz(db, settings, falsos):
     with pytest.raises(RecusaRegra) as e:
         _verificar(plano, tema="Segundo")
     assert e.value.codigo == "limite_verificacoes" and len(falsos.julgamentos_novidade) == 1
+
+
+# --- estado_variedade e reserva pelo acervo ---------------------------------------------
+def _citar(settings, run_id, *entradas):
+    """Grava `video/citacoes.json` da run: `entradas` são `(book_id, autor)`."""
+    pasta = Path(settings.studio_runs_dir) / run_id / "video"
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "citacoes.json").write_text(
+        json.dumps([{"book_id": b, "autores": [a]} for b, a in entradas]), encoding="utf-8")
+
+
+def test_estado_variedade_canal_vazio(db, settings, falsos):
+    from typing import get_args
+
+    from forge.domain.mente_canal_variedade import EixoPauta
+
+    falsos.livros = [Livro(id=i, title=f"Livro {i}", languages=["en"], subjects=["Filosofia"])
+                     for i in (3, 1, 2)]
+    r = _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert r["eixos_travados"] == [] and r["autores_travados"] == []
+    assert r["familias_recentes"] == [] and r["ultimos"] == []
+    assert set(r["eixos_livres"]) == set(get_args(EixoPauta))
+    assert [x["titulo"] for x in r["reserva"]] == ["Livro 3", "Livro 1", "Livro 2"]
+    assert all(x["usado_em"] is None for x in r["reserva"])
+    assert r["reserva"][0]["idiomas"] == ["en"] and r["reserva"][0]["assuntos"] == ["Filosofia"]
+
+
+def test_reserva_poe_nunca_usados_primeiro_e_pula_autor_travado(db, settings, falsos):
+    velho = _hist(db, eixo="estoicismo", dias=5)
+    novo = _hist(db, eixo="autoconhecimento", dias=1, familia="trabalho")
+    _citar(settings, velho, (2, "Epictetus"))
+    _citar(settings, novo, (1, "Epictetus"))
+    falsos.livros = [Livro(id=i, title=f"Livro {i}") for i in (1, 2, 3, 4)]
+    falsos.detalhes = {
+        1: Livro(id=1, title="Livro 1", authors=["Seneca"]),
+        2: Livro(id=2, title="Livro 2", authors=["Laozi"]),
+        3: Livro(id=3, title="Livro 3", authors=["Epictetus"]),  # travado: pulado
+        4: Livro(id=4, title="Livro 4", authors=["Marco Aurelio"]),
+    }
+    r = _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert r["autores_travados"] == ["Epictetus"]
+    assert r["familias_recentes"] == ["trabalho"]
+    assert [x["titulo"] for x in r["reserva"]] == ["Livro 4", "Livro 2", "Livro 1"]
+    por_titulo = {x["titulo"]: x for x in r["reserva"]}
+    assert por_titulo["Livro 4"]["usado_em"] is None and por_titulo["Livro 4"]["autores"] == ["Marco Aurelio"]
+    assert datetime.fromisoformat(por_titulo["Livro 2"]["usado_em"]) == AGORA - timedelta(days=5)
+    assert datetime.fromisoformat(por_titulo["Livro 1"]["usado_em"]) == AGORA - timedelta(days=1)
+    assert [u["familia"] for u in r["ultimos"]] == ["trabalho", None]
+    assert r["ultimos"][0]["autores"] == ["Epictetus"]
+
+
+def test_reserva_respeita_teto_de_detalhes(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_reserva_livros": 2})
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 2}, dias=2)
+    _hist(db, eixo="autoconhecimento", autores={"Epictetus": 2}, dias=1)
+    falsos.livros = [Livro(id=i, title=f"Livro {i}") for i in range(20)]
+    falsos.detalhes = {i: Livro(id=i, title=f"Livro {i}", authors=["Epictetus"]) for i in range(20)}
+    r = _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert len(falsos.detalhes_pedidos) == 6  # 3 * reserva_livros
+    # passado o teto, o livro entra sem autores em vez de ser pulado
+    assert [x["titulo"] for x in r["reserva"]] == ["Livro 6", "Livro 7"]
+    assert r["reserva"][0]["autores"] == []
+
+
+def test_reserva_detalhe_que_falha_nao_pula_o_livro(db, settings, falsos):
+    falsos.livros = [Livro(id=1, title="Livro 1")]
+    r = _plano(db, settings, falsos, verificar=False).estado_variedade()  # `detalhes` vazio: KeyError
+    assert [x["titulo"] for x in r["reserva"]] == ["Livro 1"] and r["reserva"][0]["autores"] == []
+
+
+def test_estado_variedade_acervo_fora_do_ar(db, settings, falsos):
+    falsos.livros_erro = AcervoIndisponivel("fora")
+    with pytest.raises(RecusaRegra) as e:
+        _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert e.value.codigo == "acervo_indisponivel"
+
+
+def test_estado_variedade_fica_abaixo_do_limite_de_bytes(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_reserva_livros": 100})
+    falsos.livros = [Livro(id=i, title="T" * 200, languages=["en", "de", "fr", "la"],
+                           subjects=["S" * 90] * 5) for i in range(100)]
+    r = _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert 0 < len(r["reserva"]) < 100
+    assert len(json.dumps(r, ensure_ascii=False)) <= 7000

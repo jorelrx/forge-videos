@@ -317,7 +317,10 @@ def _mensagens(
     return [sistema, HumanMessage(texto)]
 
 
-CAUSAS_DA_FALTA_DE_VIDEO = frozenset({"acervo_indisponivel", "tema_nao_verificado"})
+CAUSAS_DA_FALTA_DE_VIDEO = frozenset({
+    "acervo_indisponivel", "tema_nao_verificado", "eixo_repetido", "autor_repetido", "tema_parecido",
+    "familia_repetida", "limite_julgamentos",
+})
 
 
 def _causa_da_falta_de_video(repo: MenteRepository, canal: str, sessao_id: str) -> str:

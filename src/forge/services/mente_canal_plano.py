@@ -379,6 +379,85 @@ class PlanoMente:
             return historico
         return self._historico()
 
+    def _uso_dos_livros(self, historico: list[ItemHistorico]) -> dict[int, datetime]:
+        """`book_id` -> data do longo mais recente que o citou (`video/citacoes.json` do histórico)."""
+        runs_dir = Path(self.settings.studio_runs_dir)
+        uso: dict[int, datetime] = {}
+        for item in historico:
+            if item.run_id is None:
+                continue
+            caminho = runs_dir / item.run_id / "video" / "citacoes.json"
+            if not caminho.is_file():
+                continue
+            try:
+                entradas = json.loads(caminho.read_text(encoding="utf-8"))
+                if not isinstance(entradas, list):
+                    raise ValueError("citacoes.json não é lista")
+            except (OSError, ValueError) as erro:
+                log.warning("mente_canal_historico_ilegivel", chave=item.chave, motivo=f"citacoes: {erro}")
+                continue
+            for entrada in entradas:
+                livro = entrada.get("book_id") if isinstance(entrada, dict) else None
+                if isinstance(livro, int) and not isinstance(livro, bool):
+                    if livro not in uso or item.quando > uso[livro]:
+                        uso[livro] = item.quando
+        return uso
+
+    def _reserva(self, historico: list[ItemHistorico], travados: frozenset[str], base: dict) -> list[dict]:
+        """Livros para a pauta de reserva: os nunca usados primeiro, depois o uso mais antigo."""
+        try:
+            livros = self.executores.livros_acervo()
+        except AcervoIndisponivel as erro:
+            raise RecusaRegra("acervo_indisponivel", f"O acervo não respondeu: {erro}") from None
+        uso = self._uso_dos_livros(historico)
+        # sorted é estável: entre os nunca usados fica a ordem do catálogo.
+        candidatos = sorted(livros[:_LIVROS_MAX], key=lambda lv: (lv.id in uso, uso.get(lv.id) or datetime.min.replace(tzinfo=UTC)))
+        quantos = self.settings.mente_canal_reserva_livros
+        detalhes_restantes = 3 * quantos
+        reserva: list[dict] = []
+        for livro in candidatos:
+            if len(reserva) >= quantos:
+                break
+            autores = livro.authors
+            if self.executores.detalhe_livro is not None and detalhes_restantes > 0:
+                detalhes_restantes -= 1
+                try:
+                    autores = self.executores.detalhe_livro(livro.id).authors
+                except Exception as erro:  # noqa: BLE001 - sem detalhe o livro segue, com autores vazios
+                    log.warning("mente_canal_detalhe_livro_falhou", canal=self.canal, livro=livro.id,
+                                tipo_erro=type(erro).__name__)
+                    autores = []
+            if travados & set(autores):
+                continue
+            usado = uso.get(livro.id)
+            entrada = {
+                "titulo": livro.title[:80], "autores": [a[:60] for a in autores[:2]],
+                "idiomas": livro.languages[:3], "assuntos": [a[:30] for a in livro.subjects[:3]],
+                "usado_em": usado.isoformat() if usado is not None else None,
+            }
+            if len(json.dumps({**base, "reserva": [*reserva, entrada]}, ensure_ascii=False)) > _CATALOGO_BYTES:
+                break
+            reserva.append(entrada)
+        return reserva
+
+    def estado_variedade(self) -> dict:
+        """O que o rodízio trava agora e os livros do acervo para uma pauta de reserva."""
+        historico = self._historico_rotulado()
+        travas = self._travas(historico)
+        janela = self.settings.mente_canal_janela_familia
+        base = {
+            "eixos_travados": sorted(travas.eixos_travados),
+            "eixos_livres": [e for e in get_args(EixoPauta) if e not in travas.eixos_travados],
+            "autores_travados": sorted(travas.autores_travados),
+            "familias_recentes": list(travas.familias_recentes),
+            "ultimos": [
+                {"tema": i.tema[:120], "eixo": i.eixo, "familia": i.familia,
+                 "autores": sorted(autores_principais(i.autores))}
+                for i in historico[:janela]
+            ],
+        }
+        return {**base, "reserva": self._reserva(historico, travas.autores_travados, base)}
+
     def _julgar_novidade(self, e: VerificarTema, historico: list[ItemHistorico]) -> VereditoNovidade | None:
         """Até 2 tentativas, dentro do teto da execução; `None` quando não julgou (falha ou sem juiz)."""
         julgar = self.executores.julgar_novidade

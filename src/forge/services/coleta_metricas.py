@@ -25,10 +25,12 @@ from forge.repositories.connection import Database
 from forge.repositories.metricas_video import MetricasVideoRepository
 from forge.services.insights_canal import FUSO
 from forge.services.mente_canal_experimentos import _FATAIS
+from forge.services.reporting_api import ingerir_alcance
 from forge.services.youtube import YouTubeError
 
 if TYPE_CHECKING:
     from forge.services.catalogo_canal import ContextoCanal
+    from forge.services.reporting_api import ReportingApi
 
 log = get_logger(__name__)
 
@@ -119,6 +121,7 @@ def coletar(
     agora: Callable[[], datetime] = lambda: datetime.now(UTC),
     relogio: Callable[[], float] = time.monotonic,
     parar: Callable[[], bool] | None = None,
+    alcance: ReportingApi | None = None,
 ) -> dict:
     inicio_relogio = relogio()
     instante = agora()
@@ -177,7 +180,18 @@ def coletar(
             resultado["falhas"] += 1
             _ir_para_o_fim_da_fila(db, repo, canal, item["video_id"], instante)
     resultado["pendentes"] = len(fila) - feitos
+    if alcance is not None:
+        resultado["alcance"] = _ingerir_alcance(db, canal, alcance, instante)
     return resultado
+
+
+def _ingerir_alcance(db, canal, alcance, instante) -> dict:
+    """Impressões e CTR no fim da coleta; nada do Reporting API derruba o que já foi coletado."""
+    try:
+        return ingerir_alcance(db, canal, alcance, instante)
+    except Exception as erro:  # noqa: BLE001 - a ingestão já traduz o esperado em estado
+        log.warning("reporting_alcance_falhou", canal=canal, estado="erro", tipo_erro=type(erro).__name__)
+        return {"estado": "erro", "relatorios": 0, "linhas": 0}
 
 
 def _ordenar(fila: list, teto: int) -> list:

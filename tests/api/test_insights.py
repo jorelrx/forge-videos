@@ -290,7 +290,7 @@ def test_coleta_das_telas_completa_formatos_antes(client, services, fonte, monke
     monkeypatch.setattr("forge.services.mente_canal_experimentos.fonte_real", lambda ctx: origem)
     vistos = []
 
-    def coletar(db, settings, canal, f):
+    def coletar(db, settings, canal, f, **_kw):
         with db.connection() as conn:
             vistos.append(conn.execute("SELECT formato, duracao_s FROM mente_canal_formatos_video "
                                        "WHERE video_id='a'").fetchone())

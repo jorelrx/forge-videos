@@ -400,3 +400,49 @@ def test_jovens_nao_tomam_o_teto_inteiro(db, tmp_path):
         coletar(db, settings, C, fonte, agora=lambda h=hora: AGORA + timedelta(hours=h))
         velhos |= {c["video"] for c in fonte.de("day") if c["video"].startswith("v")}
     assert velhos == {f"v{i:02d}" for i in range(40)}
+
+
+def _api_alcance(csv_texto: str):
+    from forge.services.reporting_api import TIPO_ALCANCE, ReportingApi
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/jobs":
+            return httpx.Response(200, json={"jobs": [{"id": "j", "reportTypeId": TIPO_ALCANCE, "createTime": "t"}]})
+        if request.url.path.endswith("/reports"):
+            return httpx.Response(200, json={"reports": [{
+                "id": "r1", "createTime": "2026-12-04T09:00:00Z", "startTime": "2026-12-03T08:00:00Z",
+                "downloadUrl": "https://youtubereporting.googleapis.com/v1/media/r1"}]})
+        return httpx.Response(200, text=csv_texto)
+
+    return ReportingApi(lambda: "tok", client=httpx.Client(transport=httpx.MockTransport(responder)))
+
+
+def test_coleta_ingere_o_alcance_no_fim(db, settings):
+    with db.transaction() as conn:
+        conn.execute("INSERT INTO catalogo_canal (canal_id, video_id, titulo, publicado_em) VALUES (?,?,?,?)",
+                     (C, "v1", "v1", _pub(10)))
+    csv_texto = ("date,channel_id,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr\n"
+                 f"20261203,{C},v1,40,0.05\n")
+    fonte = FakeAnalytics([_item("v1", 10)])
+    r = coletar(db, settings, C, fonte, agora=lambda: AGORA, alcance=_api_alcance(csv_texto))
+    assert r["videos"] == 1
+    assert r["alcance"] == {"estado": "ok", "relatorios": 1, "linhas": 1}
+    dias = {d["dia"]: d for d in MetricasVideoRepository(db).dias(C, "v1")}
+    assert dias["2026-12-03"]["impressoes"] == 40 and dias["2026-12-03"]["views"] is None
+    assert dias["2026-12-02"]["views"] == 0  # o que o Analytics gravou segue igual
+
+
+def test_falha_inesperada_do_alcance_nao_derruba_a_coleta(db, settings, monkeypatch):
+    import forge.services.coleta_metricas as modulo
+
+    def explode(*_a, **_k):
+        raise RuntimeError("boom")
+    monkeypatch.setattr(modulo, "ingerir_alcance", explode)
+    r = coletar(db, settings, C, FakeAnalytics([_item("v1", 10)]), agora=lambda: AGORA,
+                alcance=_api_alcance(""))
+    assert r["videos"] == 1 and r["alcance"]["estado"] == "erro"
+
+
+def test_sem_alcance_a_coleta_nao_traz_a_chave(db, settings):
+    r = coletar(db, settings, C, FakeAnalytics([_item("v1", 10)]), agora=lambda: AGORA)
+    assert "alcance" not in r

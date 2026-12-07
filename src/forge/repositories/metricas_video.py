@@ -38,6 +38,42 @@ class MetricasVideoRepository:
                 (canal_id, video_id, valores["dia"], *(valores.get(c) for c in analytics), lido),
             )
 
+    def gravar_alcance(
+        self, conn: sqlite3.Connection, canal_id: str, linhas: list[dict], lido_em: datetime
+    ) -> None:
+        """Impressões e CTR do Reporting API por dia. Só toca as duas colunas: um dia que o Analytics
+        ainda não leu nasce com o resto nulo, e a coleta do Analytics o completa depois (`COALESCE`)."""
+        lido = instante(lido_em)
+        for linha in linhas:
+            conn.execute(
+                "INSERT INTO metricas_video_dia (canal_id, video_id, dia, impressoes, ctr, lido_em)"
+                " VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(canal_id, video_id, dia) DO UPDATE SET"
+                " impressoes=excluded.impressoes, ctr=excluded.ctr",
+                (canal_id, linha["video_id"], linha["dia"], linha["impressoes"], linha["ctr"], lido),
+            )
+
+    def job_alcance(self, canal_id: str) -> dict | None:
+        with self.db.connection() as conn:
+            linha = conn.execute("SELECT * FROM reporting_jobs WHERE canal_id=?", (canal_id,)).fetchone()
+        return dict(linha) if linha else None
+
+    def gravar_job_alcance(
+        self, conn: sqlite3.Connection, canal_id: str, job_id: str, tipo: str, criado_em: str
+    ) -> None:
+        conn.execute(
+            "INSERT INTO reporting_jobs (canal_id, job_id, tipo, criado_em) VALUES (?, ?, ?, ?)"
+            " ON CONFLICT(canal_id) DO UPDATE SET job_id=excluded.job_id, tipo=excluded.tipo,"
+            " criado_em=excluded.criado_em, ultimo_relatorio=NULL",
+            (canal_id, job_id, tipo, criado_em),
+        )
+
+    def marcar_relatorio(self, conn: sqlite3.Connection, canal_id: str, criado_em: str) -> None:
+        conn.execute("UPDATE reporting_jobs SET ultimo_relatorio=? WHERE canal_id=?", (criado_em, canal_id))
+
+    def esquecer_job_alcance(self, canal_id: str) -> None:
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute("DELETE FROM reporting_jobs WHERE canal_id=?", (canal_id,))
+
     def gravar_retencao(
         self, conn: sqlite3.Connection, canal_id: str, video_id: str, pontos: list[dict], lido_em: datetime
     ) -> None:

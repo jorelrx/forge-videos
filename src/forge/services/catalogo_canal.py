@@ -9,6 +9,7 @@ from forge.repositories.catalogo_canal import confirmar
 from forge.repositories.observacoes_canal import consultar_cache, leitura
 from forge.services import insights_canal
 from forge.services.youtube import YouTubeAuthError, YouTubeClient, YouTubeError
+from forge.services.reporting_api import ReportingApi
 from forge.services.youtube_analytics import YouTubeAnalytics
 from forge.services.youtube_auth import credenciais_google
 
@@ -45,6 +46,7 @@ class ContextoCanal:
         self.escopos = set(row["escopos"].split())
         credencial = row["credencial"]
         self.conectado = bool(credencial and Path(credencial).is_file())
+        self.alcance = None  # Reporting API; clientes injetados (testes) não o ganham, ele iria à rede
         if self.conectado:
             cred = credenciais_google(Path(credencial), settings)
             try:
@@ -57,6 +59,7 @@ class ContextoCanal:
             else:
                 self.youtube = YouTubeClient(cred.access_token)
                 self.analytics = YouTubeAnalytics(cred.access_token)
+                self.alcance = ReportingApi(cred.access_token)
 
     def pode_ler(self):
         return self.conectado and bool(self.escopos & {LEITURA, PREFIXO+"youtube.force-ssl", PREFIXO+"youtube"})
@@ -80,7 +83,7 @@ class ContextoCanal:
         from forge.services.coleta_metricas import coletar, fonte_real  # evita o ciclo de importação
         def rodar():
             self._completar_formatos()
-            return coletar(self.db, self.settings, self.canal, fonte_real(self))
+            return coletar(self.db, self.settings, self.canal, fonte_real(self), alcance=self.alcance)
 
         estado, data, _ = leitura(
             self.db, self.canal, "metricas", [sorted(self.escopos)], rodar, self.agendar,

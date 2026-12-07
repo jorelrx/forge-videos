@@ -345,3 +345,13 @@ Cópia do banco de produção (backup somente leitura) e cópia do token, com `a
 - Formatos: 57 depois de "Atualizar números"; 17 de 87 janelas já com as métricas novas depois de uma chamada (teto 20).
 - Cota: só leitura no Analytics (cerca de 150 consultas, incluindo as diretas de conferência) e cerca de 2 unidades da Data API (`videos.list` dos formatos). Nada foi escrito no YouTube.
 - Não conferido: comparação contra a tela do YouTube Studio (feita contra a consulta direta) e leitor de tela (o painel não mudou).
+
+### Tarefa 7 (2026-12-07)
+
+Feita depois do primeiro relatório. Em 2026-12-07 o job `a94d1790-31aa-40df-87d8-3463fea62453` já tinha 31 relatórios diários (2026-11-05 a 2026-12-05): o Google preencheu os 30 dias anteriores à criação, e cada arquivo sai 1 a 2 dias depois do dia que cobre. O cabeçalho real é `date,channel_id,video_id,video_thumbnail_impressions,video_thumbnail_impressions_ctr` (não `impressions`/`impressions_ctr`, como a documentação sugeria); o dia vem `AAAAMMDD`, o CTR é fração de 0 a 1, uma linha por vídeo e dia, e vídeo sem impressão não aparece. O escopo `yt-analytics.readonly` basta.
+
+- `src/forge/services/reporting_api.py`: `ReportingApi` (tipos, jobs, criar job, relatórios com `createdAfter` e paginação, download), `garantir_job` e `ingerir_alcance`, como no brief, com as colunas medidas.
+- `coletar` ganhou `alcance=`; só a coleta das telas (`ContextoCanal.metricas`) o passa. `atualizar_placar` da Mente não ingere.
+- Decisões: dia sem linha no relatório fica nulo (não se gravam zeros para todo vídeo do catálogo); dia repetido no mesmo arquivo soma e pondera o CTR; valor inválido recusa o arquivo inteiro; job apagado na conta (404) é esquecido para a próxima coleta.
+- Ao vivo, numa cópia do banco de produção com cópia do token: o job existente foi reaproveitado, 31 relatórios e 221 linhas gravadas (4 linhas de 3 vídeos fora do catálogo ignoradas), 10.195 impressões; a segunda rodada não baixou nada; o histórico da página do vídeo saiu idêntico antes e depois em 45 vídeos e três períodos. Cópias apagadas.
+- Pendente: nenhuma tela nem ferramenta mostra impressões e CTR ainda.

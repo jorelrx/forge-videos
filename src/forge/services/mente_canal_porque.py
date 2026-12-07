@@ -215,6 +215,32 @@ def _acervo(verificacao: dict | None) -> dict | None:
     }
 
 
+def _acervo_da_indicacao(verificacao: dict | None) -> dict | None:
+    """A verificação gravada na indicação, quando a sessão que gerou não verificou o tema."""
+    if not isinstance(verificacao, dict):
+        return None
+    passagens = [p for p in verificacao.get("passagens") or [] if isinstance(p, dict)]
+    livros = [str(l["titulo"]) for l in verificacao.get("livros") or [] if isinstance(l, dict) and l.get("titulo")]
+    return {
+        "consultas": [str(c) for c in verificacao.get("consultas") or []],
+        "sustentado": True, "recebidas": None, "aprovadas": len(passagens), "livros": livros,
+        "passagens": [{"path": p.get("path"), "trecho": str(p.get("text") or "")[:_TRECHO]}
+                      for p in passagens[:_MAX_PASSAGENS]],
+    }
+
+
+def _indicacao(db: Database, runs_dir: Path, canal: str, bruto: Any) -> tuple[dict | None, dict | None]:
+    """O item da tela e a linha crua da indicação do snapshot; `(None, None)` sem id ou sem a linha."""
+    if not isinstance(bruto, dict) or not isinstance(bruto.get("indicacao_id"), str):
+        return None, None
+    from forge.repositories.mente_canal_indicacoes import IndicacoesRepository
+    from forge.services.mente_canal_indicacoes import indicacoes_para_tela  # tardio: importa deste módulo
+    linha = IndicacoesRepository(db).obter(canal, bruto["indicacao_id"])
+    if linha is None:
+        return None, None
+    return indicacoes_para_tela(db, runs_dir, canal, [linha], trava=None)[0], linha
+
+
 def _licoes(db: Database, canal: str, ids: object) -> list[dict]:
     validos = [i for i in ids if isinstance(i, int) and not isinstance(i, bool)] if isinstance(ids, list) else []
     if not validos:
@@ -343,6 +369,13 @@ def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) ->
                             ), None)
     if verificacao is not None:
         verificacao = {"entrada": _dict(verificacao["entrada"]), "saida": _dict(verificacao["saida"])}
+    indicacao, linha_indicacao = _indicacao(db, runs_dir, canal, snapshot.get("variedade")) if not derivado else (None, None)
+    acervo = _acervo(verificacao)
+    if acervo is None and linha_indicacao is not None:
+        acervo = _acervo_da_indicacao(linha_indicacao.get("verificacao"))
+    ids_licoes = entrada.get("licoes") if isinstance(entrada.get("licoes"), list) else []
+    if linha_indicacao is not None:
+        ids_licoes = [*ids_licoes, *_dict(linha_indicacao.get("evidencia")).get("licoes", [])]
     pesquisas = [r for r in (_resumo_demanda(_dict(p["saida"]), _dict(p["entrada"]))
                              for p in antes if p["ferramenta"] == "pesquisar_demanda" and p["estado"] == "ok")
                  if r is not None] if not derivado else []
@@ -362,10 +395,11 @@ def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) ->
                     "pedido": pedido} if sessao else None),
         "pauta": pauta,
         "justificativa": justificativa if isinstance(justificativa, str) and justificativa.strip() else None,
-        "licoes": _licoes(db, canal, entrada.get("licoes")),
+        "licoes": _licoes(db, canal, ids_licoes),
         "fluxo": _fluxo_da_run(db, canal, snapshot),
-        "acervo": _acervo(verificacao),
+        "acervo": acervo,
         "variedade": _variedade(snapshot.get("variedade")),
+        "indicacao": indicacao,
         "demanda": demanda,
         "sinais": _sinais(antes),
         "tese": {"texto": tese_texto, "eixo": eixo} if tese_texto else None,

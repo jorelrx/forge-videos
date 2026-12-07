@@ -167,3 +167,43 @@ describe("MentePorque", () => {
     expect(onFechar).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("MentePorque: indicação", () => {
+  const IND = {
+    id: "i1", estado: "usada", origem: "estudo", agente: "estudos", tema: "T", titulo: "T", promessa: "P",
+    eixo: "ciencia", familia: "disputas", autores_principais: ["Newton"], livros: ["Principia"],
+    verificada_em: "2026-12-03T12:00:00+00:00", criada_em: "2026-12-02T12:00:00+00:00",
+    novidade: { julgada: true, motivo: "Assunto novo.", julgada_em: "2026-12-03T12:00:00+00:00", mesmo_assunto_de_titulo: null },
+    evidencia: {
+      licoes: [{ id: 3, texto: "Regra da lição" }], videos: [{ video_id: "abcdefghijk", titulo: "Vídeo estudado X" }],
+      dado_canal: { video_id: "zzzzzzzzzzz", medida: "views", periodo: "D+7", amostra: 12, video_titulo: "Meu vídeo" },
+      ideia_board: "Ideia guardada", demanda: { total_sugestoes: 4 }, pedido: null,
+    },
+  };
+
+  it("mostra quem indicou e a evidência com link", async () => {
+    montar({ ...COMPLETO, indicacao: IND });
+    expect(await screen.findByRole("heading", { name: "Indicação" })).not.toBeNull();
+    expect(screen.getByText(/Indicada por Estudos \(Estudos\) em/)).not.toBeNull();
+    expect(screen.getByText("Regra da lição")).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Vídeo estudado X" }).getAttribute("href")).toBe("https://www.youtube.com/watch?v=abcdefghijk");
+    expect(screen.getByRole("link", { name: "Meu vídeo" }).getAttribute("href")).toBe("/canais/UC1/videos/zzzzzzzzzzz");
+    expect(screen.getByText(/views · D\+7 · n=12/)).not.toBeNull();
+    expect(screen.getByText(/Ideia do Board: Ideia guardada/)).not.toBeNull();
+    expect(screen.getByText(/4 sugestões do YouTube/)).not.toBeNull();
+    expect(screen.getByText(/: Principia · autores principais: Newton/)).not.toBeNull();
+    expect(screen.getByText(/Juiz: julgada · família disputas/)).not.toBeNull();
+  });
+
+  it("run sem indicação não mostra o passo", async () => {
+    montar({ ...COMPLETO, indicacao: null });
+    await screen.findByRole("heading", { name: "2. Por que este tema" });
+    expect(screen.queryByRole("heading", { name: "Indicação" })).toBeNull();
+  });
+
+  it("indicação não julgada diz que o juiz falhou", async () => {
+    montar({ ...COMPLETO, indicacao: { ...IND, novidade: { ...IND.novidade, julgada: false, motivo: null, julgada_em: null } } });
+    await screen.findByRole("heading", { name: "Indicação" });
+    expect(screen.getByText("Indicação não julgada: o juiz falhou")).not.toBeNull();
+  });
+});

@@ -6,7 +6,9 @@ import { ApiError } from "../lib/api";
 import { numeroCompacto } from "../lib/graficos";
 import { ROTULO_CURTO_METRICA } from "../lib/fluxos";
 import { rotuloEstadoFluxo, urlRunPlano } from "../lib/mente-plano";
-import { fontesPorque, fraseTravas, ROTULO_ORIGEM_TEMA, type FontesPorque, type PorqueVideo, type ResumoDemanda } from "../lib/mente-porque";
+import { fontesPorque, fraseTravas, ROTULO_ORIGEM_TEMA, type FontesPorque, type PorqueIndicacao, type PorqueVideo, type ResumoDemanda } from "../lib/mente-porque";
+import { ROTULO_AGENTE } from "../lib/mente-agentes";
+import type { Agente } from "../lib/mente";
 import { useReferencias } from "./use-referencias";
 import { TextoMente } from "./texto-mente";
 import { IconClose } from "./icons";
@@ -87,6 +89,10 @@ export function MentePorque({ canal, runId, fontes = fontesPorque, onFechar, onA
             : !dados.sessao?.pedido && <p className="mente-porque-vazio">Nenhum sinal gravado.</p>}
         </Passo>
 
+        {dados.indicacao && <Passo titulo="Indicação">
+          <BlocoIndicacao ind={dados.indicacao} canal={canal} comRefs={comRefs}/>
+        </Passo>}
+
         {dados.formato === "short" && dados.short ? <Passo titulo="2. A proposta de Short">
           {dados.short.gancho && <p><strong>Gancho:</strong> {dados.short.gancho}</p>}
           {dados.short.ideia && <p><strong>Ideia:</strong> {dados.short.ideia}</p>}
@@ -156,6 +162,43 @@ export function MentePorque({ canal, runId, fontes = fontesPorque, onFechar, onA
       </div>
     </>}
   </aside>;
+}
+
+const dia = (iso: string | null): string => {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? "" : d.toLocaleDateString("pt-BR");
+};
+
+function BlocoIndicacao({ ind, canal, comRefs }: { ind: PorqueIndicacao; canal: string; comRefs: (t: string) => React.ReactNode }) {
+  const agente = ind.agente ? (ROTULO_AGENTE[ind.agente as Agente] ?? ind.agente) : "a Mente";
+  const origem = ROTULO_ORIGEM_TEMA[ind.origem] ?? ind.origem;
+  const e = ind.evidencia;
+  const d = e.dado_canal;
+  const medida = d ? `${d.medida} · ${d.periodo} · n=${d.amostra}` : "";
+  const n = ind.novidade;
+  const semEvidencia = e.licoes.length === 0 && e.videos.length === 0 && !d && !e.ideia_board && !e.demanda && !e.pedido;
+  return <>
+    <p>Indicada por {agente} ({origem}) em {dia(ind.criada_em)}</p>
+    <h4>Evidência</h4>
+    {semEvidencia ? <p className="mente-porque-vazio">Sem evidência gravada.</p> : <ul>
+      {e.licoes.map((l) => <li key={`l${l.id}`}>Lição: {comRefs(l.texto)}</li>)}
+      {e.videos.map((v) => <li key={`v${v.video_id}`}>Vídeo estudado:{" "}
+        <a href={`https://www.youtube.com/watch?v=${encodeURIComponent(v.video_id)}`} target="_blank" rel="noreferrer">{v.titulo}</a></li>)}
+      {d && <li>Dado do canal:{" "}
+        {d.video_id ? <Link href={`/canais/${encodeURIComponent(canal)}/videos/${encodeURIComponent(d.video_id)}`}>{d.video_titulo || d.video_id}</Link> : null}
+        {d.video_id ? " " : ""}({medida})</li>}
+      {e.ideia_board && <li>Ideia do Board: {e.ideia_board}</li>}
+      {e.pedido && <li>Pedido: {comRefs(e.pedido)}</li>}
+      {e.demanda && <li>Demanda hoje: {e.demanda.total_sugestoes == null ? "sem total gravado"
+        : `${e.demanda.total_sugestoes} ${e.demanda.total_sugestoes === 1 ? "sugestão" : "sugestões"} do YouTube`}</li>}
+    </ul>}
+    {ind.verificada_em && <p>Verificada em {dia(ind.verificada_em)}
+      {ind.livros.length > 0 ? `: ${ind.livros.join(", ")}` : ""}
+      {ind.autores_principais.length > 0 ? ` · autores principais: ${ind.autores_principais.join(", ")}` : ""}</p>}
+    {n.julgada ? <p>Juiz: julgada{ind.familia ? ` · família ${ind.familia}` : ""}{n.julgada_em ? ` · ${dia(n.julgada_em)}` : ""}
+      {n.motivo ? ` · ${n.motivo}` : ""}</p> : <p>Indicação não julgada: o juiz falhou</p>}
+  </>;
 }
 
 const rotuloMetrica = (m: string): string => (ROTULO_CURTO_METRICA as Record<string, string>)[m] ?? m;

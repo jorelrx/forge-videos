@@ -62,6 +62,17 @@ def test_porque_200_traz_pauta(client, services):
     assert r.json()["pauta"]["tema"] == "Tema X"
 
 
+def test_porque_traz_a_indicacao(client, services):
+    from forge.repositories.mente_canal import MenteRepository
+    sid = MenteRepository(services.commands.db).abrir_sessao(CANAL, "ciclo_diario", None, "m")
+    with services.commands.db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema="t", tese=None, priority=50, workflow_version=1, git_commit="x", canal_id=CANAL,
+            config_snapshot={"mente_canal": {"sessao_id": sid}, "pauta_aprovada": {"tema": "Tema X"}})
+    r = client.get(f"{BASE}/execucoes/{run.id}/porque")
+    assert "indicacao" in r.json() and r.json()["indicacao"] is None
+
+
 def test_porque_run_do_criador_404(client, services):
     run_id = _run(services)
     r = client.get(f"{BASE}/execucoes/{run_id}/porque")

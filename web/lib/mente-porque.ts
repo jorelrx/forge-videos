@@ -72,6 +72,32 @@ export function fraseTravas(t: PorqueTravas): string {
   return partes.join("; ") || "nenhuma";
 }
 
+/** A indicação de pauta que gerou o vídeo, como `indicacoes_para_tela` a devolve (sem trava). */
+export interface PorqueIndicacao {
+  id: string;
+  estado: string;
+  origem: string;
+  agente: string | null;
+  tema: string;
+  titulo: string;
+  promessa: string;
+  eixo: string | null;
+  familia: string | null;
+  autores_principais: string[];
+  livros: string[];
+  verificada_em: string | null;
+  novidade: { julgada: boolean | null; motivo: string | null; julgada_em: string | null; mesmo_assunto_de_titulo: string | null };
+  evidencia: {
+    licoes: { id: number; texto: string }[];
+    videos: { video_id: string; titulo: string }[];
+    dado_canal: { video_id: string | null; medida: string; periodo: string; amostra: number; valor?: string; video_titulo?: string | null } | null;
+    ideia_board: string | null;
+    demanda: { total_sugestoes: number | null } | null;
+    pedido: string | null;
+  };
+  criada_em: string;
+}
+
 export const ROTULO_ORIGEM_TEMA: Record<string, string> = {
   estudo: "Estudos",
   analise: "Análise do canal",
@@ -91,6 +117,7 @@ export interface PorqueVideo {
   acervo: PorqueAcervo | null;
   demanda: PorqueDemanda | null;
   variedade: PorqueVariedade | null;
+  indicacao?: PorqueIndicacao | null;
   sinais: string[];
   tese: { texto: string; eixo: string | null } | null;
   short: {

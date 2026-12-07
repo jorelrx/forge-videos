@@ -391,3 +391,47 @@ def test_toda_ferramenta_da_mente_tem_rotulo_ou_e_acao():
     assert len(nomes) > 30
     for nome in nomes:
         assert (nome in ROTULO_SINAL) != (nome in _NAO_SINAL), nome
+
+
+def _indicacao(db, **extra):
+    from datetime import UTC, datetime
+    from forge.repositories.mente_canal_indicacoes import IndicacoesRepository
+    with db.transaction(immediate=True) as conn:
+        conn.execute("INSERT INTO mente_canal_licoes (canal_id, regra, amostra, confianca, videos_json, criada_em) "
+                     "VALUES (?, 'Regra da lição', 3, 'media', '[]', '2026-12-01T00:00:00+00:00')", (C,))
+        licao = conn.execute("SELECT MAX(id) FROM mente_canal_licoes").fetchone()[0]
+    return IndicacoesRepository(db).criar(
+        C, origem="estudo", tema="Tema indicado", titulo="T", promessa="P", evidencia={"licoes": [licao]},
+        verificacao={"consultas": ["q1"], "livros": [{"book_id": 1, "titulo": "Livro Indicado"}],
+                     "autores": {}, "autores_principais": ["Newton"],
+                     "passagens": [{"path": "l/1", "book_id": 1, "book_title": "Livro Indicado", "text": "Texto"}],
+                     "verificada_em": "2026-12-03T00:00:00+00:00"},
+        novidade={"julgada": True, "motivo": "novo", "mesmo_assunto_de": None, "julgada_em": "2026-12-03T00:00:00+00:00"},
+        eixo="ciencia", familia="disputas", sessao_id=None, agente="estudos",
+        agora=datetime(2026, 12, 3, tzinfo=UTC), **extra), licao
+
+
+def test_porque_mostra_a_indicacao_feita_em_outra_sessao(db, runs_dir):
+    ind, licao = _indicacao(db)
+    sid = _sessao(db, "produtor")
+    run = _run(db, snapshot=_snap(sid, variedade={"origem": "estudo", "indicacao_id": ind}))
+    _passo(db, sid, "gerar_video", {"justificativa": "J", "licoes": []}, {"run_id": run})
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["indicacao"]["origem"] == "estudo" and p["indicacao"]["agente"] == "estudos"
+    assert p["indicacao"]["evidencia"]["licoes"][0]["texto"] == "Regra da lição"
+    assert p["acervo"]["livros"] == ["Livro Indicado"] and p["acervo"]["sustentado"] is True
+    assert p["acervo"]["passagens"] == [{"path": "l/1", "trecho": "Texto"}]
+    assert p["licoes"] == [{"id": licao, "texto": "Regra da lição"}]
+
+
+def test_porque_de_run_sem_indicacao_fica_como_antes(db, runs_dir):
+    sid = _sessao(db)
+    run = _run(db, snapshot=_snap(sid, variedade={"origem": "estudo"}))
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["indicacao"] is None and p["acervo"] is None and p["licoes"] == []
+
+
+def test_porque_com_indicacao_inexistente_fica_sem_indicacao(db, runs_dir):
+    sid = _sessao(db)
+    run = _run(db, snapshot=_snap(sid, variedade={"indicacao_id": "nao-existe"}))
+    assert porque_da_execucao(db, runs_dir, C, run)["indicacao"] is None

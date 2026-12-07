@@ -151,12 +151,14 @@ def test_migracao_de_versao_antiga_cria_o_diario(db):
         conn.execute("DROP TABLE atividades")
         conn.execute("DROP TABLE atividades_retroativas")
         conn.execute("DROP TABLE producao_runs")
-        for _t in ("metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs"):
+        for _t in ("metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos"):
             conn.execute(f"DROP TABLE {_t}")
         for _c in ("views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):
             conn.execute(f"ALTER TABLE mente_canal_janelas DROP COLUMN {_c}")
         conn.execute("ALTER TABLE mente_canal_fluxo_versoes DROP COLUMN metrica_alvo")
+        for _c in ("provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok"):
+            conn.execute(f"ALTER TABLE mente_canal_sessoes DROP COLUMN {_c}")
         conn.execute("UPDATE schema_version SET version = 16")
     assert migrations.migrate(db) == LATEST_SCHEMA_VERSION
     with db.connection() as conn:

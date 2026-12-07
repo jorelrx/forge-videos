@@ -43,7 +43,7 @@ TABLES = {
     "catalogo_canal", "leituras_canal", "boards_criativos", "aprovacoes_pauta",
     "shorts_lotes", "shorts_propostas",
     "atividades", "atividades_retroativas", "producao_runs",
-    "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs",
+    "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos",
 }
 
 

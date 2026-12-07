@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 20
+LATEST_SCHEMA_VERSION = 21
 
 SCHEMA_SQL = (
     """
@@ -612,6 +612,22 @@ def _upgrade_v19_to_v20(conn: sqlite3.Connection) -> None:
     )
 
 
+def _upgrade_v20_to_v21(conn: sqlite3.Connection) -> None:
+    """Provider e modelo de Produção e Mente escolhidos pela tela; a sessão da Mente guarda o que usou."""
+    conn.execute("""CREATE TABLE configuracao_modelos (
+        escopo TEXT PRIMARY KEY CHECK(escopo IN ('producao','mente')),
+        provider TEXT NOT NULL,
+        modelo TEXT,
+        preco_entrada_usd_mtok REAL CHECK(preco_entrada_usd_mtok IS NULL OR preco_entrada_usd_mtok > 0),
+        preco_saida_usd_mtok REAL CHECK(preco_saida_usd_mtok IS NULL OR preco_saida_usd_mtok > 0),
+        atualizado_por TEXT NOT NULL,
+        atualizado_em TEXT NOT NULL,
+        CHECK((preco_entrada_usd_mtok IS NULL) = (preco_saida_usd_mtok IS NULL)))""")
+    conn.execute("ALTER TABLE mente_canal_sessoes ADD COLUMN provider TEXT")
+    conn.execute("ALTER TABLE mente_canal_sessoes ADD COLUMN preco_entrada_usd_mtok REAL")
+    conn.execute("ALTER TABLE mente_canal_sessoes ADD COLUMN preco_saida_usd_mtok REAL")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -632,6 +648,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     17: _upgrade_v17_to_v18,
     18: _upgrade_v18_to_v19,
     19: _upgrade_v19_to_v20,
+    20: _upgrade_v20_to_v21,
 }
 
 

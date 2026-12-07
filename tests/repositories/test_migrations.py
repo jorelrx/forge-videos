@@ -198,3 +198,14 @@ def test_migrate_v3_preserva_artefato_e_fluxo_sem_atribuir_canal(v1_db):
         assert conn.execute("SELECT nome FROM fluxos_geracao WHERE id='f'").fetchone()[0] == "Nome"
         assert conn.execute("SELECT id FROM runs").fetchone()[0] == "run-1"
         assert conn.execute("SELECT count(*) FROM acesso_canais").fetchone()[0] == 0
+
+
+def test_v21_cria_tabela_e_colunas_da_sessao(v1_db):
+    migrate(v1_db)
+    with v1_db.connection() as conn:
+        tabelas = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        colunas = {r["name"] for r in conn.execute("PRAGMA table_info(mente_canal_sessoes)")}
+        cfg = {r["name"] for r in conn.execute("PRAGMA table_info(configuracao_modelos)")}
+    assert "configuracao_modelos" in tabelas
+    assert {"provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok"} <= colunas
+    assert {"escopo", "provider", "modelo", "atualizado_por", "atualizado_em"} <= cfg

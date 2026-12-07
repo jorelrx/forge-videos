@@ -1205,3 +1205,18 @@ def test_coletor_aberto_que_falha_ao_montar_deixa_a_sessao_sem_ferramentas_abert
                             pausada=False, estudos=estudos)
     assert "estudar_video" in fs
     assert not {"pesquisar_demanda", "buscar_videos", "ler_comentarios"} & set(fs)
+
+
+def test_prompts_dos_ciclos_citam_estado_variedade_e_origem():
+    for nome in (
+        "mente_canal_ciclo_diario",
+        "mente_canal_ciclo_semanal",
+        "mente_canal_ciclo_manual",
+        "mente_canal_pedido_video",
+    ):
+        texto = load_prompt(nome)
+        assert "estado_variedade" in texto, nome
+        assert "origem" in texto, nome
+        assert "reserva_acervo" in texto, nome
+    assert "criador" in load_prompt("mente_canal_pedido_video")
+    assert "estado_variedade" in load_prompt("mente_canal_sistema")

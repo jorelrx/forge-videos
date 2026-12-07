@@ -14,6 +14,8 @@ Olhe também o que está em produção (execuções, publicações agendadas, Bo
 
 Siga o ciclo diário: o contexto traz `decisoes_pendentes`, `recusas_recentes` e `uso_semana`; agende o que já está liberado (fluxo aprovado ou vídeo aprovado pelo criador), dentro da antecedência e dos limites da semana, sem repetir o que o criador recusou.
 
+Este ciclo não cobra o vídeo do dia. Se gerar um vídeo longo mesmo assim, siga as regras do ciclo diário: chame `estado_variedade` antes de escolher a pauta (nada de eixo, autor ou família travados), verifique com `verificar_tema` levando o `eixo`, e passe a `origem` a `gerar_video` (`estudo`, `analise`, `criador` ou `reserva_acervo`, esta quando a pauta sai de um livro da `reserva`). Recusa do código é regra: não tente contorná-la.
+
 ## Como terminar
 
 - Termine chamando `emitir_relatorio` **exatamente uma vez**, com o resumo, os achados (cada um com evidência, confiança e amostra) e as recomendações. Não chame `emitir_relatorio` mais de uma vez nem deixe de chamá-lo.

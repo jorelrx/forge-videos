@@ -37,9 +37,12 @@ function Item({ canal, i, ocupado, aoDescartar }: {
 }) {
   const [confirmando, setConfirmando] = useState(false);
   const [motivo, setMotivo] = useState("");
-  const juiz = i.novidade.julgada
-    ? `Assunto novo${i.novidade.motivo ? `: ${i.novidade.motivo}` : ""}`
-    : i.novidade.mesmo_assunto_de_titulo ? `Mesmo assunto de ${i.novidade.mesmo_assunto_de_titulo}` : "Novidade não julgada";
+  // O mesmo assunto vem antes de `julgada`: a reprovada por tema_parecido também foi julgada.
+  const mesmoAssunto = i.novidade.mesmo_assunto || i.motivo_codigo === "tema_parecido";
+  const juiz = mesmoAssunto
+    ? (i.novidade.mesmo_assunto_de_titulo ? `Mesmo assunto de ${i.novidade.mesmo_assunto_de_titulo}`
+      : "Mesmo assunto de um vídeo do canal")
+    : i.novidade.julgada ? `Assunto novo${i.novidade.motivo ? `: ${i.novidade.motivo}` : ""}` : "Novidade não julgada";
   const nome = i.titulo || i.tema;
   return <li className="mente-indicacao">
     <div className="mente-estudos-canal-cabeca">
@@ -58,10 +61,11 @@ function Item({ canal, i, ocupado, aoDescartar }: {
     </dl>
     <Evidencia canal={canal} i={i}/>
     {i.estado === "aberta" && i.trava && <p className="badge badge-warn">{rotuloTrava(i.trava.codigo)}</p>}
+    {i.estado === "aberta" && i.pedido_em_andamento && <p className="badge badge-neutral">Pedido em andamento</p>}
     {i.estado !== "aberta" && i.motivo_codigo && <p>{rotuloMotivo(i.motivo_codigo)}{i.motivo ? ` — ${i.motivo}` : ""}</p>}
     {i.estado === "descartada" && !i.motivo_codigo && i.motivo && <p>{i.motivo}</p>}
     {i.estado === "usada" && i.run && <a href={urlRunPlano(canal, i.run.id)}>Abrir execução{i.run.titulo ? `: ${i.run.titulo}` : ""}</a>}
-    {i.estado === "aberta" && (confirmando
+    {i.estado === "aberta" && !i.pedido_em_andamento && (confirmando
       ? <div className="mente-indicacao-confirma">
         <label>Motivo (opcional)
           <input type="text" className="input" value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)}/></label>

@@ -7,8 +7,8 @@ import { numeroCompacto } from "../lib/graficos";
 import { ROTULO_CURTO_METRICA } from "../lib/fluxos";
 import { rotuloEstadoFluxo, urlRunPlano } from "../lib/mente-plano";
 import { fontesPorque, fraseTravas, ROTULO_ORIGEM_TEMA, type FontesPorque, type PorqueIndicacao, type PorqueVideo, type ResumoDemanda } from "../lib/mente-porque";
-import { ROTULO_AGENTE } from "../lib/mente-agentes";
-import type { Agente } from "../lib/mente";
+import { rotuloSessao } from "../lib/mente-agentes";
+import type { TipoSessao } from "../lib/mente";
 import { useReferencias } from "./use-referencias";
 import { TextoMente } from "./texto-mente";
 import { IconClose } from "./icons";
@@ -171,15 +171,17 @@ const dia = (iso: string | null): string => {
 };
 
 function BlocoIndicacao({ ind, canal, comRefs }: { ind: PorqueIndicacao; canal: string; comRefs: (t: string) => React.ReactNode }) {
-  const agente = ind.agente ? (ROTULO_AGENTE[ind.agente as Agente] ?? ind.agente) : "a Mente";
+  // O agente gravado é o tipo da sessão que indicou: também `pedido_video` e `conversa`.
+  const agente = ind.agente ? rotuloSessao(ind.agente as TipoSessao) : "a Mente";
   const origem = ROTULO_ORIGEM_TEMA[ind.origem] ?? ind.origem;
+  const quem = origem === agente ? agente : `${agente} (${origem})`;
   const e = ind.evidencia;
   const d = e.dado_canal;
   const medida = d ? `${d.medida} · ${d.periodo} · n=${d.amostra}` : "";
   const n = ind.novidade;
   const semEvidencia = e.licoes.length === 0 && e.videos.length === 0 && !d && !e.ideia_board && !e.demanda && !e.pedido;
   return <>
-    <p>Indicada por {agente} ({origem}) em {dia(ind.criada_em)}</p>
+    <p>Indicada por {quem} em {dia(ind.criada_em)}</p>
     <h4>Evidência</h4>
     {semEvidencia ? <p className="mente-porque-vazio">Sem evidência gravada.</p> : <ul>
       {e.licoes.map((l) => <li key={`l${l.id}`}>Lição: {comRefs(l.texto)}</li>)}

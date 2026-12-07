@@ -184,7 +184,9 @@ describe("MentePorque: indicação", () => {
   it("mostra quem indicou e a evidência com link", async () => {
     montar({ ...COMPLETO, indicacao: IND });
     expect(await screen.findByRole("heading", { name: "Indicação" })).not.toBeNull();
-    expect(screen.getByText(/Indicada por Estudos \(Estudos\) em/)).not.toBeNull();
+    // A origem igual ao agente não se repete entre parênteses.
+    expect(screen.getByText(/^Indicada por Estudos em/)).not.toBeNull();
+    expect(screen.queryByText(/\(Estudos\)/)).toBeNull();
     expect(screen.getByText("Regra da lição")).not.toBeNull();
     expect(screen.getByRole("link", { name: "Vídeo estudado X" }).getAttribute("href")).toBe("https://www.youtube.com/watch?v=abcdefghijk");
     expect(screen.getByRole("link", { name: "Meu vídeo" }).getAttribute("href")).toBe("/canais/UC1/videos/zzzzzzzzzzz");
@@ -193,6 +195,14 @@ describe("MentePorque: indicação", () => {
     expect(screen.getByText(/4 sugestões do YouTube/)).not.toBeNull();
     expect(screen.getByText(/: Principia · autores principais: Newton/)).not.toBeNull();
     expect(screen.getByText(/Juiz: julgada · família disputas/)).not.toBeNull();
+  });
+
+  it("indicação do pedido ou da conversa usa o nome da sessão", async () => {
+    montar({ ...COMPLETO, indicacao: { ...IND, origem: "criador", agente: "pedido_video" } });
+    expect(await screen.findByText(/^Indicada por Pedido de vídeo \(Pedido ou ideia do criador\) em/)).not.toBeNull();
+    cleanup();
+    montar({ ...COMPLETO, indicacao: { ...IND, origem: "criador", agente: "conversa" } });
+    expect(await screen.findByText(/^Indicada por Conversa \(Pedido ou ideia do criador\) em/)).not.toBeNull();
   });
 
   it("run sem indicação não mostra o passo", async () => {

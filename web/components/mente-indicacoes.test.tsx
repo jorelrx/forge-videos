@@ -10,7 +10,8 @@ const ind = (extra: Partial<Indicacao> = {}): Indicacao => ({
   id: "a".repeat(32), estado: "aberta", origem: "estudo", agente: "estudos", tema: "Origem das marés",
   titulo: "Por que o mar sobe", promessa: "p", angulo: "a", eixo: "cosmos", familia: "mecanica",
   autores_principais: ["Kepler"], livros: ["Astronomia Nova"], verificada_em: "2026-12-07T10:00:00+00:00",
-  novidade: { julgada: true, motivo: "ninguém tratou disso", julgada_em: null, mesmo_assunto_de_titulo: null },
+  novidade: { julgada: true, motivo: "ninguém tratou disso", julgada_em: null, mesmo_assunto: false, mesmo_assunto_de_titulo: null },
+  pedido_em_andamento: false,
   evidencia: {
     licoes: [{ id: 3, texto: "Abrir com pergunta" }], videos: [{ video_id: "v1", titulo: "Vídeo estudado" }],
     dado_canal: null, ideia_board: null, demanda: null, pedido: null,
@@ -85,6 +86,31 @@ describe("MenteIndicacoes", () => {
     render(<MenteIndicacoes canal="UC1" fontes={f}/>);
     expect(await screen.findByText(/O acervo não sustentou/)).toBeTruthy();
     expect(screen.getByText(/poucas fontes/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Descartar/ })).toBeNull();
+  });
+
+  it("reprovada pelo mesmo assunto não diz assunto novo", async () => {
+    const nov = { julgada: true, motivo: "repete o vídeo X", julgada_em: null, mesmo_assunto: true };
+    const f = fontes([
+      ind({ id: "1".repeat(32), tema: "Sem título", estado: "reprovada", trava: null, motivo_codigo: "tema_parecido",
+        novidade: { ...nov, mesmo_assunto_de_titulo: null } }),
+      ind({ id: "2".repeat(32), tema: "Com título", estado: "reprovada", trava: null, motivo_codigo: "tema_parecido",
+        novidade: { ...nov, mesmo_assunto_de_titulo: "Vídeo antigo" } }),
+      // Fechada pela gêmea reprovada: o veredicto gravado é antigo, o código diz o mesmo assunto.
+      ind({ id: "3".repeat(32), tema: "Gêmea", estado: "reprovada", trava: null, motivo_codigo: "tema_parecido",
+        novidade: { julgada: true, motivo: "novo", julgada_em: null, mesmo_assunto: false, mesmo_assunto_de_titulo: null } }),
+    ]);
+    render(<MenteIndicacoes canal="UC1" fontes={f}/>);
+    await screen.findByText("Sem título");
+    expect(screen.queryByText(/Assunto novo/)).toBeNull();
+    expect(screen.getAllByText("Mesmo assunto de um vídeo do canal", { selector: "dd" })).toHaveLength(2);
+    expect(screen.getByText("Mesmo assunto de Vídeo antigo")).toBeTruthy();
+  });
+
+  it("pedido em andamento aparece rotulado e sem descartar", async () => {
+    const f = fontes([ind({ origem: "criador", agente: "pedido_video", trava: null, pedido_em_andamento: true })]);
+    render(<MenteIndicacoes canal="UC1" fontes={f}/>);
+    expect(await screen.findByText("Pedido em andamento")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Descartar/ })).toBeNull();
   });
 

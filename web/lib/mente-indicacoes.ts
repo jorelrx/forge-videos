@@ -22,8 +22,12 @@ export interface Indicacao {
   livros: (string | null)[];
   verificada_em: string | null;
   novidade: {
-    julgada: boolean | null; motivo: string | null; julgada_em: string | null; mesmo_assunto_de_titulo: string | null;
+    julgada: boolean | null; motivo: string | null; julgada_em: string | null;
+    /** O juiz disse que repete um vídeo do canal (com ou sem título resolvido). */
+    mesmo_assunto: boolean; mesmo_assunto_de_titulo: string | null;
   };
+  /** Indicação do pedido do criador cuja sessão ainda está na fila ou rodando: não se descarta. */
+  pedido_em_andamento: boolean;
   evidencia: {
     licoes: { id: number; texto: string }[];
     videos: { video_id: string; titulo: string }[];
@@ -54,6 +58,7 @@ const MOTIVOS: Record<string, string> = {
   pedido_sem_video: "O pedido terminou sem gerar vídeo",
   pedido_encerrado: "O pedido foi encerrado antes de usar a pauta",
   vencida: "Venceu sem ser usada",
+  indicacao_descartada: "O criador já descartou esta pauta",
 };
 export const rotuloMotivo = (codigo: string): string => MOTIVOS[codigo] ?? codigo;
 

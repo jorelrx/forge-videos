@@ -599,8 +599,13 @@ class PlanoMente:
             if self.indicacao_pedido is None:
                 return None
             ind = self.indicacoes.obter(self.canal, self.indicacao_pedido)
-            return ind if ind is not None and ind["estado"] == "aberta" else None
-        ind = self.indicacoes.obter(self.canal, indicacao_id)
+            if ind is None or ind["estado"] != "aberta":
+                return None
+        elif self.indicacao_pedido is not None and indicacao_id != self.indicacao_pedido:
+            raise RecusaRegra("indicacao_do_pedido",
+                              "Este pedido verifica a indicação do tema do criador; não escolha outra.")
+        else:
+            ind = self.indicacoes.obter(self.canal, indicacao_id)
         if ind is None or ind["estado"] != "aberta":
             raise RecusaRegra("indicacao_indisponivel",
                               "Esta indicação não está aberta no quadro deste canal; escolha outra.")

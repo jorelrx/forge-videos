@@ -2729,12 +2729,9 @@ def test_pedido_sustentado_mas_travado_reprova_com_o_codigo_da_trava(db, setting
     _hist(db, eixo="estoicismo", autores={"Autor": 2}, dias=1)
     falsos.novidade = _veredito(eixo="estoicismo", familia="nova")
     plano, iid = _plano_do_pedido(db, settings, falsos)
-    try:
-        r = _verificar(plano, tema="Recusar convites")
-    except RecusaRegra as e:
-        assert e.codigo == "eixo_repetido"
-    else:
-        assert r["variedade"]["trava"] == "eixo_repetido"
+    with pytest.raises(RecusaRegra) as e:  # a trava do eixo recusa antes do acervo (modo gerar)
+        _verificar(plano, tema="Recusar convites")
+    assert e.value.codigo == "eixo_repetido" and falsos.consultas == []
     ind = _obter(db, iid)
     assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "eixo_repetido"
 
@@ -2787,3 +2784,23 @@ def test_fechar_indicacao_do_pedido(db, settings, falsos):
     assert plano.fechar_indicacao_do_pedido("outro", "x") is False
     sem = _plano(db, settings, falsos, verificar=False, tipo_sessao="pedido_video", sessao_id="p2", pedido=True)
     assert sem.fechar_indicacao_do_pedido("pedido_sem_video", "x") is False  # sem tema: nada a fechar
+
+
+def test_verificar_outro_tema_sem_id_no_pedido_recusa_e_mantem_aberta(db, settings, falsos):
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    _verificar(plano, tema="Recusar convites")
+    consultas = len(falsos.consultas)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, tema="Outro tema totalmente diferente")
+    assert e.value.codigo == "tema_diferente_da_indicacao"
+    assert _obter(db, iid)["estado"] == "aberta" and _obter(db, iid)["tema"] == "Recusar convites"
+    assert len(falsos.consultas) == consultas
+
+
+def test_verificar_outra_indicacao_no_pedido_recusa(db, settings, falsos):
+    outra = _indicacao(db, tema="Do Estudos", origem="estudo", verificada_dias=1, passagens=LIVRES)
+    plano, iid = _plano_do_pedido(db, settings, falsos)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, tema="Do Estudos", indicacao_id=outra)
+    assert e.value.codigo == "indicacao_do_pedido" and falsos.consultas == []
+    assert _obter(db, outra)["estado"] == "aberta" and _obter(db, iid)["estado"] == "aberta"

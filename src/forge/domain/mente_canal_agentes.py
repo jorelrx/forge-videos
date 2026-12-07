@@ -63,9 +63,10 @@ class TetosAgente:
 TETOS_PADRAO: dict[Agente, TetosAgente] = {
     "produtor": TetosAgente(30, 600_000, 1.50),
     "shorts": TetosAgente(12, 250_000, 0.60),
-    "estudos": TetosAgente(25, 400_000, 1.00),
+    # O Estudos e o Analista também indicam pautas ao quadro: mais ferramentas, mesmo custo.
+    "estudos": TetosAgente(30, 400_000, 1.00),
     "experimentos": TetosAgente(15, 400_000, 0.80),
-    "analista": TetosAgente(15, 400_000, 1.00),
+    "analista": TetosAgente(25, 400_000, 1.00),
 }
 
 

@@ -757,9 +757,11 @@ def test_nenhuma_ferramenta_muda_estado_de_fluxo(repo, sid):
 
 PLANO_LEITURA = {
     "listar_decisoes", "calendario", "propostas_short", "verificar_tema", "catalogo_acervo", "estado_variedade",
+    "listar_indicacoes",
 }
 PLANO_ESCRITA = {
     "gerar_video", "gerar_shorts_derivados", "aprovar_short", "agendar_publicacao", "propor_promocao",
+    "indicar_pauta",
 }
 
 
@@ -796,6 +798,14 @@ class PlanoEspiao:
     def verificar_tema(self, e):
         self.chamadas.append(("verificar_tema", e.tema, e.consultas))
         return {"sustentado": True}
+
+    def indicar_pauta(self, e):
+        self.chamadas.append(("indicar_pauta", e.tema, e.origem))
+        return {"indicacao_id": "i" * 32}
+
+    def quadro_de_indicacoes(self, liberadas=True, limite=10):
+        self.chamadas.append(("quadro_de_indicacoes", liberadas, limite))
+        return {"indicacoes": [], "abertas": 0, "travadas": 0}
 
     def agendar_publicacao(self, e):
         return {}
@@ -861,8 +871,10 @@ def test_verificar_tema_em_todos_os_tipos_inclusive_pausada(repo, sid):
     for tipo in ("produtor", "pedido_video", "conversa"):
         for pausada in (False, True):
             assert "verificar_tema" in _montar_plano(repo, sid, tipo=tipo, pausada=pausada)
-    for agente in ("shorts", "estudos", "experimentos", "analista"):
+    for agente in ("shorts", "experimentos"):
         assert "verificar_tema" not in _montar_plano(repo, sid, tipo=agente), agente
+    for agente in ("estudos", "analista"):
+        assert "verificar_tema" in _montar_plano(repo, sid, tipo=agente), agente
     fs = _montar_plano(repo, sid)
     assert AVISO_DADOS in fs["verificar_tema"].descricao
     executar_ferramenta(repo, sid, fs, "verificar_tema", {"tema": " T ", "eixo": "estoicismo", "consultas": ["abc", "def"]})
@@ -887,6 +899,7 @@ PEDIDO_VIDEO_FERRAMENTAS = {
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
     "analise_fluxos", "listar_decisoes", "calendario", "verificar_tema", "gerar_video",
     "catalogo_acervo", "estado_variedade", "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
+    "listar_indicacoes", "indicar_pauta",
 }
 
 
@@ -899,7 +912,7 @@ def test_pedido_video_so_oferece_leituras_verificar_gerar_e_nota(repo, sid):
         _leitores(janelas=lambda: "fonte"), repo, "UC1", sid, tipo="pedido_video", pausada=True,
         estudos=EstudosEspiao(), experimentos=ExperimentosEspiao(), plano=PlanoEspiao())
     assert set(pausada) == PEDIDO_VIDEO_FERRAMENTAS - {
-        "gravar_nota", "gerar_video", "pesquisar_demanda", "buscar_videos"}
+        "gravar_nota", "gerar_video", "pesquisar_demanda", "buscar_videos", "indicar_pauta"}
 
 
 def _montar_tudo(repo, sid, tipo, *, pausada=False):
@@ -943,7 +956,7 @@ CONVERSA_FERRAMENTAS = {
     "gravar_nota", "ler_comentarios", "ler_notas", "linha_do_tempo", "listar_decisoes", "listar_estudos",
     "listar_execucoes", "listar_fluxos", "listar_referencias", "listar_videos", "pesquisar_demanda",
     "placar_experimentos", "propor_promocao", "propostas_short", "publicacoes_agendadas",
-    "registrar_analise", "resumo_canal", "verificar_tema",
+    "registrar_analise", "resumo_canal", "verificar_tema", "listar_indicacoes", "indicar_pauta",
 }
 
 
@@ -959,10 +972,114 @@ def test_descricoes_falam_do_rodizio_e_do_juiz_de_novidade(repo, sid):
     assert "eixo" in verificar and "não gasta verificação" in verificar
     for codigo in ("eixo_repetido", "autor_repetido", "familia_repetida"):
         assert codigo in gerar, codigo
-    # tema_parecido é recusa do juiz em verificar_tema; gerar_video não julga de novo
-    assert "tema_parecido" not in gerar
+    # gerar_video rejulga a indicação verificada em outra execução: tema_parecido a reprova
+    assert "tema_parecido" in gerar and "indicacao_id" in gerar
     assert "descartadas_por_autor" in verificar
     assert "origem" in gerar and "reserva_acervo" in gerar
+
+
+_INDICAR = {"verificar_tema", "indicar_pauta", "listar_indicacoes", "catalogo_acervo"}
+
+
+def test_estudos_e_analista_indicam(repo, sid):
+    for agente in ("estudos", "analista"):
+        assert _INDICAR <= set(_montar_tudo(repo, sid, agente)), agente
+    # O Analista lê também a demanda e os comentários (coleta aberta ligada no espião).
+    assert {"pesquisar_demanda", "ler_comentarios"} <= set(_montar_tudo(repo, sid, "analista"))
+    for agente in ("shorts", "experimentos"):
+        assert not {"indicar_pauta", "listar_indicacoes", "verificar_tema"} & set(_montar_tudo(repo, sid, agente))
+    for tipo in ("pedido_video", "produtor"):
+        assert {"listar_indicacoes", "indicar_pauta"} <= set(_montar_tudo(repo, sid, tipo)), tipo
+
+
+def test_listar_indicacoes_le_o_quadro_e_valida(repo, sid):
+    plano = PlanoEspiao()
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="produtor", pausada=True, plano=plano)
+    assert AVISO_DADOS in fs["listar_indicacoes"].descricao
+    executar_ferramenta(repo, sid, fs, "listar_indicacoes", {})
+    assert _ultimo_passo(repo, sid)["saida"] == {"indicacoes": [], "abertas": 0, "travadas": 0}
+    executar_ferramenta(repo, sid, fs, "listar_indicacoes", {"liberadas": False, "limite": 20})
+    assert plano.chamadas[-2:] == [("quadro_de_indicacoes", True, 10), ("quadro_de_indicacoes", False, 20)]
+    executar_ferramenta(repo, sid, fs, "listar_indicacoes", {"limite": 21})
+    assert _ultimo_passo(repo, sid)["estado"] == "erro"
+
+
+def test_descricoes_do_quadro(repo, sid):
+    fs = _montar_plano(repo, sid, tipo="conversa")
+    indicar = fs["indicar_pauta"].descricao
+    assert AVISO_DADOS in indicar
+    for codigo in ("origem_nao_permitida", "evidencia_obrigatoria", "tema_nao_verificado", "tema_parecido",
+                   "indicacao_descartada", "indicacao_duplicada", "limite_indicacoes_rodada",
+                   "limite_indicacoes_abertas", "video_nao_estudado", "licao_desconhecida",
+                   "ideia_desconhecida", "video_desconhecido", "indicacao_do_pedido"):
+        assert codigo in indicar, codigo
+    for origem in ("estudo", "analise", "reserva_acervo", "criador", "dado_canal", "ideia_board"):
+        assert origem in indicar, origem
+    verificar = fs["verificar_tema"].descricao
+    for termo in ("finalidade", "indicar", "indicacao_id", "indicacao_indisponivel", "indicacao_do_pedido",
+                  "tema_diferente_da_indicacao", "indicacao_descartada"):
+        assert termo in verificar, termo
+    gerar = fs["gerar_video"].descricao
+    for codigo in ("indicacao_id", "verificacao_vencida", "indicacao_indisponivel", "indicacao_obrigatoria",
+                   "indicacao_do_pedido", "tema_diferente_da_indicacao", "limite_julgamentos"):
+        assert codigo in gerar, codigo
+
+
+def test_indicar_pauta_some_com_a_mente_pausada(repo, sid):
+    for tipo in ("conversa", "produtor", "pedido_video", "estudos", "analista"):
+        assert "indicar_pauta" in _montar_tudo(repo, sid, tipo), tipo
+        pausada = _montar_tudo(repo, sid, tipo, pausada=True)
+        assert "indicar_pauta" not in pausada and "listar_indicacoes" in pausada, tipo
+    plano = PlanoEspiao()
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo="conversa", pausada=False, plano=plano)
+    repo.pausar("UC1", "pessoa")
+    executar_ferramenta(repo, sid, fs, "indicar_pauta", {"tema": "T", "origem": "reserva_acervo"})
+    assert _ultimo_passo(repo, sid)["saida"]["recusado"] == "mente_pausada"
+    assert not [c for c in plano.chamadas if c[0] == "indicar_pauta"]
+
+
+_VERIFICAR = {"tema": "T", "eixo": "estoicismo", "consultas": ["abc"]}
+_ID = "a" * 32
+
+
+@pytest.mark.parametrize("tipo,entrada,recusa", [
+    ("conversa", {**_VERIFICAR, "indicacao_id": _ID}, True),
+    ("produtor", {**_VERIFICAR, "indicacao_id": _ID}, True),
+    ("estudos", _VERIFICAR, True),
+    ("analista", _VERIFICAR, True),
+    ("conversa", _VERIFICAR, False),
+    ("produtor", _VERIFICAR, False),
+    ("conversa", {**_VERIFICAR, "finalidade": "indicar"}, False),
+])
+def test_reverificar_indicacao_recusa_com_a_mente_pausada(repo, sid, tipo, entrada, recusa):
+    plano = PlanoEspiao()
+    fs = montar_ferramentas(L, repo, "UC1", sid, tipo=tipo, pausada=False, plano=plano)
+    repo.pausar("UC1", "pessoa")
+    executar_ferramenta(repo, sid, fs, "verificar_tema", entrada)
+    passo = _ultimo_passo(repo, sid)
+    if recusa:
+        assert passo["estado"] == "recusado" and passo["saida"]["recusado"] == "mente_pausada"
+        assert plano.chamadas == []
+    else:
+        assert passo["estado"] == "ok" and passo["saida"] == {"sustentado": True}
+
+
+def test_verificar_no_pedido_com_tema_recusa_com_a_mente_pausada(repo, sid):
+    # No pedido com tema, verificar_tema sem id mira a indicação do pedido: escreve no quadro.
+    com_tema, sem_tema = PlanoEspiao(), PlanoEspiao()
+    com_tema.indicacao_pedido = _ID
+    sem_tema.indicacao_pedido = None
+    fs_com = montar_ferramentas(L, repo, "UC1", sid, tipo="pedido_video", pausada=False, plano=com_tema)
+    fs_sem = montar_ferramentas(L, repo, "UC1", sid, tipo="pedido_video", pausada=False, plano=sem_tema)
+    repo.pausar("UC1", "pessoa")
+    executar_ferramenta(repo, sid, fs_com, "verificar_tema", _VERIFICAR)
+    assert _ultimo_passo(repo, sid)["saida"]["recusado"] == "mente_pausada" and com_tema.chamadas == []
+    executar_ferramenta(repo, sid, fs_sem, "verificar_tema", _VERIFICAR)
+    assert _ultimo_passo(repo, sid)["estado"] == "ok"
+    # A indicação do pedido lida na hora: aberta depois da montagem também trava.
+    sem_tema.indicacao_pedido = _ID
+    executar_ferramenta(repo, sid, fs_sem, "verificar_tema", _VERIFICAR)
+    assert _ultimo_passo(repo, sid)["saida"]["recusado"] == "mente_pausada"
 
 
 def test_descricao_de_verificar_tema_fala_da_execucao_e_do_tema_curto(repo, sid):

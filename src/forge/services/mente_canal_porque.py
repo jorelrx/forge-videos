@@ -151,6 +151,7 @@ ROTULO_SINAL: dict[str, str] = {
     "pesquisar_demanda": "Demanda",
     "buscar_videos": "Busca de vídeos",
     "verificar_tema": "Acervo",
+    "listar_indicacoes": "Quadro de indicações",
     "propostas_short": "Propostas de Short",
     "estudar_canal": "Estudo de canal",
     "estudar_video": "Estudo de vídeo",
@@ -161,6 +162,7 @@ ROTULO_SINAL: dict[str, str] = {
 _NAO_SINAL = {
     "gerar_video", "gravar_nota", "emitir_relatorio", "aprovar_short", "gerar_shorts_derivados",
     "registrar_analise", "registrar_licao", "criar_fluxo", "agendar_publicacao", "propor_promocao",
+    "indicar_pauta",
 }
 _MAX_PASSAGENS = 15
 _TRECHO = 300

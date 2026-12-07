@@ -36,9 +36,10 @@ def test_tetos_padrao_cabem_no_teto_diario():
     assert TETOS_PADRAO == {
         "produtor": TetosAgente(30, 600_000, 1.50),
         "shorts": TetosAgente(12, 250_000, 0.60),
-        "estudos": TetosAgente(25, 400_000, 1.00),
+        # Fase 3: o Estudos e o Analista indicam pautas; só o teto de ferramentas sobe (F3-R1).
+        "estudos": TetosAgente(30, 400_000, 1.00),
         "experimentos": TetosAgente(15, 400_000, 0.80),
-        "analista": TetosAgente(15, 400_000, 1.00),
+        "analista": TetosAgente(25, 400_000, 1.00),
     }
     soma = sum(TETOS_PADRAO[a].max_custo_usd for a in AGENTES)
     assert soma == pytest.approx(4.90) and soma < s.mente_canal_max_custo_dia_usd

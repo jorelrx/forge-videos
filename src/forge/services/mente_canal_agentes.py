@@ -28,12 +28,12 @@ PEDIDO_TEMA_LIVRE = "Pedido de vídeo, tema livre"
 
 # Blocos por agente, além de `hoje` e `notas`, que todos recebem.
 BLOCOS: dict[str, frozenset[str]] = {
-    "produtor": frozenset({"ultimo_relatorio", "licoes", "plano", "coleta_aberta"}),
+    "produtor": frozenset({"ultimo_relatorio", "licoes", "plano", "coleta_aberta", "indicacoes"}),
     "shorts": frozenset({"plano", "trabalho_de_short"}),
-    "estudos": frozenset({"licoes", "referencias", "coleta_aberta", "fatia"}),
+    "estudos": frozenset({"licoes", "referencias", "coleta_aberta", "fatia", "indicacoes"}),
     "experimentos": frozenset({"licoes", "experimentos", "rebaixamentos_recentes"}),
     "analista": frozenset({"ultimo_relatorio", "experimentos", "plano", "resultados_do_dia",
-                           "dia_de_experimentos"}),
+                           "dia_de_experimentos", "indicacoes"}),
 }
 
 
@@ -158,6 +158,13 @@ def contexto_da_sessao(
         contexto.update(contexto_da_coleta_aberta(estudos, agora))
     if "fatia" in blocos and estudos is not None:
         contexto.update(_bloco_guardado("fatia", canal, estudos.fatia_do_dia))
+    if "indicacoes" in blocos and plano is not None:
+        # O Produtor (e o pedido) vê só as que pode gerar agora; o Estudos e o Analista veem todas,
+        # com a trava, para não indicar de novo o que já está no quadro.
+        produtor = agente == "produtor"
+        contexto.update(_bloco_guardado(
+            "indicacoes", canal,
+            lambda: plano.quadro_de_indicacoes(liberadas=produtor, limite=10 if produtor else 20)))
     if "trabalho_de_short" in blocos and plano is not None:
         contexto.update(_bloco_guardado("trabalho_de_short", canal, plano.trabalho_de_short))
     if "resultados_do_dia" in blocos:
@@ -182,6 +189,9 @@ def contexto_da_sessao(
 CAUSAS_DA_FALTA_DE_VIDEO = frozenset({
     "acervo_indisponivel", "tema_nao_verificado", "eixo_repetido", "autor_repetido", "tema_parecido",
     "familia_repetida", "limite_julgamentos", "limite_verificacoes",
+    # Quadro de indicações (Fase 3).
+    "verificacao_vencida", "indicacao_indisponivel", "indicacao_obrigatoria", "indicacao_do_pedido",
+    "tema_diferente_da_indicacao",
 })
 # Recusas e travas do rodízio e da novidade: a causa de fundo quando a execução bate num limite.
 _CAUSAS_DE_VARIEDADE = frozenset({"eixo_repetido", "autor_repetido", "tema_parecido", "familia_repetida"})

@@ -26,6 +26,7 @@ from forge.domain.atividade import Categoria
 from forge.domain.mente_canal import Relatorio, TipoSessao, relatorio_limitado
 from forge.domain.mente_canal_agentes import Agente, agente_da_sessao, filtro_de_notas
 from forge.domain.mente_canal_estudos import Analise, Licao
+from forge.domain.mente_canal_indicacoes import TIPOS_QUE_INDICAM, IndicarPauta
 from forge.domain.mente_canal_demanda import ROTULO_DEMANDA, ROTULO_HEATMAP
 from forge.domain.mente_canal_experimentos import NovoFluxoMente
 from forge.domain.metricas_video import taxa_por_mil
@@ -236,6 +237,11 @@ class EntradaLinhaDoTempo(_Entrada):
 class EntradaDecisoes(_Entrada):
     estado: EstadoDecisao | None = None
     limite: int = Field(default=20, ge=1, le=LIMITE_MAXIMO)
+
+
+class EntradaIndicacoes(_Entrada):
+    liberadas: bool = True
+    limite: int = Field(10, ge=1, le=20)
 
 
 class EntradaAnaliseFluxos(_Entrada):
@@ -561,22 +567,51 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             "conferidos aí. Pauta barrada nesse passo é recusada na hora e não gasta verificação: "
             "tema_parecido (repete o assunto de um vídeo do canal), familia_repetida (mesma "
             "família dos longos recentes), eixo_repetido (eixo dos últimos longos) e "
-            "limite_julgamentos (teto de julgamentos por execução: pare e relate). Depois roda as "
+            "limite_julgamentos (teto de julgamentos por execução: pare e relate). Pauta que o "
+            "quadro já reprovou pelo assunto volta tema_parecido sem juiz, e a que o criador "
+            "descartou volta indicacao_descartada. Depois roda as "
             "consultas no acervo; um juiz de relevância descarta as passagens que não tratam do "
             "assunto, e as passagens só de autores travados também saem antes da contagem "
-            "(descartadas_por_autor). A verificação vale só nesta execução (numa conversa, no mesmo turno), a "
-            "última do mesmo tema vence, e gerar_video exige exatamente o mesmo texto de tema. "
+            "(descartadas_por_autor). finalidade: \"gerar\" (padrão, para gerar agora) ou "
+            "\"indicar\" (para deixar a pauta no quadro com indicar_pauta; no Estudos e no Analista é "
+            "sempre \"indicar\"): ao indicar, só o mesmo assunto recusa, o rodízio, a família e o "
+            "autor travado não recusam nem tiram passagem e voltam em variedade só como informação "
+            "do momento (modo: indicar). indicacao_id reverifica uma indicação aberta do quadro, "
+            "com o tema exato dela, e grava nela o resultado (não sustentada ou de assunto "
+            "repetido, ela sai do quadro reprovada; travada pelo rodízio, continua aberta); "
+            "recusas: indicacao_indisponivel (não está aberta no quadro), indicacao_do_pedido "
+            "(é do pedido do criador de outra sessão, ou o pedido desta sessão já tem a dele) e "
+            "tema_diferente_da_indicacao. No pedido com tema, a verificação sem indicacao_id é a "
+            "da indicação do pedido. A verificação vale só nesta execução (numa conversa, no "
+            "mesmo turno), a última do mesmo tema vence, e gerar_video exige exatamente o mesmo "
+            "texto de tema. "
             "Informe 2 a 5 consultas (3 a 300 caracteres cada), escritas nas línguas dos livros "
             "do acervo (inglês e alemão), não em português. Devolve as passagens aprovadas (path, "
             "livro, autores, trecho), quantas foram recebidas e aprovadas, o juiz (aplicado, "
             "desligado ou falhou), as fontes distintas, o mínimo exigido, se o tema está "
             "sustentado e, sustentado, a variedade (eixo, família, autores principais, julgada, "
             "liberada e a trava, autor_repetido quando um autor travado ainda é principal, o que só "
-            "acontece em passagem de coautoria). Sem sustentação ou com trava, não gere o vídeo. Há um teto de "
+            "acontece em passagem de coautoria). Para gerar: sem sustentação ou com trava, não gere "
+            "o vídeo. Há um teto de "
             "verificações por execução (limite_verificacoes): depois dele, pare e relate o que "
-            "achou. Recusa também: acervo_indisponivel. Não gasta cota." + AVISO_DADOS,
+            "achou. Recusa também: acervo_indisponivel e, com a Mente pausada, mente_pausada "
+            "quando a verificação gravaria no quadro. Não gasta cota." + AVISO_DADOS,
             VerificarTema,
             plano.verificar_tema,
+        ),
+        Ferramenta(
+            "listar_indicacoes",
+            "Quadro de pautas indicadas deste canal: as abertas já verificadas no acervo (fora a do "
+            "pedido do criador), da mais nova à mais antiga, cada uma com id, tema, título, promessa, "
+            "ângulo, origem (estudo, analise, reserva_acervo ou criador), eixo, família, autores "
+            "principais, livros, a evidência (lições, vídeos estudados, dado do canal, ideia do Board, "
+            "demanda) e verificacao_valida (a verificação gravada tem menos de 7 dias; sem ela, chame "
+            "verificar_tema com indicacao_id antes de gerar). liberadas: true (padrão) lista só as que "
+            "o rodízio de agora deixa gerar; false lista todas, com a trava de cada uma. Sempre diz "
+            "quantas estão abertas e travadas; limite 1 a 20 (padrão 10), e `cortadas` diz quantas "
+            "ficaram de fora por tamanho. Só lê o banco: não gasta cota nem modelo." + AVISO_DADOS,
+            EntradaIndicacoes,
+            lambda e: plano.quadro_de_indicacoes(liberadas=e.liberadas, limite=e.limite),
         ),
         Ferramenta(
             "propostas_short",
@@ -592,19 +627,55 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
         Ferramenta(
             "gerar_video",
             "Gera um vídeo longo a partir de uma pauta, pela fila do Studio (você não toca a "
-            "GPU). Informe fluxo_id, tema, promessa, blocos, justificativa, a origem da pauta "
-            "(estudo, analise, reserva_acervo ou criador) e, se houver, as lições (ids). É a "
-            "ferramenta do vídeo do dia (um longo por dia) e do vídeo que o criador pede. O tema "
-            "tem de ter passado por verificar_tema nesta execução (numa conversa, no mesmo turno), "
-            "com o tema exato e sustentado; o eixo, a família e os autores são os dessa "
-            "verificação, e o rodízio é reconferido ao criar o vídeo. Recusas: "
+            "GPU). Informe fluxo_id, tema, promessa, blocos, justificativa, se houver as lições "
+            "(ids), e indicacao_id (a pauta do quadro, de listar_indicacoes) ou origem. Com "
+            "indicacao_id, o tema é exatamente o tema da indicação, a origem é a dela e o campo "
+            "origem é ignorado. Sem indicacao_id, origem só pode ser reserva_acervo (um livro da "
+            "reserva; numa conversa também criador) e o código abre a indicação sozinho; estudo e "
+            "analise só geram pelo quadro (indicacao_obrigatoria). É a ferramenta do vídeo do dia "
+            "(um longo por dia) e do vídeo que o criador pede. O tema tem de ter passado por "
+            "verificar_tema nesta execução (numa conversa, no mesmo turno), com o tema exato e "
+            "sustentado, ou ser de uma indicação com verificação de menos de 7 dias "
+            "(verificacao_vencida: chame verificar_tema com indicacao_id antes); a indicação "
+            "verificada em outra execução é julgada de novo pelo juiz de novidade, e "
+            "tema_parecido aí reprova a indicação: escolha outra. O eixo, a família e os autores "
+            "são os da verificação, e o rodízio é reconferido ao criar o vídeo. Recusas: "
             "fluxo_desconhecido, licao_desconhecida, tema_nao_verificado (chame verificar_tema "
-            "antes), eixo_repetido, autor_repetido, familia_repetida (a recusa diz "
+            "antes), verificacao_vencida, indicacao_indisponivel (fora do quadro, usada ou "
+            "vencida), indicacao_obrigatoria, indicacao_do_pedido (a do pedido de outra sessão, "
+            "ou outra que não a do pedido desta), tema_diferente_da_indicacao, tema_parecido, "
+            "limite_julgamentos, eixo_repetido, autor_repetido, familia_repetida (a recusa diz "
             "o que travou e o que está livre), sem_acesso, limite_semanal_geracoes (vídeos "
             "longos em 7 dias), limite_diario_geracoes (meta do dia já cumprida; não vale para "
             "um pedido do criador) e pedido_ja_atendido (um pedido gera um só vídeo)." + _NAO_APROVADO,
             NovaPautaMente,
             plano.gerar_video,
+        ),
+        Ferramenta(
+            "indicar_pauta",
+            "Deixa uma pauta no quadro de indicações para o Produtor gerar depois (não gera vídeo). "
+            "O tema tem de ter passado por verificar_tema nesta execução, sustentado, com o texto "
+            "exato (tema_nao_verificado); o veredicto dessa verificação é o que fica gravado, sem "
+            "julgar de novo. Informe tema, título, promessa, ângulo (até 500 caracteres) e a origem "
+            "com a evidência dela: estudo cita lições (licoes, ids) ou vídeos estudados (videos, "
+            "ids de 11 caracteres); analise traz o dado do canal que a motivou (dado_canal: "
+            "video_id opcional, medida, periodo, amostra e valor); criador cita a ideia guardada no "
+            "Board (ideia_board, id; numa conversa a evidência é a própria conversa); "
+            "reserva_acervo não exige mais que os livros da verificação. A origem depende da "
+            "sessão: o Estudos só indica estudo, o Analista só analise, o Produtor e o pedido "
+            "reserva_acervo ou criador. Rodízio e família não impedem indicar: a indicação travada "
+            "fica aberta e só sai da lista do Produtor (trava_agora diz a trava de agora). Tetos "
+            "só para estudo e analise: 3 indicações por execução e 20 abertas no quadro. Recusas: "
+            "origem_nao_permitida, evidencia_obrigatoria, tema_nao_verificado, tema_parecido "
+            "(assunto já reprovado no quadro), indicacao_descartada (o criador a descartou), "
+            "indicacao_duplicada (o tema já está aberto no quadro), indicacao_do_pedido (o tema do "
+            "criador já é a indicação deste pedido), licao_desconhecida, video_nao_estudado, "
+            "video_desconhecido (vídeo do dado_canal fora do catálogo), ideia_desconhecida, "
+            "limite_indicacoes_rodada e limite_indicacoes_abertas (pare de indicar e relate). "
+            "Devolve indicacao_id, estado, origem, eixo, família, autores principais, novidade e "
+            "trava_agora." + AVISO_DADOS,
+            IndicarPauta,
+            plano.indicar_pauta,
         ),
         Ferramenta(
             "gerar_shorts_derivados",
@@ -646,13 +717,14 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
     return lista
 
 
-# O que a Mente enxerga num pedido do criador: ler o canal, verificar o tema no acervo, gerar o
-# vídeo e anotar. Nada de publicar, estudar, criar fluxo ou gastar cota.
+# O que a Mente enxerga num pedido do criador: ler o canal e o quadro de indicações, verificar o
+# tema no acervo, gerar o vídeo e anotar. Nada de publicar, estudar, criar fluxo ou gastar cota.
 PEDIDO_VIDEO = frozenset({
     "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
     "listar_fluxos", "estado_board", "ler_notas", "gravar_nota", "placar_experimentos",
     "analise_fluxos", "listar_decisoes", "calendario", "verificar_tema", "gerar_video", "catalogo_acervo",
     "estado_variedade", "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
+    "listar_indicacoes", "indicar_pauta",
 })
 
 # Leituras do canal que todo agente recebe.
@@ -661,12 +733,15 @@ LEITURAS_CANAL = frozenset({
     "listar_fluxos", "estado_board", "ler_notas", "linha_do_tempo", "listar_decisoes", "calendario",
 })
 
+# O que o Estudos e o Analista usam para indicar pautas ao quadro (verificar no modo indicar).
+_INDICAR = frozenset({"catalogo_acervo", "verificar_tema", "indicar_pauta", "listar_indicacoes"})
+
 # O que cada agente enxerga. O Produtor agendado é o pedido mais o agendamento; só o Analista
 # emite relatório.
 FERRAMENTAS_AGENTE: dict[Agente, frozenset[str]] = {
     "produtor": PEDIDO_VIDEO | {"agendar_publicacao"},
     "shorts": LEITURAS_CANAL | {"propostas_short", "aprovar_short", "gerar_shorts_derivados", "gravar_nota"},
-    "estudos": LEITURAS_CANAL | {
+    "estudos": LEITURAS_CANAL | _INDICAR | {
         "listar_referencias", "listar_estudos", "estudar_canal", "estudar_video", "buscar_videos",
         "buscar_canais", "ler_comentarios", "registrar_analise", "registrar_licao", "gravar_nota",
     },
@@ -674,7 +749,10 @@ FERRAMENTAS_AGENTE: dict[Agente, frozenset[str]] = {
         "atualizar_placar", "placar_experimentos", "analise_fluxos", "criar_fluxo", "propor_promocao",
         "gravar_nota",
     },
-    "analista": LEITURAS_CANAL | {"atualizar_placar", "placar_experimentos", "gravar_nota", "emitir_relatorio"},
+    "analista": LEITURAS_CANAL | _INDICAR | {
+        "atualizar_placar", "placar_experimentos", "gravar_nota", "emitir_relatorio",
+        "pesquisar_demanda", "ler_comentarios",
+    },
 }
 
 
@@ -693,18 +771,39 @@ ESCRITA = frozenset({
     "gravar_nota", "registrar_analise", "registrar_licao", "estudar_canal", "buscar_canais",
     "estudar_video", "atualizar_placar", "criar_fluxo", "gerar_video", "gerar_shorts_derivados",
     "aprovar_short", "agendar_publicacao", "propor_promocao",
-    "pesquisar_demanda", "buscar_videos", "ler_comentarios",
+    "pesquisar_demanda", "buscar_videos", "ler_comentarios", "indicar_pauta",
 })
 
 
-def _com_trava_de_pausa(f: Ferramenta, repo: MenteRepository, canal: str) -> Ferramenta:
-    if f.nome not in ESCRITA:
+def _verificacao_grava_no_quadro(e: BaseModel, tipo: str, plano: PlanoMente | None) -> bool:
+    """`verificar_tema` que grava no quadro: reverifica uma indicação (a do pedido com tema também)
+    ou é do Estudos e do Analista, que gravam a reprovada por `tema_parecido`."""
+    if getattr(e, "indicacao_id", None) is not None or tipo in TIPOS_QUE_INDICAM:
+        return True
+    # Lida na hora da chamada: a indicação do pedido é aberta depois da montagem.
+    return getattr(plano, "indicacao_pedido", None) is not None
+
+
+# Ferramentas de leitura que escrevem só em certos casos (entrada, tipo da sessão, plano): ficam
+# na montagem com a Mente pausada, mas a chamada que escreveria é recusada.
+ESCRITA_SE: dict[str, Callable[[BaseModel, str, PlanoMente | None], bool]] = {
+    "verificar_tema": _verificacao_grava_no_quadro,
+}
+
+
+def _com_trava_de_pausa(
+    f: Ferramenta, repo: MenteRepository, canal: str, *, tipo: str = "conversa",
+    plano: PlanoMente | None = None,
+) -> Ferramenta:
+    condicao = ESCRITA_SE.get(f.nome)
+    if f.nome not in ESCRITA and condicao is None:
         return f
 
     def executar(entrada):
-        atual = repo.estado(canal)
-        if atual is not None and atual.pausada:
-            raise RecusaRegra("mente_pausada", "A Mente foi pausada; nada é gravado nem gerado.")
+        if condicao is None or condicao(entrada, tipo, plano):
+            atual = repo.estado(canal)
+            if atual is not None and atual.pausada:
+                raise RecusaRegra("mente_pausada", "A Mente foi pausada; nada é gravado nem gerado.")
         return f.executar(entrada)
 
     return Ferramenta(f.nome, f.descricao, f.entrada, executar)
@@ -924,7 +1023,7 @@ def montar_ferramentas(
         lista += _ferramentas_de_plano(plano, pausada=pausada)
     permitidas = ferramentas_do_tipo(tipo)
     return {
-        f.nome: _com_trava_de_pausa(f, repo, canal)
+        f.nome: _com_trava_de_pausa(f, repo, canal, tipo=tipo, plano=plano)
         for f in lista if permitidas is None or f.nome in permitidas
     }
 

@@ -159,7 +159,7 @@ def test_analista_completo_grava_relatorio_e_fecha_concluida(db, repo, settings,
     assert set(contexto) == {
         "hoje", "notas", "ultimo_relatorio", "experimentos",
         "decisoes_pendentes", "recusas_recentes", "uso_semana",
-        "resultados_do_dia", "dia_de_experimentos",
+        "resultados_do_dia", "dia_de_experimentos", "indicacoes",
     }
     assert [n["texto"] for n in contexto["notas"]] == ["nota antiga"]
     assert contexto["ultimo_relatorio"] is None
@@ -1391,11 +1391,39 @@ def test_prompts_do_produtor_citam_estado_variedade_e_origem():
     assert "estado_variedade" in load_prompt("mente_canal_sistema")
 
 
-def test_prompts_do_produtor_nao_dizem_que_gerar_video_recusa_tema_parecido():
-    for nome in ("mente_canal_agente_produtor", "mente_canal_pedido_video"):
-        for frase in load_prompt(nome).replace("\n", " ").split(". "):
-            if "gerar_video` recusar" in frase:
-                assert "tema parecido" not in frase and "tema_parecido" not in frase, (nome, frase)
+def test_prompts_do_produtor_dizem_que_gerar_video_rejulga_a_indicacao():
+    frases = load_prompt("mente_canal_agente_produtor").replace("\n", " ").split(". ")
+    assert any("tema_parecido" in f and "gerar_video" in f and "indicação" in f for f in frases)
+
+
+def test_prompts_falam_do_quadro():
+    produtor = load_prompt("mente_canal_agente_produtor")
+    assert "indicacao_id" in produtor and "indicacoes" in produtor and "listar_indicacoes" in produtor
+    assert "verificacao_valida" in produtor and "reserva_acervo" in produtor
+    for nome in ("mente_canal_agente_estudos", "mente_canal_agente_analista"):
+        texto = load_prompt(nome)
+        assert "indicar_pauta" in texto and "verificar_tema" in texto and "catalogo_acervo" in texto, nome
+        # A trava do rodízio é informação para quem indica, não impedimento.
+        assert "trava" in texto, nome
+    assert '`origem: "estudo"`' in load_prompt("mente_canal_agente_estudos")
+    analista = load_prompt("mente_canal_agente_analista")
+    assert "emitir_relatorio" in analista and '`origem: "analise"`' in analista and "dado_canal" in analista
+    assert "mesmo sem" in analista
+    pedido = load_prompt("mente_canal_pedido_video")
+    assert "pedido.indicacao_id" in pedido and "indicacoes" in pedido
+    assert "verificar_tema" in pedido and "gerar_video" in pedido and "uma vez" in pedido
+
+
+def test_prompts_so_citam_ferramentas_do_agente():
+    import re
+
+    from forge.services.mente_canal_ferramentas import FERRAMENTAS_AGENTE, PEDIDO_VIDEO
+
+    todas = set().union(*FERRAMENTAS_AGENTE.values()) | {"emitir_relatorio"}
+    for nome, conjunto in [*((f"mente_canal_agente_{a}", c) for a, c in FERRAMENTAS_AGENTE.items()),
+                           ("mente_canal_pedido_video", PEDIDO_VIDEO)]:
+        citadas = set(re.findall(r"`([a-z_]+)`", load_prompt(nome))) & todas
+        assert citadas <= conjunto | {"emitir_relatorio"}, (nome, citadas - conjunto)
 
 
 # --- sessões de agente -------------------------------------------------------
@@ -1461,6 +1489,74 @@ def test_produtor_sem_video_falha_com_causa(db, repo, settings, ativa, monkeypat
     assert modelo.recebidas[0][1].content.startswith(load_prompt("mente_canal_agente_produtor") + "\n\n")
     nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
     assert "agendar_publicacao" in nomes and "emitir_relatorio" not in nomes
+
+
+@pytest.mark.parametrize("codigo", [
+    "verificacao_vencida", "indicacao_indisponivel", "indicacao_obrigatoria", "indicacao_do_pedido",
+    "tema_diferente_da_indicacao"])
+def test_produtor_sem_video_cita_verificacao_vencida(db, repo, settings, ativa, monkeypatch, codigo):
+    from forge.services.mente_canal import preparar_agente
+
+    monkeypatch.setattr("forge.services.mente_canal_plano.PlanoMente.gerar_video", _verificar_recusa(codigo))
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    sid = preparar_agente(repo, settings, CANAL, "produtor", None)
+    pauta = {**PAUTA, "indicacao_id": "a" * 32}
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("gerar_video", pauta)], usage_metadata=_uso(10, 5)),
+        "Não gerei.",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou" and linha["erro_codigo"] == "sem_video_do_dia"
+    assert codigo in linha["erro"]
+
+
+def test_sessao_do_estudos_indica_em_modo_indicar(db, repo, settings, ativa):
+    from forge.agents.mente_canal_novidade import VereditoNovidade
+    from forge.repositories.mente_canal_variedade import FamiliasRepository
+    from forge.services.control_plane import ControlPlaneService
+    from forge.services.mente_canal import preparar_agente
+
+    # Histórico com a família "trabalho" travada: no modo indicar ela não impede a indicação.
+    with db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema="t", tese=None, priority=50,
+            config_snapshot={"variedade": {"eixo": "estoicismo", "autores": {}}},
+            workflow_version=1, git_commit="x", canal_id=CANAL)
+        conn.execute("UPDATE runs SET status='completed', created_at=? WHERE id=?",
+                     ((datetime.now(UTC) - timedelta(days=1)).isoformat(), run.id))
+    FamiliasRepository(db).gravar(CANAL, {run.id: "trabalho"})
+    EstudosRepository(db).salvar_video(CANAL, {
+        "video_id": "vid00000001", "ref_canal_id": "UC" + "r" * 22, "titulo": "T", "link": "l",
+        "publicado_em": "2026-11-01", "duracao_s": 600, "formato": "longo", "views": 1, "likes": 0,
+        "comentarios": 0, "tags": [],
+    })
+    base = _executores_com_acervo()
+    executores = type(base)(
+        gerar_lote=base.gerar_lote, publicar=base.publicar, cancelar_agendamento=base.cancelar_agendamento,
+        buscar_acervo=base.buscar_acervo, julgar_passagens=base.julgar_passagens,
+        livros_acervo=base.livros_acervo,
+        julgar_novidade=lambda c, h, j: VereditoNovidade(
+            eixo="autoconhecimento", familia="trabalho", mesmo_assunto_de=None, motivo="novo"))
+    sid = preparar_agente(repo, settings, CANAL, "estudos", DONO)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("verificar_tema", {
+            "tema": "Trabalho e sentido", "eixo": "autoconhecimento", "consultas": ["meaning of work"]}, "c1")],
+            usage_metadata=_uso(10, 5)),
+        AIMessage("", tool_calls=[_chamada("indicar_pauta", {
+            "tema": "Trabalho e sentido", "origem": "estudo", "videos": ["vid00000001"]}, "c2")],
+            usage_metadata=_uso(10, 5)),
+        "Estudei e indiquei.",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(), executores=executores)
+    passos = _linha(repo, sid)["passos"]
+    assert [(p["ferramenta"], p["estado"]) for p in passos] == [("verificar_tema", "ok"), ("indicar_pauta", "ok")]
+    variedade = passos[0]["saida"]["variedade"]
+    assert variedade["modo"] == "indicar" and variedade["trava"] == "familia_repetida"
+    ind = IndicacoesRepository(db).obter(CANAL, passos[1]["saida"]["indicacao_id"])
+    assert ind["estado"] == "aberta" and ind["origem"] == "estudo" and ind["agente"] == "estudos"
+    assert ind["sessao_id"] == sid and ind["familia"] == "trabalho"
+    assert "indicacoes" in _contexto_do_ciclo(modelo, "mente_canal_agente_estudos")
 
 
 def test_produtor_com_meta_cumprida_conclui(db, repo, settings, ativa):

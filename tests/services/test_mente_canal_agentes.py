@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
@@ -133,6 +133,84 @@ def test_pedido_recebe_o_tema(db, repo, settings):
     c = _contexto(db, repo, settings, "pedido_video", sid)
     assert c["pedido"] == {"tema": "o sol", "indicacao_id": None}
     assert "ultimo_relatorio" in c and "experimentos" not in c
+
+
+def _indicacao(db, tema, *, eixo="autoconhecimento", familia="nova", autores=("A0", "A1", "A2"), origem="estudo"):
+    from forge.repositories.mente_canal_indicacoes import IndicacoesRepository
+    from forge.services.acervo import Passagem
+
+    passagens = [Passagem(path=f"{tema}/{i}", book_id=i, book_title=f"L{i}", authors=[a], text="t")
+                 for i, a in enumerate(autores)]
+    verificacao = {"consultas": ["c"], "livros": [], "autores": {}, "autores_principais": [],
+                   "passagens": [p.model_dump() for p in passagens], "verificada_em": AGORA.isoformat()}
+    return IndicacoesRepository(db).criar(
+        CANAL, origem=origem, tema=tema, evidencia={}, verificacao=verificacao, novidade=None, eixo=eixo,
+        familia=familia, sessao_id=None, agente="estudos", agora=AGORA)
+
+
+def _familia_travada(db, familia="trabalho"):
+    from forge.repositories.mente_canal_variedade import FamiliasRepository
+    from forge.services.control_plane import ControlPlaneService
+
+    with db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema="t", tese=None, priority=50,
+            config_snapshot={"variedade": {"eixo": "estoicismo", "autores": {}}},
+            workflow_version=1, git_commit="x", canal_id=CANAL)
+        conn.execute("UPDATE runs SET status='completed', created_at=? WHERE id=?",
+                     ((AGORA - timedelta(days=1)).isoformat(), run.id))
+    FamiliasRepository(db).gravar(CANAL, {run.id: familia})
+
+
+def test_contexto_do_produtor_traz_indicacoes_liberadas(db, repo, settings):
+    _familia_travada(db)
+    livre = _indicacao(db, "Livre")
+    _indicacao(db, "Travada", familia="trabalho")
+    sid = _sessao(repo, "produtor")
+    c = _contexto(db, repo, settings, "produtor", sid)
+    assert [i["id"] for i in c["indicacoes"]["indicacoes"]] == [livre]
+    assert c["indicacoes"]["abertas"] == 2 and c["indicacoes"]["travadas"] == 1
+    assert "trava" not in c["indicacoes"]["indicacoes"][0]
+    pedido = _sessao(repo, "pedido_video")
+    assert [i["id"] for i in _contexto(db, repo, settings, "pedido_video", pedido)["indicacoes"]["indicacoes"]] == [livre]
+
+
+def test_contexto_do_estudos_traz_as_abertas_com_trava(db, repo, settings):
+    _familia_travada(db)
+    _indicacao(db, "Livre")
+    _indicacao(db, "Travada", familia="trabalho")
+    for agente in ("estudos", "analista"):
+        sid = _sessao(repo, agente)
+        itens = {i["tema"]: i for i in _contexto(db, repo, settings, agente, sid)["indicacoes"]["indicacoes"]}
+        assert set(itens) == {"Livre", "Travada"}, agente
+        assert itens["Livre"]["trava"] is None
+        assert itens["Travada"]["trava"]["codigo"] == "familia_repetida"
+
+
+def test_contexto_das_indicacoes_limita(db, repo, settings, monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(PlanoMente, "quadro_de_indicacoes",
+                        lambda self, liberadas=True, limite=10: chamadas.append((liberadas, limite)) or {})
+    for agente in ("produtor", "estudos", "analista"):
+        _contexto(db, repo, settings, agente, _sessao(repo, agente))
+    assert chamadas == [(True, 10), (False, 20), (False, 20)]
+
+
+def test_shorts_nao_recebe_indicacoes(db, repo, settings):
+    _indicacao(db, "Livre")
+    for agente in ("shorts", "experimentos"):
+        assert "indicacoes" not in _contexto(db, repo, settings, agente, _sessao(repo, agente)), agente
+
+
+def test_quadro_que_falha_nao_derruba_o_contexto(db, repo, settings, monkeypatch):
+    def quebra(self, **kw):
+        raise RuntimeError("banco")
+
+    monkeypatch.setattr(PlanoMente, "quadro_de_indicacoes", quebra)
+    with capture_logs() as logs:
+        c = _contexto(db, repo, settings, "produtor", _sessao(repo, "produtor"))
+    assert "indicacoes" not in c and "uso_semana" in c
+    assert any(l.get("bloco") == "indicacoes" for l in logs)
 
 
 @pytest.mark.parametrize("tipo", ["ciclo_diario", "ciclo_semanal", "ciclo_manual", "conversa"])

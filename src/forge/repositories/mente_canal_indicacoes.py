@@ -76,16 +76,25 @@ class IndicacoesRepository:
         return _decodificar(rows[0]) if rows else None
 
     def por_tema(
-        self, canal: str, tema_chave: str, *, estados: Collection[str], conn: sqlite3.Connection | None = None
+        self,
+        canal: str,
+        tema_chave: str,
+        *,
+        estados: Collection[str],
+        motivo_codigo: str | None = None,
+        conn: sqlite3.Connection | None = None,
     ) -> dict | None:
         if not estados:
             return None
-        rows = self._ler(
-            conn,
+        sql = (
             "SELECT * FROM mente_canal_indicacoes WHERE canal_id=? AND tema_chave=? "
-            f"AND estado IN ({_marcas(estados)}) ORDER BY criada_em DESC, rowid DESC LIMIT 1",
-            (canal, tema_chave, *estados),
+            f"AND estado IN ({_marcas(estados)})"
         )
+        params: tuple = (canal, tema_chave, *estados)
+        if motivo_codigo is not None:
+            sql += " AND motivo_codigo=?"
+            params += (motivo_codigo,)
+        rows = self._ler(conn, sql + " ORDER BY criada_em DESC, rowid DESC LIMIT 1", params)
         return _decodificar(rows[0]) if rows else None
 
     def listar(self, canal: str, *, estados: Collection[str] | None = None, limite: int = 50) -> list[dict]:

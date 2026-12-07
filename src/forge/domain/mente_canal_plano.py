@@ -8,6 +8,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 
 from forge.domain.board_criativo import Curto, Obrigatorio, Pauta, Texto
 from forge.domain.fluxo_geracao import FluxoId
+from forge.domain.mente_canal_indicacoes import FinalidadeVerificacao, IdIndicacao
 from forge.domain.mente_canal_variedade import EixoPauta, OrigemPauta
 
 TipoDecisao = Literal["video", "promocao", "run_reprovada"]
@@ -105,3 +106,8 @@ class VerificarTema(BaseModel):
     consultas: list[
         Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=300)]
     ] = Field(min_length=1, max_length=5)
+    # "indicar": só o mesmo assunto recusa (rodízio e família viram informação); o Estudos e o
+    # Analista sempre indicam, seja qual for este campo.
+    finalidade: FinalidadeVerificacao = "gerar"
+    # Reverifica uma indicação aberta do quadro: o resultado fica gravado nela.
+    indicacao_id: IdIndicacao | None = None

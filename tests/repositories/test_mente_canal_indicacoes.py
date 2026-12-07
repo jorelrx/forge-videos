@@ -179,3 +179,14 @@ def test_do_pedido_e_atualizacoes(repo):
     assert repo.obter("UC1", iid)["eixo"] == "e2"
     repo.fechar("UC1", iid, "vencida", codigo="vencida", motivo=None, agora=AGORA)
     assert not repo.atualizar_novidade("UC1", iid, eixo="e3", familia="f3", novidade=NOVID, agora=AGORA)
+
+
+def test_por_tema_filtra_o_motivo(repo):
+    nao = _criar(repo, tema="a", agora=AGORA - timedelta(hours=1))
+    repo.fechar("UC1", nao, "reprovada", codigo="nao_sustentado", motivo=None, agora=AGORA)
+    assert repo.por_tema("UC1", "a", estados=["reprovada"], motivo_codigo="tema_parecido") is None
+    parecido = _criar(repo, tema="a", agora=AGORA - timedelta(hours=2))
+    repo.fechar("UC1", parecido, "reprovada", codigo="tema_parecido", motivo=None, agora=AGORA)
+    # a mais nova reprovada é a do acervo; o filtro acha a do assunto, mais antiga
+    assert repo.por_tema("UC1", "a", estados=["reprovada"])["id"] == nao
+    assert repo.por_tema("UC1", "a", estados=["reprovada"], motivo_codigo="tema_parecido")["id"] == parecido

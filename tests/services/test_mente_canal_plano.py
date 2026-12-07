@@ -1377,7 +1377,7 @@ def test_snapshot_leva_variedade_e_passagens(db, settings, falsos):
     assert falsos.julgamentos_novidade[0][2] == settings.mente_canal_janela_familia
     assert r["variedade"] == {"eixo": "estoicismo", "familia": "morte e finitude",
                               "autores_principais": ["Seneca"], "julgada": True, "liberada": True,
-                              "trava": None}
+                              "trava": None, "modo": "gerar"}
     g = plano.gerar_video(_pauta(origem="estudo"))
     assert (g["eixo"], g["familia"], g["novidade"]) == ("estoicismo", "morte e finitude", "julgada")
     assert _snapshot(db, g["run_id"])["variedade"] == {
@@ -1711,3 +1711,259 @@ def test_trabalho_de_short_aprova_lote_de_longo_antigo_antes_de_gerar_para_o_nov
     lote = ShortsRepository(db).listar(antigo)[0]
     assert r == {"acao": "aprovar_proposta", "run_id": antigo, "tema": "t", "lote_id": lote.id,
                  "propostas_pendentes": 3}
+
+
+# --- quadro de indicações ----------------------------------------------------------------
+from forge.repositories.mente_canal_indicacoes import IndicacoesRepository  # noqa: E402
+
+
+def _indicacao(db, *, tema="Tema", origem="estudo", verificada_dias=None, pedido=None, eixo="estoicismo",
+               familia="lazer", passagens=None, novidade=None):
+    """Indicação gravada pelo repositório; `verificada_dias=None` é a nunca verificada (a do pedido)."""
+    verificacao = None
+    if verificada_dias is not None:
+        verificacao = {
+            "consultas": ["antiga"], "livros": [], "autores": {}, "autores_principais": [],
+            "passagens": [p.model_dump() for p in (passagens or [_autor(90, "Antigo")])],
+            "verificada_em": (AGORA - timedelta(days=verificada_dias)).isoformat(),
+        }
+    return IndicacoesRepository(db).criar(
+        C, origem=origem, tema=tema, evidencia={}, verificacao=verificacao, novidade=novidade, eixo=eixo,
+        familia=familia, sessao_id="s1", agente="estudos", pedido_sessao_id=pedido,
+        agora=AGORA - timedelta(days=verificada_dias or 0))
+
+
+def _obter(db, iid):
+    return IndicacoesRepository(db).obter(C, iid)
+
+
+def test_modo_indicar_nao_recusa_familia_nem_eixo_nem_tira_autor(db, settings, falsos):
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 5}, familia="trabalho", dias=2)
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 2}, dias=1)
+    falsos.padrao = [_autor(i, "Epictetus") for i in range(3)]
+    falsos.novidade = _veredito(eixo="estoicismo", familia="trabalho")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="estudos")
+    r = _verificar(plano)  # a finalidade padrão é "gerar", mas o Estudos sempre indica
+    assert r["sustentado"] is True and r["descartadas_por_autor"] == 0
+    assert r["fontes_distintas"] == 3 and len(falsos.consultas) == 2
+    v = r["variedade"]
+    assert v["modo"] == "indicar" and v["liberada"] is False and v["trava"] == "eixo_repetido"
+    assert v["eixo"] == "estoicismo" and v["familia"] == "trabalho" and v["autores_principais"] == ["Epictetus"]
+    assert "indicacao_id" not in v
+    registro = plano._verificados["tema"]
+    assert registro.aprovadas == falsos.padrao and registro.passagens == falsos.padrao
+    assert registro.modo == "indicar" and registro.autores == {"Epictetus": 3}
+    assert registro.tema == "Tema" and registro.consultas == ["consulta um", "consulta dois"]
+    assert registro.julgada is True and registro.julgada_em == AGORA
+
+
+def test_finalidade_indicar_vale_fora_do_estudos(db, settings, falsos):
+    _hist(db, eixo="estoicismo", familia="trabalho", dias=1)
+    falsos.novidade = _veredito(familia="trabalho")
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = _verificar(plano, finalidade="indicar")
+    assert r["sustentado"] is True
+    assert r["variedade"]["modo"] == "indicar" and r["variedade"]["trava"] == "familia_repetida"
+
+
+def test_produtor_em_modo_gerar_segue_recusando_familia(db, settings, falsos):
+    _hist(db, eixo="estoicismo", familia="trabalho", dias=1)
+    falsos.novidade = _veredito(familia="trabalho")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano)
+    assert e.value.codigo == "familia_repetida" and falsos.consultas == []
+    r = _verificar(plano, finalidade="indicar")
+    assert r["sustentado"] is True and r["variedade"]["modo"] == "indicar"
+    assert r["variedade"]["liberada"] is False
+
+
+def test_modo_gerar_diz_o_modo(db, settings, falsos):
+    r = _verificar(_plano(db, settings, falsos, verificar=False, tipo_sessao="produtor"))
+    assert r["variedade"]["modo"] == "gerar"
+
+
+def test_tema_parecido_no_estudos_grava_reprovada(db, settings, falsos):
+    rid = _hist(db, eixo="estoicismo", titulo="Voltar atrás num convite")
+    falsos.novidade = _veredito(eixo="estoicismo", familia="convites", mesmo=rid, motivo="mesmo convite")
+    produtor = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(produtor, tema="Convite desfeito")
+    assert e.value.codigo == "tema_parecido"
+    assert IndicacoesRepository(db).listar(C) == []
+    estudos = _plano(db, settings, falsos, verificar=False, tipo_sessao="estudos")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(estudos, tema="Convite desfeito")
+    assert e.value.codigo == "tema_parecido"
+    [linha] = IndicacoesRepository(db).listar(C)
+    assert linha["estado"] == "reprovada" and linha["origem"] == "estudo"
+    assert linha["motivo_codigo"] == "tema_parecido" and linha["agente"] == "estudos"
+    assert linha["sessao_id"] == "s1" and linha["evidencia"] == {} and linha["verificacao"] is None
+    assert linha["novidade"]["mesmo_assunto_de"] == rid and linha["novidade"]["julgada"] is True
+    assert linha["novidade"]["motivo"] == "mesmo convite" and linha["familia"] == "convites"
+    assert linha["fechada_em"] is not None and falsos.consultas == []
+
+
+def test_tema_ja_reprovado_recusa_sem_chamar_o_juiz(db, settings, falsos):
+    rid = _hist(db, eixo="estoicismo")
+    falsos.novidade = _veredito(mesmo=rid)
+    estudos = _plano(db, settings, falsos, verificar=False, tipo_sessao="analista")
+    with pytest.raises(RecusaRegra):
+        _verificar(estudos)
+    assert len(falsos.julgamentos_novidade) == 1
+    falsos.novidade = _veredito()  # o juiz agora deixaria passar: não é chamado
+    produtor = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(produtor, tema="  TEMA ")
+    assert e.value.codigo == "tema_parecido"
+    assert len(falsos.julgamentos_novidade) == 1 and falsos.consultas == []
+    assert produtor._julgamentos == 0 and produtor._verificacoes == 0
+
+
+def test_tema_descartado_nao_volta_na_verificacao(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1)
+    IndicacoesRepository(db).descartar(C, iid, CONTA, "não quero", AGORA)
+    falsos.novidade = _veredito()
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="estudos")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano)
+    assert e.value.codigo == "indicacao_descartada"
+    assert falsos.julgamentos_novidade == [] and falsos.consultas == []
+
+
+def test_reverificar_indicacao_atualiza_verificacao(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=8)
+    falsos.novidade = _veredito(eixo="autoconhecimento", familia="nova", motivo="assunto novo")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    r = _verificar(plano, indicacao_id=iid)
+    assert r["sustentado"] is True and r["variedade"]["indicacao_id"] == iid
+    ind = _obter(db, iid)
+    assert ind["estado"] == "aberta"
+    assert datetime.fromisoformat(ind["verificada_em"]) == AGORA
+    assert datetime.fromisoformat(ind["verificacao"]["verificada_em"]) == AGORA
+    assert ind["verificacao"]["passagens"] == [p.model_dump() for p in falsos.padrao]
+    assert ind["verificacao"]["consultas"] == ["consulta um", "consulta dois"]
+    assert ind["verificacao"]["autores"] == {"Autor": 3}
+    assert ind["verificacao"]["autores_principais"] == ["Autor"]
+    assert ind["verificacao"]["livros"] == [{"book_id": 0, "titulo": "Livro 0"}, {"book_id": 1, "titulo": "Livro 1"}]
+    assert ind["eixo"] == "autoconhecimento" and ind["familia"] == "nova"
+    assert ind["novidade"]["julgada"] is True and ind["novidade"]["motivo"] == "assunto novo"
+    assert datetime.fromisoformat(ind["julgada_em"]) == AGORA and ind["novidade"]["sessao_id"] == "s1"
+    assert iid in plano._indicacoes_julgadas
+
+
+def test_reverificar_com_juiz_que_falha_mantem_o_veredito_gravado(db, settings, falsos):
+    gravada = {"julgada": True, "motivo": "antigo", "mesmo_assunto_de": None,
+               "julgada_em": (AGORA - timedelta(days=8)).isoformat(), "sessao_id": "s1"}
+    iid = _indicacao(db, verificada_dias=8, novidade=gravada)
+    falsos.novidade = _veredito()
+    falsos.novidade_erro = RuntimeError("modelo fora")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    r = _verificar(plano, indicacao_id=iid, eixo="niilismo-absurdo")
+    assert r["sustentado"] is True and r["variedade"]["julgada"] is False
+    # vale o veredicto gravado, não o eixo declarado: a família segue segurando o rodízio
+    assert r["variedade"]["eixo"] == "estoicismo" and r["variedade"]["familia"] == "lazer"
+    assert plano._verificados["tema"].familia == "lazer"
+    ind = _obter(db, iid)
+    assert datetime.fromisoformat(ind["verificada_em"]) == AGORA
+    assert ind["eixo"] == "estoicismo" and ind["familia"] == "lazer" and ind["novidade"] == gravada
+    assert iid not in plano._indicacoes_julgadas
+
+
+def test_reverificar_indicacao_nao_sustentada_reprova(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=8)
+    falsos.padrao = [_passagem(0)]
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    r = _verificar(plano, indicacao_id=iid)
+    assert r["sustentado"] is False
+    ind = _obter(db, iid)
+    assert ind["estado"] == "reprovada" and ind["motivo_codigo"] == "nao_sustentado"
+
+
+def test_reverificar_tema_parecido_reprova_a_indicacao(db, settings, falsos):
+    rid = _hist(db, eixo="estoicismo")
+    iid = _indicacao(db, verificada_dias=2)
+    falsos.novidade = _veredito(mesmo=rid)
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="estudos")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, indicacao_id=iid)
+    assert e.value.codigo == "tema_parecido"
+    [linha] = IndicacoesRepository(db).listar(C)  # fecha a própria, sem gravar outra
+    assert linha["id"] == iid and linha["estado"] == "reprovada" and linha["motivo_codigo"] == "tema_parecido"
+
+
+def test_reverificar_indicacao_travada_fica_aberta(db, settings, falsos):
+    _hist(db, eixo="estoicismo", familia="trabalho", dias=1)
+    iid = _indicacao(db, verificada_dias=8)
+    falsos.novidade = _veredito(familia="trabalho")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, indicacao_id=iid)
+    assert e.value.codigo == "familia_repetida" and falsos.consultas == []
+    assert _obter(db, iid)["estado"] == "aberta"
+
+
+def test_reverificar_autor_travado_no_modo_gerar_fica_aberta_com_todas_as_passagens(db, settings, falsos):
+    _epicteto_travado(db)
+    iid = _indicacao(db, verificada_dias=8)
+    falsos.padrao = [_autor(i, "Epictetus") for i in range(3)]
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    r = _verificar(plano, indicacao_id=iid, eixo="niilismo-absurdo")
+    assert r["sustentado"] is False and r["descartadas_por_autor"] == 3
+    assert "tema" not in plano._verificados
+    ind = _obter(db, iid)
+    assert ind["estado"] == "aberta" and datetime.fromisoformat(ind["verificada_em"]) == AGORA
+    assert ind["verificacao"]["passagens"] == [p.model_dump() for p in falsos.padrao]
+    assert ind["verificacao"]["autores"] == {"Epictetus": 3}
+
+
+def test_reverificar_com_tema_diferente_recusa(db, settings, falsos):
+    iid = _indicacao(db, tema="Outro assunto", verificada_dias=1)
+    falsos.novidade = _veredito()
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, indicacao_id=iid)
+    assert e.value.codigo == "tema_diferente_da_indicacao"
+    assert falsos.julgamentos_novidade == [] and falsos.consultas == []
+    assert _obter(db, iid)["estado"] == "aberta"
+
+
+def test_reverificar_indicacao_fechada_recusa_indisponivel(db, settings, falsos):
+    iid = _indicacao(db, verificada_dias=1)
+    IndicacoesRepository(db).fechar(C, iid, "vencida", codigo="vencida", motivo=None, agora=AGORA)
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor")
+    for alvo in (iid, "f" * 32):
+        with pytest.raises(RecusaRegra) as e:
+            _verificar(plano, indicacao_id=alvo)
+        assert e.value.codigo == "indicacao_indisponivel"
+    assert falsos.consultas == [] and plano._verificacoes == 0
+
+
+def test_reverificar_indicacao_de_outro_pedido_recusa(db, settings, falsos):
+    iid = _indicacao(db, origem="criador", pedido="p2")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="pedido_video", sessao_id="p1")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano, indicacao_id=iid)
+    assert e.value.codigo == "indicacao_do_pedido" and falsos.consultas == []
+
+
+def test_reverificar_o_proprio_pedido_adota_o_tema_da_entrada(db, settings, falsos):
+    iid = _indicacao(db, tema="um vídeo sobre convites", origem="criador", pedido="p1")
+    falsos.novidade = _veredito(familia="convites")
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="pedido_video", sessao_id="p1")
+    r = _verificar(plano, tema="Recusar convites", titulo="Dizer não", promessa="Sem culpa",
+                   indicacao_id=iid)
+    assert r["sustentado"] is True and r["variedade"]["indicacao_id"] == iid
+    ind = _obter(db, iid)
+    assert ind["tema"] == "Recusar convites" and ind["tema_chave"] == "recusar convites"
+    assert ind["titulo"] == "Dizer não" and ind["promessa"] == "Sem culpa"
+    assert ind["familia"] == "convites" and ind["estado"] == "aberta"
+
+
+def test_verificar_tema_valida_finalidade_e_indicacao():
+    with pytest.raises(ValueError):
+        VerificarTema(tema="t", eixo="estoicismo", consultas=["abc"], finalidade="outra")
+    with pytest.raises(ValueError):
+        VerificarTema(tema="t", eixo="estoicismo", consultas=["abc"], indicacao_id="nao-e-hex")
+    e = VerificarTema(tema="t", eixo="estoicismo", consultas=["abc"])
+    assert e.finalidade == "gerar" and e.indicacao_id is None

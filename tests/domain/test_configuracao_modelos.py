@@ -35,11 +35,10 @@ def test_mente_com_preco():
         "openai", "gpt-x", (1.0, 4.0))
 
 
-def test_mente_sem_preco_mantem_o_do_settings():
-    base = Settings(_env_file=None, mente_canal_preco_entrada_usd_mtok=2.0, mente_canal_preco_saida_usd_mtok=8.0)
-    s = aplicar_modelos(base, {"mente": _linha("mente", "claude", None)})
-    assert s.mente_canal_model is None
-    assert s.mente_canal_preco_usd_mtok == (2.0, 8.0)
+def test_mente_sem_preco_na_linha_limpa_o_do_settings():
+    base = Settings(_env_file=None, mente_canal_preco_entrada_usd_mtok=9.0, mente_canal_preco_saida_usd_mtok=9.0)
+    s = aplicar_modelos(base, {"mente": _linha("mente", "claude", "claude-opus-5-5")})
+    assert s.mente_canal_preco_usd_mtok is None
 
 
 def test_sem_linhas_devolve_igual():

@@ -34,6 +34,11 @@ def test_preco_so_um_dos_dois_e_recusado(db):
         ConfiguracaoModelosRepository(db).gravar(_linha("mente", "openai", "x", 1.0, None))
 
 
+def test_escopo_fora_do_conjunto_e_recusado(db):
+    with pytest.raises(sqlite3.IntegrityError):
+        ConfiguracaoModelosRepository(db).gravar(_linha("outro", "claude", None))
+
+
 def test_ida_e_volta_com_preco(db):
     repo = ConfiguracaoModelosRepository(db)
     repo.gravar(_linha("mente", "openai", "gpt-x", 1.0, 4.0))

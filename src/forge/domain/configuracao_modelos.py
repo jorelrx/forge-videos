@@ -56,9 +56,9 @@ def aplicar_modelos(settings: Settings, linhas: Mapping[str, LinhaModelo]) -> Se
     if mente is not None:
         mudancas["mente_canal_provider"] = mente.provider
         mudancas["mente_canal_model"] = mente.modelo
-        if mente.preco_entrada_usd_mtok is not None and mente.preco_saida_usd_mtok is not None:
-            mudancas["mente_canal_preco_entrada_usd_mtok"] = mente.preco_entrada_usd_mtok
-            mudancas["mente_canal_preco_saida_usd_mtok"] = mente.preco_saida_usd_mtok
+        # Preço é do modelo da linha: o do .env pertenceria a outro modelo.
+        mudancas["mente_canal_preco_entrada_usd_mtok"] = mente.preco_entrada_usd_mtok
+        mudancas["mente_canal_preco_saida_usd_mtok"] = mente.preco_saida_usd_mtok
     return settings.model_copy(update=mudancas) if mudancas else settings
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -9,8 +10,9 @@ from langchain_core.messages import HumanMessage
 from forge.infrastructure.config import Settings
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
-from forge.services.mente_canal import PEDIDO_COM_TEMA, PROMPT_CICLO, _mensagens
-from forge.services.mente_canal_agentes import contexto_da_sessao
+from forge.prompts.loader import load_prompt
+from forge.services.mente_canal import PEDIDO_COM_TEMA, PROMPT_SESSAO, _mensagens
+from forge.services.mente_canal_agentes import _causa_da_falta, contexto_da_sessao, regra_de_termino
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_plano import PlanoMente
 
@@ -142,12 +144,195 @@ def test_tipo_legado_recebe_o_contexto_antigo(db, repo, settings, tipo):
     }
 
 
-def test_mensagens_delega_o_contexto(db, repo, settings, monkeypatch):
-    # Os prompts dos agentes chegam depois; aqui só importa o contexto.
-    monkeypatch.setitem(PROMPT_CICLO, "shorts", "mente_canal_ciclo_manual")
+def test_mensagens_delega_o_contexto(db, repo, settings):
     sid = _sessao(repo, "shorts")
     plano = PlanoMente(db, settings, CANAL, dono="dono", sessao_id=sid, agora=lambda: AGORA)
     msgs = _mensagens(repo, EstudosRepository(db), CANAL, "dono", sid, "shorts", HOJE, None, plano,
                       None, AGORA, FUSO)
     humana = next(m for m in msgs if isinstance(m, HumanMessage))
+    assert humana.content.startswith(load_prompt("mente_canal_agente_shorts") + "\n\n")
     assert "trabalho_de_short" in humana.content and "licoes" not in humana.content
+
+
+# --- prompts e regra de término ------------------------------------------------
+
+
+def test_prompt_sessao_cobre_agentes_pedido_e_legados():
+    for agente in ("produtor", "shorts", "estudos", "experimentos", "analista"):
+        assert PROMPT_SESSAO[agente] == f"mente_canal_agente_{agente}"
+    assert PROMPT_SESSAO["pedido_video"] == "mente_canal_pedido_video"
+    assert {"ciclo_diario", "ciclo_semanal", "ciclo_manual"} <= set(PROMPT_SESSAO)
+    assert "conversa" not in PROMPT_SESSAO
+
+
+def test_prompts_dos_agentes_existem_e_citam_o_termino():
+    from forge.services.mente_canal_ferramentas import FERRAMENTAS_AGENTE
+
+    textos = {a: load_prompt(f"mente_canal_agente_{a}") for a in FERRAMENTAS_AGENTE}
+    for agente, texto in textos.items():
+        assert "## Como terminar" in texto, agente
+        # Nada de relatório fora do Analista.
+        assert ("emitir_relatorio" in texto) == (agente == "analista"), agente
+    produtor = textos["produtor"]
+    for termo in ("estado_variedade", "origem", "verificar_tema", "eixo", "gerar_video", "vídeo do dia",
+                  "agendar_publicacao", "sustentado: true", "variedade.liberada: true", "reserva",
+                  "limite_verificacoes", "limite_julgamentos", "200 caracteres", "exatamente o mesmo"):
+        assert termo in produtor, termo
+    assert "passe à reserva antes de esgotar as verificações" in produtor
+    assert "aprovar_short" not in produtor and "atualizar_placar" not in produtor
+    analista = textos["analista"]
+    assert "resultados_do_dia" in analista and "exatamente uma vez" in analista
+    assert "dia_de_experimentos" in analista
+    assert "trabalho_de_short" in textos["shorts"]
+    assert "fatia" in textos["estudos"] and "registrar_analise" in textos["estudos"]
+    assert "registrar_licao" in textos["estudos"]
+    experimentos = textos["experimentos"]
+    assert "atualizar_placar" in experimentos and "placar_experimentos" in experimentos
+    assert "criar_fluxo" in experimentos and "propor_promocao" in experimentos
+
+
+def test_sistema_manda_fazer_so_a_tarefa_da_sessao():
+    assert ("Numa sessão de agente, faça só a tarefa do prompt da sessão; o resto é de outro agente."
+            in load_prompt("mente_canal_sistema"))
+
+
+def _plano_falso(**kw):
+    return SimpleNamespace(video_do_dia_pendente=lambda: kw.get("pendente", False),
+                           trabalho_de_short=lambda: kw.get("trabalho", {"acao": "nada"}))
+
+
+def _estudos_falso(fatia):
+    return SimpleNamespace(fatia_do_dia=lambda: fatia)
+
+
+def _regra(repo, tipo, sid, plano=None, estudos=None):
+    return regra_de_termino(tipo, repo=repo, canal=CANAL, sessao_id=sid,
+                            plano=plano or _plano_falso(), estudos=estudos)
+
+
+def test_produtor_sem_video_falha_com_causa(repo):
+    sid = _sessao(repo, "produtor")
+    repo.adicionar_passo(sid, "verificar_tema", {}, {"recusado": "familia_repetida", "mensagem": "m"},
+                         "recusado", 1)
+    estado, codigo, erro = _regra(repo, "produtor", sid, _plano_falso(pendente=True))
+    assert (estado, codigo) == ("falhou", "sem_video_do_dia")
+    assert "familia_repetida" in erro
+
+
+def test_produtor_com_meta_cumprida_conclui(repo):
+    sid = _sessao(repo, "produtor")
+    assert _regra(repo, "produtor", sid, _plano_falso(pendente=False)) is None
+
+
+def test_pedido_e_conversa_sem_regra(repo):
+    sid = _sessao(repo, "produtor")
+    for tipo in ("pedido_video", "conversa"):
+        assert _regra(repo, tipo, sid, _plano_falso(pendente=True)) is None
+
+
+def test_shorts_sem_trabalho_conclui(repo):
+    sid = _sessao(repo, "shorts")
+    plano = _plano_falso(trabalho={"acao": "nada", "motivo": "short_de_hoje"})
+    assert _regra(repo, "shorts", sid, plano) is None
+
+
+def test_shorts_com_trabalho_e_nada_feito_falha_sem_short(repo):
+    sid = _sessao(repo, "shorts")
+    plano = _plano_falso(trabalho={"acao": "aprovar_proposta", "run_id": "r1"})
+    repo.adicionar_passo(sid, "aprovar_short", {}, {"recusado": "lote_desatualizado", "mensagem": "m"},
+                         "recusado", 1)
+    estado, codigo, erro = _regra(repo, "shorts", sid, plano)
+    assert (estado, codigo) == ("falhou", "sem_short")
+    assert "lote_desatualizado" in erro and "aprovar_proposta" in erro
+
+
+def test_shorts_com_passo_ok_conclui_mesmo_com_trabalho(repo):
+    sid = _sessao(repo, "shorts")
+    repo.adicionar_passo(sid, "gerar_shorts_derivados", {}, {"lote_id": "l"}, "ok", 1)
+    plano = _plano_falso(trabalho={"acao": "gerar_lote", "run_id": "r2"})
+    assert _regra(repo, "shorts", sid, plano) is None
+
+
+def test_estudos_todas_recusadas_falha_sem_estudo(repo):
+    sid = _sessao(repo, "estudos")
+    repo.adicionar_passo(sid, "estudar_canal", {}, {"recusado": "cota_busca_esgotada", "mensagem": "m"},
+                         "recusado", 1)
+    estado, codigo, erro = _regra(repo, "estudos", sid, estudos=_estudos_falso({"tipo": "canal"}))
+    assert (estado, codigo) == ("falhou", "sem_estudo")
+    assert "cota_busca_esgotada" in erro
+
+
+def test_estudos_sem_fatia_conclui(repo):
+    sid = _sessao(repo, "estudos")
+    assert _regra(repo, "estudos", sid, estudos=_estudos_falso({"tipo": "nada"})) is None
+    # Sem estudos na sessão (sem cliente do YouTube) não há fatia a cobrar.
+    assert _regra(repo, "estudos", sid, estudos=None) is None
+
+
+def test_estudos_com_analise_registrada_conclui(repo):
+    sid = _sessao(repo, "estudos")
+    repo.adicionar_passo(sid, "registrar_analise", {}, {"gravada": True}, "ok", 1)
+    assert _regra(repo, "estudos", sid, estudos=_estudos_falso({"tipo": "videos"})) is None
+
+
+def test_experimentos_sem_placar_falha(repo):
+    sid = _sessao(repo, "experimentos")
+    repo.adicionar_passo(sid, "atualizar_placar", {}, {"recusado": "reconectar", "mensagem": "m"},
+                         "recusado", 1)
+    estado, codigo, _ = _regra(repo, "experimentos", sid)
+    assert (estado, codigo) == ("falhou", "sem_placar")
+    repo.adicionar_passo(sid, "placar_experimentos", {}, {"versoes": []}, "ok", 1)
+    assert _regra(repo, "experimentos", sid) is None
+
+
+def test_analista_sem_relatorio_falha(repo):
+    from forge.domain.mente_canal import Relatorio
+
+    anterior = _sessao(repo, "analista", estado="concluida")
+    repo.gravar_relatorio(CANAL, anterior, Relatorio(resumo="r", achados=[]))
+    sid = _sessao(repo, "analista")
+    estado, codigo, _ = _regra(repo, "analista", sid)
+    assert (estado, codigo) == ("falhou", "sem_relatorio")
+    repo.gravar_relatorio(CANAL, sid, Relatorio(resumo="r", achados=[]))
+    assert _regra(repo, "analista", sid) is None
+
+
+@pytest.mark.parametrize("tipo", ["ciclo_diario", "ciclo_semanal", "ciclo_manual"])
+def test_legados_mantem_as_regras_de_hoje(repo, tipo):
+    from forge.domain.mente_canal import Relatorio
+
+    sid = _sessao(repo, "produtor")
+    assert _regra(repo, tipo, sid, _plano_falso(pendente=True))[1] == "sem_relatorio"
+    repo.gravar_relatorio(CANAL, sid, Relatorio(resumo="r", achados=[]))
+    fim = _regra(repo, tipo, sid, _plano_falso(pendente=True))
+    if tipo == "ciclo_manual":
+        assert fim is None
+    else:
+        assert fim[:2] == ("falhou", "sem_video_do_dia")
+
+
+def test_causa_autor_descartado_em_verificacao_nao_sustentada(repo):
+    from forge.domain.mente_canal_plano import VerificarTema
+    from forge.services.mente_canal_execucao import Ferramenta, executar_ferramenta
+
+    sid = _sessao(repo, "produtor")
+    saida = {"tema": "Tema", "passagens": [{"path": f"l/{i}", "trecho": "x" * 300} for i in range(2)],
+             "recebidas": 12, "aprovadas": 2, "descartadas_por_autor": 9, "juiz": "aplicado",
+             "fontes_distintas": 2, "minimo": 3, "sustentado": False}
+    ferramentas = {"verificar_tema": Ferramenta("verificar_tema", "d", VerificarTema, lambda e: saida)}
+    executar_ferramenta(repo, sid, ferramentas, "verificar_tema",
+                        {"tema": "Tema", "eixo": "estoicismo", "consultas": ["a b c"]})
+    causa = _causa_da_falta(repo, CANAL, sid, frozenset({"verificar_tema", "gerar_video"}), None)
+    assert "autor_repetido" in causa and "descartadas" in causa
+    # Sem descarte por autor, a falta de sustentação não é causa de regra.
+    outra = _sessao(repo, "estudos")
+    repo.adicionar_passo(outra, "verificar_tema", {}, {**saida, "descartadas_por_autor": 0}, "ok", 1)
+    assert _causa_da_falta(repo, CANAL, outra, frozenset({"verificar_tema"}), None) == ""
+
+
+def test_causa_filtra_pelos_codigos(repo):
+    sid = _sessao(repo, "produtor")
+    repo.adicionar_passo(sid, "gerar_video", {}, {"recusado": "fluxo_desconhecido", "mensagem": "m"},
+                         "recusado", 1)
+    assert _causa_da_falta(repo, CANAL, sid, frozenset({"gerar_video"}), frozenset({"eixo_repetido"})) == ""
+    assert "fluxo_desconhecido" in _causa_da_falta(repo, CANAL, sid, frozenset({"gerar_video"}), None)

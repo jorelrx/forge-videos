@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from forge.domain.atividade import Categoria
 from forge.domain.mente_canal import Relatorio, TipoSessao, relatorio_limitado
+from forge.domain.mente_canal_agentes import Agente, agente_da_sessao, filtro_de_notas
 from forge.domain.mente_canal_estudos import Analise, Licao
 from forge.domain.mente_canal_demanda import ROTULO_DEMANDA, ROTULO_HEATMAP
 from forge.domain.mente_canal_experimentos import NovoFluxoMente
@@ -654,6 +655,38 @@ PEDIDO_VIDEO = frozenset({
     "estado_variedade", "pesquisar_demanda", "buscar_videos", "linha_do_tempo",
 })
 
+# Leituras do canal que todo agente recebe.
+LEITURAS_CANAL = frozenset({
+    "resumo_canal", "listar_videos", "detalhe_video", "listar_execucoes", "publicacoes_agendadas",
+    "listar_fluxos", "estado_board", "ler_notas", "linha_do_tempo", "listar_decisoes", "calendario",
+})
+
+# O que cada agente enxerga. O Produtor agendado é o pedido mais o agendamento; só o Analista
+# emite relatório.
+FERRAMENTAS_AGENTE: dict[Agente, frozenset[str]] = {
+    "produtor": PEDIDO_VIDEO | {"agendar_publicacao"},
+    "shorts": LEITURAS_CANAL | {"propostas_short", "aprovar_short", "gerar_shorts_derivados", "gravar_nota"},
+    "estudos": LEITURAS_CANAL | {
+        "listar_referencias", "listar_estudos", "estudar_canal", "estudar_video", "buscar_videos",
+        "buscar_canais", "ler_comentarios", "registrar_analise", "registrar_licao", "gravar_nota",
+    },
+    "experimentos": LEITURAS_CANAL | {
+        "atualizar_placar", "placar_experimentos", "analise_fluxos", "criar_fluxo", "propor_promocao",
+        "gravar_nota",
+    },
+    "analista": LEITURAS_CANAL | {"atualizar_placar", "placar_experimentos", "gravar_nota", "emitir_relatorio"},
+}
+
+
+def ferramentas_do_tipo(tipo: str) -> frozenset[str] | None:
+    """Ferramentas permitidas ao tipo de sessão; `None` = sem filtro (conversa e sessões legadas)."""
+    if tipo == "pedido_video":
+        return PEDIDO_VIDEO
+    if tipo == agente_da_sessao(tipo):
+        return FERRAMENTAS_AGENTE[tipo]  # type: ignore[index]
+    return None
+
+
 # Ferramentas que escrevem, gastam cota ou geram trabalho. A montagem já as omite com a Mente
 # pausada, mas uma conversa em andamento monta o conjunto uma vez: a pausa pode chegar depois.
 ESCRITA = frozenset({
@@ -751,11 +784,18 @@ def montar_ferramentas(
             }
         return saida
 
+    # Cada agente lê as próprias notas (e as legadas); Analista, conversa e legados leem todas.
+    notas_da_sessao = filtro_de_notas(tipo)
+
     def gravar_nota(e: EntradaNota) -> dict:
         repo.gravar_nota(canal, sessao_id, e.texto)
         return {"gravada": True}
 
     def emitir_relatorio(e: Relatorio) -> dict:
+        ultimo = repo.ultimo_relatorio(canal)
+        if ultimo is not None and ultimo["sessao_id"] == sessao_id:
+            raise RecusaRegra(
+                "relatorio_ja_emitido", "O relatório desta sessão já foi emitido; ele sai uma vez só.")
         limitado = relatorio_limitado(e)
         repo.gravar_relatorio(canal, sessao_id, limitado)
         return {"gravado": True, "confiancas": [a.confianca for a in limitado.achados]}
@@ -844,7 +884,7 @@ def montar_ferramentas(
             "Notas que a Mente gravou para si mesma neste canal, da mais recente para a "
             "mais antiga (limite 1 a 50).",
             EntradaLimite,
-            lambda e: {"notas": repo.notas(canal, e.limite)},
+            lambda e: {"notas": repo.notas(canal, e.limite, **notas_da_sessao)},
         ),
         Ferramenta(
             "linha_do_tempo",
@@ -871,7 +911,8 @@ def montar_ferramentas(
             "emitir_relatorio",
             "Emite o relatório desta sessão: resumo, achados (com confiança e amostra) e "
             "recomendações. A confiança é limitada pela amostra (menos de 3 vira baixa; "
-            "3 a 5 no máximo média); a resposta traz as confianças gravadas.",
+            "3 a 5 no máximo média); a resposta traz as confianças gravadas. Uma vez por sessão: "
+            "a segunda chamada é recusada com relatorio_ja_emitido.",
             Relatorio,
             emitir_relatorio,
         ))
@@ -881,9 +922,10 @@ def montar_ferramentas(
         lista += _ferramentas_de_experimento(experimentos, leitores, pausada=pausada)
     if plano is not None:
         lista += _ferramentas_de_plano(plano, pausada=pausada)
+    permitidas = ferramentas_do_tipo(tipo)
     return {
         f.nome: _com_trava_de_pausa(f, repo, canal)
-        for f in lista if tipo != "pedido_video" or f.nome in PEDIDO_VIDEO
+        for f in lista if permitidas is None or f.nome in permitidas
     }
 
 

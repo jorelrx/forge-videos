@@ -27,6 +27,24 @@ def agente_da_sessao(tipo: str) -> Agente | None:
     return None
 
 
+# Tipos de sessão cujas notas pertencem ao agente (o pedido é o Produtor sob demanda).
+_TIPOS_DAS_NOTAS: dict[Agente, tuple[str, ...]] = {"produtor": ("produtor", "pedido_video")}
+
+
+def filtro_de_notas(tipo: str) -> dict:
+    """Argumentos de `MenteRepository.notas` para a sessão `tipo`.
+
+    Cada agente lê as próprias notas e as legadas, com o autor; o Analista lê todas, com o
+    autor; conversa e sessões legadas leem todas, na forma de antes dos agentes.
+    """
+    agente = agente_da_sessao(tipo)
+    if agente is None:
+        return {}
+    if agente == "analista":
+        return {"com_agente": True}
+    return {"tipos": _TIPOS_DAS_NOTAS.get(agente, (agente,)), "com_agente": True}
+
+
 def prioridade_da_sessao(tipo: str) -> int:
     return 0 if tipo in ("conversa", "pedido_video") else 1
 

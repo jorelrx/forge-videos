@@ -1,7 +1,8 @@
-"""O que cada agente da Mente lê: os blocos de contexto de cada tipo de sessão.
+"""O que cada agente da Mente lê e quando a sessão dele cumpriu a tarefa.
 
 Sessão legada (`ciclo_*`) recebe o contexto de antes dos agentes, sem mudança. Cada agente
 recebe só os blocos do seu trabalho (tabela `BLOCOS`) e as notas que ele mesmo escreveu.
+`regra_de_termino` decide, por código, se uma sessão que o modelo encerrou fez o que devia.
 """
 
 from __future__ import annotations
@@ -9,7 +10,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from zoneinfo import ZoneInfo
 
-from forge.domain.mente_canal_agentes import agente_da_sessao
+from forge.domain.mente_canal import EstadoSessao
+from forge.domain.mente_canal_agentes import agente_da_sessao, filtro_de_notas
 from forge.infrastructure.logging import get_logger
 from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_estudos import EstudosRepository
@@ -33,8 +35,6 @@ BLOCOS: dict[str, frozenset[str]] = {
     "analista": frozenset({"ultimo_relatorio", "experimentos", "plano", "resultados_do_dia",
                            "dia_de_experimentos"}),
 }
-# Tipos de sessão cujas notas pertencem ao agente (o pedido é o Produtor sob demanda).
-_TIPOS_DAS_NOTAS = {"produtor": ("produtor", "pedido_video")}
 
 
 def _tema_do_pedido(repo: MenteRepository, sessao_id: str) -> str | None:
@@ -155,11 +155,7 @@ def contexto_da_sessao(
         return _contexto_legado(repo, estudos_repo, canal, hoje, experimentos, plano, estudos, agora)
 
     blocos = BLOCOS[agente]
-    notas = (
-        repo.notas(canal, com_agente=True) if agente == "analista"
-        else repo.notas(canal, tipos=_TIPOS_DAS_NOTAS.get(agente, (agente,)))
-    )
-    contexto: dict = {"hoje": hoje.isoformat(), "notas": notas}
+    contexto: dict = {"hoje": hoje.isoformat(), "notas": repo.notas(canal, **filtro_de_notas(tipo))}
     if "ultimo_relatorio" in blocos:
         contexto["ultimo_relatorio"] = repo.ultimo_relatorio(canal)
     if "licoes" in blocos:
@@ -190,3 +186,158 @@ def contexto_da_sessao(
         # O tema é do criador (o pedido dele), não texto de terceiros.
         contexto["pedido"] = {"tema": _tema_do_pedido(repo, sessao_id)}
     return contexto
+
+
+# --- término ------------------------------------------------------------------
+
+# Tipos que cobram o vídeo longo do dia (o semanal tomava o lugar do diário no domingo).
+TIPOS_COM_VIDEO_DO_DIA = frozenset({"produtor", "ciclo_diario", "ciclo_semanal"})
+
+CAUSAS_DA_FALTA_DE_VIDEO = frozenset({
+    "acervo_indisponivel", "tema_nao_verificado", "eixo_repetido", "autor_repetido", "tema_parecido",
+    "familia_repetida", "limite_julgamentos", "limite_verificacoes",
+})
+# Recusas e travas do rodízio e da novidade: a causa de fundo quando a execução bate num limite.
+_CAUSAS_DE_VARIEDADE = frozenset({"eixo_repetido", "autor_repetido", "tema_parecido", "familia_repetida"})
+_LIMITES_DA_EXECUCAO = frozenset({"limite_verificacoes", "limite_julgamentos"})
+_FERRAMENTAS_DO_VIDEO = frozenset({"verificar_tema", "gerar_video"})
+_FERRAMENTAS_DO_SHORT = frozenset({"aprovar_short", "gerar_shorts_derivados"})
+_FERRAMENTAS_DO_ESTUDO = frozenset({"estudar_canal", "registrar_analise"})
+# A causa do estudo que faltou olha também `estudar_video`: a fatia de vídeos passa por ele.
+_CAUSA_DO_ESTUDO = _FERRAMENTAS_DO_ESTUDO | {"estudar_video"}
+
+
+def _barra_do_passo(passo: dict, codigos: frozenset[str] | None) -> tuple[str, str] | None:
+    """Código da regra que barrou o passo e como barrou, ou `None`.
+
+    Barrado é recusado ou, num `verificar_tema` ok: sustentado mas travado pelo rodízio, ou não
+    sustentado porque as passagens de autor travado saíram da conta (`autor_repetido`).
+    """
+    saida = passo["saida"] if isinstance(passo["saida"], dict) else {}
+    barra: tuple[str, str] | None = None
+    if passo["estado"] == "recusado":
+        codigo = saida.get("recusado")
+        if isinstance(codigo, str):
+            barra = (codigo, "recusado")
+    elif passo["estado"] == "ok" and passo["ferramenta"] == "verificar_tema":
+        variedade = saida.get("variedade")
+        trava = variedade.get("trava") if isinstance(variedade, dict) else None
+        descartadas = saida.get("descartadas_por_autor")
+        if trava in _CAUSAS_DE_VARIEDADE:
+            barra = (trava, "travado pelo rodízio")
+        elif saida.get("sustentado") is False and isinstance(descartadas, int) and descartadas > 0:
+            barra = ("autor_repetido", "não sustentado")
+    if barra is None or (codigos is not None and barra[0] not in codigos):
+        return None
+    return barra
+
+
+def _causa_da_falta(
+    repo: MenteRepository, canal: str, sessao_id: str, ferramentas: frozenset[str],
+    codigos: frozenset[str] | None,
+) -> str:
+    """Por que a tarefa não saiu, quando o último passo dessas ferramentas foi barrado por regra.
+
+    `codigos=None` aceita qualquer código de recusa. Quando o último é um limite da execução, diz
+    também a última recusa de variedade que veio antes dele.
+    """
+    sessao = repo.sessao(canal, sessao_id) or {}
+    passos = [p for p in sessao.get("passos", []) if p["ferramenta"] in ferramentas]
+    if not passos:
+        return ""
+    ultimo = passos[-1]
+    barra = _barra_do_passo(ultimo, codigos)
+    if barra is None:
+        return ""
+    codigo, como = barra
+    if codigo in _LIMITES_DA_EXECUCAO:
+        anterior = next(
+            (b[0] for b in (_barra_do_passo(p, codigos) for p in reversed(passos[:-1]))
+             if b is not None and b[0] in _CAUSAS_DE_VARIEDADE),
+            None,
+        )
+        if anterior is not None:
+            codigo = f"{codigo} depois de {anterior}"
+    elif como == "não sustentado":
+        codigo = f"{codigo} (passagens de autor travado descartadas)"
+    return f" Último passo ({ultimo['ferramenta']}) {como}: {codigo}."
+
+
+def _causa_da_falta_de_video(repo: MenteRepository, canal: str, sessao_id: str) -> str:
+    return _causa_da_falta(repo, canal, sessao_id, _FERRAMENTAS_DO_VIDEO, CAUSAS_DA_FALTA_DE_VIDEO)
+
+
+def _algum_ok(repo: MenteRepository, canal: str, sessao_id: str, ferramentas: frozenset[str]) -> bool:
+    sessao = repo.sessao(canal, sessao_id) or {}
+    return any(p["ferramenta"] in ferramentas and p["estado"] == "ok" for p in sessao.get("passos", []))
+
+
+def _sem_relatorio(repo: MenteRepository, canal: str, sessao_id: str) -> bool:
+    relatorio = repo.ultimo_relatorio(canal)
+    return relatorio is None or relatorio["sessao_id"] != sessao_id
+
+
+def _calculado(nome: str, canal: str, produzir) -> dict | None:
+    """Trabalho do dia calculado por código no fim da sessão; falha vira log e não cobra nada."""
+    try:
+        return produzir()
+    except Exception as e:  # noqa: BLE001 - a regra de término nunca derruba a sessão
+        log.warning("mente_canal_regra_de_termino_falhou", canal=canal, regra=nome, tipo_erro=type(e).__name__)
+        return None
+
+
+def regra_de_termino(
+    tipo: str,
+    *,
+    repo: MenteRepository,
+    canal: str,
+    sessao_id: str,
+    plano: PlanoMente | None,
+    estudos: EstudosMente | None,
+) -> tuple[EstadoSessao, str, str | None] | None:
+    """Desfecho de uma sessão que o modelo encerrou sem cumprir a tarefa; `None` = cumpriu.
+
+    Só vale para o loop que terminou `concluida`. Pedido e conversa terminam com uma mensagem.
+    """
+    if tipo.startswith("ciclo_"):
+        # Legados: só os ciclos prestam contas por relatório; o manual não cobra o vídeo do dia.
+        if _sem_relatorio(repo, canal, sessao_id):
+            return ("falhou", "sem_relatorio", None)
+        if tipo in TIPOS_COM_VIDEO_DO_DIA and plano is not None and plano.video_do_dia_pendente():
+            return ("falhou", "sem_video_do_dia",
+                    "O ciclo terminou sem gerar o vídeo longo do dia."
+                    + _causa_da_falta_de_video(repo, canal, sessao_id))
+        return None
+    if tipo == "produtor":
+        if plano is not None and plano.video_do_dia_pendente():
+            return ("falhou", "sem_video_do_dia",
+                    "O Produtor terminou sem gerar o vídeo longo do dia."
+                    + _causa_da_falta_de_video(repo, canal, sessao_id))
+        return None
+    if tipo == "shorts":
+        if plano is None or _algum_ok(repo, canal, sessao_id, _FERRAMENTAS_DO_SHORT):
+            return None
+        trabalho = _calculado("trabalho_de_short", canal, plano.trabalho_de_short)
+        if trabalho is None or trabalho.get("acao") == "nada":
+            return None
+        return ("falhou", "sem_short",
+                f"O Shorts terminou sem aprovar Short nem abrir lote, com trabalho pendente "
+                f"({trabalho.get('acao')})." + _causa_da_falta(repo, canal, sessao_id, _FERRAMENTAS_DO_SHORT, None))
+    if tipo == "estudos":
+        if estudos is None or _algum_ok(repo, canal, sessao_id, _FERRAMENTAS_DO_ESTUDO):
+            return None
+        fatia = _calculado("fatia_do_dia", canal, estudos.fatia_do_dia)
+        if fatia is None or fatia.get("tipo") == "nada":
+            return None
+        return ("falhou", "sem_estudo",
+                f"O Estudos terminou sem estudar a fatia do dia ({fatia.get('tipo')})."
+                + _causa_da_falta(repo, canal, sessao_id, _CAUSA_DO_ESTUDO, None))
+    if tipo == "experimentos":
+        if _algum_ok(repo, canal, sessao_id, frozenset({"placar_experimentos"})):
+            return None
+        return ("falhou", "sem_placar", "O Experimentos terminou sem ler o placar.")
+    if tipo == "analista":
+        if _sem_relatorio(repo, canal, sessao_id):
+            return ("falhou", "sem_relatorio", "O Analista terminou sem emitir o relatório.")
+        return None
+    return None

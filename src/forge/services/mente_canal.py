@@ -39,10 +39,16 @@ from forge.repositories.demanda import DemandaRepository
 from forge.services.demanda import DemandaService
 from forge.services.mente_canal_coleta import coletor_real
 from forge.services.mente_canal_coleta_aberta import coletor_aberto_real
-from forge.services.mente_canal_agentes import (  # noqa: F401 - reexporta o que o pedido usa
+from forge.domain.mente_canal_agentes import AGENTES, Agente, tetos_da_sessao
+from forge.services.mente_canal_agentes import (  # noqa: F401 - reexporta o que o pedido e os testes usam
+    CAUSAS_DA_FALTA_DE_VIDEO,
     PEDIDO_COM_TEMA,
     PEDIDO_TEMA_LIVRE,
+    TIPOS_COM_VIDEO_DO_DIA,
+    _causa_da_falta,
+    _causa_da_falta_de_video,
     contexto_da_sessao,
+    regra_de_termino,
 )
 from forge.services.mente_canal_estudos import EstudosMente
 from forge.services.mente_canal_execucao import LimitesOrcamento, Orcamento
@@ -56,13 +62,13 @@ from forge.services.mente_canal_ferramentas import (
 
 log = get_logger(__name__)
 
-TIPOS_COM_VIDEO_DO_DIA = frozenset({"ciclo_diario", "ciclo_semanal"})
-
-PROMPT_CICLO: dict[str, str] = {
+# Prompt do pedido de cada tipo de sessão (a conversa não tem: vai só com o histórico).
+PROMPT_SESSAO: dict[str, str] = {
+    **{agente: f"mente_canal_agente_{agente}" for agente in AGENTES},
+    "pedido_video": "mente_canal_pedido_video",
     "ciclo_diario": "mente_canal_ciclo_diario",
     "ciclo_manual": "mente_canal_ciclo_manual",
     "ciclo_semanal": "mente_canal_ciclo_semanal",
-    "pedido_video": "mente_canal_pedido_video",
 }
 
 
@@ -119,6 +125,25 @@ def preparar_ciclo(
     if estado.pausada:
         raise MentePausada(canal)
     return _abrir(repo, settings, canal, tipo, conta, agora=agora)
+
+
+def preparar_agente(
+    repo: MenteRepository,
+    settings,
+    canal: str,
+    agente: Agente,
+    conta: str | None,
+    *,
+    agora: datetime | None = None,
+) -> str:
+    """Enfileira a sessão do agente; ligado ou não ("Rodar agora" de agente desligado vale).
+
+    Uma rodada do agente já na fila ou em andamento é devolvida no lugar de outra (índice único).
+    """
+    estado = _exigir_ativa(repo, canal)
+    if estado.pausada:
+        raise MentePausada(canal)
+    return _abrir(repo, settings, canal, agente, conta, agora=agora)
 
 
 def preparar_pedido_video(
@@ -267,55 +292,10 @@ def _mensagens(
         fuso=fuso or ZoneInfo(settings.mente_canal_fuso if settings is not None else "UTC"),
         experimentos=experimentos, plano=plano, estudos=estudos, agora=agora,
     )
-    texto = load_prompt(PROMPT_CICLO[tipo]) + "\n\n" + json.dumps(
+    texto = load_prompt(PROMPT_SESSAO[tipo]) + "\n\n" + json.dumps(
         contexto, ensure_ascii=False, default=str
     )
     return [sistema, HumanMessage(texto)]
-
-
-CAUSAS_DA_FALTA_DE_VIDEO = frozenset({
-    "acervo_indisponivel", "tema_nao_verificado", "eixo_repetido", "autor_repetido", "tema_parecido",
-    "familia_repetida", "limite_julgamentos", "limite_verificacoes",
-})
-# Recusas e travas do rodízio e da novidade: a causa de fundo quando a execução bate num limite.
-_CAUSAS_DE_VARIEDADE = frozenset({"eixo_repetido", "autor_repetido", "tema_parecido", "familia_repetida"})
-_LIMITES_DA_EXECUCAO = frozenset({"limite_verificacoes", "limite_julgamentos"})
-
-
-def _codigo_do_passo(passo: dict) -> str | None:
-    """Recusa de regra do passo, ou a trava de um `verificar_tema` sustentado mas não liberado."""
-    saida = passo["saida"] if isinstance(passo["saida"], dict) else {}
-    if passo["estado"] == "recusado":
-        codigo = saida.get("recusado")
-        return codigo if codigo in CAUSAS_DA_FALTA_DE_VIDEO else None
-    if passo["estado"] == "ok" and passo["ferramenta"] == "verificar_tema":
-        variedade = saida.get("variedade")
-        trava = variedade.get("trava") if isinstance(variedade, dict) else None
-        return trava if trava in _CAUSAS_DE_VARIEDADE else None
-    return None
-
-
-def _causa_da_falta_de_video(repo: MenteRepository, canal: str, sessao_id: str) -> str:
-    """Por que o vídeo do dia não saiu, quando o último passo de verificar ou gerar foi barrado por regra.
-
-    Barrado é recusado ou, num `verificar_tema` sustentado, travado pelo rodízio. Quando o último é um
-    limite da execução, diz também a última recusa de variedade que veio antes dele.
-    """
-    sessao = repo.sessao(canal, sessao_id) or {}
-    passos = [p for p in sessao.get("passos", []) if p["ferramenta"] in ("verificar_tema", "gerar_video")]
-    if not passos:
-        return ""
-    ultimo = passos[-1]
-    codigo = _codigo_do_passo(ultimo)
-    if codigo is None:
-        return ""
-    if codigo in _LIMITES_DA_EXECUCAO:
-        anterior = next((c for c in map(_codigo_do_passo, reversed(passos[:-1])) if c in _CAUSAS_DE_VARIEDADE),
-                        None)
-        if anterior is not None:
-            codigo = f"{codigo} depois de {anterior}"
-    como = "recusado" if ultimo["estado"] == "recusado" else "travado pelo rodízio"
-    return f" Último passo ({ultimo['ferramenta']}) {como}: {codigo}."
 
 
 def _executar(
@@ -353,10 +333,12 @@ def _executar(
 
     fuso = ZoneInfo(settings.mente_canal_fuso)
     hoje = agora().astimezone(fuso).date()
+    # Cada agente tem os próprios tetos (o pedido, os do Produtor); conversa e legados, os globais.
+    tetos = tetos_da_sessao(tipo, settings)
     limites = LimitesOrcamento(
-        max_ferramentas=settings.mente_canal_max_ferramentas,
-        max_tokens=settings.mente_canal_max_tokens,
-        max_custo_usd=settings.mente_canal_max_custo_ciclo_usd,
+        max_ferramentas=tetos.max_ferramentas,
+        max_tokens=tetos.max_tokens,
+        max_custo_usd=tetos.max_custo_usd,
         custo_dia_restante_usd=(
             settings.mente_canal_max_custo_dia_usd - repo.custo_do_dia(canal, hoje, fuso)
         ),
@@ -429,19 +411,11 @@ def _executar(
         pausada=pausada,
         sessao_viva=sessao_viva,
     )
-    # Só os ciclos prestam contas por relatório; conversa e pedido terminam com uma mensagem.
-    if resultado.estado == "concluida" and tipo.startswith("ciclo_"):
-        relatorio = repo.ultimo_relatorio(canal)
-        if relatorio is None or relatorio["sessao_id"] != sessao_id:
-            return _Desfecho("falhou", "sem_relatorio")
-        # Um vídeo longo por dia é obrigatório no ciclo agendado (o semanal toma o
-        # lugar do diário no domingo); o manual é extra e não cobra a meta.
-        if tipo in TIPOS_COM_VIDEO_DO_DIA and plano.video_do_dia_pendente():
-            return _Desfecho(
-                "falhou", "sem_video_do_dia",
-                "O ciclo terminou sem gerar o vídeo longo do dia."
-                + _causa_da_falta_de_video(repo, canal, sessao_id),
-            )
+    if resultado.estado == "concluida":
+        # O modelo encerrou: o código confere se a tarefa da sessão foi feita.
+        fim = regra_de_termino(tipo, repo=repo, canal=canal, sessao_id=sessao_id, plano=plano, estudos=estudos)
+        if fim is not None:
+            return _Desfecho(*fim)
     return _Desfecho(resultado.estado, resultado.erro_codigo, resultado.erro)
 
 

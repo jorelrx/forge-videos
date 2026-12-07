@@ -1190,7 +1190,7 @@ def test_ciclo_sem_video_do_dia_sem_recusa_nao_cita_causa(db, repo, settings, at
 
 def test_prompts_dizem_que_o_tema_e_curto_e_igual_nos_dois_passos():
     for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_pedido_video",
-                 "mente_canal_sistema"):
+                 "mente_canal_sistema", "mente_canal_agente_produtor"):
         texto = load_prompt(nome)
         assert "200 caracteres" in texto and "exatamente o mesmo" in texto, nome
         if nome != "mente_canal_pedido_video":
@@ -1199,7 +1199,7 @@ def test_prompts_dizem_que_o_tema_e_curto_e_igual_nos_dois_passos():
 
 def test_prompts_mandam_consultar_o_catalogo_e_limitam_as_verificacoes():
     for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_pedido_video",
-                 "mente_canal_sistema"):
+                 "mente_canal_sistema", "mente_canal_agente_produtor"):
         texto = load_prompt(nome)
         assert "catalogo_acervo" in texto, nome
         assert "max_verificacoes" in texto or "verificações" in texto, nome
@@ -1369,6 +1369,7 @@ def test_prompts_dos_ciclos_citam_estado_variedade_e_origem():
         "mente_canal_ciclo_semanal",
         "mente_canal_ciclo_manual",
         "mente_canal_pedido_video",
+        "mente_canal_agente_produtor",
     ):
         texto = load_prompt(nome)
         assert "estado_variedade" in texto, nome
@@ -1376,15 +1377,17 @@ def test_prompts_dos_ciclos_citam_estado_variedade_e_origem():
         assert "reserva_acervo" in texto, nome
     pedido = load_prompt("mente_canal_pedido_video")
     assert "`criador`" in pedido and "origem" in pedido
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal"):
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_agente_produtor"):
         assert "liberada" in load_prompt(nome), nome
     # o pedido só gera com a pauta liberada pelo rodízio, como os ciclos
     assert "`variedade.liberada: true`" in pedido
     # tema do criador não sustentado: não gera; tema livre: tenta a próxima fonte (sem contradição)
     assert "(com `tema: null`, tente outra pauta antes de desistir)" not in pedido
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema"):
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema",
+                 "mente_canal_agente_produtor"):
         assert "descartadas_por_autor" in load_prompt(nome), nome
     for nome in (
+        "mente_canal_agente_produtor",
         "mente_canal_sistema",
         "mente_canal_ciclo_diario",
         "mente_canal_ciclo_semanal",
@@ -1398,7 +1401,131 @@ def test_prompts_dos_ciclos_citam_estado_variedade_e_origem():
 
 
 def test_prompts_dos_ciclos_nao_dizem_que_gerar_video_recusa_tema_parecido():
-    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_ciclo_manual"):
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_ciclo_manual",
+                 "mente_canal_agente_produtor"):
         for frase in load_prompt(nome).replace("\n", " ").split(". "):
             if "gerar_video` recusar" in frase:
                 assert "tema parecido" not in frase and "tema_parecido" not in frase, (nome, frase)
+
+
+# --- sessões de agente -------------------------------------------------------
+
+
+def test_preparar_agente_exige_ativa_e_nao_pausada_e_deduplica(repo, settings):
+    from forge.services.mente_canal import preparar_agente
+
+    with pytest.raises(MenteInativa):
+        preparar_agente(repo, settings, CANAL, "produtor", None)
+    repo.ativar(CANAL, DONO)
+    repo.pausar(CANAL, DONO)
+    with pytest.raises(MentePausada):
+        preparar_agente(repo, settings, CANAL, "produtor", None)
+    repo.retomar(CANAL, DONO)
+    repo.ligar_agente(CANAL, "shorts", False, DONO)  # desligado não impede "Rodar agora"
+    agora = datetime(2026, 12, 7, 13, 0, tzinfo=UTC)
+    sid = preparar_agente(repo, settings, CANAL, "shorts", DONO, agora=agora)
+    linha = _linha(repo, sid)
+    assert (linha["tipo"], linha["estado"], linha["conta_id"]) == ("shorts", "na_fila", DONO)
+    assert linha["enfileirada_em"] == "2026-12-07T13:00:00.000000+00:00"
+    assert preparar_agente(repo, settings, CANAL, "shorts", DONO, agora=agora) == sid
+
+
+def _verificar_recusa(codigo):
+    from forge.services.mente_canal_execucao import RecusaRegra
+
+    def verificar(self, e):
+        raise RecusaRegra(codigo, "recusada")
+    return verificar
+
+
+def test_produtor_sem_video_falha_com_causa(db, repo, settings, ativa, monkeypatch):
+    from forge.services.mente_canal import preparar_agente
+
+    monkeypatch.setattr("forge.services.mente_canal_plano.PlanoMente.verificar_tema",
+                        _verificar_recusa("familia_repetida"))
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    sid = preparar_agente(repo, settings, CANAL, "produtor", None)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("verificar_tema", {
+            "tema": "Tema", "eixo": "estoicismo", "consultas": ["a b c"]})], usage_metadata=_uso(10, 5)),
+        "Não gerei: família repetida.",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou" and linha["erro_codigo"] == "sem_video_do_dia"
+    assert "familia_repetida" in linha["erro"]
+    assert modelo.recebidas[0][1].content.startswith(load_prompt("mente_canal_agente_produtor") + "\n\n")
+    nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
+    assert "agendar_publicacao" in nomes and "emitir_relatorio" not in nomes
+
+
+def test_produtor_com_meta_cumprida_conclui(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_agente
+
+    settings = settings.model_copy(update={"mente_canal_videos_por_dia": 1})
+    _run_da_mente(db, status="queued")
+    sid = preparar_agente(repo, settings, CANAL, "produtor", None)
+    executar_sessao(db, settings, CANAL, sid, modelo=ModeloRoteirizado(respostas=["Meta cumprida."]),
+                    leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "concluida" and linha["erro_codigo"] is None
+    assert repo.ultimo_relatorio(CANAL) is None
+
+
+def test_analista_sem_relatorio_falha_e_com_relatorio_conclui(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_agente
+
+    sid = preparar_agente(repo, settings, CANAL, "analista", None)
+    executar_sessao(db, settings, CANAL, sid, modelo=ModeloRoteirizado(respostas=["sem relatório"]),
+                    leitores=_leitores())
+    assert _linha(repo, sid)["erro_codigo"] == "sem_relatorio"
+    sid = preparar_agente(repo, settings, CANAL, "analista", None)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("emitir_relatorio", RELATORIO)]),
+        AIMessage("", tool_calls=[_chamada("emitir_relatorio", RELATORIO, "c2")]),
+        "feito",
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "concluida"
+    assert [p["estado"] for p in linha["passos"]] == ["ok", "recusado"]
+    assert linha["passos"][1]["saida"]["recusado"] == "relatorio_ja_emitido"
+
+
+def test_shorts_com_trabalho_e_nada_feito_falha_sem_short(db, repo, settings, ativa, monkeypatch):
+    from forge.services.mente_canal import preparar_agente
+
+    monkeypatch.setattr("forge.services.mente_canal_plano.PlanoMente.trabalho_de_short",
+                        lambda self: {"acao": "gerar_lote", "run_id": "r1", "tema": "t"})
+    sid = preparar_agente(repo, settings, CANAL, "shorts", None)
+    executar_sessao(db, settings, CANAL, sid, modelo=ModeloRoteirizado(respostas=["nada"]),
+                    leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "falhou" and linha["erro_codigo"] == "sem_short"
+
+
+def test_agente_usa_os_proprios_tetos(db, repo, settings, ativa):
+    from forge.services.mente_canal import preparar_agente
+
+    # Teto global alto: quem para o Shorts é o teto dele (10 ferramentas).
+    settings = settings.model_copy(update={"mente_canal_max_ferramentas": 100})
+    sid = preparar_agente(repo, settings, CANAL, "shorts", None)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("ler_notas", {}, f"c{i}")], usage_metadata=_uso(10, 5))
+        for i in range(12)
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "orcamento_esgotado" and linha["erro_codigo"] == "ferramentas"
+    assert len(linha["passos"]) == 10
+
+
+def test_conversa_usa_os_tetos_globais(db, repo, settings, ativa):
+    settings = settings.model_copy(update={"mente_canal_max_ferramentas": 2})
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "oi", None)
+    modelo = ModeloRoteirizado(respostas=[
+        AIMessage("", tool_calls=[_chamada("ler_notas", {}, f"c{i}")]) for i in range(4)
+    ])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["erro_codigo"] == "ferramentas" and len(linha["passos"]) == 2

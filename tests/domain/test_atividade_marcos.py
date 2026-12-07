@@ -188,6 +188,16 @@ def test_sessao_concluida_e_falhou():
     assert len(f.detalhe["texto"]) == 120 and f.detalhe["notas"] == ["0 ferramentas usadas", "US$ 0,50"]
 
 
+def test_marco_de_sessao_diz_o_agente():
+    ini = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+    c = marco_sessao_mente("s1", "UC1", "produtor", "concluida", None, 3, None, ini, ini, None, None)
+    assert c.titulo == "Produtor concluído" and c.tipo == "mente.sessao_concluida"
+    f = marco_sessao_mente("s2", "UC1", "analista", "falhou", None, 1, None, ini, ini, "sem_relatorio", None)
+    assert f.titulo == "Analista falhou"
+    assert marco_sessao_mente("s3", "UC1", "estudos", "orcamento_esgotado", None, 1, None, ini, ini,
+                              "ferramentas", None).titulo == "Estudos parou: orçamento esgotado"
+
+
 def test_sessao_conversa_nao_vira_marco():
     ini = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
     assert marco_sessao_mente("s1", "UC1", "conversa", "concluida", None, 1, 0.1, ini, ini, None, None) is None

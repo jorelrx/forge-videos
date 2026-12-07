@@ -258,6 +258,48 @@ def test_ler_notas(repo, sid):
     assert [n["texto"] for n in json.loads(texto)["notas"]] == ["segunda"]
 
 
+def test_relatorio_segunda_vez_recusado(repo, sid):
+    fs = _montar(repo, sid)
+    relatorio = {"resumo": "R", "achados": []}
+    executar_ferramenta(repo, sid, fs, "emitir_relatorio", relatorio)
+    assert _ultimo_passo(repo, sid)["estado"] == "ok"
+    executar_ferramenta(repo, sid, fs, "emitir_relatorio", {"resumo": "de novo", "achados": []})
+    passo = _ultimo_passo(repo, sid)
+    assert passo["estado"] == "recusado" and passo["saida"]["recusado"] == "relatorio_ja_emitido"
+    assert repo.ultimo_relatorio("UC1")["relatorio"]["resumo"] == "R"
+    # Outra sessão emite o seu normalmente.
+    _fechar(repo, sid)
+    outra = repo.abrir_sessao("UC1", "analista", "pessoa", "m")
+    executar_ferramenta(repo, outra, _montar(repo, outra, tipo="analista"), "emitir_relatorio", relatorio)
+    assert _ultimo_passo(repo, outra)["estado"] == "ok"
+
+
+def _fechar(repo, sessao_id):
+    with repo.db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE mente_canal_sessoes SET estado='concluida' WHERE id=?", (sessao_id,))
+
+
+def test_ler_notas_do_produtor_nao_traz_as_do_estudos(repo, sid):
+    _fechar(repo, sid)
+    estudos = repo.abrir_sessao("UC1", "estudos", "pessoa", "m")
+    repo.gravar_nota("UC1", estudos, "dos estudos")
+    _fechar(repo, estudos)
+    pedido = repo.abrir_sessao("UC1", "pedido_video", "pessoa", "m")
+    repo.gravar_nota("UC1", pedido, "do pedido")
+    _fechar(repo, pedido)
+    repo.gravar_nota("UC1", sid, "do ciclo antigo")  # sid é ciclo_manual: legada
+    produtor = repo.abrir_sessao("UC1", "produtor", "pessoa", "m")
+    texto = executar_ferramenta(repo, produtor, _montar(repo, produtor, tipo="produtor"), "ler_notas", {})
+    notas = json.loads(texto)["notas"]
+    assert [n["texto"] for n in notas] == ["do ciclo antigo", "do pedido"]
+    assert [n["agente"] for n in notas] == [None, "produtor"]
+    # Analista e conversa leem todas.
+    for tipo in ("analista", "conversa"):
+        texto = executar_ferramenta(repo, produtor, _montar(repo, produtor, tipo=tipo), "ler_notas", {})
+        assert {n["texto"] for n in json.loads(texto)["notas"]} == {
+            "dos estudos", "do pedido", "do ciclo antigo"}
+
+
 def test_listar_videos_valida_limite(repo, sid):
     fs = _montar(repo, sid)
     executar_ferramenta(repo, sid, fs, "listar_videos", {"limite": 51})
@@ -836,6 +878,54 @@ def test_pedido_video_so_oferece_leituras_verificar_gerar_e_nota(repo, sid):
         estudos=EstudosEspiao(), experimentos=ExperimentosEspiao(), plano=PlanoEspiao())
     assert set(pausada) == PEDIDO_VIDEO_FERRAMENTAS - {
         "gravar_nota", "gerar_video", "pesquisar_demanda", "buscar_videos"}
+
+
+def _montar_tudo(repo, sid, tipo, *, pausada=False):
+    return montar_ferramentas(
+        _leitores(janelas=lambda: "fonte"), repo, "UC1", sid, tipo=tipo, pausada=pausada,
+        estudos=EstudosEspiao(), experimentos=ExperimentosEspiao(), plano=PlanoEspiao())
+
+
+@pytest.mark.parametrize("agente", ["produtor", "shorts", "estudos", "experimentos", "analista"])
+def test_cada_agente_ve_so_o_conjunto_dele(repo, sid, agente):
+    from forge.services.mente_canal_ferramentas import FERRAMENTAS_AGENTE, ferramentas_do_tipo
+
+    fs = _montar_tudo(repo, sid, agente)
+    assert set(fs) <= FERRAMENTAS_AGENTE[agente]
+    # Com todos os opcionais ligados, o agente recebe o conjunto inteiro.
+    assert set(fs) == FERRAMENTAS_AGENTE[agente]
+    assert ferramentas_do_tipo(agente) == FERRAMENTAS_AGENTE[agente]
+    assert ("emitir_relatorio" in fs) == (agente == "analista")
+    assert ("agendar_publicacao" in fs) == (agente == "produtor")
+    pausada = _montar_tudo(repo, sid, agente, pausada=True)
+    assert set(pausada) <= FERRAMENTAS_AGENTE[agente] and not set(pausada) & {
+        "gravar_nota", "gerar_video", "agendar_publicacao", "aprovar_short", "estudar_canal", "criar_fluxo"}
+
+
+def test_agendar_publicacao_fora_do_pedido(repo, sid):
+    from forge.services.mente_canal_ferramentas import FERRAMENTAS_AGENTE, PEDIDO_VIDEO, ferramentas_do_tipo
+
+    assert "agendar_publicacao" not in _montar_tudo(repo, sid, "pedido_video")
+    assert ferramentas_do_tipo("pedido_video") == PEDIDO_VIDEO
+    assert FERRAMENTAS_AGENTE["produtor"] == PEDIDO_VIDEO | {"agendar_publicacao"}
+    for tipo in ("conversa", "ciclo_diario", "ciclo_semanal", "ciclo_manual"):
+        assert ferramentas_do_tipo(tipo) is None
+
+
+# O conjunto da conversa antes dos agentes: ela não muda de poderes.
+CONVERSA_FERRAMENTAS = {
+    "agendar_publicacao", "analise_fluxos", "aprovar_short", "atualizar_placar", "buscar_canais",
+    "buscar_videos", "calendario", "catalogo_acervo", "criar_fluxo", "detalhe_video", "estado_board",
+    "estado_variedade", "estudar_canal", "estudar_video", "gerar_shorts_derivados", "gerar_video",
+    "gravar_nota", "ler_comentarios", "ler_notas", "linha_do_tempo", "listar_decisoes", "listar_estudos",
+    "listar_execucoes", "listar_fluxos", "listar_referencias", "listar_videos", "pesquisar_demanda",
+    "placar_experimentos", "propor_promocao", "propostas_short", "publicacoes_agendadas",
+    "registrar_analise", "resumo_canal", "verificar_tema",
+}
+
+
+def test_conversa_mantem_todas_as_ferramentas(repo, sid):
+    assert set(_montar_tudo(repo, sid, "conversa")) == CONVERSA_FERRAMENTAS
 
 
 def test_descricoes_falam_do_rodizio_e_do_juiz_de_novidade(repo, sid):

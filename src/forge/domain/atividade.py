@@ -9,6 +9,7 @@ from typing import Any, Literal
 from forge.domain.edicao import CHAVE_CAUDA, CHAVE_PALAVRAS
 from forge.domain.fluxo_geracao import FLUXO_PADRAO, versao_fluxo
 from forge.domain.formato import formato_da_run
+from forge.domain.mente_canal_agentes import ROTULO_AGENTE
 
 Categoria = Literal["producao", "publicacao", "mente", "decisao", "fluxo", "estudo"]
 Ator = Literal["criador", "mente", "sistema"]
@@ -121,7 +122,9 @@ ROTULO_ETAPA: dict[str, str] = {
     "montagem": "montagem",
     "validacao": "validação",
 }
+# O marco de uma sessão de agente diz o agente ("Produtor concluído", "Analista falhou").
 ROTULO_SESSAO = {
+    **ROTULO_AGENTE,
     "ciclo_diario": "Ciclo diário",
     "ciclo_semanal": "Ciclo semanal",
     "ciclo_manual": "Ciclo manual",

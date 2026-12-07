@@ -276,19 +276,29 @@ def _texto(valor: Any) -> str | None:
     return valor.strip() if isinstance(valor, str) and valor.strip() else None
 
 
+def _nomes(valor: Any) -> list[str]:
+    return [a.strip() for a in valor if isinstance(a, str) and a.strip()] if isinstance(valor, list) else []
+
+
+def _travas(bruto: Any) -> dict[str, list[str]] | None:
+    """Estado do rodízio no momento da escolha; `None` em run anterior a ele ou dado que não é objeto."""
+    if not isinstance(bruto, dict):
+        return None
+    return {chave: _nomes(bruto.get(chave)) for chave in ("eixos_travados", "autores_travados", "familias_recentes")}
+
+
 def _variedade(bruto: Any) -> dict[str, Any] | None:
     """Resumo da variedade gravada no snapshot; `None` em run antiga ou dado que não é objeto."""
     if not isinstance(bruto, dict):
         return None
-    autores = bruto.get("autores_principais")
     return {
         "origem": _texto(bruto.get("origem")),
         "eixo": _texto(bruto.get("eixo")),
         "familia": _texto(bruto.get("familia")),
-        "autores_principais": [a.strip() for a in autores if isinstance(a, str) and a.strip()]
-        if isinstance(autores, list) else [],
+        "autores_principais": _nomes(bruto.get("autores_principais")),
         "novidade": _texto(bruto.get("novidade")),
         "motivo": _texto(bruto.get("motivo")),
+        "travas": _travas(bruto.get("travas")),
     }
 
 

@@ -228,6 +228,8 @@ class PlanoMente:
         self._verificados: dict[str, Verificacao] = {}
         self._verificacoes = 0  # chamadas de `verificar_tema` que chegaram ao acervo
         self._julgamentos = 0  # chamadas ao juiz de novidade nesta execução
+        # Rotulador de famílias que falhou não é chamado de novo nesta execução (cada chamada é modelo).
+        self._rotulador_falhou = False
 
     @property
     def executores(self) -> ExecutoresMente:
@@ -366,7 +368,7 @@ class PlanoMente:
         historico = self._historico()
         sem_familia = [i for i in historico if i.familia is None]
         rotular = self.executores.rotular_familias
-        if not sem_familia or rotular is None:
+        if not sem_familia or rotular is None or self._rotulador_falhou:
             return historico
         existentes = list(dict.fromkeys(i.familia for i in historico if i.familia is not None))
         try:
@@ -374,6 +376,7 @@ class PlanoMente:
             if rotulos:
                 FamiliasRepository(self.db).gravar(self.canal, rotulos)
         except Exception as erro:  # noqa: BLE001 - sem rótulo o item só fica fora da janela de família
+            self._rotulador_falhou = True
             log.warning("mente_canal_familias_nao_rotuladas", canal=self.canal, itens=len(sem_familia),
                         tipo_erro=type(erro).__name__)
             return historico
@@ -383,11 +386,20 @@ class PlanoMente:
         """`book_id` -> data do longo mais recente que o citou (`video/citacoes.json` do histórico)."""
         runs_dir = Path(self.settings.studio_runs_dir)
         uso: dict[int, datetime] = {}
+
+        def usar(livro: object, quando: datetime) -> None:
+            if isinstance(livro, int) and not isinstance(livro, bool):
+                if livro not in uso or quando > uso[livro]:
+                    uso[livro] = quando
+
+        sem_citacoes: dict[str, datetime] = {}
         for item in historico:
             if item.run_id is None:
                 continue
             caminho = runs_dir / item.run_id / "video" / "citacoes.json"
             if not caminho.is_file():
+                # Run em produção ou pausada ainda não tem citações: valem as passagens verificadas.
+                sem_citacoes[item.run_id] = item.quando
                 continue
             try:
                 entradas = json.loads(caminho.read_text(encoding="utf-8"))
@@ -397,11 +409,32 @@ class PlanoMente:
                 log.warning("mente_canal_historico_ilegivel", chave=item.chave, motivo=f"citacoes: {erro}")
                 continue
             for entrada in entradas:
-                livro = entrada.get("book_id") if isinstance(entrada, dict) else None
-                if isinstance(livro, int) and not isinstance(livro, bool):
-                    if livro not in uso or item.quando > uso[livro]:
-                        uso[livro] = item.quando
+                usar(entrada.get("book_id") if isinstance(entrada, dict) else None, item.quando)
+        for run_id, livros in self._livros_verificados(list(sem_citacoes)).items():
+            for livro in livros:
+                usar(livro, sem_citacoes[run_id])
         return uso
+
+    def _livros_verificados(self, run_ids: list[str]) -> dict[str, list[object]]:
+        """`run_id` -> `book_id` das passagens verificadas no snapshot (`variedade.passagens`)."""
+        if not run_ids:
+            return {}
+        marcas = ",".join("?" * len(run_ids))
+        with self.db.connection() as conn:
+            linhas = conn.execute(
+                f"SELECT id, config_snapshot_json FROM runs WHERE id IN ({marcas})", run_ids).fetchall()
+        livros: dict[str, list[object]] = {}
+        for linha in linhas:
+            try:
+                snapshot = json.loads(linha["config_snapshot_json"] or "{}")
+            except ValueError as erro:
+                log.warning("mente_canal_historico_ilegivel", chave=linha["id"], motivo=f"snapshot: {erro}")
+                continue
+            variedade = snapshot.get("variedade") if isinstance(snapshot, dict) else None
+            passagens = variedade.get("passagens") if isinstance(variedade, dict) else None
+            if isinstance(passagens, list):
+                livros[linha["id"]] = [p.get("book_id") for p in passagens if isinstance(p, dict)]
+        return livros
 
     def _reserva(self, historico: list[ItemHistorico], travados: frozenset[str], base: dict) -> list[dict]:
         """Livros para a pauta de reserva: os nunca usados primeiro, depois o uso mais antigo."""
@@ -419,7 +452,10 @@ class PlanoMente:
             if len(reserva) >= quantos:
                 break
             autores = livro.authors
-            if self.executores.detalhe_livro is not None and detalhes_restantes > 0:
+            if self.executores.detalhe_livro is not None:
+                if detalhes_restantes <= 0:
+                    # Sem detalhe o autor é desconhecido: listar o livro poderia devolver autor travado.
+                    break
                 detalhes_restantes -= 1
                 try:
                     autores = self.executores.detalhe_livro(livro.id).authors
@@ -491,15 +527,20 @@ class PlanoMente:
         if self._verificacoes >= teto:
             # Sem verificação sobrando, julgar a pauta só gastaria modelo.
             raise self._limite_verificacoes(teto)
-        historico = self._historico_rotulado()
         teto_juiz = self.settings.mente_canal_max_julgamentos
         if self._julgamentos >= teto_juiz:
+            # Antes do rotulador: sem julgamento sobrando, rotular o histórico só gastaria modelo.
             raise RecusaRegra(
                 "limite_julgamentos",
                 f"Já houve {teto_juiz} julgamentos de novidade nesta execução. Pare de propor pautas "
                 "e relate ao criador o que tentou e o que travou.")
+        # Daqui em diante a pauta é julgada de novo: se não passar, um registro anterior do mesmo
+        # tema deixa de valer (só limite e acervo fora do ar o mantêm, porque não a julgaram).
+        chave = self._normalizar(e.tema)
+        historico = self._historico_rotulado()
         veredito = self._julgar_novidade(e, historico)
         if veredito is not None and veredito.mesmo_assunto_de is not None:
+            self._verificados.pop(chave, None)
             parecido = next((i for i in historico if i.chave == veredito.mesmo_assunto_de), None)
             qual = (f"'{parecido.titulo}' (tema: '{parecido.tema}')" if parecido is not None
                     else veredito.mesmo_assunto_de)
@@ -512,6 +553,7 @@ class PlanoMente:
         travas = self._travas(historico)
         trava = conferir_travas(travas, eixo=eixo, autores={}, familia=familia)
         if trava is not None:
+            self._verificados.pop(chave, None)
             raise _recusa_de_trava(travas, *trava)
 
         self._verificacoes += 1  # só a pauta que passou do juiz e do rodízio gasta verificação
@@ -533,6 +575,16 @@ class PlanoMente:
                 juiz = "falhou"
                 log.warning("mente_canal_juiz_falhou", canal=self.canal, tipo_erro=type(erro).__name__)
         por_path = {p.path: p for p in aprovadas}
+        aprovadas_pelo_juiz = len(por_path)
+        # Passagem só de autor travado não pode sustentar a pauta nem semear a pesquisa da run:
+        # sai antes da contagem. Passagem sem autor, ou com algum autor livre, fica.
+        travados = travas.autores_travados
+        descartadas_por_autor = 0
+        for path, passagem in list(por_path.items()):
+            nomes = {a.strip() for a in passagem.authors if a.strip()}
+            if nomes and nomes <= travados:
+                del por_path[path]
+                descartadas_por_autor += 1
         minimo = self.settings.research_min_sources
         sustentado = len(por_path) >= minimo
         autores: Counter[str] = Counter()
@@ -543,11 +595,14 @@ class PlanoMente:
             trava = conferir_travas(travas, eixo=eixo, autores=dict(autores), familia=familia)
             trava_autor = trava[0] if trava is not None else None
             # Travada pelo autor também fica registrada: `gerar_video` recusa depois, com a regra.
-            self._verificados[self._normalizar(e.tema)] = Verificacao(
+            self._verificados[chave] = Verificacao(
                 eixo=eixo, familia=familia, autores=dict(autores), julgada=veredito is not None,
                 motivo=veredito.motivo if veredito is not None else "", passagens=list(por_path.values()))
+        else:
+            self._verificados.pop(chave, None)
         log.info("mente_canal_tema_verificado", canal=self.canal, sessao_id=self.sessao_id,
-                 recebidas=len(pool), fontes=len(por_path), minimo=minimo, juiz=juiz, sustentado=sustentado,
+                 recebidas=len(pool), aprovadas=aprovadas_pelo_juiz, descartadas_por_autor=descartadas_por_autor,
+                 fontes=len(por_path), minimo=minimo, juiz=juiz, sustentado=sustentado,
                  eixo=eixo, familia=familia, julgada=veredito is not None, trava=trava_autor)
         saida = {
             "tema": e.tema,
@@ -557,7 +612,8 @@ class PlanoMente:
                 for p in list(por_path.values())[:15]
             ],
             "recebidas": len(pool),
-            "aprovadas": len(por_path),
+            "aprovadas": aprovadas_pelo_juiz,
+            "descartadas_por_autor": descartadas_por_autor,
             "juiz": juiz,
             "fontes_distintas": len(por_path),
             "livros": sorted({p.book_title for p in por_path.values()}),
@@ -621,6 +677,12 @@ class PlanoMente:
                                     familia=verificacao.familia)
             if trava is not None:
                 raise _recusa_de_trava(travas, *trava)
+            # O estado do rodízio no momento da escolha, para "Por que este vídeo".
+            variedade["travas"] = {
+                "eixos_travados": sorted(travas.eixos_travados),
+                "autores_travados": sorted(travas.autores_travados),
+                "familias_recentes": list(travas.familias_recentes),
+            }
             _, run = ControlPlaneService.enfileirar(
                 conn, tema=pauta.tema, tese=pauta.promessa, priority=50,
                 config_snapshot={**snapshot_de_pauta(fluxo, pauta, aprovacao_id, 0), **self._marca(),

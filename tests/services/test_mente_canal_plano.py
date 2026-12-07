@@ -1215,16 +1215,23 @@ def test_teto_de_julgamentos(db, settings, falsos):
     assert falsos.consultas == [] and plano._verificacoes == 0
 
 
+def _coautor(i, autor, outro):
+    """Passagem de dois autores: não sai pelo filtro de autor travado (só sai quando todos estão)."""
+    return Passagem(path=f"{autor}-{outro}/{i}", book_id=100 + i, book_title=f"Livro de {autor} e {outro}",
+                    authors=[autor, outro], text=f"trecho {i}")
+
+
 def test_autor_travado_sai_na_verificacao_e_gerar_recusa(db, settings, falsos):
     _hist(db, eixo="estoicismo", autores={"Epictetus": 5, "Seneca": 1}, dias=4)
     _hist(db, eixo="autoconhecimento", autores={"Laozi": 3}, dias=3)
     _hist(db, eixo="niilismo-absurdo", autores={"Epictetus": 2}, dias=2)
-    falsos.padrao = [_autor(i, "Epictetus") for i in range(3)]
+    # coautoria: o filtro não descarta, e Epictetus continua autor principal (empatado com Arrian)
+    falsos.padrao = [_coautor(i, "Epictetus", "Arrian") for i in range(3)]
     plano = _plano(db, settings, falsos, verificar=False)
     r = _verificar(plano, eixo="etica-digital-ia")
-    assert r["sustentado"] is True
+    assert r["sustentado"] is True and r["descartadas_por_autor"] == 0
     assert r["variedade"]["liberada"] is False and r["variedade"]["trava"] == "autor_repetido"
-    assert r["variedade"]["autores_principais"] == ["Epictetus"]
+    assert r["variedade"]["autores_principais"] == ["Arrian", "Epictetus"]
     assert plano._verificacoes == 1
     with pytest.raises(RecusaRegra) as e:
         plano.gerar_video(_pauta())
@@ -1233,11 +1240,49 @@ def test_autor_travado_sai_na_verificacao_e_gerar_recusa(db, settings, falsos):
         assert conn.execute("SELECT COUNT(*) FROM aprovacoes_pauta").fetchone()[0] == 0
 
 
-def test_mesmo_tema_verificado_de_novo_vale_o_ultimo(db, settings, falsos):
+def _epicteto_travado(db):
     _hist(db, eixo="estoicismo", autores={"Epictetus": 5}, dias=3)
     _hist(db, eixo="autoconhecimento", autores={"Epictetus": 2}, dias=2)
+
+
+def test_passagens_de_autor_travado_saem_e_outras_sustentam(db, settings, falsos):
+    _epicteto_travado(db)
+    falsos.padrao = [_autor(i, "Epictetus") for i in range(3)] + [_autor(10 + i, "Seneca") for i in range(3)]
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = _verificar(plano, eixo="niilismo-absurdo")
+    assert r["sustentado"] is True and r["descartadas_por_autor"] == 3
+    assert r["fontes_distintas"] == 3 and {a for p in r["passagens"] for a in p["autores"]} == {"Seneca"}
+    assert r["variedade"]["liberada"] is True and r["variedade"]["autores_principais"] == ["Seneca"]
+    g = plano.gerar_video(_pauta())
+    variedade = _snapshot(db, g["run_id"])["variedade"]
+    assert variedade["autores"] == {"Seneca": 3}
+    assert {a for p in variedade["passagens"] for a in p["authors"]} == {"Seneca"}
+
+
+def test_so_autor_travado_nao_sustenta_e_diz_quantas_sairam(db, settings, falsos):
+    _epicteto_travado(db)
+    falsos.padrao = [_autor(i, "Epictetus") for i in range(3)]
+    plano = _plano(db, settings, falsos, verificar=False)
+    r = _verificar(plano, eixo="niilismo-absurdo")
+    assert r["sustentado"] is False and r["descartadas_por_autor"] == 3
+    assert r["passagens"] == [] and "variedade" not in r
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "tema_nao_verificado"
+
+
+def test_passagem_sem_autor_nao_sai_pelo_filtro(db, settings, falsos):
+    _epicteto_travado(db)
+    falsos.padrao = [Passagem(path=f"anon/{i}", book_id=i, book_title="Anônimo", authors=[], text="t")
+                     for i in range(3)]
+    r = _verificar(_plano(db, settings, falsos, verificar=False), eixo="niilismo-absurdo")
+    assert r["sustentado"] is True and r["descartadas_por_autor"] == 0
+
+
+def test_mesmo_tema_verificado_de_novo_vale_o_ultimo(db, settings, falsos):
+    _epicteto_travado(db)
     falsos.passagens = {
-        "epicteto a": [_autor(i, "Epictetus") for i in range(3)],
+        "epicteto a": [_coautor(i, "Epictetus", "Arrian") for i in range(3)],
         "seneca b": [_autor(i, "Seneca") for i in range(3)],
     }
     plano = _plano(db, settings, falsos, verificar=False)
@@ -1252,6 +1297,56 @@ def test_mesmo_tema_verificado_de_novo_vale_o_ultimo(db, settings, falsos):
     with pytest.raises(RecusaRegra) as e:
         plano.gerar_video(_pauta())
     assert e.value.codigo == "autor_repetido"
+
+
+def test_reverificacao_nao_sustentada_apaga_o_registro(db, settings, falsos):
+    plano = _plano(db, settings, falsos, verificar=False)
+    assert _verificar(plano)["sustentado"] is True
+    falsos.padrao = [_passagem(1)]
+    assert _verificar(plano)["sustentado"] is False
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "tema_nao_verificado"
+
+
+@pytest.mark.parametrize("recusa", ["tema_parecido", "familia_repetida", "eixo_repetido"])
+def test_reverificacao_recusada_pelo_juiz_apaga_o_registro(db, settings, falsos, recusa):
+    rid = _hist(db, eixo="estoicismo", familia="trabalho", dias=2)
+    _hist(db, eixo="estoicismo", dias=1)
+    falsos.novidade = _veredito(eixo="autoconhecimento", familia="nova")
+    plano = _plano(db, settings, falsos, verificar=False)
+    assert _verificar(plano)["variedade"]["liberada"] is True
+    falsos.novidade = {
+        "tema_parecido": _veredito(eixo="autoconhecimento", mesmo=rid),
+        "familia_repetida": _veredito(eixo="autoconhecimento", familia="trabalho"),
+        "eixo_repetido": _veredito(eixo="estoicismo"),
+    }[recusa]
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano)
+    assert e.value.codigo == recusa
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta())
+    assert e.value.codigo == "tema_nao_verificado"
+
+
+def test_reverificacao_barrada_por_limite_ou_acervo_mantem_o_registro(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_verificacoes": 2, "mente_canal_max_julgamentos": 2})
+    falsos.novidade = _veredito()
+    plano = _plano(db, settings, falsos, verificar=False)
+    _verificar(plano)
+    falsos.acervo_erro = AcervoIndisponivel("fora")
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano)
+    assert e.value.codigo == "acervo_indisponivel"
+    falsos.acervo_erro = None
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano)
+    assert e.value.codigo == "limite_verificacoes"
+    plano._verificacoes = 0  # libera a verificação para chegar ao teto de julgamentos
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano)
+    assert e.value.codigo == "limite_julgamentos"
+    assert plano.gerar_video(_pauta())["run_id"]
 
 
 def test_conversa_gera_com_as_mesmas_regras(db, settings, falsos):
@@ -1289,8 +1384,20 @@ def test_snapshot_leva_variedade_e_passagens(db, settings, falsos):
         "eixo": "estoicismo", "familia": "morte e finitude", "autores": {"Seneca": 2, "Epictetus": 1},
         "autores_principais": ["Seneca"], "origem": "estudo", "novidade": "julgada",
         "motivo": "assunto novo", "passagens": [p.model_dump() for p in falsos.padrao],
+        "travas": {"eixos_travados": [], "autores_travados": [], "familias_recentes": []},
     }
     assert "origem" not in _snapshot(db, g["run_id"])["pauta_aprovada"]
+
+
+def test_snapshot_guarda_as_travas_do_momento_da_escolha(db, settings, falsos):
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 5}, dias=3, familia="trabalho")
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 2}, dias=2)
+    falsos.padrao = [_autor(i, "Seneca") for i in range(3)]
+    plano = _plano(db, settings, falsos, verificar=False)
+    _verificar(plano, eixo="niilismo-absurdo")
+    g = plano.gerar_video(_pauta())
+    assert _snapshot(db, g["run_id"])["variedade"]["travas"] == {
+        "eixos_travados": ["estoicismo"], "autores_travados": ["Epictetus"], "familias_recentes": ["trabalho"]}
 
 
 def test_familia_gravada_na_transacao_da_run(db, settings, falsos):
@@ -1345,6 +1452,36 @@ def test_rotulador_que_falha_nao_impede_o_juiz_e_nao_trava_familia(db, settings,
     assert len(falsos.rotulagens) == 1 and len(falsos.julgamentos_novidade) == 1
     assert r["sustentado"] is True and r["variedade"]["liberada"] is True
     assert FamiliasRepository(db).familias(C) == {}
+
+
+def test_teto_de_julgamentos_vem_antes_do_rotulador(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_max_julgamentos": 0})
+    _hist(db, eixo="estoicismo", dias=1)
+    falsos.rotulos = lambda itens, familias: {}
+    falsos.novidade = _veredito()
+    plano = _plano(db, settings, falsos, verificar=False)
+    with pytest.raises(RecusaRegra) as e:
+        _verificar(plano)
+    assert e.value.codigo == "limite_julgamentos" and falsos.rotulagens == []
+
+
+def test_rotulador_que_falha_e_tentado_uma_vez_por_execucao(db, settings, falsos):
+    _hist(db, eixo="estoicismo", dias=1)
+
+    def quebra(itens, familias):
+        raise RuntimeError("modelo fora")
+
+    falsos.rotulos = quebra
+    falsos.novidade = _veredito()
+    falsos.livros = [Livro(id=1, title="Livro 1")]
+    plano = _plano(db, settings, falsos, verificar=False)
+    _verificar(plano)
+    _verificar(plano, tema="Outro")
+    plano.estado_variedade()
+    assert len(falsos.rotulagens) == 1
+    # outra execução (outra instância) tenta de novo
+    _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert len(falsos.rotulagens) == 2
 
 
 def test_sem_verificacao_sobrando_nao_chama_o_juiz(db, settings, falsos):
@@ -1414,9 +1551,41 @@ def test_reserva_respeita_teto_de_detalhes(db, settings, falsos):
     falsos.detalhes = {i: Livro(id=i, title=f"Livro {i}", authors=["Epictetus"]) for i in range(20)}
     r = _plano(db, settings, falsos, verificar=False).estado_variedade()
     assert len(falsos.detalhes_pedidos) == 6  # 3 * reserva_livros
-    # passado o teto, o livro entra sem autores em vez de ser pulado
-    assert [x["titulo"] for x in r["reserva"]] == ["Livro 6", "Livro 7"]
-    assert r["reserva"][0]["autores"] == []
+    # passado o teto, a lista para: livro de autor desconhecido não entra
+    assert r["reserva"] == []
+
+
+def test_reserva_para_no_teto_de_detalhes_com_o_que_ja_achou(db, settings, falsos):
+    settings = settings.model_copy(update={"mente_canal_reserva_livros": 2})
+    _hist(db, eixo="estoicismo", autores={"Epictetus": 2}, dias=2)
+    _hist(db, eixo="autoconhecimento", autores={"Epictetus": 2}, dias=1)
+    falsos.livros = [Livro(id=i, title=f"Livro {i}") for i in range(20)]
+    falsos.detalhes = {i: Livro(id=i, title=f"Livro {i}", authors=["Epictetus"]) for i in range(20)}
+    falsos.detalhes[3] = Livro(id=3, title="Livro 3", authors=["Seneca"])
+    r = _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert len(falsos.detalhes_pedidos) == 6
+    assert [(x["titulo"], x["autores"]) for x in r["reserva"]] == [("Livro 3", ["Seneca"])]
+
+
+def test_uso_dos_livros_cai_para_as_passagens_do_snapshot(db, settings, falsos):
+    passagem = {"path": "7/a", "book_id": 7, "book_title": "Livro 7", "authors": ["Seneca"], "text": "t"}
+    _run(db, snapshot={"variedade": {"eixo": "estoicismo", "autores": {"Seneca": 1}, "passagens": [passagem]}},
+         status="paused", criada_em=AGORA - timedelta(days=1))
+    falsos.livros = [Livro(id=i, title=f"Livro {i}") for i in (7, 8)]
+    falsos.detalhes = {i: Livro(id=i, title=f"Livro {i}", authors=["Seneca"]) for i in (7, 8)}
+    r = _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert [x["titulo"] for x in r["reserva"]] == ["Livro 8", "Livro 7"]
+    assert datetime.fromisoformat(r["reserva"][1]["usado_em"]) == AGORA - timedelta(days=1)
+
+
+def test_uso_dos_livros_tolera_snapshot_sem_passagens_validas(db, settings, falsos):
+    _run(db, snapshot={"variedade": {"eixo": "estoicismo", "passagens": ["lixo", {"book_id": "x"}]}},
+         status="running", criada_em=AGORA - timedelta(days=1))
+    _run(db, snapshot={"variedade": "lixo"}, status="running", criada_em=AGORA - timedelta(days=2))
+    falsos.livros = [Livro(id=1, title="Livro 1")]
+    falsos.detalhes = {1: Livro(id=1, title="Livro 1", authors=["Seneca"])}
+    r = _plano(db, settings, falsos, verificar=False).estado_variedade()
+    assert r["reserva"][0]["usado_em"] is None
 
 
 def test_reserva_detalhe_que_falha_nao_pula_o_livro(db, settings, falsos):

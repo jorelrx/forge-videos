@@ -174,10 +174,14 @@ def test_porque_traz_variedade(db, runs_dir):
     run = _run(db, snapshot=_snap(sid, variedade={
         "eixo": "ciencia", "familia": "disputas", "autores": {"newton": 3},
         "autores_principais": ["Newton"], "origem": "estudo", "novidade": "julgada",
-        "motivo": "Eixo novo.", "passagens": ["x/1"]}))
+        "motivo": "Eixo novo.", "passagens": ["x/1"],
+        "travas": {"eixos_travados": ["estoicismo"], "autores_travados": ["Epictetus"],
+                   "familias_recentes": ["trabalho", "lazer"]}}))
     p = porque_da_execucao(db, runs_dir, C, run)
     assert p["variedade"] == {"origem": "estudo", "eixo": "ciencia", "familia": "disputas",
-                              "autores_principais": ["Newton"], "novidade": "julgada", "motivo": "Eixo novo."}
+                              "autores_principais": ["Newton"], "novidade": "julgada", "motivo": "Eixo novo.",
+                              "travas": {"eixos_travados": ["estoicismo"], "autores_travados": ["Epictetus"],
+                                         "familias_recentes": ["trabalho", "lazer"]}}
 
 
 def test_porque_sem_variedade_e_none(db, runs_dir):
@@ -193,7 +197,17 @@ def test_porque_variedade_tolera_valores_malformados(db, runs_dir):
     run = _run(db, snapshot=_snap(sid, variedade={"origem": 5, "autores_principais": "x", "familia": 3}))
     v = porque_da_execucao(db, runs_dir, C, run)["variedade"]
     assert v == {"origem": None, "eixo": None, "familia": None, "autores_principais": [],
-                 "novidade": None, "motivo": None}
+                 "novidade": None, "motivo": None, "travas": None}
+
+
+def test_porque_travas_malformadas(db, runs_dir):
+    sid = _sessao(db)
+    run = _run(db, snapshot=_snap(sid, variedade={
+        "eixo": "ciencia", "travas": {"eixos_travados": "x", "autores_travados": [3, " Seneca "]}}))
+    assert porque_da_execucao(db, runs_dir, C, run)["variedade"]["travas"] == {
+        "eixos_travados": [], "autores_travados": ["Seneca"], "familias_recentes": []}
+    lixo = _run(db, snapshot=_snap(sid, variedade={"eixo": "ciencia", "travas": "lixo"}))
+    assert porque_da_execucao(db, runs_dir, C, lixo)["variedade"]["travas"] is None
 
 
 def test_porque_ignora_gerar_video_recusado_e_passos_depois(db, runs_dir):

@@ -60,6 +60,17 @@ def _ler_instante(texto: str) -> datetime:
     return quando if quando.tzinfo else quando.replace(tzinfo=UTC)
 
 
+def _de_outro_dia(linha, hoje: date, fuso: ZoneInfo, *, canal: str | None = None) -> bool:
+    """A sessão entrou na fila em outro dia local? Instante ilegível conta como outro dia:
+    levantar aqui travaria a fila do canal."""
+    try:
+        entrada = _ler_instante(linha["enfileirada_em"] or linha["iniciada_em"])
+    except (TypeError, ValueError):
+        log.warning("mente_canal_fila_instante_ilegivel", canal=canal, sessao_id=linha["id"])
+        return True
+    return entrada.astimezone(fuso).date() != hoje
+
+
 ResultadoInicio = Literal["iniciada", "aguarda", "expirada", "ausente"]
 # A cabeça da fila: prioridade (0 = criador, 1 = agente), depois a ordem de entrada.
 _ORDEM_FILA = "ORDER BY prioridade, ordem_fila"
@@ -308,48 +319,66 @@ class MenteRepository:
         preco: tuple[float, float] | None = None,
         agora: datetime | None = None,
         mensagem: str | None = None,
+        fuso: ZoneInfo | None = None,
     ) -> tuple[str, bool]:
         """Põe a sessão na fila do canal; devolve o id e se ela é nova.
 
         Agente que já tem rodada na fila ou em andamento não entra de novo: o
         índice único devolve a sessão existente (dedupe por índice, não por `if`).
-        `mensagem` é a primeira fala do criador, gravada na mesma transação: um
-        dreno já ativo no canal nunca promove a sessão sem ela.
+        Com `fuso`, a rodada existente que ainda está `na_fila` mas entrou em
+        outro dia local (presa atrás de uma sessão longa) expira `dia_vencido`
+        na mesma transação e a nova entra no lugar: devolvê-la faria o agente
+        perder o dia, porque a promoção a expiraria. Sem `fuso`, a existente
+        sempre volta. `mensagem` é a primeira fala do criador, gravada na mesma
+        transação: um dreno já ativo no canal nunca promove a sessão sem ela.
         """
         sid = uuid4().hex
-        quando = _instante(agora or datetime.now(UTC))
+        instante = agora or datetime.now(UTC)
+        quando = _instante(instante)
         with self.db.transaction(immediate=True) as conn:
             ordem = conn.execute(
                 "SELECT COALESCE(MAX(ordem_fila), 0) + 1 FROM mente_canal_sessoes WHERE canal_id=?",
                 (canal,),
             ).fetchone()[0]
+            valores = (
+                sid, canal, tipo, conta, modelo, quando, provider,
+                preco[0] if preco else None, preco[1] if preco else None,
+                quando, prioridade_da_sessao(tipo), ordem,
+            )
             try:
-                conn.execute(
-                    "INSERT INTO mente_canal_sessoes "
-                    "(id, canal_id, tipo, estado, conta_id, modelo, custo_usd, iniciada_em, "
-                    "provider, preco_entrada_usd_mtok, preco_saida_usd_mtok, "
-                    "enfileirada_em, prioridade, ordem_fila) "
-                    "VALUES (?, ?, ?, 'na_fila', ?, ?, 0.0, ?, ?, ?, ?, ?, ?, ?)",
-                    (
-                        sid, canal, tipo, conta, modelo, quando, provider,
-                        preco[0] if preco else None, preco[1] if preco else None,
-                        quando, prioridade_da_sessao(tipo), ordem,
-                    ),
-                )
+                self._inserir_na_fila(conn, valores)
             except sqlite3.IntegrityError as exc:
                 if not _viola_agente_unico(exc):
                     raise
                 existente = conn.execute(
-                    "SELECT id FROM mente_canal_sessoes WHERE canal_id=? AND tipo=? "
-                    "AND estado IN ('na_fila','em_andamento')",
+                    "SELECT id, estado, enfileirada_em, iniciada_em FROM mente_canal_sessoes "
+                    "WHERE canal_id=? AND tipo=? AND estado IN ('na_fila','em_andamento')",
                     (canal, tipo),
                 ).fetchone()
                 if existente is None:  # pragma: no cover - a mesma transação viu a violação
                     raise
-                return existente["id"], False
+                if not (
+                    fuso is not None
+                    and existente["estado"] == "na_fila"
+                    and _de_outro_dia(existente, instante.astimezone(fuso).date(), fuso)
+                ):
+                    return existente["id"], False
+                self._expirar(conn, existente["id"], "dia_vencido", instante)
+                self._inserir_na_fila(conn, valores)
             if mensagem is not None:
                 self._inserir_mensagem(conn, sid, "criador", mensagem)
         return sid, True
+
+    @staticmethod
+    def _inserir_na_fila(conn: sqlite3.Connection, valores: tuple) -> None:
+        conn.execute(
+            "INSERT INTO mente_canal_sessoes "
+            "(id, canal_id, tipo, estado, conta_id, modelo, custo_usd, iniciada_em, "
+            "provider, preco_entrada_usd_mtok, preco_saida_usd_mtok, "
+            "enfileirada_em, prioridade, ordem_fila) "
+            "VALUES (?, ?, ?, 'na_fila', ?, ?, 0.0, ?, ?, ?, ?, ?, ?, ?)",
+            valores,
+        )
 
     @staticmethod
     def _expirar(
@@ -386,12 +415,7 @@ class MenteRepository:
             ).fetchone()
             if cabeca is None or cabeca["prioridade"] != 1:
                 return
-            try:
-                entrada = _ler_instante(cabeca["enfileirada_em"] or cabeca["iniciada_em"])
-            except (TypeError, ValueError):
-                log.warning("mente_canal_fila_instante_ilegivel", canal=canal, sessao_id=cabeca["id"])
-                entrada = None
-            if entrada is None or entrada.astimezone(fuso).date() != hoje:
+            if _de_outro_dia(cabeca, hoje, fuso, canal=canal):
                 self._expirar(conn, cabeca["id"], "dia_vencido", agora)
             elif pausada:
                 self._expirar(conn, cabeca["id"], "mente_pausada", agora)
@@ -444,10 +468,15 @@ class MenteRepository:
             )
         return "iniciada"
 
-    def proxima_da_fila(self, canal: str, *, hoje: date, fuso: ZoneInfo) -> str | None:
-        """Expira as cabeças vencidas e devolve a próxima; `None` com o canal ocupado ou sem fila."""
+    def proxima_da_fila(
+        self, canal: str, *, hoje: date, fuso: ZoneInfo, agora: datetime | None = None,
+    ) -> str | None:
+        """Expira as cabeças vencidas e devolve a próxima; `None` com o canal ocupado ou sem fila.
+
+        `agora` é o instante gravado nas expirações (o relógio de quem drena).
+        """
         with self.db.transaction(immediate=True) as conn:
-            self._expirar_cabecas_vencidas(conn, canal, hoje, fuso)
+            self._expirar_cabecas_vencidas(conn, canal, hoje, fuso, agora)
             if self._rodando(conn, canal) is not None:
                 return None
             return self._cabeca(conn, canal)

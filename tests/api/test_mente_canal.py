@@ -593,6 +593,42 @@ def test_ciclos_pausada_409_mesmo_sem_agente_ligado(client):
     assert r.status_code == 409 and _codigo(r) == "mente_pausada"
 
 
+class _FilaQuebrada:
+    def acordar(self, canal: str) -> None:
+        raise RuntimeError("can't start new thread")
+
+
+def test_falha_ao_acordar_a_fila_nao_vira_500(client, services):
+    # A sessão já entrou na fila; a varredura de segurança do executor a acorda depois.
+    client.app.state.fila_mente = _FilaQuebrada()
+    client.post(BASE + "/ativar")
+    r = client.post(BASE + "/agentes/produtor/rodar")
+    assert r.status_code == 202, r.text
+    sid = r.json()["sessao_id"]
+    assert MenteRepository(services.commands.db).sessao(CANAL, sid)["estado"] == "na_fila"
+    assert client.post(BASE + "/ciclos").status_code == 202
+
+
+def test_ciclos_com_erro_no_meio_acorda_a_fila_do_que_entrou(client, services, monkeypatch):
+    import forge.api.routes.mente_canal as rotas
+
+    fila = _com_fila_falsa(client)
+    _relogio(monkeypatch, SEGUNDA)
+    client.post(BASE + "/ativar")
+    original = rotas.enfileirar_agente
+
+    def quebra_no_segundo(repo, settings, canal, agente, conta, **kw):
+        if agente == "shorts":
+            raise ValueError("sem preço")
+        return original(repo, settings, canal, agente, conta, **kw)
+
+    monkeypatch.setattr(rotas, "enfileirar_agente", quebra_no_segundo)
+    r = client.post(BASE + "/ciclos")
+    assert r.status_code == 409 and _codigo(r) == "configuracao"
+    assert MenteRepository(services.commands.db).fila(CANAL)["na_fila"][0]["tipo"] == "produtor"
+    assert fila.acordados == [CANAL]
+
+
 def test_estado_traz_os_agentes_com_a_rodada_de_hoje(client, services, monkeypatch):
     from forge.domain.mente_canal import Uso
 

@@ -8,7 +8,7 @@ Responda, com base nos dados que as ferramentas devolverem nesta sessão e no co
 2. **O que funcionou e o que falhou**: quais vídeos se destacaram para cima ou para baixo, e o que os dados sugerem sobre o porquê, sempre com a medida, o vídeo, o período e a amostra.
 3. **O que mudou desde o último relatório**: leia as notas e o `ultimo_relatorio` antes de concluir e diga o que é novo, o que se confirmou e o que deixou de valer.
 4. **O que cada agente fez hoje**: `resultados_do_dia` traz, por sessão de hoje, o agente, o estado, o código de erro e o resultado curto (a mensagem final dele). Diga ao criador o que saiu (vídeo gerado, Short aprovado, canal estudado, fluxo proposto) e o que falhou, com o motivo. Não refaça o trabalho de nenhum agente: você só relata.
-5. **Placar dos experimentos**: com `dia_de_experimentos: true`, o agente Experimentos rodou hoje; leia `placar_experimentos` e diga o que mudou no placar (amostra e razão contra a mediana do canal) e o que ele criou ou propôs. Nos outros dias, chame `atualizar_placar` e depois `placar_experimentos`, e o placar só entra no relatório quando algo mudou.
+5. **Placar dos experimentos**: com `dia_de_experimentos: true`, o agente Experimentos rodou hoje; leia `placar_experimentos` e diga o que mudou no placar (amostra e razão contra a mediana do canal) e o que ele criou ou propôs. Nos outros dias, chame `atualizar_placar` (quando existir: ela depende do acesso ao YouTube Analytics) e depois `placar_experimentos`, e o placar só entra no relatório quando algo mudou.
 
 Lembre o criador do que espera por ele: `decisoes_pendentes` é a fila de decisões dele. Promover um fluxo é sempre dele.
 

@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 from langchain_core.messages import HumanMessage
+from structlog.testing import capture_logs
 
 from forge.infrastructure.config import Settings
 from forge.repositories.mente_canal import MenteRepository
@@ -191,6 +192,20 @@ def test_prompts_dos_agentes_existem_e_citam_o_termino():
     assert "criar_fluxo" in experimentos and "propor_promocao" in experimentos
 
 
+def test_prompts_qualificam_ferramentas_que_podem_faltar():
+    # `atualizar_placar` depende do Analytics; `buscar_videos` e `ler_comentarios`, da coleta aberta.
+    import re
+
+    for nome, ferramentas in (
+        ("analista", ("atualizar_placar",)),
+        ("experimentos", ("atualizar_placar",)),
+        ("estudos", ("buscar_videos", "ler_comentarios")),
+    ):
+        texto = load_prompt(f"mente_canal_agente_{nome}")
+        for ferramenta in ferramentas:
+            assert re.search(rf"`{ferramenta}`[^.]*quando existir", texto), (nome, ferramenta)
+
+
 def test_sistema_manda_fazer_so_a_tarefa_da_sessao():
     assert ("Numa sessão de agente, faça só a tarefa do prompt da sessão; o resto é de outro agente."
             in load_prompt("mente_canal_sistema"))
@@ -273,6 +288,47 @@ def test_estudos_com_analise_registrada_conclui(repo):
     sid = _sessao(repo, "estudos")
     repo.adicionar_passo(sid, "registrar_analise", {}, {"gravada": True}, "ok", 1)
     assert _regra(repo, "estudos", sid, estudos=_estudos_falso({"tipo": "videos"})) is None
+
+
+def test_shorts_e_estudos_julgam_pelo_bloco_do_inicio(repo):
+    # O bloco guardado no início vence o recálculo do fim (F2-R6).
+    sid = _sessao(repo, "shorts")
+    agora_tem = _plano_falso(trabalho={"acao": "gerar_lote", "run_id": "r1"})
+    inicio = {"trabalho_de_short": {"acao": "nada", "motivo": "sem_longo_concluido"}}
+    assert regra_de_termino("shorts", repo=repo, canal=CANAL, sessao_id=sid, plano=agora_tem,
+                            estudos=None, contexto=inicio) is None
+    sid = _sessao(repo, "estudos")
+    assert regra_de_termino("estudos", repo=repo, canal=CANAL, sessao_id=sid, plano=None,
+                            estudos=_estudos_falso({"tipo": "canal"}),
+                            contexto={"fatia": {"tipo": "nada"}}) is None
+    # E o contrário: o início viu trabalho, o fim já não vê; a sessão que não fez nada falha.
+    estado, codigo, _ = regra_de_termino(
+        "estudos", repo=repo, canal=CANAL, sessao_id=sid, plano=None,
+        estudos=_estudos_falso({"tipo": "nada"}), contexto={"fatia": {"tipo": "videos"}})
+    assert (estado, codigo) == ("falhou", "sem_estudo")
+
+
+def test_sem_bloco_do_inicio_recalcula_no_fim(repo):
+    # O bloco que falhou ao calcular no início não está no contexto: o fim recalcula.
+    sid = _sessao(repo, "shorts")
+    plano = _plano_falso(trabalho={"acao": "gerar_lote", "run_id": "r1"})
+    estado, codigo, _ = regra_de_termino("shorts", repo=repo, canal=CANAL, sessao_id=sid, plano=plano,
+                                         estudos=None, contexto={"hoje": "2026-12-07"})
+    assert (estado, codigo) == ("falhou", "sem_short")
+
+
+def test_regra_de_termino_que_levanta_loga_sessao_e_mensagem(repo):
+    sid = _sessao(repo, "shorts")
+
+    def quebra():
+        raise RuntimeError("banco travado")
+
+    plano = SimpleNamespace(trabalho_de_short=quebra)
+    with capture_logs() as logs:
+        assert _regra(repo, "shorts", sid, plano) is None
+    falha = next(x for x in logs if x["event"] == "mente_canal_regra_de_termino_falhou")
+    assert falha["sessao_id"] == sid and falha["erro"] == "banco travado"
+    assert falha["regra"] == "trabalho_de_short" and falha["tipo_erro"] == "RuntimeError"
 
 
 def test_experimentos_sem_placar_falha(repo):

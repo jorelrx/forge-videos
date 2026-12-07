@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 Agente = Literal["produtor", "shorts", "estudos", "experimentos", "analista"]
 # A ordem é a ordem do dia.
@@ -61,20 +61,21 @@ class TetosAgente:
 
 
 TETOS_PADRAO: dict[Agente, TetosAgente] = {
-    "produtor": TetosAgente(25, 200_000, 0.80),
-    "shorts": TetosAgente(10, 60_000, 0.25),
-    "estudos": TetosAgente(25, 150_000, 0.60),
-    "experimentos": TetosAgente(15, 120_000, 0.50),
-    "analista": TetosAgente(15, 120_000, 0.60),
+    "produtor": TetosAgente(30, 600_000, 1.50),
+    "shorts": TetosAgente(12, 250_000, 0.60),
+    "estudos": TetosAgente(25, 400_000, 1.00),
+    "experimentos": TetosAgente(15, 400_000, 0.80),
+    "analista": TetosAgente(15, 400_000, 1.00),
 }
 
 
 class TetosParciais(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    max_ferramentas: int | None = None
-    max_tokens: int | None = None
-    max_custo_usd: float | None = None
+    # Positivos: um 0 no .env pararia o agente antes da primeira chamada.
+    max_ferramentas: int | None = Field(default=None, gt=0)
+    max_tokens: int | None = Field(default=None, gt=0)
+    max_custo_usd: float | None = Field(default=None, gt=0)
 
 
 def tetos_da_sessao(tipo: str, settings) -> TetosAgente:

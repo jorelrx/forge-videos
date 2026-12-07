@@ -105,22 +105,86 @@ def test_drenar_para_se_a_sessao_nao_fecha(db, repo, settings):
     assert chamadas == [a]
     assert [x["sessao_id"] for x in logs if x["event"] == "mente_canal_fila_presa"] == [a]
 
-    # Promovida e deixada em andamento: o canal fica ocupado e o dreno para sem laço.
+
+
+def test_drenar_fecha_a_sessao_deixada_em_andamento_e_segue(db, repo, settings):
+    # Promovida e deixada em andamento (o fecho falhou): o dreno a fecha `interrompida`
+    # e roda a próxima, em vez de deixar o canal ocupado até a próxima subida da API.
+    a = _fila(repo, "conversa")
+    b = _fila(repo, "conversa")
+    chamadas = []
+
     def nao_fecha(db_, s, canal, sid, **kw):
         chamadas.append(sid)
         MenteRepository(db_).iniciar_sessao(
             canal, sid, hoje=AGORA.astimezone(SP).date(), fuso=SP, agora=AGORA
         )
+        if sid == b:
+            MenteRepository(db_).fechar_sessao(sid, "concluida", Uso())
 
-    chamadas.clear()
-    assert drenar(db, settings, CANAL, executar=nao_fecha) == [a]
-    assert chamadas == [a]
+    with capture_logs() as logs:
+        assert drenar(db, settings, CANAL, executar=nao_fecha, agora=lambda: AGORA) == [a, b]
+    assert chamadas == [a, b]
+    assert (repo.sessao(CANAL, a)["estado"], repo.sessao(CANAL, a)["erro_codigo"]) == ("falhou", "interrompida")
+    assert repo.sessao(CANAL, b)["estado"] == "concluida"
+    assert [x["sessao_id"] for x in logs if x["event"] == "mente_canal_fila_sessao_nao_fechada"] == [a]
+
+
+def test_drenar_tenta_de_novo_o_fecho_com_o_banco_travado(db, repo, settings, monkeypatch):
+    import sqlite3
+
+    from forge.services import mente_canal_fila
+
+    monkeypatch.setattr(mente_canal_fila, "ESPERA_NOVA_TENTATIVA_S", 0.0)
+    a = _fila(repo, "conversa")
+    original = MenteRepository.fechar_sessao
+    tentativas = []
+
+    def travado_uma_vez(self, *args, **kw):
+        tentativas.append(args[0])
+        if len(tentativas) == 1:
+            raise sqlite3.OperationalError("database is locked")
+        return original(self, *args, **kw)
+
+    def nao_fecha(db_, s, canal, sid, **kw):
+        MenteRepository(db_).iniciar_sessao(
+            canal, sid, hoje=AGORA.astimezone(SP).date(), fuso=SP, agora=AGORA
+        )
+
+    monkeypatch.setattr(MenteRepository, "fechar_sessao", travado_uma_vez)
+    assert drenar(db, settings, CANAL, executar=nao_fecha, agora=lambda: AGORA) == [a]
+    assert tentativas == [a, a]
+    assert repo.sessao(CANAL, a)["erro_codigo"] == "interrompida"
+
+
+def test_drenar_para_se_nao_consegue_fechar_a_sessao_em_andamento(db, repo, settings, monkeypatch):
+    import sqlite3
+
+    from forge.services import mente_canal_fila
+
+    monkeypatch.setattr(mente_canal_fila, "ESPERA_NOVA_TENTATIVA_S", 0.0)
+    a = _fila(repo, "conversa")
+    _fila(repo, "conversa")
+
+    def sempre_travado(self, *args, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    def nao_fecha(db_, s, canal, sid, **kw):
+        MenteRepository(db_).iniciar_sessao(
+            canal, sid, hoje=AGORA.astimezone(SP).date(), fuso=SP, agora=AGORA
+        )
+
+    monkeypatch.setattr(MenteRepository, "fechar_sessao", sempre_travado)
+    with capture_logs() as logs:
+        # Nunca levanta; o canal segue ocupado e o dreno para (a subida da API libera a órfã).
+        assert drenar(db, settings, CANAL, executar=nao_fecha, agora=lambda: AGORA) == [a]
+    assert any(x["event"] == "mente_canal_fila_fecho_falhou" for x in logs)
 
 
 def test_drenar_nunca_levanta(db, repo, settings, monkeypatch):
     _fila(repo, "conversa")
 
-    def travado(self, canal, *, hoje, fuso):
+    def travado(self, canal, *, hoje, fuso, agora=None):
         raise RuntimeError("database is locked")
 
     monkeypatch.setattr(MenteRepository, "proxima_da_fila", travado)
@@ -293,3 +357,73 @@ def test_parar_encerra_a_varredura(db, settings):
     ex.parar()
     ex.join(ESPERA)
     assert not ex.is_alive()
+
+
+def test_drenar_expira_com_o_proprio_relogio(db, repo, settings):
+    ontem = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)
+    velha = repo.enfileirar_sessao(CANAL, "produtor", DONO, "claude-sonnet-5-5", agora=ontem)[0]
+    hoje = datetime(2026, 12, 7, 13, 0, tzinfo=UTC)
+    assert drenar(db, settings, CANAL, executar=lambda *a, **k: None, agora=lambda: hoje) == []
+    v = repo.sessao(CANAL, velha)
+    assert (v["estado"], v["terminada_em"]) == ("expirada", "2026-12-07T13:00:00.000000+00:00")
+
+
+class _Fatal(BaseException):
+    """Escapa do `except Exception` do dreno: simula a saída anormal da thread."""
+
+
+def test_dreno_que_morre_solta_o_canal_e_nao_perde_o_acordar(db, settings, monkeypatch):
+    escapadas = []
+    monkeypatch.setattr(threading, "excepthook", lambda args: escapadas.append(args.exc_type))
+    voltas = []
+    segunda = threading.Event()
+
+    def drenar_falso(db_, s, canal, **kw):
+        voltas.append(canal)
+        if len(voltas) == 1:
+            ex.acordar(canal)  # chega enquanto o dreno roda: fica pendente
+            raise _Fatal()
+        segunda.set()
+        return []
+
+    ex = ExecutorFilaMente(settings, db=db, intervalo=3600, drenar=drenar_falso)
+    ex.acordar("UCf")
+    assert segunda.wait(ESPERA)  # o acordar pendente virou um dreno novo
+    _esperar_fim("fila-mente-UCf")
+    assert voltas == ["UCf", "UCf"] and escapadas == [_Fatal]
+    assert "UCf" not in ex._drenos
+
+
+def test_varredura_sobrevive_a_um_canal_que_falha(db, repo, settings, monkeypatch):
+    _fila(repo, "conversa", canal="UCg")
+    _fila(repo, "conversa", canal="UCh")
+    acordados = []
+    ex = ExecutorFilaMente(settings, db=db, intervalo=3600, drenar=lambda *a, **k: [])
+
+    def acordar(canal):
+        if canal == "UCg":
+            raise RuntimeError("can't start new thread")
+        acordados.append(canal)
+
+    monkeypatch.setattr(ex, "acordar", acordar)
+    with capture_logs() as logs:
+        ex._varrer()
+    assert acordados == ["UCh"]
+    assert [x["canal"] for x in logs if x["event"] == "mente_canal_fila_acordar_falhou"] == ["UCg"]
+
+
+def test_laco_da_varredura_sobrevive_a_uma_volta_que_falha(db, settings, monkeypatch):
+    ex = ExecutorFilaMente(settings, db=db, intervalo=0, drenar=lambda *a, **k: [])
+    voltas = []
+
+    def varrer():
+        voltas.append(1)
+        if len(voltas) == 1:
+            raise RuntimeError("bug")
+        ex.parar()
+
+    monkeypatch.setattr(ex, "_varrer", varrer)
+    with capture_logs() as logs:
+        ex.run()
+    assert len(voltas) == 2
+    assert any(x["event"] == "mente_canal_fila_varredura_falhou" for x in logs)

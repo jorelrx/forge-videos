@@ -11,7 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from forge.domain.mente_canal import Uso
 from forge.infrastructure.config import Settings
 from forge.prompts.loader import load_prompt
-from forge.repositories.mente_canal import MenteOcupada, MenteRepository
+from forge.repositories.mente_canal import MenteRepository
 from forge.services.mente_canal import (
     MenteInativa,
     MentePausada,
@@ -94,15 +94,16 @@ def test_preparar_agente_enfileira_com_o_agora_recebido(repo, settings):
     with pytest.raises(MentePausada):
         preparar_agente(repo, settings, CANAL, "analista", DONO)
     repo.retomar(CANAL, DONO)
-    agora = datetime(2026, 12, 7, 13, 0, tzinfo=UTC)
+    # O relógio de hoje: um instante fixo faria a promoção abaixo depender da data do teste.
+    agora = datetime.now(UTC)
     sid = preparar_agente(repo, settings, CANAL, "produtor", None, agora=agora)
     linha = _linha(repo, sid)
     assert linha["estado"] == "na_fila"
-    assert linha["enfileirada_em"] == "2026-12-07T13:00:00.000000+00:00"
+    assert linha["enfileirada_em"] == agora.isoformat(timespec="microseconds")
     assert linha["tipo"] == "produtor"
     assert linha["modelo"] == "claude-sonnet-5-5"
     # Outra sessão já em andamento não recusa mais: a nova entra na fila atrás.
-    assert _iniciar(repo, sid) in ("iniciada", "expirada")
+    assert _iniciar(repo, sid) == "iniciada"
     outra = preparar_agente(repo, settings, CANAL, "analista", DONO)
     assert repo.lugar_na_fila(CANAL, outra)["estado"] == "na_fila"
 
@@ -1418,6 +1419,20 @@ def test_preparar_agente_exige_ativa_e_nao_pausada_e_deduplica(repo, settings):
     assert preparar_agente(repo, settings, CANAL, "shorts", DONO, agora=agora) == sid
 
 
+def test_preparar_agente_troca_rodada_de_ontem_presa_na_fila(repo, settings):
+    from forge.services.mente_canal import preparar_agente
+
+    repo.ativar(CANAL, DONO)
+    repo.abrir_sessao(CANAL, "conversa", DONO, "m")  # prende a fila
+    ontem = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)
+    velha = preparar_agente(repo, settings, CANAL, "produtor", None, agora=ontem)
+    nova = preparar_agente(repo, settings, CANAL, "produtor", None,
+                           agora=datetime(2026, 12, 7, 13, 0, tzinfo=UTC))
+    assert nova != velha
+    assert (_linha(repo, velha)["estado"], _linha(repo, velha)["erro_codigo"]) == ("expirada", "dia_vencido")
+    assert _linha(repo, nova)["estado"] == "na_fila"
+
+
 def _verificar_recusa(codigo):
     from forge.services.mente_canal_execucao import RecusaRegra
 
@@ -1492,20 +1507,36 @@ def test_shorts_com_trabalho_e_nada_feito_falha_sem_short(db, repo, settings, at
     assert linha["estado"] == "falhou" and linha["erro_codigo"] == "sem_short"
 
 
+def test_shorts_julga_pelo_trabalho_visto_no_inicio(db, repo, settings, ativa, monkeypatch):
+    # F2-R6: a sessão viu `nada` no início; o trabalho que aparece no meio (o longo do Produtor
+    # terminou) não a reprova no fim.
+    from forge.services.mente_canal import preparar_agente
+
+    respostas = iter([{"acao": "nada", "motivo": "sem_longo_concluido"},
+                      {"acao": "gerar_lote", "run_id": "r1", "tema": "t"}])
+    monkeypatch.setattr("forge.services.mente_canal_plano.PlanoMente.trabalho_de_short",
+                        lambda self: next(respostas))
+    sid = preparar_agente(repo, settings, CANAL, "shorts", None)
+    executar_sessao(db, settings, CANAL, sid, modelo=ModeloRoteirizado(respostas=["nada a fazer"]),
+                    leitores=_leitores())
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "concluida" and linha["erro_codigo"] is None
+
+
 def test_agente_usa_os_proprios_tetos(db, repo, settings, ativa):
     from forge.services.mente_canal import preparar_agente
 
-    # Teto global alto: quem para o Shorts é o teto dele (10 ferramentas).
+    # Teto global alto: quem para o Shorts é o teto dele (12 ferramentas).
     settings = settings.model_copy(update={"mente_canal_max_ferramentas": 100})
     sid = preparar_agente(repo, settings, CANAL, "shorts", None)
     modelo = ModeloRoteirizado(respostas=[
         AIMessage("", tool_calls=[_chamada("ler_notas", {}, f"c{i}")], usage_metadata=_uso(10, 5))
-        for i in range(12)
+        for i in range(14)
     ])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     linha = _linha(repo, sid)
     assert linha["estado"] == "orcamento_esgotado" and linha["erro_codigo"] == "ferramentas"
-    assert len(linha["passos"]) == 10
+    assert len(linha["passos"]) == 12
 
 
 def test_conversa_usa_os_tetos_globais(db, repo, settings, ativa):

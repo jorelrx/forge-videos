@@ -260,12 +260,24 @@ def _sem_relatorio(repo: MenteRepository, canal: str, sessao_id: str) -> bool:
     return relatorio is None or relatorio["sessao_id"] != sessao_id
 
 
-def _calculado(nome: str, canal: str, produzir) -> dict | None:
-    """Trabalho do dia calculado por código no fim da sessão; falha vira log e não cobra nada."""
+def _trabalho_da_sessao(
+    nome: str, canal: str, sessao_id: str, contexto: dict | None, produzir,
+) -> dict | None:
+    """O trabalho do dia que a sessão viu no início (bloco `nome` do contexto), senão recalculado.
+
+    A regra julga contra o que a sessão recebeu: trabalho que aparece no meio (o longo do Produtor
+    concluído) não reprova a sessão que viu `nada`. Só sem o bloco (falhou ao calcular no início)
+    o fim recalcula; falha então vira log e não cobra nada.
+    """
+    if contexto is not None and isinstance(contexto.get(nome), dict):
+        return contexto[nome]
     try:
         return produzir()
     except Exception as e:  # noqa: BLE001 - a regra de término nunca derruba a sessão
-        log.warning("mente_canal_regra_de_termino_falhou", canal=canal, regra=nome, tipo_erro=type(e).__name__)
+        log.warning(
+            "mente_canal_regra_de_termino_falhou", canal=canal, sessao_id=sessao_id, regra=nome,
+            tipo_erro=type(e).__name__, erro=str(e),
+        )
         return None
 
 
@@ -277,10 +289,13 @@ def regra_de_termino(
     sessao_id: str,
     plano: PlanoMente | None,
     estudos: EstudosMente | None,
+    contexto: dict | None = None,
 ) -> tuple[EstadoSessao, str, str | None] | None:
     """Desfecho de uma sessão que o modelo encerrou sem cumprir a tarefa; `None` = cumpriu.
 
     Só vale para o loop que terminou `concluida`. Pedido e conversa terminam com uma mensagem.
+    `contexto` é o que a sessão recebeu no início: Shorts e Estudos são julgados pelo trabalho
+    que viram ali (`trabalho_de_short`, `fatia`), não pelo de agora.
     """
     if tipo == "produtor":
         if plano is not None and plano.video_do_dia_pendente():
@@ -291,7 +306,8 @@ def regra_de_termino(
     if tipo == "shorts":
         if plano is None or _algum_ok(repo, canal, sessao_id, _FERRAMENTAS_DO_SHORT):
             return None
-        trabalho = _calculado("trabalho_de_short", canal, plano.trabalho_de_short)
+        trabalho = _trabalho_da_sessao(
+            "trabalho_de_short", canal, sessao_id, contexto, plano.trabalho_de_short)
         if trabalho is None or trabalho.get("acao") == "nada":
             return None
         return ("falhou", "sem_short",
@@ -300,7 +316,7 @@ def regra_de_termino(
     if tipo == "estudos":
         if estudos is None or _algum_ok(repo, canal, sessao_id, _FERRAMENTAS_DO_ESTUDO):
             return None
-        fatia = _calculado("fatia_do_dia", canal, estudos.fatia_do_dia)
+        fatia = _trabalho_da_sessao("fatia", canal, sessao_id, contexto, estudos.fatia_do_dia)
         if fatia is None or fatia.get("tipo") == "nada":
             return None
         return ("falhou", "sem_estudo",

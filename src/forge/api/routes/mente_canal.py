@@ -223,10 +223,17 @@ def _conexao_dono(db, settings, dono: str | None, canal_id: str) -> str | None:
 
 
 def _acionar_fila(request: Request, tarefas: BackgroundTasks, canal_id: str) -> None:
-    """Acorda o executor da fila; sem ele, drena o canal numa `BackgroundTask`."""
+    """Acorda o executor da fila; sem ele, drena o canal numa `BackgroundTask`.
+
+    Falha ao acordar não desfaz o que já entrou na fila nem vira 500: a varredura de segurança
+    do executor acorda o canal depois.
+    """
     fila = getattr(request.app.state, "fila_mente", None)
     if fila is not None:
-        fila.acordar(canal_id)
+        try:
+            fila.acordar(canal_id)
+        except Exception as e:  # noqa: BLE001 - a sessão já está na fila
+            log.exception("mente_canal_fila_acordar_falhou", canal=canal_id, tipo_erro=type(e).__name__)
         return
     services = request.app.state.services
     tarefas.add_task(
@@ -328,11 +335,15 @@ def ciclo(request: Request, canal_id: str, tarefas: BackgroundTasks):
             a for a in agentes_do_dia(hoje, dia_experimentos=settings.mente_canal_dia_ciclo_semanal)
             if marcas[a]["ligado"]
         ]
-        ids = [
-            (agente, *enfileirar_agente(repo, settings, canal_id, agente, conta, agora=agora))
-            for agente in do_dia
-        ]
     except (MenteInativa, MentePausada, ValueError) as exc:
+        return _recusa(exc)
+    ids: list[tuple[str, str, bool]] = []
+    try:
+        for agente in do_dia:
+            ids.append((agente, *enfileirar_agente(repo, settings, canal_id, agente, conta, agora=agora)))
+    except (MenteInativa, MentePausada, ValueError) as exc:
+        if ids:  # o que já entrou na fila roda; a recusa vale para o resto
+            _acionar_fila(request, tarefas, canal_id)
         return _recusa(exc)
     # Os lugares são lidos antes de acionar a fila, que pode já promover a primeira.
     sessoes = [

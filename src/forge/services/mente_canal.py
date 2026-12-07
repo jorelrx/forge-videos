@@ -99,7 +99,7 @@ def _modelo_com_preco(settings) -> tuple[str, str, tuple[float, float]]:
 
 def _enfileirar(
     repo: MenteRepository, settings, canal, tipo, conta, *,
-    agora: datetime | None = None, mensagem: str | None = None,
+    agora: datetime | None = None, mensagem: str | None = None, fuso: ZoneInfo | None = None,
 ) -> tuple[str, bool]:
     """Enfileira a sessão com o modelo e o preço de agora, presos a ela desde a entrada.
 
@@ -108,6 +108,7 @@ def _enfileirar(
     provider, modelo, preco = _modelo_com_preco(settings)
     return repo.enfileirar_sessao(
         canal, tipo, conta, modelo, provider=provider, preco=preco, agora=agora, mensagem=mensagem,
+        fuso=fuso,
     )
 
 
@@ -146,12 +147,15 @@ def enfileirar_agente(
     """Como `preparar_agente`, mas diz também se a sessão é nova ou a rodada que já existia.
 
     A novidade vem da mesma transação que enfileira (`enfileirar_sessao`), nunca de uma
-    consulta antes dela. Não marca o dia: a marca diária é só do agendador.
+    consulta antes dela. Não marca o dia: a marca diária é só do agendador. A rodada de outro
+    dia local presa na fila expira e cede o lugar (fuso da Mente, `enfileirar_sessao`).
     """
     estado = _exigir_ativa(repo, canal)
     if estado.pausada:
         raise MentePausada(canal)
-    return _enfileirar(repo, settings, canal, agente, conta, agora=agora)
+    return _enfileirar(
+        repo, settings, canal, agente, conta, agora=agora, fuso=ZoneInfo(settings.mente_canal_fuso),
+    )
 
 
 def preparar_pedido_video(
@@ -290,16 +294,18 @@ def _mensagens(
     estudos: EstudosMente | None = None,
     agora: datetime | None = None,
     fuso: ZoneInfo | None = None,
+    contexto: dict | None = None,
 ) -> list[BaseMessage]:
     sistema = _sistema(repo, canal, dono)
     if tipo == "conversa":
         return [sistema, *_historico(repo, sessao_id)]
-    settings = getattr(plano, "settings", None)
-    contexto = contexto_da_sessao(
-        tipo, repo=repo, estudos_repo=estudos_repo, canal=canal, sessao_id=sessao_id, hoje=hoje,
-        fuso=fuso or ZoneInfo(settings.mente_canal_fuso if settings is not None else "UTC"),
-        experimentos=experimentos, plano=plano, estudos=estudos, agora=agora,
-    )
+    if contexto is None:
+        settings = getattr(plano, "settings", None)
+        contexto = contexto_da_sessao(
+            tipo, repo=repo, estudos_repo=estudos_repo, canal=canal, sessao_id=sessao_id, hoje=hoje,
+            fuso=fuso or ZoneInfo(settings.mente_canal_fuso if settings is not None else "UTC"),
+            experimentos=experimentos, plano=plano, estudos=estudos, agora=agora,
+        )
     texto = load_prompt(PROMPT_SESSAO[tipo]) + "\n\n" + json.dumps(
         contexto, ensure_ascii=False, default=str
     )
@@ -411,11 +417,16 @@ def _executar(
         atual = repo.sessao_resumo(canal, sessao_id)
         return atual is not None and atual["estado"] == "em_andamento"
 
+    # O contexto do início fica com a execução: a regra de término julga contra o que a sessão viu.
+    contexto = None if tipo == "conversa" else contexto_da_sessao(
+        tipo, repo=repo, estudos_repo=estudos_repo, canal=canal, sessao_id=sessao_id, hoje=hoje,
+        fuso=fuso, experimentos=experimentos, plano=plano, estudos=estudos, agora=agora(),
+    )
     resultado = executar_loop(
         modelo,
         ferramentas,
         _mensagens(repo, estudos_repo, canal, estado.dono, sessao_id, tipo, hoje, experimentos, plano,
-                   estudos, agora(), fuso),
+                   estudos, agora(), fuso, contexto=contexto),
         repo=repo,
         sessao_id=sessao_id,
         orcamento=orcamento,
@@ -424,7 +435,10 @@ def _executar(
     )
     if resultado.estado == "concluida":
         # O modelo encerrou: o código confere se a tarefa da sessão foi feita.
-        fim = regra_de_termino(tipo, repo=repo, canal=canal, sessao_id=sessao_id, plano=plano, estudos=estudos)
+        fim = regra_de_termino(
+            tipo, repo=repo, canal=canal, sessao_id=sessao_id, plano=plano, estudos=estudos,
+            contexto=contexto,
+        )
         if fim is not None:
             return _Desfecho(*fim)
     return _Desfecho(resultado.estado, resultado.erro_codigo, resultado.erro)

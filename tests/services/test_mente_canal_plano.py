@@ -1699,3 +1699,15 @@ def test_trabalho_de_short_ignora_run_do_criador_e_longo_antigo(db, settings, fa
     _longo_da_mente(db, settings, dias=15)
     r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
     assert r == {"acao": "nada", "motivo": "sem_longo_concluido"}
+
+
+def test_trabalho_de_short_aprova_lote_de_longo_antigo_antes_de_gerar_para_o_novo(db, settings, falsos):
+    # F2-R11: o longo do dia ainda sem lote não pode esconder o lote pronto de um longo anterior,
+    # senão o agente abre lote todo dia e nunca aprova.
+    antigo = _longo_da_mente(db, settings, dias=3)
+    _lote_pronto(db, settings, antigo, n=3)
+    _longo_da_mente(db, settings, dias=1)
+    r = _plano(db, settings, falsos, verificar=False).trabalho_de_short()
+    lote = ShortsRepository(db).listar(antigo)[0]
+    assert r == {"acao": "aprovar_proposta", "run_id": antigo, "tema": "t", "lote_id": lote.id,
+                 "propostas_pendentes": 3}

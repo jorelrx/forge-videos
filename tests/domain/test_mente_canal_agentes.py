@@ -33,13 +33,20 @@ def test_prioridade_do_criador_vem_antes():
 
 def test_tetos_padrao_cabem_no_teto_diario():
     s = Settings(_env_file=None)
+    assert TETOS_PADRAO == {
+        "produtor": TetosAgente(30, 600_000, 1.50),
+        "shorts": TetosAgente(12, 250_000, 0.60),
+        "estudos": TetosAgente(25, 400_000, 1.00),
+        "experimentos": TetosAgente(15, 400_000, 0.80),
+        "analista": TetosAgente(15, 400_000, 1.00),
+    }
     soma = sum(TETOS_PADRAO[a].max_custo_usd for a in AGENTES)
-    assert soma == pytest.approx(2.75) and soma < s.mente_canal_max_custo_dia_usd
+    assert soma == pytest.approx(4.90) and soma < s.mente_canal_max_custo_dia_usd
 
 
 def test_tetos_sobrescritos_por_agente_e_conversa_global():
     s = Settings(_env_file=None, mente_canal_tetos_agentes={"produtor": {"max_tokens": 250_000}})
-    assert tetos_da_sessao("produtor", s) == TetosAgente(25, 250_000, 0.80)
+    assert tetos_da_sessao("produtor", s) == TetosAgente(30, 250_000, 1.50)
     assert tetos_da_sessao("pedido_video", s).max_tokens == 250_000
     assert tetos_da_sessao("conversa", s) == TetosAgente(
         s.mente_canal_max_ferramentas, s.mente_canal_max_tokens, s.mente_canal_max_custo_ciclo_usd
@@ -49,3 +56,11 @@ def test_tetos_sobrescritos_por_agente_e_conversa_global():
 def test_tetos_de_agente_desconhecido_recusados():
     with pytest.raises(ValidationError):
         Settings(_env_file=None, mente_canal_tetos_agentes={"coordenador": {"max_tokens": 1}})
+
+
+@pytest.mark.parametrize("campo", ["max_ferramentas", "max_tokens", "max_custo_usd"])
+@pytest.mark.parametrize("valor", [0, -1])
+def test_tetos_sobrescritos_precisam_ser_positivos(campo, valor):
+    # Um 0 no .env pararia o agente antes da primeira chamada.
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, mente_canal_tetos_agentes={"shorts": {campo: valor}})

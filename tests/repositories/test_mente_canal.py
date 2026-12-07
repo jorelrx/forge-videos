@@ -273,6 +273,32 @@ def test_enfileirar_mesmo_agente_devolve_a_existente(repo):
     assert nova and b != a
 
 
+def test_enfileirar_expira_rodada_de_ontem_presa_na_fila(repo):
+    # Rodada de ontem presa atrás de uma conversa longa: o agendador de hoje não pode receber
+    # a de ontem de volta (ela expiraria na promoção e o agente perderia o dia).
+    ontem = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)
+    conversa = repo.abrir_sessao("UC1", "conversa", "p", "m")
+    velha = _fila(repo, "produtor", agora=ontem)
+    nova, criada = repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA, fuso=SP)
+    assert criada and nova != velha
+    v = repo.sessao("UC1", velha)
+    assert (v["estado"], v["erro_codigo"]) == ("expirada", "dia_vencido")
+    assert v["terminada_em"] == "2026-12-07T13:00:00.000000+00:00"
+    assert repo.sessao("UC1", nova)["estado"] == "na_fila"
+    assert repo.sessao("UC1", conversa)["estado"] == "em_andamento"
+    # Sem fuso, comportamento de antes: a existente volta.
+    assert repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA) == (nova, False)
+    # A de hoje, com fuso, também volta.
+    assert repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA, fuso=SP) == (nova, False)
+
+
+def test_enfileirar_com_fuso_nao_expira_rodada_em_andamento_de_ontem(repo):
+    ontem = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)
+    a = _fila(repo, "produtor", agora=ontem)
+    assert _iniciar(repo, a, hoje=date(2026, 12, 6), agora=ontem) == "iniciada"
+    assert repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA, fuso=SP) == (a, False)
+
+
 def test_violacao_de_agente_nao_vira_mente_ocupada(repo, db):
     _fila(repo, "produtor")
     with db.transaction(immediate=True) as conn:
@@ -576,3 +602,12 @@ def test_instante_ilegivel_na_cabeca_expira_sem_travar_a_fila(repo, db):
         conn.execute("UPDATE mente_canal_sessoes SET enfileirada_em='lixo' WHERE id=?", (c,))
     assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP) == c
     assert _iniciar(repo, c) == "iniciada"
+
+
+def test_proxima_da_fila_grava_o_agora_recebido_na_expiracao(repo):
+    ontem = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)
+    velha = _fila(repo, "produtor", agora=ontem)
+    e = _fila(repo, "estudos")
+    assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP, agora=AGORA) == e
+    v = repo.sessao("UC1", velha)
+    assert (v["estado"], v["terminada_em"]) == ("expirada", "2026-12-07T13:00:00.000000+00:00")

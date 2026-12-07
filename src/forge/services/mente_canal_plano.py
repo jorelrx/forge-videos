@@ -774,8 +774,11 @@ class PlanoMente:
         """O trabalho do dia do agente Shorts, decidido por código.
 
         Ordem: teto semanal, Short da Mente já criado hoje e, entre os longos da Mente concluídos
-        nos últimos `DIAS_ORIGEM_SHORT` dias (do mais novo), o primeiro com lote pronto e atual
-        com proposta pendente (aprovar) ou sem lote algum (gerar). Lote `gerando` pula o longo.
+        nos últimos `DIAS_ORIGEM_SHORT` dias, duas passadas do mais novo ao mais antigo. Primeiro,
+        o primeiro longo com lote pronto e atual com proposta pendente (aprovar). Só sem nenhum,
+        o primeiro longo sem lote `gerando` e sem lote aproveitável (gerar). Assim o longo do dia,
+        que ainda não tem lote, não esconde o lote pronto de um longo anterior: sem as duas
+        passadas o agente abria lote todo dia e nunca aprovava.
         """
         with self.db.connection() as conn:
             if self.shorts_semana(conn) >= self.settings.mente_canal_max_shorts_semana:
@@ -790,7 +793,7 @@ class PlanoMente:
                 (self.canal, desde.isoformat()),
             ).fetchall()
         repo = ShortsRepository(self.db)
-        origens = 0
+        candidatos: list[tuple] = []
         for linha in linhas:
             try:
                 snapshot = json.loads(linha["config_snapshot_json"])
@@ -806,19 +809,22 @@ class PlanoMente:
                 sha = sha_roteiro(self._run_dir(linha["id"]))
             except OSError:
                 continue
-            origens += 1
-            lotes = repo.listar(linha["id"])
-            if any(lote.status == "gerando" for lote in lotes):
-                continue
+            candidatos.append((linha, sha, repo.listar(linha["id"])))
+        # Passada 1: um lote pronto e atual, com proposta pendente, em qualquer longo da janela.
+        for linha, sha, lotes in candidatos:
             for lote in lotes:
                 pendentes = sum(1 for p in lote.propostas if p.status == "proposta")
                 if lote.status == "pronto" and lote.roteiro_sha256 == sha and pendentes:
                     return {"acao": "aprovar_proposta", "run_id": linha["id"], "tema": linha["tema"],
                             "lote_id": lote.id, "propostas_pendentes": pendentes}
-            # Sem lote, ou só lotes falhos, desatualizados ou esgotados: um lote novo.
+        # Passada 2: sem lote aproveitável em lugar nenhum, um lote novo para o longo mais novo
+        # sem lote `gerando` (sem lote, ou só lotes falhos, desatualizados ou esgotados).
+        for linha, _sha, lotes in candidatos:
+            if any(lote.status == "gerando" for lote in lotes):
+                continue
             return {"acao": "gerar_lote", "run_id": linha["id"], "tema": linha["tema"]}
         return {"acao": "nada",
-                "motivo": "sem_origem_aproveitavel" if origens else "sem_longo_concluido"}
+                "motivo": "sem_origem_aproveitavel" if candidatos else "sem_longo_concluido"}
 
     # --- estado do fluxo e fila de decisões -------------------------------------
     def estado_fluxo(self, snapshot: dict) -> tuple[str, str, EstadoFluxo]:

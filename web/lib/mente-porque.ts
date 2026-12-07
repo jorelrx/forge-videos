@@ -46,6 +46,22 @@ export interface PorqueDemanda {
   pesquisas: ResumoDemanda[];
 }
 
+export interface PorqueVariedade {
+  origem: string | null;
+  eixo: string | null;
+  familia: string | null;
+  autores_principais: string[];
+  novidade: string | null;
+  motivo: string | null;
+}
+
+export const ROTULO_ORIGEM_TEMA: Record<string, string> = {
+  estudo: "Estudos",
+  analise: "Análise do canal",
+  reserva_acervo: "Reserva do acervo",
+  criador: "Pedido ou ideia do criador",
+};
+
 export interface PorqueVideo {
   run_id: string;
   titulo: string | null;
@@ -57,6 +73,7 @@ export interface PorqueVideo {
   fluxo: PorqueFluxo;
   acervo: PorqueAcervo | null;
   demanda: PorqueDemanda | null;
+  variedade: PorqueVariedade | null;
   sinais: string[];
   tese: { texto: string; eixo: string | null } | null;
   short: {

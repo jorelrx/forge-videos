@@ -169,6 +169,33 @@ def test_porque_monta_a_cadeia_completa(db, runs_dir):
     assert p["titulo"] == "Como desmarcar" and p["short"] is None and p["licoes"] == []
 
 
+def test_porque_traz_variedade(db, runs_dir):
+    sid = _sessao(db)
+    run = _run(db, snapshot=_snap(sid, variedade={
+        "eixo": "ciencia", "familia": "disputas", "autores": {"newton": 3},
+        "autores_principais": ["Newton"], "origem": "estudo", "novidade": "julgada",
+        "motivo": "Eixo novo.", "passagens": ["x/1"]}))
+    p = porque_da_execucao(db, runs_dir, C, run)
+    assert p["variedade"] == {"origem": "estudo", "eixo": "ciencia", "familia": "disputas",
+                              "autores_principais": ["Newton"], "novidade": "julgada", "motivo": "Eixo novo."}
+
+
+def test_porque_sem_variedade_e_none(db, runs_dir):
+    sid = _sessao(db)
+    antigo = _run(db, snapshot=_snap(sid))
+    ruim = _run(db, snapshot=_snap(sid, variedade="lixo"))
+    assert porque_da_execucao(db, runs_dir, C, antigo)["variedade"] is None
+    assert porque_da_execucao(db, runs_dir, C, ruim)["variedade"] is None
+
+
+def test_porque_variedade_tolera_valores_malformados(db, runs_dir):
+    sid = _sessao(db)
+    run = _run(db, snapshot=_snap(sid, variedade={"origem": 5, "autores_principais": "x", "familia": 3}))
+    v = porque_da_execucao(db, runs_dir, C, run)["variedade"]
+    assert v == {"origem": None, "eixo": None, "familia": None, "autores_principais": [],
+                 "novidade": None, "motivo": None}
+
+
 def test_porque_ignora_gerar_video_recusado_e_passos_depois(db, runs_dir):
     sid = _sessao(db)
     run = _run(db, snapshot=_snap(sid))

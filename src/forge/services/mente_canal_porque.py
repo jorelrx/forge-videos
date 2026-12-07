@@ -272,6 +272,26 @@ def _resumo_demanda(bloco: Any, entrada: dict[str, Any]) -> dict[str, Any] | Non
     }
 
 
+def _texto(valor: Any) -> str | None:
+    return valor.strip() if isinstance(valor, str) and valor.strip() else None
+
+
+def _variedade(bruto: Any) -> dict[str, Any] | None:
+    """Resumo da variedade gravada no snapshot; `None` em run antiga ou dado que não é objeto."""
+    if not isinstance(bruto, dict):
+        return None
+    autores = bruto.get("autores_principais")
+    return {
+        "origem": _texto(bruto.get("origem")),
+        "eixo": _texto(bruto.get("eixo")),
+        "familia": _texto(bruto.get("familia")),
+        "autores_principais": [a.strip() for a in autores if isinstance(a, str) and a.strip()]
+        if isinstance(autores, list) else [],
+        "novidade": _texto(bruto.get("novidade")),
+        "motivo": _texto(bruto.get("motivo")),
+    }
+
+
 def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) -> dict | None:
     """O que está gravado sobre por que a Mente escolheu esta execução; parte sem dado é `None`."""
     with db.connection() as conn:
@@ -333,6 +353,7 @@ def porque_da_execucao(db: Database, runs_dir: Path, canal: str, run_id: str) ->
         "licoes": _licoes(db, canal, entrada.get("licoes")),
         "fluxo": _fluxo_da_run(db, canal, snapshot),
         "acervo": _acervo(verificacao),
+        "variedade": _variedade(snapshot.get("variedade")),
         "demanda": demanda,
         "sinais": _sinais(antes),
         "tese": {"texto": tese_texto, "eixo": eixo} if tese_texto else None,

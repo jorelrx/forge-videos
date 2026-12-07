@@ -6,7 +6,7 @@ import { ApiError } from "../lib/api";
 import { numeroCompacto } from "../lib/graficos";
 import { ROTULO_CURTO_METRICA } from "../lib/fluxos";
 import { rotuloEstadoFluxo, urlRunPlano } from "../lib/mente-plano";
-import { fontesPorque, type FontesPorque, type PorqueVideo, type ResumoDemanda } from "../lib/mente-porque";
+import { fontesPorque, ROTULO_ORIGEM_TEMA, type FontesPorque, type PorqueVideo, type ResumoDemanda } from "../lib/mente-porque";
 import { useReferencias } from "./use-referencias";
 import { TextoMente } from "./texto-mente";
 import { IconClose } from "./icons";
@@ -93,7 +93,7 @@ export function MentePorque({ canal, runId, fontes = fontesPorque, onFechar, onA
           {dados.short.trecho && <blockquote>{dados.short.trecho}</blockquote>}
           {dados.short.origem_run_id && <p>Vídeo de origem: <Link href={urlRunPlano(canal, dados.short.origem_run_id)}>
             {dados.short.origem_titulo || dados.short.origem_run_id}</Link></p>}
-        </Passo> : dados.justificativa == null && dados.acervo == null
+        </Passo> : dados.justificativa == null && dados.acervo == null && dados.variedade == null
           ? <li className="mente-porque-passo"><p className="mente-porque-vazio">{SEM_RACIOCINIO}</p></li>
           : <>
             <Passo titulo="2. Por que este tema">
@@ -102,6 +102,15 @@ export function MentePorque({ canal, runId, fontes = fontesPorque, onFechar, onA
                 <ul>{dados.licoes.map((l) => <li key={l.id}>{comRefs(l.texto)}</li>)}</ul></>}
               {dados.fluxo.nome && <p>Fluxo: {dados.fluxo.nome}{dados.fluxo.estado ? ` (${rotuloEstadoFluxo(dados.fluxo.estado)})` : ""}
                 {dados.fluxo.metrica_alvo_efetiva ? ` · métrica-alvo: ${rotuloMetrica(dados.fluxo.metrica_alvo_efetiva)}` : ""}</p>}
+              {dados.variedade && <div className="mente-porque-variedade">
+                {dados.variedade.origem && <p>Origem: {ROTULO_ORIGEM_TEMA[dados.variedade.origem] ?? dados.variedade.origem}</p>}
+                {dados.variedade.eixo && <p>Eixo: {dados.variedade.eixo}</p>}
+                {dados.variedade.familia && <p>Família de assunto: {dados.variedade.familia}</p>}
+                {dados.variedade.autores_principais.length > 0
+                  && <p>Autores principais: {dados.variedade.autores_principais.join(", ")}</p>}
+                {dados.variedade.novidade === "julgada" && <p>Novidade: julgada</p>}
+                {dados.variedade.novidade === "nao_julgada" && <p>Novidade não julgada (o juiz falhou)</p>}
+              </div>}
             </Passo>
             <Passo titulo="3. O acervo sustenta?">
               {dados.acervo ? <>

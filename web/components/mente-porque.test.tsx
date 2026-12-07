@@ -24,6 +24,7 @@ const COMPLETO: PorqueVideo = {
     verificacao: { termo: "newton", total_sugestoes: 0, interrogativas: [], mediana_views: 805541.5, videos_concorrentes: 20 },
     pesquisas: [{ termo: "dizer não sem culpa", total_sugestoes: 2, interrogativas: ["como dizer nao sem culpa"], mediana_views: 30700, videos_concorrentes: 20 }],
   },
+  variedade: null,
   sinais: ["Shorts em alta", "Queda de retenção"],
   tese: { texto: "Newton e Leibniz chegaram juntos.", eixo: null },
   short: null,
@@ -52,6 +53,33 @@ describe("MentePorque", () => {
     expect(screen.getByText(/"dizer não sem culpa": 2 sugestões do YouTube; perguntas: "como dizer nao sem culpa"; concorrência: mediana de 30,7 mil views em 20 vídeos/)).not.toBeNull();
     expect(screen.getByText(/"newton": nenhuma sugestão do YouTube; concorrência: mediana de 805,5 mil views em 20 vídeos/)).not.toBeNull();
     expect(screen.getByText(/Fluxo: Padrão \(Aprovado\) · métrica-alvo: Views D\+7/)).not.toBeNull();
+  });
+
+  it("mostra origem, eixo, família e novidade", async () => {
+    montar({ ...COMPLETO, variedade: { origem: "reserva_acervo", eixo: "ciencia", familia: "disputas",
+      autores_principais: ["Newton", "Leibniz"], novidade: "julgada", motivo: "Eixo novo." } });
+    await screen.findByRole("heading", { name: "2. Por que este tema" });
+    expect(screen.getByText("Origem: Reserva do acervo")).not.toBeNull();
+    expect(screen.getByText("Eixo: ciencia")).not.toBeNull();
+    expect(screen.getByText("Família de assunto: disputas")).not.toBeNull();
+    expect(screen.getByText("Autores principais: Newton, Leibniz")).not.toBeNull();
+    expect(screen.getByText("Novidade: julgada")).not.toBeNull();
+  });
+
+  it("novidade não julgada avisa que o juiz falhou", async () => {
+    montar({ ...COMPLETO, variedade: { origem: "criador", eixo: null, familia: null,
+      autores_principais: [], novidade: "nao_julgada", motivo: null } });
+    await screen.findByRole("heading", { name: "2. Por que este tema" });
+    expect(screen.getByText("Origem: Pedido ou ideia do criador")).not.toBeNull();
+    expect(screen.getByText("Novidade não julgada (o juiz falhou)")).not.toBeNull();
+    expect(screen.queryByText(/^Eixo:/)).toBeNull();
+  });
+
+  it("sem variedade não mostra o bloco", async () => {
+    montar(COMPLETO);
+    await screen.findByRole("heading", { name: "2. Por que este tema" });
+    expect(screen.queryByText(/^Origem:/)).toBeNull();
+    expect(screen.queryByText(/Novidade/)).toBeNull();
   });
 
   it("sem contagem de passagens não mostra interrogação", async () => {

@@ -187,3 +187,11 @@ def test_banco_ilegivel_snapshot_sem_modelo(tmp_path, monkeypatch):
     context = replace(context, stage_run=context.stage_run.model_copy(update={"stage": StageName.ROTEIRO}))
     snap = StageProcessExecutor(StageName.ROTEIRO, tmp_path / "runs", 90)._snapshot(context)
     assert snap.modelo_producao is None
+
+
+@pytest.mark.parametrize("modelo", [None, "x"])
+def test_linha_corrompida_snapshot_sem_modelo(tmp_path, modelo):
+    context = replace(stage_context(tmp_path), db=_db_com_linha(tmp_path, "inexistente", modelo))
+    context = replace(context, stage_run=context.stage_run.model_copy(update={"stage": StageName.ROTEIRO}))
+    snap = StageProcessExecutor(StageName.ROTEIRO, tmp_path / "runs", 90)._snapshot(context)
+    assert snap.modelo_producao is None

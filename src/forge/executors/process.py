@@ -130,10 +130,10 @@ class StageProcessExecutor:
             return None
         try:
             linha = ConfiguracaoModelosRepository(context.db).ler().get("producao")
-        except sqlite3.Error as erro:
-            logger.warning("configuracao_modelos_ilegivel", erro=str(erro))
+            return modelo_producao_de(linha) if linha is not None else None
+        except (sqlite3.Error, KeyError, ValueError) as erro:
+            logger.warning("configuracao_modelos_ilegivel", erro=repr(erro))
             return None
-        return modelo_producao_de(linha) if linha is not None else None
 
     @staticmethod
     def _write_context(snapshot: RunSnapshot) -> Path:

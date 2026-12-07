@@ -56,3 +56,10 @@ def test_producao_so_com_linha(db):
     assert m.producao() is None
     ConfiguracaoModelosRepository(db).gravar(_linha("producao", "claude", None))
     assert m.producao().provider == "claude"
+
+
+def test_linha_corrompida_cai_no_env(db):
+    ConfiguracaoModelosRepository(db).gravar(_linha("producao", "inexistente", None))
+    m = ModelosEfetivos(db, Settings(_env_file=None, provider="codex"))
+    assert m.settings().provider == "codex"
+    assert m.producao() is None

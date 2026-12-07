@@ -53,8 +53,19 @@ class ModelosEfetivos:
             return {}
 
     def settings(self) -> Settings:
-        return aplicar_modelos(self._base_atual(), self._linhas())
+        base = self._base_atual()
+        try:
+            return aplicar_modelos(base, self._linhas())
+        except (KeyError, ValueError) as erro:  # linha editada à mão com provider desconhecido
+            log.warning("configuracao_modelos_ilegivel", erro=repr(erro))
+            return base
 
     def producao(self) -> ModeloProducao | None:
         linha = self._linhas().get("producao")
-        return modelo_producao_de(linha) if linha is not None else None
+        if linha is None:
+            return None
+        try:
+            return modelo_producao_de(linha)
+        except (KeyError, ValueError) as erro:
+            log.warning("configuracao_modelos_ilegivel", erro=repr(erro))
+            return None

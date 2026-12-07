@@ -30,6 +30,7 @@ TABLES = {
     "mente_canal_heatmaps",
     "mente_canal_comentarios",
     "demanda_termos",
+    "mente_canal_familias",
     "schema_version",
     "videos",
     "runs",

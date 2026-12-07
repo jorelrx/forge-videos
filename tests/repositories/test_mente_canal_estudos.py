@@ -61,7 +61,7 @@ def test_migracao_v12_cria_tabelas_e_coluna_detalhe(tmp_path):
             "INSERT INTO mente_canal_eventos (canal_id, conta_id, acao, criado_em) "
             "VALUES ('UC1', 'p', 'ativar', '2026-01-01T00:00:00+00:00')"
         )
-        for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos"):
+        for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_familias"):
             conn.execute(f"DROP TABLE {_t}")
         for _c in ("provider", "preco_entrada_usd_mtok", "preco_saida_usd_mtok"):
             conn.execute(f"ALTER TABLE mente_canal_sessoes DROP COLUMN {_c}")
@@ -218,7 +218,7 @@ def test_v14_para_v15_preserva_transcricoes(tmp_path):
             "INSERT INTO mente_canal_transcricoes (canal_id, video_id, idioma, texto, coletada_em) "
             "VALUES ('UC1', 'v1', 'pt', 'oi', 'x')"
         )
-        for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos"):
+        for _t in ("atividades", "atividades_retroativas", "producao_runs", "metricas_video_dia", "retencao_video", "trafego_video", "videos_coleta", "reporting_jobs", "configuracao_modelos", "mente_canal_familias"):
             c.execute(f"DROP TABLE {_t}")
         for _c in ("views_engajadas", "minutos", "duracao_media_s", "curtidas", "comentarios",
                    "compartilhamentos", "inscritos_ganhos", "inscritos_perdidos"):

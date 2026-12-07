@@ -7,7 +7,7 @@ from forge.repositories.connection import Database
 
 from forge.repositories import migracao_insights, migracao_producao_canal
 
-LATEST_SCHEMA_VERSION = 21
+LATEST_SCHEMA_VERSION = 22
 
 SCHEMA_SQL = (
     """
@@ -628,6 +628,16 @@ def _upgrade_v20_to_v21(conn: sqlite3.Connection) -> None:
     conn.execute("ALTER TABLE mente_canal_sessoes ADD COLUMN preco_saida_usd_mtok REAL")
 
 
+def _upgrade_v21_to_v22(conn: sqlite3.Connection) -> None:
+    """Família de assunto de cada longo, rotulada por modelo e gravada para não rotular de novo."""
+    conn.execute("""CREATE TABLE mente_canal_familias (
+        canal_id TEXT NOT NULL,
+        chave TEXT NOT NULL,
+        familia TEXT NOT NULL CHECK(length(familia) BETWEEN 1 AND 80),
+        rotulada_em TEXT NOT NULL,
+        PRIMARY KEY (canal_id, chave))""")
+
+
 MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     1: _upgrade_v1_to_v2,
     2: _upgrade_v2_to_v3,
@@ -649,6 +659,7 @@ MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     18: _upgrade_v18_to_v19,
     19: _upgrade_v19_to_v20,
     20: _upgrade_v20_to_v21,
+    21: _upgrade_v21_to_v22,
 }
 
 

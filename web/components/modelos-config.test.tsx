@@ -49,8 +49,34 @@ async function abrir(f: FontesModelos) {
 describe("ModelosConfig", () => {
   it("mostra o modelo efetivo e a origem", async () => {
     const { producao } = await abrir(fonte());
-    expect((within(producao).getByLabelText("Modelo") as HTMLInputElement).value).toBe("gpt-6.1-sol");
+    const campo = within(producao).getByLabelText("Modelo") as HTMLInputElement;
+    expect(campo.value).toBe("");
+    expect(campo.placeholder).toBe("gpt-6.1-sol");
     expect(within(producao).getByText("Do .env")).not.toBeNull();
+  });
+
+  it("trocar o provider nao herda o modelo anterior", async () => {
+    const f = fonte();
+    const user = userEvent.setup();
+    const { producao, mente } = await abrir(f);
+    await user.selectOptions(within(producao).getByLabelText("Provider"), "claude");
+    await user.click(within(producao).getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(f.salvar).toHaveBeenCalledWith("producao", { provider: "claude", modelo: null }));
+    await user.selectOptions(within(mente).getByLabelText("Provider"), "openai");
+    await user.click(within(mente).getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(f.salvar).toHaveBeenCalledWith("mente", { provider: "openai", modelo: null }));
+  });
+
+  it("trocar o provider limpa o modelo digitado, salvo o que o novo provider oferece", async () => {
+    const user = userEvent.setup();
+    const { producao } = await abrir(fonte());
+    const campo = within(producao).getByLabelText("Modelo") as HTMLInputElement;
+    await user.type(campo, "gpt-6.1-sol");
+    await user.selectOptions(within(producao).getByLabelText("Provider"), "claude");
+    expect(campo.value).toBe("");
+    await user.type(campo, "claude-opus-5-5");
+    await user.selectOptions(within(producao).getByLabelText("Provider"), "claude");
+    expect(campo.value).toBe("claude-opus-5-5");
   });
 
   it("salvar chama a fonte com provider e modelo nulo quando vazio", async () => {
@@ -58,7 +84,6 @@ describe("ModelosConfig", () => {
     const user = userEvent.setup();
     const { producao } = await abrir(f);
     await user.selectOptions(within(producao).getByLabelText("Provider"), "claude");
-    await user.clear(within(producao).getByLabelText("Modelo"));
     await user.click(within(producao).getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(f.salvar).toHaveBeenCalledWith("producao", { provider: "claude", modelo: null }));
     expect((await within(producao).findByRole("status")).textContent).toBe("Modelo salvo.");
@@ -105,7 +130,7 @@ describe("ModelosConfig", () => {
 
   it("depois de salvar, os campos refletem o dado novo e o foco fica no botao", async () => {
     const novo = base();
-    novo.producao = { ...novo.producao, provider: "claude", modelo: "claude-opus-5-5", origem: "tela", atualizado_por_nome: "Joel", atualizado_em: "2026-12-07T10:00:00+00:00" };
+    novo.producao = { ...novo.producao, provider: "claude", modelo: "claude-opus-5-5", modelo_salvo: "claude-opus-5-5", origem: "tela", atualizado_por_nome: "Joel", atualizado_em: "2026-12-07T10:00:00+00:00" };
     const ler = vi.fn().mockResolvedValueOnce(base()).mockResolvedValue(novo);
     const f = fonte(base(), { ler });
     const user = userEvent.setup();
@@ -123,12 +148,13 @@ describe("ModelosConfig", () => {
 
   it("depois de voltar ao .env, os campos refletem o .env e a mensagem e propria", async () => {
     const antes = base();
-    antes.producao = { ...antes.producao, provider: "claude", modelo: "claude-opus-5-5", origem: "tela", atualizado_por_nome: "Joel", atualizado_em: "2026-12-07T10:00:00+00:00" };
+    antes.producao = { ...antes.producao, provider: "claude", modelo: "claude-opus-5-5", modelo_salvo: "claude-opus-5-5", origem: "tela", atualizado_por_nome: "Joel", atualizado_em: "2026-12-07T10:00:00+00:00" };
     const ler = vi.fn().mockResolvedValueOnce(antes).mockResolvedValue(base());
     const user = userEvent.setup();
     const { producao } = await abrir(fonte(base(), { ler }));
     await user.click(within(producao).getByRole("button", { name: "Voltar ao .env" }));
-    await waitFor(() => expect((within(producao).getByLabelText("Modelo") as HTMLInputElement).value).toBe("gpt-6.1-sol"));
+    await waitFor(() => expect((within(producao).getByLabelText("Modelo") as HTMLInputElement).placeholder).toBe("gpt-6.1-sol"));
+    expect((within(producao).getByLabelText("Modelo") as HTMLInputElement).value).toBe("");
     expect((within(producao).getByLabelText("Provider") as HTMLSelectElement).value).toBe("codex");
     expect(within(producao).getByText("Do .env")).not.toBeNull();
     expect(within(producao).getByRole("status").textContent).toBe("Voltou ao .env.");
@@ -140,7 +166,6 @@ describe("ModelosConfig", () => {
     const user = userEvent.setup();
     const { mente } = await abrir(f);
     await user.selectOptions(within(mente).getByLabelText("Provider"), "openai");
-    await user.clear(within(mente).getByLabelText("Modelo"));
     await user.type(within(mente).getByLabelText("Modelo"), "gpt-x");
     await user.type(within(mente).getByLabelText(/Preço de entrada/), "1.5");
     await user.type(within(mente).getByLabelText(/Preço de saída/), "6");

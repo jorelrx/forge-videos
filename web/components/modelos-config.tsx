@@ -33,7 +33,7 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, ment
   mente?: EscopoMente;
 }) {
   const [provider, setProvider] = useState(atual.provider);
-  const [modelo, setModelo] = useState(atual.modelo ?? "");
+  const [modelo, setModelo] = useState(atual.modelo_salvo ?? "");
   const [entrada, setEntrada] = useState(mente?.preco_entrada_usd_mtok != null ? String(mente.preco_entrada_usd_mtok) : "");
   const [saida, setSaida] = useState(mente?.preco_saida_usd_mtok != null ? String(mente.preco_saida_usd_mtok) : "");
   const [ocupado, setOcupado] = useState(false);
@@ -45,16 +45,23 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, ment
   const precoSaidaAtual = mente?.preco_saida_usd_mtok ?? null;
   useEffect(() => {
     setProvider(atual.provider);
-    setModelo(atual.modelo ?? "");
+    setModelo(atual.modelo_salvo ?? "");
     setEntrada(precoEntradaAtual != null ? String(precoEntradaAtual) : "");
     setSaida(precoSaidaAtual != null ? String(precoSaidaAtual) : "");
-  }, [atual.provider, atual.modelo, atual.origem, atual.atualizado_em, precoEntradaAtual, precoSaidaAtual]);
+  }, [atual.provider, atual.modelo_salvo, atual.origem, atual.atualizado_em, precoEntradaAtual, precoSaidaAtual]);
 
   const sugestoes = opcoes.sugestoes[provider] ?? [];
   const digitado = modelo.trim();
   const pedePreco = escopo === "mente" && digitado !== "" && !sugestoes.includes(digitado);
   const semChave = opcoes.chave_presente[provider] === false;
+  const padrao = provider === atual.provider ? atual.modelo : sugestoes[0];
   const listaId = `modelos-${escopo}-sugestoes`;
+
+  function trocarProvider(novo: string) {
+    setProvider(novo);
+    // O modelo digitado era do provider anterior: só fica se o novo também o oferece.
+    setModelo((m) => ((opcoes.sugestoes[novo] ?? []).includes(m.trim()) ? m : ""));
+  }
 
   async function salvar(evento: React.FormEvent) {
     evento.preventDefault();
@@ -101,7 +108,7 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, ment
       <form className="video-form" onSubmit={(e) => void salvar(e)}>
         <div className="field">
           <label htmlFor={`modelos-${escopo}-provider`}>Provider</label>
-          <select id={`modelos-${escopo}-provider`} value={provider} onChange={(e) => setProvider(e.target.value)}>
+          <select id={`modelos-${escopo}-provider`} value={provider} onChange={(e) => trocarProvider(e.target.value)}>
             {opcoes.providers.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
           {semChave && (
@@ -117,6 +124,7 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, ment
             autoComplete="off"
             maxLength={200}
             value={modelo}
+            placeholder={padrao ?? ""}
             aria-describedby={`modelos-${escopo}-dica`}
             onChange={(e) => setModelo(e.target.value)}
           />

@@ -61,7 +61,7 @@ describe("ModelosConfig", () => {
     await user.clear(within(producao).getByLabelText("Modelo"));
     await user.click(within(producao).getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(f.salvar).toHaveBeenCalledWith("producao", { provider: "claude", modelo: null }));
-    expect((await screen.findByRole("status")).textContent).toBe("Modelo salvo.");
+    expect((await within(producao).findByRole("status")).textContent).toBe("Modelo salvo.");
   });
 
   it("mente fora da tabela exige preço", async () => {
@@ -101,5 +101,53 @@ describe("ModelosConfig", () => {
     expect(within(producao).getByText(/Alterado por Joel em/)).not.toBeNull();
     await user.click(within(producao).getByRole("button", { name: "Voltar ao .env" }));
     await waitFor(() => expect(f.restaurar).toHaveBeenCalledWith("producao"));
+  });
+
+  it("depois de salvar, os campos refletem o dado novo e o foco fica no botao", async () => {
+    const novo = base();
+    novo.producao = { ...novo.producao, provider: "claude", modelo: "claude-opus-5-5", origem: "tela", atualizado_por_nome: "Joel", atualizado_em: "2026-12-07T10:00:00+00:00" };
+    const ler = vi.fn().mockResolvedValueOnce(base()).mockResolvedValue(novo);
+    const f = fonte(base(), { ler });
+    const user = userEvent.setup();
+    const { producao } = await abrir(f);
+    const status = within(producao).getByRole("status");
+    expect(status.textContent).toBe("");
+    const salvar = within(producao).getByRole("button", { name: "Salvar" });
+    await user.click(salvar);
+    await waitFor(() => expect((within(producao).getByLabelText("Provider") as HTMLSelectElement).value).toBe("claude"));
+    expect((within(producao).getByLabelText("Modelo") as HTMLInputElement).value).toBe("claude-opus-5-5");
+    expect(within(producao).getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("Modelo salvo.");
+    expect(document.activeElement).toBe(salvar);
+  });
+
+  it("depois de voltar ao .env, os campos refletem o .env e a mensagem e propria", async () => {
+    const antes = base();
+    antes.producao = { ...antes.producao, provider: "claude", modelo: "claude-opus-5-5", origem: "tela", atualizado_por_nome: "Joel", atualizado_em: "2026-12-07T10:00:00+00:00" };
+    const ler = vi.fn().mockResolvedValueOnce(antes).mockResolvedValue(base());
+    const user = userEvent.setup();
+    const { producao } = await abrir(fonte(base(), { ler }));
+    await user.click(within(producao).getByRole("button", { name: "Voltar ao .env" }));
+    await waitFor(() => expect((within(producao).getByLabelText("Modelo") as HTMLInputElement).value).toBe("gpt-6.1-sol"));
+    expect((within(producao).getByLabelText("Provider") as HTMLSelectElement).value).toBe("codex");
+    expect(within(producao).getByText("Do .env")).not.toBeNull();
+    expect(within(producao).getByRole("status").textContent).toBe("Voltou ao .env.");
+    expect(document.activeElement).toBe(within(producao).getByRole("button", { name: "Salvar" }));
+  });
+
+  it("mente envia precos como numero para modelo fora da tabela", async () => {
+    const f = fonte();
+    const user = userEvent.setup();
+    const { mente } = await abrir(f);
+    await user.selectOptions(within(mente).getByLabelText("Provider"), "openai");
+    await user.clear(within(mente).getByLabelText("Modelo"));
+    await user.type(within(mente).getByLabelText("Modelo"), "gpt-x");
+    await user.type(within(mente).getByLabelText(/Preço de entrada/), "1.5");
+    await user.type(within(mente).getByLabelText(/Preço de saída/), "6");
+    expect((within(mente).getByLabelText(/Preço de entrada/) as HTMLInputElement).min).toBe("0.000001");
+    await user.click(within(mente).getByRole("button", { name: "Salvar" }));
+    await waitFor(() => expect(f.salvar).toHaveBeenCalledWith("mente", {
+      provider: "openai", modelo: "gpt-x", preco_entrada_usd_mtok: 1.5, preco_saida_usd_mtok: 6,
+    }));
   });
 });

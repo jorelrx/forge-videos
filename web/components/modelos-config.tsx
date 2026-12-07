@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { ApiError } from "../lib/api";
 import { formatarDataHora } from "../lib/mente";
 import {
@@ -23,14 +23,13 @@ function mensagemFalha(erro: unknown): string {
   return "Não foi possível concluir. Tente de novo.";
 }
 
-function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, okInicial, mente }: {
+function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, mente }: {
   escopo: EscopoModelo;
   titulo: string;
   atual: EscopoProducao | EscopoMente;
   opcoes: OpcoesEscopo;
   fontes: FontesModelos;
-  aoMudar: (mensagem: string) => void;
-  okInicial: string;
+  aoMudar: () => void;
   mente?: EscopoMente;
 }) {
   const [provider, setProvider] = useState(atual.provider);
@@ -39,7 +38,17 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, okIn
   const [saida, setSaida] = useState(mente?.preco_saida_usd_mtok != null ? String(mente.preco_saida_usd_mtok) : "");
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState("");
-  const [ok, setOk] = useState(okInicial);
+  const [ok, setOk] = useState("");
+  const salvarRef = useRef<HTMLButtonElement>(null);
+
+  const precoEntradaAtual = mente?.preco_entrada_usd_mtok ?? null;
+  const precoSaidaAtual = mente?.preco_saida_usd_mtok ?? null;
+  useEffect(() => {
+    setProvider(atual.provider);
+    setModelo(atual.modelo ?? "");
+    setEntrada(precoEntradaAtual != null ? String(precoEntradaAtual) : "");
+    setSaida(precoSaidaAtual != null ? String(precoSaidaAtual) : "");
+  }, [atual.provider, atual.modelo, atual.origem, atual.atualizado_em, precoEntradaAtual, precoSaidaAtual]);
 
   const sugestoes = opcoes.sugestoes[provider] ?? [];
   const digitado = modelo.trim();
@@ -49,6 +58,7 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, okIn
 
   async function salvar(evento: React.FormEvent) {
     evento.preventDefault();
+    if (ocupado) return;
     setErro("");
     setOk("");
     const corpo: CorpoModelo = { provider, modelo: digitado === "" ? null : digitado };
@@ -59,7 +69,8 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, okIn
     setOcupado(true);
     try {
       await fontes.salvar(escopo, corpo);
-      aoMudar("Modelo salvo.");
+      setOk("Modelo salvo.");
+      aoMudar();
     } catch (e) {
       setErro(mensagemFalha(e));
     } finally {
@@ -68,12 +79,15 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, okIn
   }
 
   async function restaurar() {
+    if (ocupado) return;
     setErro("");
     setOk("");
     setOcupado(true);
     try {
       await fontes.restaurar(escopo);
-      aoMudar("Modelo salvo.");
+      setOk("Voltou ao .env.");
+      aoMudar();
+      salvarRef.current?.focus();
     } catch (e) {
       setErro(mensagemFalha(e));
     } finally {
@@ -115,12 +129,12 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, okIn
           <div className="form-row">
             <div className="field">
               <label htmlFor={`modelos-${escopo}-entrada`}>Preço de entrada (US$ por milhão de tokens)</label>
-              <input id={`modelos-${escopo}-entrada`} type="number" step="any" min="0" required value={entrada}
+              <input id={`modelos-${escopo}-entrada`} type="number" step="any" min="0.000001" required value={entrada}
                 onChange={(e) => setEntrada(e.target.value)} />
             </div>
             <div className="field">
               <label htmlFor={`modelos-${escopo}-saida`}>Preço de saída (US$ por milhão de tokens)</label>
-              <input id={`modelos-${escopo}-saida`} type="number" step="any" min="0" required value={saida}
+              <input id={`modelos-${escopo}-saida`} type="number" step="any" min="0.000001" required value={saida}
                 onChange={(e) => setSaida(e.target.value)} />
             </div>
           </div>
@@ -135,12 +149,12 @@ function FormularioModelo({ escopo, titulo, atual, opcoes, fontes, aoMudar, okIn
           <p className="field-hint">Conversas já abertas seguem com o modelo em que começaram.</p>
         )}
         <div className="form-row">
-          <button className="btn btn-primary btn-sm" type="submit" disabled={ocupado}>Salvar</button>
+          <button ref={salvarRef} className="btn btn-primary btn-sm" type="submit" aria-disabled={ocupado}>Salvar</button>
           {atual.origem === "tela" && (
-            <button className="btn btn-sm" type="button" disabled={ocupado} onClick={() => void restaurar()}>Voltar ao .env</button>
+            <button className="btn btn-sm" type="button" aria-disabled={ocupado} onClick={() => void restaurar()}>Voltar ao .env</button>
           )}
         </div>
-        {ok && <small className="field-hint" role="status">{ok}</small>}
+        <small className="field-hint" role="status">{ok}</small>
         {erro && <small className="flow-form-error" role="alert">{erro}</small>}
       </form>
     </section>
@@ -151,7 +165,6 @@ export function ModelosConfig({ fontes = fontesModelos }: { fontes?: FontesModel
   const [dados, setDados] = useState<ModelosConfiguracao | null>(null);
   const [erro, setErro] = useState("");
   const [versao, setVersao] = useState(0);
-  const [msgs, setMsgs] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let vivo = true;
@@ -164,31 +177,24 @@ export function ModelosConfig({ fontes = fontesModelos }: { fontes?: FontesModel
 
   if (erro && !dados) return <div className="panel"><small className="flow-form-error">{erro}</small></div>;
   if (!dados) return <div className="panel" aria-busy="true">Carregando modelos...</div>;
-  const recarregar = (escopo: string) => (mensagem: string) => {
-    setMsgs((m) => ({ ...m, [escopo]: mensagem }));
-    setVersao((v) => v + 1);
-  };
+  const recarregar = () => setVersao((v) => v + 1);
   return (
     <>
       <FormularioModelo
-        key={`producao-${versao}`}
         escopo="producao"
         titulo="Produção (pesquisa, roteiro, revisão, embalagem)"
         atual={dados.producao}
         opcoes={dados.opcoes.producao}
         fontes={fontes}
-        aoMudar={recarregar("producao")}
-        okInicial={msgs.producao ?? ""}
+        aoMudar={recarregar}
       />
       <FormularioModelo
-        key={`mente-${versao}`}
         escopo="mente"
         titulo="Mente do canal"
         atual={dados.mente}
         opcoes={dados.opcoes.mente}
         fontes={fontes}
-        aoMudar={recarregar("mente")}
-        okInicial={msgs.mente ?? ""}
+        aoMudar={recarregar}
         mente={dados.mente}
       />
     </>

@@ -54,8 +54,11 @@ CHAVES_DA_PAUTA = ("pauta_aprovada", "pauta_decidida", "decisao_pauta")
 # etapas por `RunSnapshot`, e também não pertencem ao preset estrito.
 CHAVES_DO_DERIVADO = ("origem_run_id", "origem_tema", "proposta_short")
 
-# Marca de autoria da Mente do canal (`MARCA_MENTE`): diz quem criou a run e é
-# lida pela Mente (limites, fila, calendário); não muda a geração nem o hash.
+# Chaves da Mente do canal, fora do preset estrito. `mente_canal` (`MARCA_MENTE`)
+# diz quem criou a run e é lida pela Mente (limites, fila, calendário); não muda a
+# geração. `variedade` muda a geração (eixo fixado no `plan`, passagens verificadas
+# como sementes da pesquisa, lidas por `RunSnapshot`); mesmo assim, como a marca,
+# fica fora do hash da preparação.
 CHAVES_DA_MENTE = ("mente_canal", "variedade")
 
 

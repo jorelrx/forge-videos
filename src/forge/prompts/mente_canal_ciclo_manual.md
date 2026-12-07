@@ -14,7 +14,7 @@ Olhe também o que está em produção (execuções, publicações agendadas, Bo
 
 Siga o ciclo diário: o contexto traz `decisoes_pendentes`, `recusas_recentes` e `uso_semana`; agende o que já está liberado (fluxo aprovado ou vídeo aprovado pelo criador), dentro da antecedência e dos limites da semana, sem repetir o que o criador recusou.
 
-Este ciclo não cobra o vídeo do dia. Se gerar um vídeo longo mesmo assim, siga as regras do ciclo diário: chame `estado_variedade` antes de escolher a pauta (nada de eixo, autor ou família travados), verifique com `verificar_tema` levando o `eixo`, e passe a `origem` a `gerar_video` (`estudo`, `analise`, `criador` ou `reserva_acervo`, esta quando a pauta sai de um livro da `reserva`). Gere só se `verificar_tema` der `sustentado: true` e `variedade.liberada: true`; com `trava`, ou se `gerar_video` recusar por rodízio, família, autor ou tema parecido, escolha outra pauta (de preferência da reserva). `limite_*`: pare e relate. Nunca tente contornar uma recusa.
+Este ciclo não cobra o vídeo do dia. Se gerar um vídeo longo mesmo assim, siga as regras do ciclo diário: chame `estado_variedade` antes de escolher a pauta (nada de eixo, autor ou família travados), verifique com `verificar_tema` levando o `eixo`, e passe a `origem` a `gerar_video` (`estudo`, `analise`, `criador` ou `reserva_acervo`, esta quando a pauta sai de um livro da `reserva`). Gere só se `verificar_tema` der `sustentado: true` e `variedade.liberada: true`; com `trava`, ou se `gerar_video` recusar por rodízio, família ou autor, escolha outra pauta (de preferência da reserva). `limite_*`: pare e relate. Nunca tente contornar uma recusa.
 
 ## Como terminar
 

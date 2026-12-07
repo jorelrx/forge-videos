@@ -562,15 +562,16 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             "família dos longos recentes), eixo_repetido (eixo dos últimos longos) e "
             "limite_julgamentos (teto de julgamentos por execução: pare e relate). Depois roda as "
             "consultas no acervo; um juiz de relevância descarta as passagens que não tratam do "
-            "assunto. A verificação vale só nesta execução (numa conversa, no mesmo turno), a "
+            "assunto, e as passagens só de autores travados também saem antes da contagem "
+            "(descartadas_por_autor). A verificação vale só nesta execução (numa conversa, no mesmo turno), a "
             "última do mesmo tema vence, e gerar_video exige exatamente o mesmo texto de tema. "
             "Informe 2 a 5 consultas (3 a 300 caracteres cada), escritas nas línguas dos livros "
             "do acervo (inglês e alemão), não em português. Devolve as passagens aprovadas (path, "
             "livro, autores, trecho), quantas foram recebidas e aprovadas, o juiz (aplicado, "
             "desligado ou falhou), as fontes distintas, o mínimo exigido, se o tema está "
             "sustentado e, sustentado, a variedade (eixo, família, autores principais, julgada, "
-            "liberada e a trava, autor_repetido quando o autor principal já é base de vídeos "
-            "recentes). Sem sustentação ou com trava, não gere o vídeo. Há um teto de "
+            "liberada e a trava, autor_repetido quando um autor travado ainda é principal, o que só "
+            "acontece em passagem de coautoria). Sem sustentação ou com trava, não gere o vídeo. Há um teto de "
             "verificações por execução (limite_verificacoes): depois dele, pare e relate o que "
             "achou. Recusa também: acervo_indisponivel. Não gasta cota." + AVISO_DADOS,
             VerificarTema,
@@ -597,7 +598,7 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             "com o tema exato e sustentado; o eixo, a família e os autores são os dessa "
             "verificação, e o rodízio é reconferido ao criar o vídeo. Recusas: "
             "fluxo_desconhecido, licao_desconhecida, tema_nao_verificado (chame verificar_tema "
-            "antes), eixo_repetido, autor_repetido, familia_repetida, tema_parecido (a recusa diz "
+            "antes), eixo_repetido, autor_repetido, familia_repetida (a recusa diz "
             "o que travou e o que está livre), sem_acesso, limite_semanal_geracoes (vídeos "
             "longos em 7 dias), limite_diario_geracoes (meta do dia já cumprida; não vale para "
             "um pedido do criador) e pedido_ja_atendido (um pedido gera um só vídeo)." + _NAO_APROVADO,

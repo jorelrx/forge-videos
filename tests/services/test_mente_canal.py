@@ -1014,7 +1014,8 @@ def test_ciclo_sem_video_do_dia_diz_a_causa_da_recusa(db, repo, settings, ativa,
 
 
 @pytest.mark.parametrize("codigo", [
-    "eixo_repetido", "autor_repetido", "tema_parecido", "familia_repetida", "limite_julgamentos"])
+    "eixo_repetido", "autor_repetido", "tema_parecido", "familia_repetida", "limite_julgamentos",
+    "limite_verificacoes"])
 @pytest.mark.parametrize("ferramenta", ["verificar_tema", "gerar_video"])
 def test_causa_familia_repetida_no_erro_da_sessao(db, repo, settings, ativa, codigo, ferramenta):
     from forge.services.mente_canal import _causa_da_falta_de_video
@@ -1022,6 +1023,70 @@ def test_causa_familia_repetida_no_erro_da_sessao(db, repo, settings, ativa, cod
     sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
     repo.adicionar_passo(sid, ferramenta, {}, {"recusado": codigo, "mensagem": "m"}, "recusado", 1)
     assert codigo in _causa_da_falta_de_video(repo, CANAL, sid)
+
+
+def _verificacao_travada(trava="autor_repetido"):
+    """Saída realista de `verificar_tema` sustentado mas travado: 15 passagens de 300 caracteres."""
+    return {
+        "tema": "Tema", "consultas": ["a b c"],
+        "passagens": [{"path": f"l/{i}", "livro": "Livro", "autores": ["Epictetus", "Arrian"],
+                       "trecho": "x" * 300} for i in range(15)],
+        "recebidas": 20, "aprovadas": 15, "descartadas_por_autor": 0, "juiz": "aplicado",
+        "fontes_distintas": 15, "livros": ["Livro"], "minimo": 3, "sustentado": True,
+        "variedade": {"eixo": "estoicismo", "familia": "f", "autores_principais": ["Arrian", "Epictetus"],
+                      "julgada": True, "liberada": False, "trava": trava},
+    }
+
+
+def test_causa_verificacao_ok_travada_pelo_rodizio(db, repo, settings, ativa):
+    from forge.domain.mente_canal_plano import VerificarTema
+    from forge.services.mente_canal import _causa_da_falta_de_video
+    from forge.services.mente_canal_execucao import Ferramenta, executar_ferramenta
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    ferramentas = {"verificar_tema": Ferramenta("verificar_tema", "d", VerificarTema,
+                                                lambda e: _verificacao_travada())}
+    executar_ferramenta(repo, sid, ferramentas, "verificar_tema",
+                        {"tema": "Tema", "eixo": "estoicismo", "consultas": ["a b c"]})
+    assert "autor_repetido" in _causa_da_falta_de_video(repo, CANAL, sid)
+
+
+def test_causa_verificacao_ok_liberada_nao_e_causa(db, repo, settings, ativa):
+    from forge.services.mente_canal import _causa_da_falta_de_video
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    saida = _verificacao_travada()
+    saida["variedade"].update(liberada=True, trava=None)
+    repo.adicionar_passo(sid, "verificar_tema", {}, saida, "ok", 1)
+    assert _causa_da_falta_de_video(repo, CANAL, sid) == ""
+
+
+@pytest.mark.parametrize("limite,anterior", [
+    ("limite_verificacoes", "autor_repetido"), ("limite_julgamentos", "tema_parecido"),
+    ("limite_verificacoes", "familia_repetida")])
+def test_causa_limite_diz_a_ultima_recusa_de_variedade(db, repo, settings, ativa, limite, anterior):
+    from forge.services.mente_canal import _causa_da_falta_de_video
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    repo.adicionar_passo(sid, "verificar_tema", {}, {"recusado": "eixo_repetido", "mensagem": "m"}, "recusado", 1)
+    if anterior == "autor_repetido":
+        repo.adicionar_passo(sid, "verificar_tema", {}, _verificacao_travada(), "ok", 1)
+    else:
+        repo.adicionar_passo(sid, "verificar_tema", {}, {"recusado": anterior, "mensagem": "m"}, "recusado", 1)
+    repo.adicionar_passo(sid, "verificar_tema", {}, {"sustentado": False, "passagens": []}, "ok", 1)
+    repo.adicionar_passo(sid, "verificar_tema", {}, {"recusado": limite, "mensagem": "m"}, "recusado", 1)
+    assert f"{limite} depois de {anterior}" in _causa_da_falta_de_video(repo, CANAL, sid)
+
+
+def test_causa_limite_sem_recusa_de_variedade_antes(db, repo, settings, ativa):
+    from forge.services.mente_canal import _causa_da_falta_de_video
+
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", DONO)
+    repo.adicionar_passo(sid, "verificar_tema", {}, {"sustentado": False, "passagens": []}, "ok", 1)
+    repo.adicionar_passo(sid, "verificar_tema", {}, {"recusado": "limite_verificacoes", "mensagem": "m"},
+                         "recusado", 1)
+    causa = _causa_da_falta_de_video(repo, CANAL, sid)
+    assert "limite_verificacoes" in causa and "depois de" not in causa
 
 
 def test_ciclo_sem_video_do_dia_sem_recusa_nao_cita_causa(db, repo, settings, ativa):
@@ -1222,6 +1287,12 @@ def test_prompts_dos_ciclos_citam_estado_variedade_e_origem():
     assert "`criador`" in pedido and "origem" in pedido
     for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal"):
         assert "liberada" in load_prompt(nome), nome
+    # o pedido só gera com a pauta liberada pelo rodízio, como os ciclos
+    assert "`variedade.liberada: true`" in pedido
+    # tema do criador não sustentado: não gera; tema livre: tenta a próxima fonte (sem contradição)
+    assert "(com `tema: null`, tente outra pauta antes de desistir)" not in pedido
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_sistema"):
+        assert "descartadas_por_autor" in load_prompt(nome), nome
     for nome in (
         "mente_canal_sistema",
         "mente_canal_ciclo_diario",
@@ -1233,3 +1304,10 @@ def test_prompts_dos_ciclos_citam_estado_variedade_e_origem():
             for frase in linha.split(". "):
                 assert not ("limite_julgamentos" in frase and "tente outra pauta" in frase), nome
     assert "estado_variedade" in load_prompt("mente_canal_sistema")
+
+
+def test_prompts_dos_ciclos_nao_dizem_que_gerar_video_recusa_tema_parecido():
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal", "mente_canal_ciclo_manual"):
+        for frase in load_prompt(nome).replace("\n", " ").split(". "):
+            if "gerar_video` recusar" in frase:
+                assert "tema parecido" not in frase and "tema_parecido" not in frase, (nome, frase)

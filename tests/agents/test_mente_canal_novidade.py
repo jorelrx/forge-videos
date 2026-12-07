@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timezone
 
 from forge.agents.mente_canal_novidade import (
@@ -48,10 +49,30 @@ def test_juiz_recebe_familias_existentes_e_recentes():
     julgar_novidade(modelo, PautaCandidata(tema="nova"), hist, janela_familia=5)
     p = modelo.prompt
     assert "fam-0" in p and "fam-1" in p
-    assert p.count("[RECENTE]") == 5
+    assert sum(l.startswith("- [RECENTE]") for l in p.splitlines()) == 5
     linha = next(l for l in p.splitlines() if "tema-5" in l)
     assert "[RECENTE]" not in linha
     assert "tema-4" in next(l for l in p.splitlines() if "[RECENTE]" in l and "tema-4" in l)
+
+
+def test_recentes_sao_os_da_janela_do_rodizio():
+    # run falha recente fica no histórico (assunto), mas não conta na janela de família
+    hist = [_item(f"r{i}", tema=f"tema-{i}", familia=f"fam-{i}") for i in range(7)]
+    hist[1] = replace(hist[1], conta_no_rodizio=False)
+    modelo = _ModeloQueEspia(_veredicto())
+    julgar_novidade(modelo, PautaCandidata(tema="nova"), hist, janela_familia=5)
+    linhas = modelo.prompt.splitlines()
+    recentes = [l for l in linhas if l.startswith("- [RECENTE]")]
+    assert [next(t for t in (f"tema-{i}" for i in range(7)) if t in l) for l in recentes] == [
+        "tema-0", "tema-2", "tema-3", "tema-4", "tema-5"]
+    falha = next(l for l in linhas if "tema-1" in l)
+    assert "[RECENTE]" not in falha and "família" not in falha
+
+
+def test_prompt_do_juiz_nomeia_o_marcador_como_aparece():
+    from forge.prompts.loader import load_prompt
+
+    assert "[RECENTE]" in load_prompt("mente_canal_novidade")
 
 
 def test_juiz_corta_tema_e_titulo_em_120():

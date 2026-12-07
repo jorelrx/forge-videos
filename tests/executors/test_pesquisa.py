@@ -466,8 +466,5 @@ def test_pesquisa_passa_sementes(tmp_path, monkeypatch):
         update={"config_snapshot": {"variedade": {"eixo": "estoicismo", "passagens": [bom]}}})
     executor = ResearchExecutor(model=FakeModel(), acervo=FakeAcervo([]), minimum_sources=1,
                                 settings=Settings(_env_file=None, juiz_relevancia=False))
-    try:
-        executor.run(snapshot, lambda **event: None)
-    except Exception:
-        pass
+    executor.run(snapshot, lambda **event: None)
     assert [p.path for p in vistos["sementes"]] == ["1/c/p1"]

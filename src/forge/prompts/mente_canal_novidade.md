@@ -29,7 +29,7 @@ Promessa: {promessa}
 Reuse uma delas sempre que servir. Só crie um rótulo novo quando nenhuma serve.
 
 ## Histórico (do mais novo ao mais antigo)
-Os marcados como recentes são os últimos {janela}; para eles aparece a família.
+As linhas que começam com [RECENTE] são os últimos {janela} que contam no rodízio; só para elas aparece a família.
 {historico}
 
 Em `motivo`, diga em uma ou duas frases por que decidiu assim (até 500 caracteres).

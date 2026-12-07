@@ -844,8 +844,11 @@ def test_descricoes_falam_do_rodizio_e_do_juiz_de_novidade(repo, sid):
     for codigo in ("tema_parecido", "familia_repetida", "eixo_repetido", "limite_julgamentos", "autor_repetido"):
         assert codigo in verificar, codigo
     assert "eixo" in verificar and "não gasta verificação" in verificar
-    for codigo in ("eixo_repetido", "autor_repetido", "familia_repetida", "tema_parecido"):
+    for codigo in ("eixo_repetido", "autor_repetido", "familia_repetida"):
         assert codigo in gerar, codigo
+    # tema_parecido é recusa do juiz em verificar_tema; gerar_video não julga de novo
+    assert "tema_parecido" not in gerar
+    assert "descartadas_por_autor" in verificar
     assert "origem" in gerar and "reserva_acervo" in gerar
 
 

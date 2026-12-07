@@ -319,21 +319,47 @@ def _mensagens(
 
 CAUSAS_DA_FALTA_DE_VIDEO = frozenset({
     "acervo_indisponivel", "tema_nao_verificado", "eixo_repetido", "autor_repetido", "tema_parecido",
-    "familia_repetida", "limite_julgamentos",
+    "familia_repetida", "limite_julgamentos", "limite_verificacoes",
 })
+# Recusas e travas do rodízio e da novidade: a causa de fundo quando a execução bate num limite.
+_CAUSAS_DE_VARIEDADE = frozenset({"eixo_repetido", "autor_repetido", "tema_parecido", "familia_repetida"})
+_LIMITES_DA_EXECUCAO = frozenset({"limite_verificacoes", "limite_julgamentos"})
+
+
+def _codigo_do_passo(passo: dict) -> str | None:
+    """Recusa de regra do passo, ou a trava de um `verificar_tema` sustentado mas não liberado."""
+    saida = passo["saida"] if isinstance(passo["saida"], dict) else {}
+    if passo["estado"] == "recusado":
+        codigo = saida.get("recusado")
+        return codigo if codigo in CAUSAS_DA_FALTA_DE_VIDEO else None
+    if passo["estado"] == "ok" and passo["ferramenta"] == "verificar_tema":
+        variedade = saida.get("variedade")
+        trava = variedade.get("trava") if isinstance(variedade, dict) else None
+        return trava if trava in _CAUSAS_DE_VARIEDADE else None
+    return None
 
 
 def _causa_da_falta_de_video(repo: MenteRepository, canal: str, sessao_id: str) -> str:
-    """Por que o vídeo do dia não saiu, quando o último passo de verificar ou gerar foi recusado por regra."""
+    """Por que o vídeo do dia não saiu, quando o último passo de verificar ou gerar foi barrado por regra.
+
+    Barrado é recusado ou, num `verificar_tema` sustentado, travado pelo rodízio. Quando o último é um
+    limite da execução, diz também a última recusa de variedade que veio antes dele.
+    """
     sessao = repo.sessao(canal, sessao_id) or {}
     passos = [p for p in sessao.get("passos", []) if p["ferramenta"] in ("verificar_tema", "gerar_video")]
-    if not passos or passos[-1]["estado"] != "recusado":
+    if not passos:
         return ""
-    saida = passos[-1]["saida"]
-    codigo = saida.get("recusado") if isinstance(saida, dict) else None
-    if codigo not in CAUSAS_DA_FALTA_DE_VIDEO:
+    ultimo = passos[-1]
+    codigo = _codigo_do_passo(ultimo)
+    if codigo is None:
         return ""
-    return f" Último passo ({passos[-1]['ferramenta']}) recusado: {codigo}."
+    if codigo in _LIMITES_DA_EXECUCAO:
+        anterior = next((c for c in map(_codigo_do_passo, reversed(passos[:-1])) if c in _CAUSAS_DE_VARIEDADE),
+                        None)
+        if anterior is not None:
+            codigo = f"{codigo} depois de {anterior}"
+    como = "recusado" if ultimo["estado"] == "recusado" else "travado pelo rodízio"
+    return f" Último passo ({ultimo['ferramenta']}) {como}: {codigo}."
 
 
 def _executar(

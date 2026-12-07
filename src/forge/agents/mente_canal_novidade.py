@@ -78,10 +78,12 @@ def _fmt_familias(familias: list[str]) -> str:
 
 
 def _fmt_historico(historico: list[ItemHistorico], janela_familia: int) -> str:
+    # Recentes são os da janela de família de `calcular_travas`: só quem conta no rodízio.
+    recentes = {id(i) for i in [i for i in historico if i.conta_no_rodizio][:janela_familia]}
     linhas = []
-    for i, item in enumerate(historico):
+    for item in historico:
         base = f"chave: {item.chave} | tema: {_cortar(item.tema)} | título: {_cortar(item.titulo)}"
-        if i < janela_familia:
+        if id(item) in recentes:
             fam = normalizar_familia(item.familia) if item.familia else "(sem família)"
             base = f"[RECENTE] {base} | família: {fam}"
         linhas.append(f"- {base}")

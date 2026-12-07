@@ -24,7 +24,9 @@ from forge.domain.mente_canal_indicacoes import (
     FinalidadeVerificacao,
     IndicarPauta,
     chave_do_tema,
+    LIMITE_JSON_INDICACOES,
     contar_autores,
+    dentro_do_prazo,
     evidencia_faltante,
     origens_da_sessao,
     sem_autores_travados,
@@ -229,6 +231,16 @@ def executores_reais(db, settings, canal: str, conta: str, *, publicador=None) -
         julgar_novidade=julgar_nov, rotular_familias=rotular,
         detalhe_livro=lambda book_id: cliente().livro(book_id),
     )
+
+
+def _instante_de(texto: str | None) -> datetime | None:
+    if not texto:
+        return None
+    try:
+        quando = datetime.fromisoformat(texto.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return quando if quando.tzinfo is not None else quando.replace(tzinfo=UTC)
 
 
 class PlanoMente:
@@ -878,6 +890,89 @@ class PlanoMente:
             self._indicacoes_criadas += 1
         return iid
 
+    # --- quadro filtrado pelas travas -------------------------------------------------
+    def travas_agora(self) -> Travas:
+        """Travas do histórico de agora, sem rotular (nada de modelo)."""
+        return self._travas(self._historico())
+
+    @staticmethod
+    def _sementes(ind: dict, travas: Travas) -> list[Passagem]:
+        """As passagens gravadas, sem as de autores todos travados agora (o filtro R9 no consumo)."""
+        passagens = [Passagem.model_validate(p) for p in (ind.get("verificacao") or {}).get("passagens", [])]
+        return sem_autores_travados(passagens, travas.autores_travados)[0]
+
+    def trava_da_indicacao(self, ind: dict, travas: Travas) -> tuple[str, str] | None:
+        """R9 sobre as passagens gravadas: sementes abaixo do mínimo é `autor_repetido`, senão as travas."""
+        sementes = self._sementes(ind, travas)
+        if len(sementes) < self.settings.research_min_sources:
+            return ("autor_repetido", "Os autores das passagens desta indicação estão travados no rodízio.")
+        return conferir_travas(travas, eixo=ind.get("eixo") or "sem_eixo", autores=contar_autores(sementes),
+                               familia=ind.get("familia"))
+
+    def quadro_de_indicacoes(self, *, liberadas: bool = True, limite: int = 10) -> dict:
+        """Abertas verificadas, da mais nova à mais antiga; `liberadas` tira as que as travas de agora barram."""
+        agora = self.agora()
+        validade = self.settings.mente_canal_validade_indicacao_dias
+        validade_verificacao = self.settings.mente_canal_validade_verificacao_dias
+        travas = self.travas_agora()
+        abertas = [
+            i for i in self.indicacoes.abertas(self.canal)
+            if i["pedido_sessao_id"] is None and i.get("verificacao") is not None
+            and dentro_do_prazo(_instante_de(i["criada_em"]), agora, validade)
+        ]
+        itens: list[dict] = []
+        travadas = 0
+        for ind in abertas:
+            trava = self.trava_da_indicacao(ind, travas)
+            travadas += trava is not None
+            if liberadas and trava is not None:
+                continue
+            itens.append(self._item_do_quadro(ind, trava, liberadas, agora, validade_verificacao,
+                                              self._sementes(ind, travas)))
+        itens = itens[:limite]
+        total = len(itens)
+        saida = {"indicacoes": itens, "abertas": len(abertas), "travadas": travadas, "listadas": total,
+                 "cortadas": 0}
+        while itens and len(json.dumps(saida, ensure_ascii=False)) > LIMITE_JSON_INDICACOES:
+            itens.pop()  # descarta as mais antigas
+            saida["listadas"] = len(itens)
+            saida["cortadas"] = total - len(itens)
+        return saida
+
+    @staticmethod
+    def _item_do_quadro(ind: dict, trava: tuple[str, str] | None, com_trava: bool, agora: datetime,
+                        validade_dias: int, sementes: list[Passagem]) -> dict:
+        verificacao = ind.get("verificacao") or {}
+        e = ind.get("evidencia") or {}
+        demanda = e.get("demanda")
+        ideia = e.get("ideia_board")
+        item = {
+            "id": ind["id"], "tema": ind["tema"], "titulo": ind["titulo"], "promessa": ind["promessa"],
+            "angulo": ind["angulo"], "origem": ind["origem"], "eixo": ind["eixo"], "familia": ind["familia"],
+            "autores_principais": sorted(autores_principais(contar_autores(sementes))),
+            "livros": [l.get("titulo") for l in verificacao.get("livros", [])][:5],
+            "evidencia": {
+                "licoes": e.get("licoes", []), "videos": e.get("videos", []), "dado_canal": e.get("dado_canal"),
+                "ideia_board": ideia.get("titulo") if isinstance(ideia, dict) else None,
+                "demanda": ({"total_sugestoes": (demanda.get("demanda") or {}).get("total_sugestoes")}
+                            if isinstance(demanda, dict) else None),
+            },
+            "verificacao_valida": dentro_do_prazo(_instante_de(ind.get("verificada_em")), agora, validade_dias),
+            "verificada_em": ind.get("verificada_em"), "criada_em": ind["criada_em"],
+        }
+        if not com_trava:
+            item["trava"] = {"codigo": trava[0], "mensagem": trava[1]} if trava is not None else None
+        return item
+
+    def manter_quadro(self) -> dict:
+        """Varredura: vence as abertas velhas e fecha a indicação de pedido cuja sessão acabou."""
+        agora = self.agora()
+        return {
+            "vencidas": self.indicacoes.vencer(
+                self.canal, agora=agora, dias=self.settings.mente_canal_validade_indicacao_dias),
+            "pedidos_fechados": self.indicacoes.fechar_pedidos_orfaos(self.canal, agora=agora),
+        }
+
     def indicar_pauta(self, e: IndicarPauta) -> dict:
         """Deixa no quadro o tema que `verificar_tema` sustentou nesta execução, com a evidência da origem."""
         if e.origem not in origens_da_sessao(self.tipo_sessao):
@@ -908,14 +1003,10 @@ class PlanoMente:
             evidencia=evidencia, verificacao=verificacao, com_teto=com_teto)
         gravada = self._verificacao_gravavel(verificacao)
         # Rodízio e família nunca reprovam: a trava só diz se o Produtor poderia usá-la agora.
-        travas = self._travas(self._historico())
-        sementes, _ = sem_autores_travados(verificacao.aprovadas, travas.autores_travados)
-        if len(sementes) < self.settings.research_min_sources:
-            trava_agora: str | None = "autor_repetido"
-        else:
-            trava = conferir_travas(travas, eixo=verificacao.eixo, autores=contar_autores(sementes),
-                                    familia=verificacao.familia)
-            trava_agora = trava[0] if trava is not None else None
+        trava = self.trava_da_indicacao(
+            {"verificacao": gravada, "eixo": verificacao.eixo, "familia": verificacao.familia},
+            self._travas(self._historico()))
+        trava_agora = trava[0] if trava is not None else None
         log.info("mente_canal_indicacao_criada", canal=self.canal, sessao_id=self.sessao_id, indicacao_id=iid,
                  origem=e.origem, agente=self.tipo_sessao, eixo=verificacao.eixo, familia=verificacao.familia,
                  julgada=verificacao.julgada, trava=trava_agora)

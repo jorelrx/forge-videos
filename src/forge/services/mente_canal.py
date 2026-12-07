@@ -403,6 +403,12 @@ def _executar(
             "mente_canal_sincronizacao_falhou", canal=canal, sessao_id=sessao_id,
             tipo_erro=type(e).__name__,
         )
+    try:
+        plano.manter_quadro()
+    except Exception as e:  # noqa: BLE001 - o quadro é manutenção; sem ela a sessão segue
+        log.warning(
+            "mente_canal_quadro_falhou", canal=canal, sessao_id=sessao_id, tipo_erro=type(e).__name__,
+        )
     ferramentas = montar_ferramentas(
         leitores, repo, canal, sessao_id, tipo=tipo, pausada=estado.pausada,
         estudos=estudos, experimentos=experimentos, plano=plano,

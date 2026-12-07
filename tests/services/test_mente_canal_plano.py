@@ -2180,3 +2180,112 @@ def test_indicacao_travada_pela_familia_fica_aberta(db, settings, falsos):
     r = _indicar(plano)
     assert r["trava_agora"] == "familia_repetida" and r["estado"] == "aberta"
     assert _obter(db, r["indicacao_id"])["estado"] == "aberta"
+
+
+# --- quadro filtrado pelas travas e varredura ---------------------------------------------
+def _aberta(db, *, tema, eixo=None, familia=None, dias=0, verificada=True, **kw):
+    kw.setdefault("passagens", [_autor(i, "Livre") for i in range(3)])
+    iid = _indicacao(db, tema=tema, eixo=eixo, familia=familia,
+                     verificada_dias=0 if verificada else None, **kw)
+    if dias:
+        quando = (AGORA - timedelta(days=dias)).isoformat(timespec="microseconds")
+        with db.transaction(immediate=True) as c:
+            c.execute("UPDATE mente_canal_indicacoes SET criada_em=? WHERE id=?", (quando, iid))
+    return iid
+
+
+def _quadro_do(db, settings, falsos, **kw):
+    return _plano(db, settings, falsos, verificar=False, tipo_sessao="produtor").quadro_de_indicacoes(**kw)
+
+
+def test_quadro_filtra_as_travadas_e_conta(db, settings, falsos):
+    falsos.rotulos = lambda itens, familias: {}
+    _hist(db, eixo="estoicismo", familia="lazer", dias=1)
+    _hist(db, eixo="estoicismo", dias=2)
+    a = _aberta(db, tema="a", eixo="estoicismo", familia="x", passagens=[_autor(i, "Livre") for i in range(3)])
+    b = _aberta(db, tema="b", eixo="niilismo", familia="lazer", passagens=[_autor(i, "Livre") for i in range(3)])
+    c = _aberta(db, tema="c", eixo="niilismo", familia="y", passagens=[_autor(i, "Livre") for i in range(3)])
+    r = _quadro_do(db, settings, falsos)
+    assert [i["id"] for i in r["indicacoes"]] == [c]
+    assert (r["abertas"], r["travadas"], r["listadas"], r["cortadas"]) == (3, 2, 1, 0)
+    r = _quadro_do(db, settings, falsos, liberadas=False)
+    assert {i["id"]: i["trava"] and i["trava"]["codigo"] for i in r["indicacoes"]} == {
+        a: "eixo_repetido", b: "familia_repetida", c: None}
+    assert r["indicacoes"][0]["trava"] is None and "mensagem" in next(
+        i for i in r["indicacoes"] if i["id"] == a)["trava"]
+
+
+def test_quadro_aplica_o_filtro_de_autor_no_consumo(db, settings, falsos):
+    _hist(db, autores={"A": 3}, dias=2)
+    _hist(db, autores={"A": 3}, dias=1)
+    passagens = [_autor(0, "A"), _autor(1, "A"), _autor(2, "B"), _autor(3, "A")]
+    iid = _aberta(db, tema="t", eixo="niilismo", passagens=passagens)
+    pouco = settings.model_copy(update={"research_min_sources": 2})
+    r = _quadro_do(db, pouco, falsos, liberadas=False)
+    assert r["indicacoes"][0]["trava"]["codigo"] == "autor_repetido"
+    pouco = settings.model_copy(update={"research_min_sources": 1})
+    r = _quadro_do(db, pouco, falsos)
+    assert r["indicacoes"][0]["id"] == iid and r["indicacoes"][0]["autores_principais"] == ["B"]
+    for _ in range(7):  # A sai da janela de autores
+        _hist(db, autores={"Z": 1}, dias=0)
+    r = _quadro_do(db, settings.model_copy(update={"research_min_sources": 2}), falsos)
+    assert [i["id"] for i in r["indicacoes"]] == [iid]
+
+
+def test_quadro_nao_lista_pedido_nem_sem_verificacao_nem_velha(db, settings, falsos):
+    ok = _aberta(db, tema="ok")
+    _aberta(db, tema="sem", verificada=False)
+    _aberta(db, tema="pedido", pedido="p1")
+    _aberta(db, tema="velha", dias=30)
+    quase = _aberta(db, tema="quase", dias=29)
+    r = _quadro_do(db, settings, falsos, liberadas=False)
+    assert {i["id"] for i in r["indicacoes"]} == {ok, quase} and r["abertas"] == 2
+
+
+def test_quadro_marca_verificacao_vencida(db, settings, falsos):
+    iid = _indicacao(db, tema="v", verificada_dias=8, passagens=[_autor(i, "Livre") for i in range(3)])
+    r = _quadro_do(db, settings, falsos)
+    item = r["indicacoes"][0]
+    assert item["id"] == iid and item["verificacao_valida"] is False
+    assert item["verificada_em"] and item["criada_em"]
+    nova = _indicacao(db, tema="n", verificada_dias=1, passagens=[_autor(i, "Livre") for i in range(3)])
+    assert next(i for i in _quadro_do(db, settings, falsos)["indicacoes"]
+                if i["id"] == nova)["verificacao_valida"] is True
+
+
+def test_quadro_nao_chama_o_rotulador(db, settings, falsos):
+    falsos.rotulos = lambda itens, familias: {}
+    _hist(db, eixo="estoicismo", dias=1)  # sem família: o rotulador seria chamado
+    _aberta(db, tema="t")
+    _quadro_do(db, settings, falsos)
+    assert falsos.rotulagens == []
+
+
+def test_quadro_fica_abaixo_do_limite(db, settings, falsos):
+    longo = "x" * 150
+    for i in range(25):
+        iid = _aberta(db, tema=f"tema {i} {longo}")
+        with db.transaction(immediate=True) as c:
+            c.execute("UPDATE mente_canal_indicacoes SET titulo=?, promessa=?, angulo=? WHERE id=?",
+                      (longo, longo * 2, longo * 3, iid))
+    r = _quadro_do(db, settings, falsos, limite=20)
+    assert len(json.dumps(r, ensure_ascii=False)) <= 7000
+    assert r["cortadas"] > 0 and r["listadas"] == len(r["indicacoes"]) and r["abertas"] == 25
+    assert r["listadas"] + r["cortadas"] == 20
+    # descarta as mais antigas: a mais nova fica
+    assert r["indicacoes"][0]["tema"].startswith("tema 24")
+
+
+def test_manter_quadro_vence_e_fecha_pedidos_orfaos(db, settings, falsos):
+    velha = _aberta(db, tema="velha", dias=31)
+    nova = _aberta(db, tema="nova", dias=2)
+    viva = _aberta(db, tema="viva", pedido="p1", verificada=False)
+    with db.transaction(immediate=True) as c:
+        c.execute("UPDATE mente_canal_sessoes SET estado='na_fila' WHERE id='p1'")
+    orfa = _aberta(db, tema="orfa", pedido="p2", verificada=False)
+    r = _plano(db, settings, falsos, verificar=False).manter_quadro()
+    assert r == {"vencidas": 1, "pedidos_fechados": 1}
+    assert _obter(db, velha)["estado"] == "vencida" and _obter(db, nova)["estado"] == "aberta"
+    assert _obter(db, viva)["estado"] == "aberta"
+    o = _obter(db, orfa)
+    assert o["estado"] == "reprovada" and o["motivo_codigo"] == "pedido_encerrado"

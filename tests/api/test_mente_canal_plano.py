@@ -289,3 +289,122 @@ def test_decisao_traz_nome_de_quem_decidiu(client, services):
     pendente, _ = _promocao(services, client, versao="f" * 12)
     [x] = [x for x in client.get(BASE + "/decisoes?estado=pendente").json()["decisoes"] if x["id"] == pendente["id"]]
     assert x["decidido_por_nome"] is None
+
+
+# --- quadro de indicações ----------------------------------------------------------------
+import json  # noqa: E402
+
+from forge.repositories.mente_canal_indicacoes import IndicacoesRepository  # noqa: E402
+from forge.repositories.mente_canal_variedade import FamiliasRepository  # noqa: E402
+
+AGORA_REAL = datetime.now(UTC)
+
+
+def _passagens(n=3):
+    return [{"path": f"A/{i}", "book_id": i, "book_title": "Livro", "authors": [f"Autor{i}"], "text": "t",
+             "score": 0.5} for i in range(n)]
+
+
+def _indicar(services, *, tema="Tema A", dias=0, eixo="estoicismo", familia="lazer", evidencia=None,
+             novidade=None, canal=CANAL):
+    quando = AGORA_REAL - timedelta(days=dias)
+    verificacao = {"consultas": ["q"], "livros": [{"book_id": 1, "titulo": "Livro Um"}], "autores": {},
+                   "autores_principais": ["Autor0"], "passagens": _passagens(),
+                   "verificada_em": quando.isoformat()}
+    return IndicacoesRepository(services.commands.db).criar(
+        canal, origem="estudo", tema=tema, titulo="T", promessa="P", evidencia=evidencia or {},
+        verificacao=verificacao, novidade=novidade, eixo=eixo, familia=familia, sessao_id=None,
+        agente="estudos", agora=quando)
+
+
+def _por_id(r):
+    return {i["id"]: i for i in r.json()["indicacoes"]}
+
+
+def test_lista_indicacoes_com_evidencia_resolvida(client, services):
+    db = services.commands.db
+    with db.transaction() as c:
+        c.execute("INSERT INTO mente_canal_licoes (canal_id, regra, confianca, amostra, videos_json, criada_em) "
+                  "VALUES (?,?,?,?,?,?)", (CANAL, "Gancho curto vence", "media", 3, "[]", "2026-01-01T00:00:00+00:00"))
+        lid = c.execute("SELECT id FROM mente_canal_licoes").fetchone()[0]
+        c.execute("INSERT INTO mente_canal_videos_estudados (canal_id, video_id, ref_canal_id, titulo, formato, "
+                  "estudado_em) VALUES (?,?,?,?,?,?)",
+                  (CANAL, "abcdefghijk", "UCx", "Vídeo Estudado", "longo", "2026-01-01T00:00:00+00:00"))
+        c.execute("INSERT INTO catalogo_canal (canal_id, video_id, titulo, publicado_em) VALUES (?,?,?,?)",
+                  (CANAL, "zzzzzzzzzzz", "Vídeo do Canal", "2026-01-01T00:00:00+00:00"))
+    iid = _indicar(services, evidencia={
+        "licoes": [lid], "videos": ["abcdefghijk"],
+        "dado_canal": {"video_id": "zzzzzzzzzzz", "medida": "views", "periodo": "d7", "amostra": 3, "valor": 9}})
+    r = client.get(BASE + "/indicacoes")
+    assert r.status_code == 200
+    item = _por_id(r)[iid]
+    assert item["evidencia"]["licoes"] == [{"id": lid, "texto": "Gancho curto vence"}]
+    assert item["evidencia"]["videos"] == [{"video_id": "abcdefghijk", "titulo": "Vídeo Estudado"}]
+    assert item["evidencia"]["dado_canal"]["video_titulo"] == "Vídeo do Canal"
+    assert item["livros"] == ["Livro Um"] and item["agente"] == "estudos"
+    assert r.json()["abertas"] == 1
+
+
+def test_lista_mostra_a_trava_da_aberta(client, services):
+    db = services.commands.db
+    with db.transaction(immediate=True) as conn:
+        _, run = ControlPlaneService.enfileirar(
+            conn, tema="t", tese=None, priority=50,
+            config_snapshot={"variedade": {"eixo": "outro", "autores": {}}},
+            workflow_version=1, git_commit="x", canal_id=CANAL)
+        conn.execute("UPDATE runs SET status='completed', created_at=? WHERE id=?",
+                     ((AGORA_REAL - timedelta(days=1)).isoformat(), run.id))
+    FamiliasRepository(db).gravar(CANAL, {run.id: "trabalho"})
+    travada = _indicar(services, tema="Travada", familia="trabalho")
+    livre = _indicar(services, tema="Livre")
+    fechada = _indicar(services, tema="Fechada", familia="trabalho")
+    IndicacoesRepository(db).fechar(CANAL, fechada, "reprovada", codigo="nao_sustentado", motivo=None,
+                                    agora=AGORA_REAL)
+    itens = _por_id(client.get(BASE + "/indicacoes"))
+    assert itens[travada]["trava"]["codigo"] == "familia_repetida"
+    assert itens[livre]["trava"] is None
+    assert itens[fechada]["trava"] is None and itens[fechada]["estado"] == "reprovada"
+
+
+def test_lista_filtra_por_estado_e_vence_as_antigas(client, services):
+    velha = _indicar(services, tema="Velha", dias=31)
+    nova = _indicar(services, tema="Nova")
+    todas = _por_id(client.get(BASE + "/indicacoes"))
+    assert todas[velha]["estado"] == "vencida" and todas[nova]["estado"] == "aberta"
+    abertas = client.get(BASE + "/indicacoes?estado=aberta").json()
+    assert [i["id"] for i in abertas["indicacoes"]] == [nova] and abertas["abertas"] == 1
+    assert [i["id"] for i in client.get(BASE + "/indicacoes?estado=vencida").json()["indicacoes"]] == [velha]
+    assert client.get(BASE + "/indicacoes?estado=xis").status_code == 422
+    assert client.get(BASE + "/indicacoes?limite=0").status_code == 422
+
+
+def test_descartar_grava_evento_com_a_conta(client, services):
+    iid = _indicar(services)
+    r = client.post(f"{BASE}/indicacoes/{iid}/descartar", json={"motivo": "não quero"})
+    assert r.status_code == 200
+    assert r.json()["estado"] == "descartada" and r.json()["decidida_por"] == "pessoa"
+    assert r.json()["motivo"] == "não quero"
+    ev = [e for e in client.get(BASE + "/eventos").json()["eventos"] if e["acao"] == "indicacao_descartada"]
+    assert len(ev) == 1 and ev[0]["conta_id"] == "pessoa" and iid in json.dumps(ev[0])
+
+
+def test_descartar_nao_aberta_409_e_desconhecida_404(client, services):
+    iid = _indicar(services)
+    assert client.post(f"{BASE}/indicacoes/{iid}/descartar").status_code == 200
+    r = client.post(f"{BASE}/indicacoes/{iid}/descartar")
+    assert r.status_code == 409 and _codigo(r) == "indicacao_nao_aberta"
+    r = client.post(f"{BASE}/indicacoes/naoexiste/descartar")
+    assert r.status_code == 404 and _codigo(r) == "indicacao_desconhecida"
+    outro = _indicar(services, tema="Outro", canal="UC2")
+    r = client.post(f"{BASE}/indicacoes/{outro}/descartar")
+    assert r.status_code == 404 and _codigo(r) == "indicacao_desconhecida"
+
+
+def test_lista_usada_traz_a_run(client, services):
+    iid = _indicar(services)
+    run_id = _run(services, snapshot={MARCA_MENTE: {"sessao_id": None}})
+    with services.commands.db.transaction(immediate=True) as conn:
+        assert IndicacoesRepository.marcar_usada(conn, CANAL, iid, run_id, AGORA_REAL)
+    item = _por_id(client.get(BASE + "/indicacoes?estado=usada"))[iid]
+    assert item["estado"] == "usada" and item["trava"] is None
+    assert item["run"] == {"id": run_id, "titulo": "t"}

@@ -5,9 +5,10 @@ ações do criador, gravadas com a conta de quem clicou.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -15,7 +16,10 @@ from forge.api.routes.mente_canal import _erro, _repo, _settings
 from forge.api.routes.sessao import conta_atual, exigir_canal
 from forge.domain.mente_canal_plano import DecisaoInvalida
 from forge.infrastructure.logging import get_logger
+from forge.domain.mente_canal_indicacoes import EstadoIndicacao
+from forge.repositories.mente_canal_indicacoes import IndicacaoNaoAberta, IndicacoesRepository
 from forge.repositories.mente_canal_plano import PlanoRepository
+from forge.services.mente_canal_indicacoes import indicacoes_para_tela
 from forge.services.mente_canal_plano import PlanoMente, executores_reais
 from forge.services.publicacao import CanalDesconhecido
 from forge.services.youtube import YouTubeAuthError, YouTubeError, YouTubeQuotaError, YouTubeSessaoExpirada
@@ -145,3 +149,36 @@ def cancelar(request: Request, canal_id: str, run_id: str):
         log.warning("mente_canal_cancelamento_falhou", canal=canal_id, run_id=run_id, erro=str(exc))
         return _erro_http(502, "youtube_erro", str(exc))
     return {**plano.calendario(), "uso_semana": plano.uso_semana()}
+
+
+@mente_canal_plano_router.get("/indicacoes")
+def listar_indicacoes(request: Request, canal_id: str, estado: EstadoIndicacao | None = None,
+                      limite: int = Query(default=50, ge=1, le=200)) -> dict:
+    exigir_canal(request, canal_id)
+    plano = plano_do_canal(request, canal_id, conta_atual(request))
+    try:
+        plano.manter_quadro()
+    except Exception as exc:  # a lista continua legível mesmo com a varredura falhando
+        log.warning("mente_canal_quadro_falhou", canal=canal_id, erro=str(exc))
+    repo = IndicacoesRepository(plano.db)
+    linhas = repo.listar(canal_id, estados=[estado] if estado else None, limite=limite)
+    travas = plano.travas_agora() if any(i["estado"] == "aberta" for i in linhas) else None
+    itens = indicacoes_para_tela(
+        plano.db, Path(plano.settings.studio_runs_dir), canal_id, linhas,
+        trava=(lambda ind: plano.trava_da_indicacao(ind, travas)) if travas is not None else None)
+    return {"indicacoes": itens, "abertas": len(repo.abertas(canal_id))}
+
+
+@mente_canal_plano_router.post("/indicacoes/{indicacao_id}/descartar")
+def descartar_indicacao(request: Request, canal_id: str, indicacao_id: str, corpo: Resolucao | None = None):
+    exigir_canal(request, canal_id)
+    conta = conta_atual(request)
+    plano = plano_do_canal(request, canal_id, conta)
+    try:
+        linha = IndicacoesRepository(plano.db).descartar(
+            canal_id, indicacao_id, conta, corpo.motivo if corpo else None, plano.agora())
+    except KeyError:
+        return _erro_http(404, "indicacao_desconhecida", "Indicação não encontrada neste canal.")
+    except IndicacaoNaoAberta:
+        return _erro_http(409, "indicacao_nao_aberta", "Só uma indicação aberta pode ser descartada.")
+    return indicacoes_para_tela(plano.db, Path(plano.settings.studio_runs_dir), canal_id, [linha], trava=None)[0]

@@ -1449,6 +1449,9 @@ def test_prompts_falam_do_quadro():
     pedido = load_prompt("mente_canal_pedido_video")
     assert "pedido.indicacao_id" in pedido and "indicacoes" in pedido
     assert "verificar_tema" in pedido and "gerar_video" in pedido and "uma vez" in pedido
+    # A pauta do quadro gera com o tema da indicação; a verificação gravada nela vale 7 dias.
+    assert "exatamente o tema da indicação" in pedido
+    assert "vale só nesta execução" in pedido and "gravada numa indicação do quadro vale 7 dias" in pedido
 
 
 def test_prompts_so_citam_ferramentas_do_agente():

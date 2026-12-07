@@ -121,7 +121,7 @@ describe("Perguntar à Mente", () => {
     montar(f);
     await user.type(screen.getByRole("textbox", { name: "Sua pergunta" }), "Oi");
     await user.click(screen.getByRole("button", { name: "Enviar" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/já está trabalhando/);
+    expect((await screen.findByRole("alert")).textContent).toMatch(/ainda está respondendo; espere terminar/);
   });
 
   it("Esc fecha o painel", async () => {

@@ -163,7 +163,8 @@ export interface RodadaEnfileirada {
   sessao_id: string;
   estado: EstadoSessao;
   posicao: number | null;
-  rodando: TipoSessao | null;
+  /** A sessão que está rodando no canal (id e tipo), como `fila.rodando` de `GET /mente`. */
+  rodando: { id: string; tipo: TipoSessao } | null;
   /** Já havia uma rodada deste agente na fila ou rodando. */
   existente: boolean;
 }
@@ -248,7 +249,7 @@ export function formatarDataHora(iso: string | null): string {
 export function mensagemDeErro(erro: unknown, padrao: string): string {
   if (!(erro instanceof ApiError)) return padrao;
   switch (erro.failure.code) {
-    case "mente_ocupada": return "A Mente já está trabalhando neste canal. Acompanhe a sessão em andamento pelo Log.";
+    case "mente_ocupada": return "Essa conversa ainda está respondendo; espere terminar.";
     case "mente_inativa": return "A Mente está desligada. Ative-a primeiro.";
     case "mente_pausada": return "A Mente está pausada. Retome-a para rodar um agente ou pedir um vídeo.";
     case "configuracao": return "Configuração da Mente incompleta: " + erro.failure.message;

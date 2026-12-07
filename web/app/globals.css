@@ -3163,3 +3163,29 @@ button.nav-item {
 .mente-resolvidas[open] > summary, .mente-exp-execucoes[open] > summary { margin-bottom: var(--s-3); }
 .mente-exp-barra { display: inline-block; width: 6rem; height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
 .mente-exp-barra > span { display: block; height: 100%; background: var(--accent); }
+
+.mente-agentes { display: grid; gap: var(--s-3); }
+.mente-agentes-lista { display: grid; margin: 0; padding: 0; list-style: none; }
+.mente-agente {
+  display: grid; grid-template-columns: 8rem minmax(0, 1fr) auto auto; align-items: center; gap: var(--s-3);
+  padding-block: var(--s-2); font-variant-numeric: tabular-nums;
+}
+.mente-agente + .mente-agente { border-top: 1px solid var(--border); }
+.mente-agente-rodada { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); min-width: 0; text-align: start; }
+.mente-agente-detalhe { color: var(--text-2); }
+.mente-agente-sem { color: var(--muted); text-align: center; min-inline-size: 5.5rem; }
+.mente-chave {
+  position: relative; inline-size: 2.25rem; block-size: 1.25rem; padding: 0; border: 1px solid var(--border);
+  border-radius: 999px; background: var(--surface-2, var(--surface)); cursor: pointer;
+}
+.mente-chave[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.mente-chave:disabled { cursor: default; opacity: .6; }
+.mente-chave-ponto {
+  position: absolute; inset-block-start: 1px; inset-inline-start: 1px; inline-size: calc(1.25rem - 4px); block-size: calc(1.25rem - 4px);
+  border-radius: 50%; background: var(--text); transition: transform .12s;
+}
+.mente-chave[aria-checked="true"] .mente-chave-ponto { transform: translateX(1rem); background: var(--surface); }
+@media (max-width: 720px) {
+  .mente-agente { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .mente-agente-nome { grid-column: 1 / -1; }
+}

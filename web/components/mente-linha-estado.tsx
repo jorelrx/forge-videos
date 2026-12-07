@@ -2,6 +2,7 @@
 
 import React from "react";
 import { formatarDataHora, formatarUsd, type EstadoMente } from "../lib/mente";
+import { rotuloSessao } from "../lib/mente-agentes";
 
 function situacao(estado: EstadoMente): { rotulo: string; tom: string } {
   if (!estado.ativa) return { rotulo: "Desligada", tom: "badge-neutral" };
@@ -20,7 +21,9 @@ export function MenteLinhaEstado({ estado }: { estado: EstadoMente }) {
   return <section className="mente-linha-estado" aria-label="Linha de estado da Mente">
     <span className={"badge " + tom} title={estado.modelo ? `Modelo: ${estado.modelo}` : "Modelo: configuração incompleta"}>
       <span className="badge-dot" aria-hidden="true"/>{rotulo}</span>
-    <span>Próximo ciclo{" "}
+    {estado.fila?.rodando && <span>Rodando: {rotuloSessao(estado.fila.rodando.tipo)}</span>}
+    {!!estado.fila?.na_fila.length && <span>{estado.fila.na_fila.length} na fila</span>}
+    <span>Próxima rodada{" "}
       {proximo ?? (estado.proximo_ciclo
         ? <time dateTime={estado.proximo_ciclo}>{formatarDataHora(estado.proximo_ciclo)}</time> : "a definir")}</span>
     <span className="mente-linha-custo">

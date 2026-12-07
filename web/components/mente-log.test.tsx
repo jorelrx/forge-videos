@@ -22,7 +22,8 @@ function fontes(extra: Partial<FontesMente> = {}): FontesMente {
   return {
     estado: vi.fn(async () => { throw new Error("não usado"); }),
     acao: vi.fn(async () => { throw new Error("não usado"); }),
-    iniciarCiclo: vi.fn(async () => ({ sessao_id: "s9" })),
+    rodarAgente: vi.fn(async () => ({ sessao_id: "n", estado: "na_fila" as const, posicao: 1, rodando: null, existente: false })),
+    ligarAgente: vi.fn(),
     pedirVideo: vi.fn(async () => ({ sessao_id: "p1" })),
     sessoes: vi.fn(async () => ({ sessoes: [], proximo: null })),
     ultimaSessao: vi.fn(async () => null),
@@ -190,6 +191,21 @@ describe("aba Log da Mente", () => {
     render(<MenteLog canal="UC1" fontes={f} />);
     const linha = (await screen.findByText("Ciclo diário")).closest("button")!;
     expect(within(linha).getByText("—")).not.toBeNull();
+  });
+
+  it("suas ações mostram ligar e desligar agente", async () => {
+    const user = userEvent.setup();
+    const f = fontes({
+      eventos: vi.fn(async () => ({ eventos: [
+        { conta_id: "pessoa", acao: "agente_desligado" as const, detalhe: "estudos", criado_em: "2026-11-26T10:00:00+00:00" },
+        { conta_id: "pessoa", acao: "agente_ligado" as const, detalhe: "shorts", criado_em: "2026-11-26T09:00:00+00:00" },
+      ] })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    await user.selectOptions(await screen.findByLabelText("Tipo"), "acoes");
+    expect(await screen.findByText(/desligou o agente/)).not.toBeNull();
+    expect(screen.getByText("estudos")).not.toBeNull();
+    expect(screen.getByText(/^ligou o agente$/)).not.toBeNull();
   });
 
   it("filtro Suas ações mostra quem pausou", async () => {

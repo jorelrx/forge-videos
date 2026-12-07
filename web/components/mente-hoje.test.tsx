@@ -226,9 +226,37 @@ describe("Hoje: Último relatório", () => {
   it("sessão em andamento mostra o aviso e Ver no Histórico", async () => {
     instalar();
     const { onAbrirSessao } = montar({ ...ATIVA, sessao_em_andamento: { id: "s9", tipo: "ciclo_manual" } });
-    expect(await screen.findByText("Ciclo em andamento")).not.toBeNull();
+    expect(await screen.findByText("Ciclo manual em andamento")).not.toBeNull();
     await userEvent.setup().click(screen.getByRole("button", { name: "Ver no Histórico" }));
     expect(onAbrirSessao).toHaveBeenCalledWith("s9");
+  });
+});
+
+describe("Hoje: Agentes", () => {
+  const agentes = ["produtor", "shorts", "estudos", "experimentos", "analista"].map((agente) => ({
+    agente, ligado: true, proximo: null, rodada: null,
+  })) as EstadoMente["agentes"];
+
+  it("mostra o bloco Agentes", async () => {
+    instalar();
+    montar({ ...ATIVA, agentes });
+    const bloco = await screen.findByRole("region", { name: "Agentes" });
+    expect(within(bloco).getAllByRole("listitem")).toHaveLength(5);
+    expect(within(bloco).getByRole("switch", { name: "Agendar Estudos" })).not.toBeNull();
+  });
+
+  it("última sessão expirada não vira aviso de falha", async () => {
+    instalar();
+    const sessao = { id: "s7", canal_id: "UC1", tipo: "estudos", estado: "expirada", conta_id: null, modelo: "m", tokens_entrada: 0,
+      tokens_saida: 0, custo_usd: 0, ferramentas: 0, erro_codigo: "dia_vencido", erro: null,
+      iniciada_em: "2026-11-26T09:00:00+00:00", terminada_em: null } as SessaoResumo;
+    montar(ATIVA, { ultimaSessao: sessao });
+    await screen.findByRole("region", { name: "Próximos 7 dias" });
+    expect(screen.queryByText(/Última sessão/)).toBeNull();
+    cleanup();
+    montar(ATIVA, { ultimaSessao: { ...sessao, estado: "na_fila" } });
+    await screen.findByRole("region", { name: "Próximos 7 dias" });
+    expect(screen.queryByText(/Última sessão/)).toBeNull();
   });
 });
 

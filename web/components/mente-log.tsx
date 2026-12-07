@@ -23,18 +23,20 @@ const FILTROS: { id: Filtro; rotulo: string }[] = [
 ];
 
 const TIPOS: Record<TipoSessao, string> = {
+  produtor: "Produtor", shorts: "Shorts", estudos: "Estudos", experimentos: "Experimentos", analista: "Analista",
   ciclo_diario: "Ciclo diário", ciclo_manual: "Ciclo manual", ciclo_semanal: "Ciclo semanal", pedido_video: "Pedido de vídeo", conversa: "Conversa",
 };
 
 const ESTADOS: Record<EstadoSessao, string> = {
   em_andamento: "Em andamento", concluida: "Concluída", falhou: "Falhou", pausada: "Pausada",
-  orcamento_esgotado: "Orçamento esgotado",
+  orcamento_esgotado: "Orçamento esgotado", na_fila: "Na fila", expirada: "Expirada",
 };
 
 const ACOES: Record<AcaoMente, string> = {
   ativar: "ativou a Mente", pausar: "pausou a Mente", retomar: "retomou a Mente",
   referencia_adicionada: "adicionou a referência", referencia_aceita: "aceitou a referência",
   referencia_descartada: "descartou a referência", referencia_removida: "removeu a referência",
+  agente_ligado: "ligou o agente", agente_desligado: "desligou o agente",
 };
 
 const ERROS: Record<string, string> = {
@@ -51,6 +53,13 @@ const ERROS: Record<string, string> = {
   resposta_truncada: "A resposta do modelo veio cortada antes do fim.",
   erro_modelo: "O modelo devolveu um erro.",
   sem_relatorio: "A sessão terminou sem emitir o relatório.",
+  sem_short: "O agente terminou sem aprovar um Short nem abrir um lote.",
+  sem_estudo: "O agente terminou sem estudar nada: as ferramentas de estudo foram recusadas.",
+  sem_placar: "O agente terminou sem ler o placar dos experimentos.",
+  dia_vencido: "A rodada esperou na fila até o dia virar e expirou.",
+  mente_pausada: "A Mente foi pausada antes da rodada começar.",
+  agente_desligado: "O agente foi desligado antes de a rodada começar.",
+  relatorio_ja_emitido: "O relatório do dia já tinha sido emitido nesta sessão.",
   sem_video_do_dia: "O ciclo terminou sem gerar o vídeo longo do dia.",
   erro_interno: "Erro interno ao executar a sessão.",
   inativa: "A Mente foi desativada durante a sessão.",

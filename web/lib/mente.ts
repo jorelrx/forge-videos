@@ -6,11 +6,14 @@ import { ApiError, studioRequest } from "./api";
  * testes trocarem a rede por funções falsas.
  */
 
-export type TipoSessao = "ciclo_diario" | "ciclo_manual" | "ciclo_semanal" | "pedido_video" | "conversa";
-export type EstadoSessao = "em_andamento" | "concluida" | "falhou" | "pausada" | "orcamento_esgotado";
+export type Agente = "produtor" | "shorts" | "estudos" | "experimentos" | "analista";
+/** Os `ciclo_*` só existem em sessões antigas; nada novo os cria. */
+export type TipoSessao = Agente | "ciclo_diario" | "ciclo_manual" | "ciclo_semanal" | "pedido_video" | "conversa";
+export type EstadoSessao =
+  | "em_andamento" | "concluida" | "falhou" | "pausada" | "orcamento_esgotado" | "na_fila" | "expirada";
 export type Confianca = "baixa" | "media" | "alta";
 export type AcaoMente =
-  | "ativar" | "pausar" | "retomar"
+  | "ativar" | "pausar" | "retomar" | "agente_ligado" | "agente_desligado"
   | "referencia_adicionada" | "referencia_aceita" | "referencia_descartada" | "referencia_removida";
 
 export interface Achado {
@@ -47,6 +50,31 @@ export interface UsoSemana {
   max_publicacoes: number;
 }
 
+/** A rodada de hoje de um agente (ou a que ainda está na fila ou rodando). */
+export interface RodadaAgente {
+  sessao_id: string;
+  estado: EstadoSessao;
+  iniciada_em: string;
+  terminada_em: string | null;
+  resultado: string | null;
+  erro_codigo: string | null;
+  /** Lugar na fila; só com `estado: "na_fila"`. */
+  posicao: number | null;
+}
+
+export interface ItemAgente {
+  agente: Agente;
+  ligado: boolean;
+  /** Próxima rodada agendada; nulo sem agendador, desligado ou Mente parada. */
+  proximo: string | null;
+  rodada: RodadaAgente | null;
+}
+
+export interface FilaMente {
+  rodando: { id: string; tipo: TipoSessao } | null;
+  na_fila: { id: string; tipo: TipoSessao; posicao: number }[];
+}
+
 export interface EstadoMente {
   ativa: boolean;
   pausada: boolean;
@@ -64,6 +92,10 @@ export interface EstadoMente {
   conexao_dono?: "ok" | "reconectar" | "sem_vinculo" | null;
   /** Vídeo longo mais recente da Mente nos últimos 7 dias; espelha `video_recente` do backend. */
   video_recente?: import("./mente-porque").VideoRecente | null;
+  /** Quem roda e quem espera; a Mente tem uma sessão por vez por canal. */
+  fila?: FilaMente;
+  /** Um item por agente, na ordem produtor, shorts, estudos, experimentos, analista. */
+  agentes?: ItemAgente[];
 }
 
 export interface SessaoResumo {
@@ -84,6 +116,8 @@ export interface SessaoResumo {
   terminada_em: string | null;
   /** Vídeos que a sessão gerou, com título. */
   videos?: { run_id: string; titulo: string }[];
+  /** Resumo curto da última mensagem da Mente na sessão. */
+  resultado?: string | null;
 }
 
 export interface MensagemMente {
@@ -106,6 +140,8 @@ export interface PassoMente {
 export interface SessaoDetalhe extends SessaoResumo {
   mensagens: MensagemMente[];
   passos: PassoMente[];
+  /** Só sessão `na_fila`: o lugar e quem roda agora. */
+  fila?: { posicao: number; rodando: TipoSessao | null } | null;
 }
 
 /** Ativar, pausar e retomar ficam registrados por conta (`GET .../eventos`). */
@@ -123,10 +159,21 @@ export interface PaginaSessoes {
   proximo: string | null;
 }
 
+export interface RodadaEnfileirada {
+  sessao_id: string;
+  estado: EstadoSessao;
+  posicao: number | null;
+  rodando: TipoSessao | null;
+  /** Já havia uma rodada deste agente na fila ou rodando. */
+  existente: boolean;
+}
+
 export interface FontesMente {
   estado(canal: string): Promise<EstadoMente>;
   acao(canal: string, acao: AcaoMente): Promise<EstadoMente>;
-  iniciarCiclo(canal: string): Promise<{ sessao_id: string }>;
+  /** "Rodar agora": põe o agente na fila, ligado ou não. */
+  rodarAgente(canal: string, agente: Agente): Promise<RodadaEnfileirada>;
+  ligarAgente(canal: string, agente: Agente, ligado: boolean): Promise<ItemAgente>;
   /** Pede à Mente um vídeo longo agora; `tema` nulo deixa a escolha com ela. */
   pedirVideo(canal: string, tema: string | null): Promise<{ sessao_id: string }>;
   sessoes(canal: string, tipo?: TipoSessao, antes?: string): Promise<PaginaSessoes>;
@@ -153,7 +200,10 @@ const post = { method: "POST" } as const;
 export const fontesMente: FontesMente = {
   estado: (canal) => studioRequest(urlMente(canal)),
   acao: (canal, acao) => studioRequest(urlMente(canal, "/" + acao), post),
-  iniciarCiclo: (canal) => studioRequest(urlMente(canal, "/ciclos"), post),
+  rodarAgente: (canal, agente) => studioRequest(urlMente(canal, "/agentes/" + encodeURIComponent(agente) + "/rodar"), post),
+  ligarAgente: (canal, agente, ligado) => studioRequest(urlMente(canal, "/agentes/" + encodeURIComponent(agente)), {
+    method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ligado }),
+  }),
   pedirVideo: (canal, tema) => studioRequest(urlMente(canal, "/pedidos-video"), {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ tema }),
   }),
@@ -200,7 +250,7 @@ export function mensagemDeErro(erro: unknown, padrao: string): string {
   switch (erro.failure.code) {
     case "mente_ocupada": return "A Mente já está trabalhando neste canal. Acompanhe a sessão em andamento pelo Log.";
     case "mente_inativa": return "A Mente está desligada. Ative-a primeiro.";
-    case "mente_pausada": return "A Mente está pausada. Retome-a para rodar um ciclo ou pedir um vídeo.";
+    case "mente_pausada": return "A Mente está pausada. Retome-a para rodar um agente ou pedir um vídeo.";
     case "configuracao": return "Configuração da Mente incompleta: " + erro.failure.message;
     default: return erro.failure.message || padrao;
   }

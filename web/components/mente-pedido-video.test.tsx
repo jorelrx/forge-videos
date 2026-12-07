@@ -27,7 +27,8 @@ function fontes(estado: EstadoMente, extra: Partial<FontesMente> = {}): FontesMe
   return {
     estado: vi.fn(async () => estado),
     acao: vi.fn(async () => estado),
-    iniciarCiclo: vi.fn(async () => ({ sessao_id: "s9" })),
+    rodarAgente: vi.fn(async () => ({ sessao_id: "n", estado: "na_fila" as const, posicao: 1, rodando: null, existente: false })),
+    ligarAgente: vi.fn(),
     pedirVideo: vi.fn(async () => ({ sessao_id: "p1" })),
     sessoes: vi.fn(async () => ({ sessoes: [], proximo: null })),
     ultimaSessao: vi.fn(async () => null),
@@ -55,7 +56,7 @@ describe("pedido de vídeo à Mente", () => {
     expect(screen.queryByRole("textbox", { name: /Tema ou ideia/ })).toBeNull();
   });
 
-  it("só aparece com a Mente ativa e fica desabilitado pausada ou com sessão em andamento", async () => {
+  it("só aparece com a Mente ativa e fica desabilitado pausada, mas não com sessão em andamento", async () => {
     const { unmount } = render(<Mente canal="UC1" fontes={fontes({ ...ATIVA, ativa: false })} />);
     await screen.findAllByText("Desligada");
     expect(screen.queryByRole("button", { name: "Pedir vídeo" })).toBeNull();
@@ -65,8 +66,8 @@ describe("pedido de vídeo à Mente", () => {
     expect((await screen.findByRole("button", { name: "Pedir vídeo" }) as HTMLButtonElement).disabled).toBe(true);
     pausada.unmount();
 
-    render(<Mente canal="UC1" fontes={fontes({ ...ATIVA, sessao_em_andamento: { id: "x", tipo: "ciclo_diario" } })} />);
-    expect((await screen.findByRole("button", { name: "Pedir vídeo" }) as HTMLButtonElement).disabled).toBe(true);
+    render(<Mente canal="UC1" fontes={fontes({ ...ATIVA, sessao_em_andamento: { id: "x", tipo: "produtor" } })} />);
+    expect((await screen.findByRole("button", { name: "Pedir vídeo" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   it("envia o tema aparado e mostra o vídeo gerado com link para a run", async () => {

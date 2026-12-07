@@ -5,7 +5,7 @@ import { Mente } from "./mente";
 import { useAcoesMente } from "./mente-acoes";
 import { MenteLinhaEstado } from "./mente-linha-estado";
 import { ApiError } from "../lib/api";
-import { rotuloConfianca, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
+import { mensagemDeErro, rotuloConfianca, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
 
 vi.mock("./mente-estudos", () => ({
   MenteEstudos: () => {
@@ -53,7 +53,8 @@ function fontes(estado: EstadoMente, extra: Partial<FontesMente> = {}): FontesMe
   return {
     estado: vi.fn(async () => estado),
     acao: vi.fn(async () => estado),
-    iniciarCiclo: vi.fn(async () => ({ sessao_id: "s9" })),
+    rodarAgente: vi.fn(async () => ({ sessao_id: "n", estado: "na_fila" as const, posicao: 1, rodando: null, existente: false })),
+    ligarAgente: vi.fn(),
     pedirVideo: vi.fn(async () => ({ sessao_id: "p1" })),
     sessoes: vi.fn(async () => ({ sessoes: [], proximo: null })),
     ultimaSessao: vi.fn(async () => null),
@@ -77,13 +78,17 @@ describe("página da Mente", () => {
 
     expect((await screen.findAllByText("Desligada")).length).toBeGreaterThan(0);
     expect(screen.getByText(/não gasta nada até ser ativada/)).not.toBeNull();
-    expect(screen.queryAllByRole("button", { name: "Rodar ciclo agora" })).toHaveLength(0);
-
     await user.click(screen.getByRole("button", { name: "Ativar" }));
     expect(f.acao).toHaveBeenCalledWith("UC1", "ativar");
     expect((await screen.findAllByText("Ativa")).length).toBeGreaterThan(0);
     expect(screen.getAllByRole("button", { name: "Pausar mente" })[0]).not.toBeNull();
-    expect(screen.getAllByRole("button", { name: "Rodar ciclo agora" })[0]).not.toBeNull();
+    expect(screen.getAllByRole("button", { name: "Pausar mente" })[0]).not.toBeNull();
+  });
+
+  it("não há mais botão Rodar ciclo agora", async () => {
+    render(<Mente canal="UC1" fontes={fontes(ATIVA)} />);
+    await screen.findByRole("region", { name: "Linha de estado da Mente" });
+    expect(screen.queryAllByRole("button", { name: "Rodar ciclo agora" })).toHaveLength(0);
   });
 
   it("mostra achados com confiança e amostra", async () => {
@@ -106,19 +111,43 @@ describe("página da Mente", () => {
     expect(rotuloConfianca("alta")).toBe("Confiança alta");
   });
 
-  it("roda ciclo agora e aponta a sessão em andamento", async () => {
-    const user = userEvent.setup();
-    const emAndamento = { ...ATIVA, sessao_em_andamento: { id: "s9", tipo: "ciclo_manual" as const } };
-    const estado = vi.fn<FontesMente["estado"]>().mockResolvedValueOnce(ATIVA).mockResolvedValue(emAndamento);
-    const f = fontes(ATIVA, { estado });
-    render(<Mente canal="UC1" fontes={f} />);
+  it("relê enquanto há fila", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const comFila: EstadoMente = {
+        ...ATIVA, fila: { rodando: null, na_fila: [{ id: "q1", tipo: "estudos", posicao: 1 }] },
+      };
+      const estado = vi.fn<FontesMente["estado"]>().mockResolvedValue(comFila);
+      render(<Mente canal="UC1" fontes={fontes(ATIVA, { estado })} />);
+      await screen.findByRole("region", { name: "Linha de estado da Mente" });
+      expect(estado).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(5000);
+      await waitFor(() => expect(estado.mock.calls.length).toBeGreaterThan(1));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
-    await user.click((await screen.findAllByRole("button", { name: "Rodar ciclo agora" }))[0]);
-    expect(f.iniciarCiclo).toHaveBeenCalledWith("UC1");
-    expect(await screen.findByText("Ciclo em andamento")).not.toBeNull();
+  it("pedir vídeo fica ativo com sessão em andamento", async () => {
+    const emAndamento: EstadoMente = { ...ATIVA, sessao_em_andamento: { id: "s9", tipo: "produtor" } };
+    render(<Mente canal="UC1" fontes={fontes(emAndamento)} />);
+    expect((await screen.findByRole("button", { name: "Pedir vídeo" }) as HTMLButtonElement).disabled).toBe(false);
+  });
 
-    await user.click(screen.getByRole("button", { name: "Ver no Histórico" }));
-    expect(screen.getByRole("tab", { name: "Histórico" }).getAttribute("aria-selected")).toBe("true");
+  it("a linha de estado mostra o agente rodando e a fila", () => {
+    const estado: EstadoMente = {
+      ...ATIVA, sessao_em_andamento: { id: "s9", tipo: "produtor" },
+      fila: { rodando: { id: "s9", tipo: "produtor" }, na_fila: [{ id: "q1", tipo: "shorts", posicao: 1 }, { id: "q2", tipo: "conversa", posicao: 2 }] },
+    };
+    render(<MenteLinhaEstado estado={estado} />);
+    expect(screen.getByText("Rodando: Produtor")).not.toBeNull();
+    expect(screen.getByText("2 na fila")).not.toBeNull();
+    expect(screen.getByText(/Próxima rodada/)).not.toBeNull();
+  });
+
+  it("recusa de rodar agente diz agente, não ciclo", () => {
+    const erro = new ApiError({ status: 409, code: "mente_pausada", message: "x" });
+    expect(mensagemDeErro(erro, "padrão")).toMatch(/rodar um agente/);
   });
 
   it("leitura do estado anterior à ação não sobrescreve o resultado da ação", async () => {
@@ -136,7 +165,7 @@ describe("página da Mente", () => {
       const f = fontes(ATIVA, { estado, acao: vi.fn(async () => pausada) });
       render(<Mente canal="UC1" fontes={f} />);
 
-      await screen.findByText("Ciclo em andamento");
+      await screen.findByText("Ciclo diário em andamento");
       // O ciclo de leitura dispara uma consulta que fica pendurada até depois da ação.
       await vi.advanceTimersByTimeAsync(5000);
       await waitFor(() => expect(estado).toHaveBeenCalledTimes(2));
@@ -149,25 +178,10 @@ describe("página da Mente", () => {
       await act(async () => { await antiga; });
       expect(screen.getAllByText("Pausada").length).toBeGreaterThan(0);
       expect(screen.queryAllByRole("button", { name: "Pausar mente" })).toHaveLength(0);
-      expect(screen.queryByText("Ciclo em andamento")).toBeNull();
+      expect(screen.queryByText("Ciclo diário em andamento")).toBeNull();
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("409 mente_ocupada vira aviso, não quebra a página", async () => {
-    const user = userEvent.setup();
-    const f = fontes(ATIVA, {
-      iniciarCiclo: vi.fn(async () => {
-        throw new ApiError({ status: 409, code: "mente_ocupada", message: "A Mente já tem uma sessão em andamento neste canal." });
-      }),
-    });
-    render(<Mente canal="UC1" fontes={f} />);
-
-    await user.click((await screen.findAllByRole("button", { name: "Rodar ciclo agora" }))[0]);
-    expect((await screen.findByRole("alert")).textContent).toMatch(/já está trabalhando/);
-    expect(screen.getByRole("heading", { name: "Mente", level: 1 })).not.toBeNull();
-    expect(screen.getByRole("region", { name: "Último relatório" })).not.toBeNull();
   });
 
   it("esconde o aviso de conexão quando o canal já foi reconectado depois da falha", async () => {

@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fontesMente, mensagemDeErro, type AcaoMente, type EstadoMente, type FontesMente, type SessaoResumo } from "../lib/mente";
 import { ABAS, lerUrlMente, type AbaMente } from "../lib/mente-abas";
-import { IconClose, IconMente, IconPause, IconPlay, IconRefresh } from "./icons";
+import { IconClose, IconMente, IconPause, IconPlay } from "./icons";
 import { AcoesMenteContext } from "./mente-acoes";
 import { MenteConversa } from "./mente-conversa";
 import { MenteDecisoes } from "./mente-decisoes";
@@ -75,7 +75,8 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     return () => { montado = false; };
   }, [fontes, canal, versao]);
 
-  const andamento = estado?.sessao_em_andamento?.id;
+  // Com sessão rodando ou fila não vazia o estado muda sozinho: a promoção da fila não avisa a tela.
+  const andamento = !!estado?.sessao_em_andamento?.id || (estado?.fila?.na_fila.length ?? 0) > 0;
   useEffect(() => {
     if (!andamento) return;
     const timer = setInterval(recarregar, INTERVALO_ANDAMENTO_MS);
@@ -104,13 +105,6 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     const novo = await fontes.acao(canal, acao);
     if (vigente()) setEstado(novo);
   }, "Não foi possível mudar o estado da Mente.");
-
-  const rodarCiclo = () => executar(async (vigente) => {
-    const { sessao_id } = await fontes.iniciarCiclo(canal);
-    if (vigente()) {
-      setEstado((atual) => atual && { ...atual, sessao_em_andamento: { id: sessao_id, tipo: "ciclo_manual" } });
-    }
-  }, "Não foi possível iniciar o ciclo.");
 
   const conversaAberta = painel?.tipo === "conversa";
   const botaoConversa = useRef<HTMLButtonElement>(null);
@@ -182,9 +176,6 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
     </main>;
   }
 
-  const livre = ocupado || !!estado.sessao_em_andamento;
-  const botaoCiclo = (chave: string) => <button key={chave} type="button" className="btn" disabled={livre}
-    onClick={() => void rodarCiclo()}><IconRefresh size={15}/>Rodar ciclo agora</button>;
   const botaoPausar = (chave: string) => <button key={chave} type="button" className="btn" disabled={ocupado}
     onClick={() => void mudar("pausar")}><IconPause size={15}/>Pausar mente</button>;
   const botaoRetomar = (chave: string, primario: boolean) => <button key={chave} type="button"
@@ -202,11 +193,11 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
         </>
           : <button ref={botaoConversa} type="button" className="btn btn-primary" aria-expanded={conversaAberta}
             aria-controls="mente-conversa" onClick={alternarConversa}>Perguntar à Mente</button>}
-      {ativaViva && <button type="button" className="btn" disabled={livre} aria-expanded={pedidoAberto}
+      {ativaViva && <button type="button" className="btn" disabled={ocupado} aria-expanded={pedidoAberto}
         onClick={() => setPedidoAberto((aberto) => !aberto)}>Pedir vídeo</button>}
-      {ativaViva && <span className="mente-acoes-largas">{botaoCiclo("c1")}{botaoPausar("p1")}</span>}
+      {ativaViva && <span className="mente-acoes-largas">{botaoPausar("p1")}</span>}
       {ativaViva && <details className="mente-mais"><summary className="btn">Mais</summary>
-        <div className="mente-mais-menu">{botaoCiclo("c2")}{botaoPausar("p2")}</div></details>}
+        <div className="mente-mais-menu">{botaoPausar("p2")}</div></details>}
       {estado.pausada && <button ref={botaoConversa} type="button" className="btn" aria-expanded={conversaAberta}
         aria-controls="mente-conversa" onClick={alternarConversa}>Perguntar à Mente</button>}
     </CabecalhoMente>
@@ -237,7 +228,7 @@ export function Mente({ canal, fontes = fontesMente }: { canal: string; fontes?:
         <section id={`mente-painel-${aba}`} role="tabpanel" aria-labelledby={`mente-aba-${aba}`} className="mente-painel">
           {aba === "hoje" ? <MenteHoje key={canal} canal={canal} estado={estado} ultimaSessao={ultimaSessao}
             onAbrirSessao={abrirSessao} onAbrirDecisoes={() => setAba("decisoes")}
-            onAbrirExperimentos={() => setAba("experimentos")} onMudou={recarregar}/>
+            onAbrirExperimentos={() => setAba("experimentos")} onMudou={recarregar} fontes={fontes}/>
             : aba === "decisoes" ? <MenteDecisoes key={canal} canal={canal} onMudou={recarregar}/>
             : aba === "experimentos" ? <MenteExperimentos key={canal} canal={canal}/>
             : aba === "estudos" ? <MenteEstudos key={canal} canal={canal}/>

@@ -1218,5 +1218,18 @@ def test_prompts_dos_ciclos_citam_estado_variedade_e_origem():
         assert "estado_variedade" in texto, nome
         assert "origem" in texto, nome
         assert "reserva_acervo" in texto, nome
-    assert "criador" in load_prompt("mente_canal_pedido_video")
+    pedido = load_prompt("mente_canal_pedido_video")
+    assert "`criador`" in pedido and "origem" in pedido
+    for nome in ("mente_canal_ciclo_diario", "mente_canal_ciclo_semanal"):
+        assert "liberada" in load_prompt(nome), nome
+    for nome in (
+        "mente_canal_sistema",
+        "mente_canal_ciclo_diario",
+        "mente_canal_ciclo_semanal",
+        "mente_canal_ciclo_manual",
+        "mente_canal_pedido_video",
+    ):
+        for linha in load_prompt(nome).splitlines():
+            for frase in linha.split(". "):
+                assert not ("limite_julgamentos" in frase and "tente outra pauta" in frase), nome
     assert "estado_variedade" in load_prompt("mente_canal_sistema")

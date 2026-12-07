@@ -29,6 +29,19 @@ def settings():
     return Settings(_env_file=None, anthropic_api_key="k-teste", mente_canal_hora_ciclo=6)
 
 
+class _FilaFalsa:
+    """Executor da fila falso: só registra quem foi acordado."""
+
+    def __init__(self, erro: Exception | None = None) -> None:
+        self.acordados: list[str] = []
+        self.erro = erro
+
+    def acordar(self, canal: str) -> None:
+        self.acordados.append(canal)
+        if self.erro is not None:
+            raise self.erro
+
+
 def test_devido_depois_da_hora_e_uma_vez_por_dia():
     e = _estado()
     assert ciclos_devidos([e], datetime(2026, 11, 26, 8, 59, tzinfo=UTC), hora=6, fuso=SP) == []
@@ -68,18 +81,34 @@ def test_fuso_invalido_falha_na_construcao(db):
 def test_rodar_uma_vez_marca_antes_e_nao_repete(db, settings):
     repo = MenteRepository(db)
     repo.ativar("UC1", "p")
-    chamadas = []
-
-    def executar(db_, s, canal, sessao_id, **kw):
-        chamadas.append((canal, sessao_id))
-        raise RuntimeError("falhou")
-
-    ag = AgendadorMente(settings, db=db, executar=executar)
+    fila = _FilaFalsa(erro=RuntimeError("falhou"))
+    ag = AgendadorMente(settings, db=db, fila=fila)
     agora = datetime(2026, 11, 26, 12, 0, tzinfo=UTC)
     assert ag.rodar_uma_vez(agora) == ["UC1"]
     assert repo.estado("UC1").ultimo_ciclo_diario == date(2026, 11, 26)
     assert ag.rodar_uma_vez(agora) == []
-    assert len(chamadas) == 1
+    assert fila.acordados == ["UC1"]
+
+
+def test_tique_nao_executa_sessao(db, settings):
+    repo = _dois_canais(db)
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
+    assert ag.rodar_uma_vez(AGORA) == ["UC1", "UC2"]
+    assert fila.acordados == ["UC1", "UC2"]
+    for canal in ("UC1", "UC2"):
+        [sessao] = repo.fila(canal)["na_fila"]
+        linha = repo.sessao(canal, sessao["id"])
+        assert linha["estado"] == "na_fila" and linha["tipo"] == "ciclo_diario"
+        # Um relógio só: a entrada na fila é o instante do tique.
+        assert linha["enfileirada_em"] == AGORA.isoformat(timespec="microseconds")
+
+
+def test_sem_executor_so_enfileira(db, settings):
+    repo = _dois_canais(db)
+    ag = AgendadorMente(settings, db=db)
+    assert ag.rodar_uma_vez(AGORA) == ["UC1", "UC2"]
+    assert len(repo.fila("UC1")["na_fila"]) == 1
 
 
 def test_agendador_usa_as_settings_efetivas(db, settings):
@@ -90,31 +119,47 @@ def test_agendador_usa_as_settings_efetivas(db, settings):
     efetivas = settings.model_copy(update={"mente_canal_provider": "openai", "mente_canal_model": "gpt-x",
                                            "openai_api_key": "k", "mente_canal_preco_entrada_usd_mtok": 1.0,
                                            "mente_canal_preco_saida_usd_mtok": 2.0})
-    vistas = []
-
-    def executar(db_, s, canal, sessao_id, **kw):
-        vistas.append(s.mente_canal_provider)
-
     modelos = SimpleNamespace(settings=lambda: efetivas)
-    ag = AgendadorMente(settings, db=db, executar=executar, modelos=modelos)
+    ag = AgendadorMente(settings, db=db, fila=_FilaFalsa(), modelos=modelos)
     assert ag.rodar_uma_vez(datetime(2026, 11, 26, 12, 0, tzinfo=UTC)) == ["UC1"]
-    assert vistas == ["openai"]
+    [sessao] = repo.fila("UC1")["na_fila"]
+    linha = repo.sessao("UC1", sessao["id"])
+    assert (linha["provider"], linha["modelo"]) == ("openai", "gpt-x")
 
 
-def test_recusas_nao_interrompem_os_demais(db, settings):
+def test_canal_ocupado_enfileira_o_ciclo(db, settings):
     repo = MenteRepository(db)
     repo.ativar("UC1", "p")
     repo.ativar("UC2", "p")
-    # UC1 ocupada: sessão em andamento
-    repo.abrir_sessao("UC1", "ciclo_manual", None, "m")
-    chamadas = []
-    ag = AgendadorMente(
-        settings, db=db, executar=lambda d, s, canal, sid, **kw: chamadas.append(canal)
-    )
+    # UC1 ocupada: o ciclo do dia entra na fila atrás da sessão em andamento.
+    rodando = repo.abrir_sessao("UC1", "ciclo_manual", None, "m")
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
     disparados = ag.rodar_uma_vez(datetime(2026, 11, 26, 12, 0, tzinfo=UTC))
-    assert chamadas == ["UC2"]
-    assert disparados == ["UC2"]
+    assert disparados == ["UC1", "UC2"]
+    assert fila.acordados == ["UC1", "UC2"]
+    assert repo.fila("UC1")["rodando"] == {"id": rodando, "tipo": "ciclo_manual"}
+    assert [s["tipo"] for s in repo.fila("UC1")["na_fila"]] == ["ciclo_diario"]
     assert repo.estado("UC1").ultimo_ciclo_diario == date(2026, 11, 26)
+
+
+def test_pausada_entre_a_lista_e_o_preparo_nao_acorda(db, settings, monkeypatch):
+    repo = _dois_canais(db)
+    from forge.services import agenda_mente_canal as mod
+
+    original = mod.preparar_ciclo
+
+    def preparar(repo_, s, canal, tipo, conta, **kw):
+        if canal == "UC1":
+            repo_.pausar(canal, "p")
+        return original(repo_, s, canal, tipo, conta, **kw)
+
+    monkeypatch.setattr(mod, "preparar_ciclo", preparar)
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
+    assert ag.rodar_uma_vez(AGORA) == ["UC2"]
+    assert fila.acordados == ["UC2"]
+    assert repo.fila("UC1")["na_fila"] == []
 
 
 def test_parar_encerra_a_thread(db, settings):
@@ -142,16 +187,16 @@ def test_excecao_inesperada_no_preparo_nao_aborta_o_tick(db, settings, monkeypat
 
     original = mod.preparar_ciclo
 
-    def preparar(repo, s, canal, tipo, conta):
+    def preparar(repo, s, canal, tipo, conta, **kw):
         if canal == "UC1":
             raise RuntimeError("banco travado")
-        return original(repo, s, canal, tipo, conta)
+        return original(repo, s, canal, tipo, conta, **kw)
 
     monkeypatch.setattr(mod, "preparar_ciclo", preparar)
-    chamadas = []
-    ag = AgendadorMente(settings, db=db, executar=lambda d, s, c, sid, **kw: chamadas.append(c))
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
     assert ag.rodar_uma_vez(AGORA) == ["UC2"]
-    assert chamadas == ["UC2"]
+    assert fila.acordados == ["UC2"]
 
 
 def test_excecao_ao_marcar_nao_aborta_o_tick(db, settings, monkeypatch):
@@ -164,10 +209,10 @@ def test_excecao_ao_marcar_nao_aborta_o_tick(db, settings, monkeypatch):
         return original(self, canal, dia)
 
     monkeypatch.setattr(MenteRepository, "marcar_ciclo_diario", marcar)
-    chamadas = []
-    ag = AgendadorMente(settings, db=db, executar=lambda d, s, c, sid, **kw: chamadas.append(c))
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
     assert ag.rodar_uma_vez(AGORA) == ["UC2"]
-    assert chamadas == ["UC2"]
+    assert fila.acordados == ["UC2"]
     assert repo.estado("UC2").ultimo_ciclo_diario == date(2026, 11, 26)
 
 
@@ -177,15 +222,16 @@ def test_value_error_do_preparo_segue_para_o_proximo(db, settings, monkeypatch):
 
     original = mod.preparar_ciclo
 
-    def preparar(repo, s, canal, tipo, conta):
+    def preparar(repo, s, canal, tipo, conta, **kw):
         if canal == "UC1":
             raise ValueError("modelo mal configurado")
-        return original(repo, s, canal, tipo, conta)
+        return original(repo, s, canal, tipo, conta, **kw)
 
     monkeypatch.setattr(mod, "preparar_ciclo", preparar)
-    chamadas = []
-    ag = AgendadorMente(settings, db=db, executar=lambda d, s, c, sid, **kw: chamadas.append(c))
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
     assert ag.rodar_uma_vez(AGORA) == ["UC2"]
+    assert fila.acordados == ["UC2"]
 
 
 def test_domingo_roda_semanal_e_resto_diario():
@@ -196,19 +242,15 @@ def test_domingo_roda_semanal_e_resto_diario():
 def test_agendador_abre_sessao_semanal_no_dia(db, settings):
     repo = MenteRepository(db)
     repo.ativar("UC1", "p")
-    chamadas = []
-    ag = AgendadorMente(
-        settings,
-        db=db,
-        executar=lambda d, s, canal, sid, **kw: chamadas.append((canal, sid)),
-    )
+    fila = _FilaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=fila)
     agora = datetime(2026, 11, 29, 9, 5, tzinfo=UTC)  # domingo 06:05 local
     assert ag.rodar_uma_vez(agora) == ["UC1"]
-    sessao = repo.sessao("UC1", chamadas[0][1])
+    [sessao] = repo.fila("UC1")["na_fila"]
     assert sessao["tipo"] == "ciclo_semanal"
     assert repo.estado("UC1").ultimo_ciclo_diario == date(2026, 11, 29)
     assert ag.rodar_uma_vez(agora) == []
-    assert len(chamadas) == 1
+    assert fila.acordados == ["UC1"]
 
 
 def test_prompt_semanal_existe():

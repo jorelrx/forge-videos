@@ -1,9 +1,11 @@
 """Sessões da Mente do canal: preparo de ciclo e conversa, e a execução que sempre fecha.
 
-`preparar_*` roda no caminho da requisição (ou do agendador) e só abre a sessão:
-as recusas (`MenteInativa`, `MentePausada`, `MenteOcupada`) chegam a quem pediu.
-`executar_sessao` roda depois, fora dele, e nunca levanta: todo desfecho, até
-uma exceção inesperada, vira o estado final gravado da sessão.
+`preparar_*` roda no caminho da requisição (ou do agendador) e só põe a sessão
+na fila do canal: as recusas (`MenteInativa`, `MentePausada`, e `MenteOcupada`
+para a conversa que ainda está rodando) chegam a quem pediu. `executar_sessao`
+roda depois, pelo dreno da fila (`services/mente_canal_fila.py`): promove a
+sessão quando é a vez dela e nunca levanta; todo desfecho, até uma exceção
+inesperada, vira o estado final gravado da sessão.
 """
 
 from __future__ import annotations
@@ -92,9 +94,16 @@ def _modelo_com_preco(settings) -> tuple[str, str, tuple[float, float]]:
     return settings.mente_canal_provider, modelo, preco
 
 
-def _abrir(repo: MenteRepository, settings, canal, tipo, conta) -> str:
+def _abrir(
+    repo: MenteRepository, settings, canal, tipo, conta, *,
+    agora: datetime | None = None, mensagem: str | None = None,
+) -> str:
+    """Enfileira a sessão com o modelo e o preço de agora, presos a ela desde a entrada."""
     provider, modelo, preco = _modelo_com_preco(settings)
-    return repo.abrir_sessao(canal, tipo, conta, modelo, provider=provider, preco=preco)
+    sessao_id, _ = repo.enfileirar_sessao(
+        canal, tipo, conta, modelo, provider=provider, preco=preco, agora=agora, mensagem=mensagem,
+    )
+    return sessao_id
 
 
 def preparar_ciclo(
@@ -103,24 +112,27 @@ def preparar_ciclo(
     canal: str,
     tipo: Literal["ciclo_diario", "ciclo_manual", "ciclo_semanal"],
     conta: str | None,
+    agora: datetime | None = None,
 ) -> str:
     estado = _exigir_ativa(repo, canal)
     if estado.pausada:
         raise MentePausada(canal)
-    return _abrir(repo, settings, canal, tipo, conta)
+    return _abrir(repo, settings, canal, tipo, conta, agora=agora)
 
 
 def preparar_pedido_video(
-    repo: MenteRepository, settings, canal: str, conta: str, tema: str | None
+    repo: MenteRepository, settings, canal: str, conta: str, tema: str | None,
+    agora: datetime | None = None,
 ) -> str:
-    """Abre a sessão em que a Mente gera um vídeo a pedido do criador, com `tema` ou sem ele."""
+    """Enfileira a sessão em que a Mente gera um vídeo a pedido do criador, com `tema` ou sem ele."""
     estado = _exigir_ativa(repo, canal)
     if estado.pausada:
         raise MentePausada(canal)
     tema = (tema or "").strip()
-    sessao_id = _abrir(repo, settings, canal, "pedido_video", conta)
-    repo.adicionar_mensagem(sessao_id, "criador", PEDIDO_COM_TEMA + tema if tema else PEDIDO_TEMA_LIVRE)
-    return sessao_id
+    return _abrir(
+        repo, settings, canal, "pedido_video", conta, agora=agora,
+        mensagem=PEDIDO_COM_TEMA + tema if tema else PEDIDO_TEMA_LIVRE,
+    )
 
 
 def _tema_do_pedido(repo: MenteRepository, sessao_id: str) -> str | None:
@@ -139,15 +151,14 @@ def preparar_conversa(
     conta: str,
     pergunta: str,
     sessao_id: str | None,
+    agora: datetime | None = None,
 ) -> str:
     # Conversa com a Mente pausada é permitida: só não grava nota.
     _exigir_ativa(repo, canal)
     if sessao_id is None:
-        sessao_id = _abrir(repo, settings, canal, "conversa", conta)
-    else:
-        # A sessão guarda o próprio modelo e preço: o de agora não a afeta.
-        repo.reabrir_conversa(canal, sessao_id)
-    repo.adicionar_mensagem(sessao_id, "criador", pergunta)
+        return _abrir(repo, settings, canal, "conversa", conta, agora=agora, mensagem=pergunta)
+    # A sessão guarda o próprio modelo e preço: o de agora não a afeta.
+    repo.reabrir_conversa(canal, sessao_id, agora=agora, mensagem=pergunta)
     return sessao_id
 
 
@@ -503,14 +514,32 @@ def executar_sessao(
     workflow_version: int = 1,
     git_commit: str = "scaffold",
 ) -> None:
-    """Roda a sessão aberta por `preparar_*` e sempre a fecha; nunca levanta.
+    """Roda a sessão enfileirada por `preparar_*` e sempre a fecha; nunca levanta.
 
-    Só roda uma sessão `em_andamento` deste canal. Outra (já fechada, varrida
-    como órfã, de outro canal, inexistente) é recusada sem chamar o modelo e
-    sem fechar nada: o estado dela não é desta execução.
+    Sessão `na_fila` é promovida antes, com o `agora` recebido; se não é a vez
+    dela (`aguarda`) ou ela venceu na fila (`expirada`), volta sem chamar o
+    modelo. Fora isso só roda uma sessão `em_andamento` deste canal. Outra (já
+    fechada, varrida como órfã, de outro canal, inexistente) é recusada sem
+    chamar o modelo e sem fechar nada: o estado dela não é desta execução.
     """
+    relogio = agora or (lambda: datetime.now(UTC))
     try:
-        atual = MenteRepository(db).sessao_resumo(canal, sessao_id)
+        repo = MenteRepository(db)
+        atual = repo.sessao_resumo(canal, sessao_id)
+        if atual is not None and atual["estado"] == "na_fila":
+            # Um relógio só: o dia que expira e o início gravado vêm do mesmo instante.
+            instante = relogio()
+            fuso = ZoneInfo(settings.mente_canal_fuso)
+            inicio = repo.iniciar_sessao(
+                canal, sessao_id, hoje=instante.astimezone(fuso).date(), fuso=fuso, agora=instante,
+            )
+            if inicio != "iniciada":
+                if inicio == "aguarda":
+                    log.info("mente_canal_sessao_aguarda_fila", canal=canal, sessao_id=sessao_id)
+                else:  # expirada na fila, ou já não está nela
+                    log.info("mente_canal_sessao_nao_iniciada", canal=canal, sessao_id=sessao_id, inicio=inicio)
+                return
+            atual = repo.sessao_resumo(canal, sessao_id)
     except Exception:  # noqa: BLE001 - nunca levanta
         log.exception("mente_canal_sessao_ilegivel", canal=canal, sessao_id=sessao_id)
         return
@@ -528,7 +557,7 @@ def executar_sessao(
         desfecho = _executar(
             db, settings, repo, canal, sessao_id, execucao,
             modelo=modelo, leitores=leitores, estudos=estudos,
-            agora=agora or (lambda: datetime.now(UTC)),
+            agora=relogio,
             executores=executores, workflow_version=workflow_version, git_commit=git_commit,
         )
     except Exception as e:  # noqa: BLE001 - a sessão nunca fica em andamento

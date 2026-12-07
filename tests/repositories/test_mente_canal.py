@@ -46,6 +46,8 @@ def test_fechar_soma_uso_na_conversa_reaberta(repo):
     sid = repo.abrir_sessao("UC1", "conversa", "p", "m")
     repo.fechar_sessao(sid, "concluida", Uso(tokens_entrada=10, tokens_saida=5, custo_usd=0.01, ferramentas=1))
     repo.reabrir_conversa("UC1", sid)
+    assert repo.sessao("UC1", sid)["estado"] == "na_fila"
+    assert _iniciar(repo, sid, agora=datetime.now(UTC)) == "iniciada"
     assert repo.sessao_em_andamento("UC1")["id"] == sid
     repo.fechar_sessao(sid, "concluida", Uso(tokens_entrada=1, tokens_saida=1, custo_usd=0.02, ferramentas=0))
     s = repo.sessao("UC1", sid)
@@ -70,6 +72,7 @@ def test_custo_none_contamina_total(repo):
     sid = repo.abrir_sessao("UC1", "conversa", "p", "m")
     repo.fechar_sessao(sid, "concluida", Uso(custo_usd=0.01))
     repo.reabrir_conversa("UC1", sid)
+    _iniciar(repo, sid, agora=datetime.now(UTC))
     repo.fechar_sessao(sid, "concluida", Uso(custo_usd=None))
     assert repo.sessao("UC1", sid)["custo_usd"] is None
 
@@ -506,3 +509,73 @@ def test_sessoes_do_dia_no_fuso(repo, db):
     assert (dia[1]["tipo"], dia[1]["estado"], dia[1]["resultado"]) == ("ciclo_diario", "concluida", "feito")
     assert [s["id"] for s in repo.sessoes_do_dia("UC1", date(2026, 12, 6), SP)] == [a]
     assert [s["id"] for s in repo.sessoes_do_dia("UC1", date(2026, 12, 7), ZoneInfo("UTC"))] == [a, b, velha]
+
+
+def test_reabrir_conversa_fechada_volta_para_a_fila(repo):
+    c = _fila(repo, "conversa")
+    assert _iniciar(repo, c) == "iniciada"
+    with pytest.raises(MenteOcupada):  # em andamento: o painel já trava o envio
+        repo.reabrir_conversa("UC1", c, mensagem="De novo?")
+    assert [m["texto"] for m in repo.mensagens(c)] == []
+    repo.fechar_sessao(c, "falhou", Uso(), "erro_modelo", "x")
+    p = _fila(repo, "produtor")
+    depois = datetime(2026, 12, 7, 14, 0, tzinfo=UTC)
+    repo.reabrir_conversa("UC1", c, agora=depois, mensagem="De novo?")
+    s = repo.sessao("UC1", c)
+    assert (s["estado"], s["prioridade"], s["erro_codigo"], s["erro"], s["terminada_em"]) == (
+        "na_fila", 0, None, None, None,
+    )
+    assert s["ordem_fila"] > repo.sessao("UC1", p)["ordem_fila"]
+    assert s["enfileirada_em"] == "2026-12-07T14:00:00.000000+00:00"
+    assert [m["texto"] for m in s["mensagens"]] == ["De novo?"]
+    assert [x["id"] for x in repo.fila("UC1")["na_fila"]] == [c, p]  # criador passa à frente
+
+
+def test_reabrir_conversa_na_fila_so_ganha_a_mensagem(repo):
+    c = _fila(repo, "conversa")
+    antes = repo.sessao("UC1", c)
+    repo.reabrir_conversa("UC1", c, agora=datetime(2026, 12, 7, 15, 0, tzinfo=UTC), mensagem="E mais?")
+    s = repo.sessao("UC1", c)
+    assert (s["estado"], s["ordem_fila"], s["enfileirada_em"]) == (
+        "na_fila", antes["ordem_fila"], antes["enfileirada_em"],
+    )
+    assert [m["texto"] for m in s["mensagens"]] == ["E mais?"]
+
+
+def test_enfileirar_grava_a_primeira_mensagem_na_mesma_transacao(repo):
+    sid, _ = repo.enfileirar_sessao("UC1", "pedido_video", "p", "m", agora=AGORA, mensagem="Pedido de vídeo: X")
+    assert [(m["papel"], m["texto"]) for m in repo.mensagens(sid)] == [("criador", "Pedido de vídeo: X")]
+    a, _ = repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA)
+    # Agente repetido devolve a existente e não ganha mensagem.
+    assert repo.enfileirar_sessao("UC1", "produtor", "p", "m", agora=AGORA, mensagem="x") == (a, False)
+    assert repo.mensagens(a) == []
+
+
+def test_expirar_na_promocao_usa_o_agora_dela(repo):
+    ontem = datetime(2026, 12, 6, 13, 0, tzinfo=UTC)
+    p = _fila(repo, "produtor", agora=ontem)
+    depois = datetime(2026, 12, 7, 13, 7, tzinfo=UTC)
+    assert _iniciar(repo, p, agora=depois) == "expirada"
+    assert repo.sessao("UC1", p)["terminada_em"] == "2026-12-07T13:07:00.000000+00:00"
+
+
+def test_instante_ilegivel_na_cabeca_expira_sem_travar_a_fila(repo, db):
+    from structlog.testing import capture_logs
+
+    p = _fila(repo, "produtor")
+    e = _fila(repo, "estudos")
+    with db.transaction(immediate=True) as conn:
+        conn.execute(
+            "UPDATE mente_canal_sessoes SET enfileirada_em='lixo', iniciada_em='lixo' WHERE id=?", (p,)
+        )
+    with capture_logs() as logs:
+        assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP) == e
+    s = repo.sessao("UC1", p)
+    assert (s["estado"], s["erro_codigo"]) == ("expirada", "dia_vencido")
+    assert [x["sessao_id"] for x in logs if x["event"] == "mente_canal_fila_instante_ilegivel"] == [p]
+    # Conversa com instante ilegível nunca expira: o criador pediu.
+    c = _fila(repo, "conversa")
+    with db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE mente_canal_sessoes SET enfileirada_em='lixo' WHERE id=?", (c,))
+    assert repo.proxima_da_fila("UC1", hoje=HOJE, fuso=SP) == c
+    assert _iniciar(repo, c) == "iniciada"

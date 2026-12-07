@@ -315,11 +315,14 @@ class MenteRepository:
         provider: str | None = None,
         preco: tuple[float, float] | None = None,
         agora: datetime | None = None,
+        mensagem: str | None = None,
     ) -> tuple[str, bool]:
         """Põe a sessão na fila do canal; devolve o id e se ela é nova.
 
         Agente que já tem rodada na fila ou em andamento não entra de novo: o
         índice único devolve a sessão existente (dedupe por índice, não por `if`).
+        `mensagem` é a primeira fala do criador, gravada na mesma transação: um
+        dreno já ativo no canal nunca promove a sessão sem ela.
         """
         sid = uuid4().hex
         quando = _instante(agora or datetime.now(UTC))
@@ -352,26 +355,32 @@ class MenteRepository:
                 if existente is None:  # pragma: no cover - a mesma transação viu a violação
                     raise
                 return existente["id"], False
+            if mensagem is not None:
+                self._inserir_mensagem(conn, sid, "criador", mensagem)
         return sid, True
 
     @staticmethod
-    def _expirar(conn: sqlite3.Connection, sessao_id: str, codigo: str) -> None:
+    def _expirar(
+        conn: sqlite3.Connection, sessao_id: str, codigo: str, agora: datetime | None = None
+    ) -> None:
         """Fecha uma sessão que ainda está na fila como `expirada`; nunca toca outra."""
         conn.execute(
             "UPDATE mente_canal_sessoes SET estado='expirada', erro_codigo=?, terminada_em=? "
             "WHERE id=? AND estado='na_fila'",
-            (codigo, _agora(), sessao_id),
+            (codigo, _instante(agora or datetime.now(UTC)), sessao_id),
         )
         log.info("mente_canal_sessao_expirada", sessao_id=sessao_id, codigo=codigo)
 
     def _expirar_cabecas_vencidas(
-        self, conn: sqlite3.Connection, canal: str, hoje: date, fuso: ZoneInfo
+        self, conn: sqlite3.Connection, canal: str, hoje: date, fuso: ZoneInfo,
+        agora: datetime | None = None,
     ) -> None:
         """Expira, da cabeça para trás, os agentes que perderam a vez.
 
         Vence o agente (prioridade 1) enfileirado em outro dia local ou com a
         Mente pausada. Conversa e pedido do criador nunca vencem: a primeira
-        cabeça válida para a varredura.
+        cabeça válida para a varredura. Agente com instante de entrada ilegível
+        vence como `dia_vencido`: levantar aqui travaria a fila do canal.
         """
         mente = conn.execute(
             "SELECT pausada FROM mentes_canal WHERE canal_id=?", (canal,)
@@ -385,11 +394,15 @@ class MenteRepository:
             ).fetchone()
             if cabeca is None or cabeca["prioridade"] != 1:
                 return
-            entrada = _ler_instante(cabeca["enfileirada_em"] or cabeca["iniciada_em"])
-            if entrada.astimezone(fuso).date() != hoje:
-                self._expirar(conn, cabeca["id"], "dia_vencido")
+            try:
+                entrada = _ler_instante(cabeca["enfileirada_em"] or cabeca["iniciada_em"])
+            except (TypeError, ValueError):
+                log.warning("mente_canal_fila_instante_ilegivel", canal=canal, sessao_id=cabeca["id"])
+                entrada = None
+            if entrada is None or entrada.astimezone(fuso).date() != hoje:
+                self._expirar(conn, cabeca["id"], "dia_vencido", agora)
             elif pausada:
-                self._expirar(conn, cabeca["id"], "mente_pausada")
+                self._expirar(conn, cabeca["id"], "mente_pausada", agora)
             else:
                 return
 
@@ -419,7 +432,7 @@ class MenteRepository:
         pelo atalho `abrir_sessao`, ou já fechada): não há o que iniciar.
         """
         with self.db.transaction(immediate=True) as conn:
-            self._expirar_cabecas_vencidas(conn, canal, hoje, fuso)
+            self._expirar_cabecas_vencidas(conn, canal, hoje, fuso, agora)
             row = conn.execute(
                 "SELECT estado FROM mente_canal_sessoes WHERE id=? AND canal_id=?",
                 (sessao_id, canal),
@@ -479,28 +492,44 @@ class MenteRepository:
             ).fetchall()
         return [r["canal_id"] for r in rows]
 
-    def reabrir_conversa(self, canal: str, sessao_id: str) -> None:
-        try:
-            with self.db.transaction(immediate=True) as conn:
-                row = conn.execute(
-                    "SELECT tipo, estado FROM mente_canal_sessoes WHERE id=? AND canal_id=?",
-                    (sessao_id, canal),
-                ).fetchone()
-                if row is None:
-                    raise KeyError(sessao_id)
-                if row["tipo"] != "conversa":
-                    raise ValueError("só conversa pode ser reaberta")
-                if row["estado"] == "em_andamento":
-                    raise MenteOcupada(canal)
+    def reabrir_conversa(
+        self,
+        canal: str,
+        sessao_id: str,
+        *,
+        agora: datetime | None = None,
+        mensagem: str | None = None,
+    ) -> None:
+        """Devolve a conversa à fila com a nova pergunta (`mensagem`), na mesma transação.
+
+        Em andamento é `MenteOcupada` (o painel já trava o envio); já na fila só
+        ganha a mensagem; fechada volta `na_fila` com prioridade 0 e `ordem_fila`
+        nova. `iniciada_em` fica: a promoção a reescreve com o início real.
+        """
+        quando = _instante(agora or datetime.now(UTC))
+        with self.db.transaction(immediate=True) as conn:
+            row = conn.execute(
+                "SELECT tipo, estado FROM mente_canal_sessoes WHERE id=? AND canal_id=?",
+                (sessao_id, canal),
+            ).fetchone()
+            if row is None:
+                raise KeyError(sessao_id)
+            if row["tipo"] != "conversa":
+                raise ValueError("só conversa pode ser reaberta")
+            if row["estado"] == "em_andamento":
+                raise MenteOcupada(canal)
+            if row["estado"] != "na_fila":
+                ordem = conn.execute(
+                    "SELECT COALESCE(MAX(ordem_fila), 0) + 1 FROM mente_canal_sessoes WHERE canal_id=?",
+                    (canal,),
+                ).fetchone()[0]
                 conn.execute(
-                    "UPDATE mente_canal_sessoes SET estado='em_andamento', "
-                    "erro_codigo=NULL, erro=NULL, terminada_em=NULL WHERE id=?",
-                    (sessao_id,),
+                    "UPDATE mente_canal_sessoes SET estado='na_fila', erro_codigo=NULL, erro=NULL, "
+                    "terminada_em=NULL, enfileirada_em=?, prioridade=?, ordem_fila=? WHERE id=?",
+                    (quando, prioridade_da_sessao("conversa"), ordem, sessao_id),
                 )
-        except sqlite3.IntegrityError as exc:
-            if not _viola_uma_ativa(exc):
-                raise
-            raise MenteOcupada(canal) from exc
+            if mensagem is not None:
+                self._inserir_mensagem(conn, sessao_id, "criador", mensagem)
 
     def fechar_sessao(
         self,
@@ -555,17 +584,21 @@ class MenteRepository:
             ))
         return True
 
+    @staticmethod
+    def _inserir_mensagem(conn: sqlite3.Connection, sessao_id: str, papel: str, texto: str) -> None:
+        ordem = conn.execute(
+            "SELECT COALESCE(MAX(ordem), 0) + 1 FROM mente_canal_mensagens WHERE sessao_id=?",
+            (sessao_id,),
+        ).fetchone()[0]
+        conn.execute(
+            "INSERT INTO mente_canal_mensagens (sessao_id, ordem, papel, texto, criada_em) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (sessao_id, ordem, papel, texto, _agora()),
+        )
+
     def adicionar_mensagem(self, sessao_id: str, papel: str, texto: str) -> None:
         with self.db.transaction(immediate=True) as conn:
-            ordem = conn.execute(
-                "SELECT COALESCE(MAX(ordem), 0) + 1 FROM mente_canal_mensagens WHERE sessao_id=?",
-                (sessao_id,),
-            ).fetchone()[0]
-            conn.execute(
-                "INSERT INTO mente_canal_mensagens (sessao_id, ordem, papel, texto, criada_em) "
-                "VALUES (?, ?, ?, ?, ?)",
-                (sessao_id, ordem, papel, texto, _agora()),
-            )
+            self._inserir_mensagem(conn, sessao_id, papel, texto)
 
     def mensagens(self, sessao_id: str) -> list[dict]:
         with self.db.connection() as conn:

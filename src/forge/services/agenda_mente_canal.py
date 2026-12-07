@@ -1,22 +1,28 @@
-"""Agendador do ciclo diário da Mente do canal."""
+"""Agendador do ciclo diário da Mente do canal.
+
+O tique só enfileira e acorda o executor da fila (`services/mente_canal_fila.py`):
+nenhuma sessão roda na thread do agendador.
+"""
 
 from __future__ import annotations
 
 import threading
 from datetime import UTC, date, datetime, timedelta
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from zoneinfo import ZoneInfo
 
 from forge.domain.mente_canal import EstadoMente
 from forge.infrastructure.logging import get_logger
 from forge.repositories.connection import Database
-from forge.repositories.mente_canal import MenteOcupada, MenteRepository
+from forge.repositories.mente_canal import MenteRepository
 from forge.services.mente_canal import (
     MenteInativa,
     MentePausada,
-    executar_sessao,
     preparar_ciclo,
 )
+
+if TYPE_CHECKING:
+    from forge.services.mente_canal_fila import ExecutorFilaMente
 
 log = get_logger(__name__)
 
@@ -65,10 +71,8 @@ class AgendadorMente(threading.Thread):
         settings,
         *,
         intervalo: float = 60.0,
-        executar=executar_sessao,
+        fila: ExecutorFilaMente | None = None,
         db: Database | None = None,
-        workflow_version: int = 1,
-        git_commit: str = "scaffold",
         modelos=None,
     ) -> None:
         super().__init__(name="agendador-mente-canal", daemon=True)
@@ -76,9 +80,8 @@ class AgendadorMente(threading.Thread):
         # `ModelosEfetivos`: o ciclo usa o modelo escolhido na tela; sem ele, as `settings` da subida.
         self.modelos = modelos
         self.intervalo = intervalo
-        self.executar = executar
-        self.workflow_version = workflow_version
-        self.git_commit = git_commit
+        # Sem executor (testes) a sessão só fica na fila; a varredura do executor a acharia.
+        self.fila = fila
         # Falha alta na subida da API, não dentro da thread.
         self.fuso = ZoneInfo(settings.mente_canal_fuso)
         self.db = db if db is not None else Database(settings.studio_db_path)
@@ -96,7 +99,7 @@ class AgendadorMente(threading.Thread):
         disparados: list[str] = []
         for canal in devidos:
             try:
-                if self._disparar(repo, canal, hoje):
+                if self._disparar(repo, canal, hoje, agora):
                     disparados.append(canal)
             except Exception as e:  # noqa: BLE001 - um canal não derruba os demais
                 log.exception(
@@ -104,26 +107,26 @@ class AgendadorMente(threading.Thread):
                 )
         return disparados
 
-    def _disparar(self, repo: MenteRepository, canal: str, hoje) -> bool:
+    def _disparar(self, repo: MenteRepository, canal: str, hoje, agora: datetime) -> bool:
         # Marca antes de preparar: falha não repete a cada minuto no mesmo dia.
         repo.marcar_ciclo_diario(canal, hoje)
         tipo = tipo_do_ciclo(hoje, dia_semanal=self.settings.mente_canal_dia_ciclo_semanal)
         settings = self.modelos.settings() if self.modelos is not None else self.settings
         try:
-            sessao_id = preparar_ciclo(repo, settings, canal, tipo, None)
-        except (MenteOcupada, MenteInativa, MentePausada) as e:
+            # O instante do tique é o da entrada na fila: um relógio só para o dia.
+            sessao_id = preparar_ciclo(repo, settings, canal, tipo, None, agora=agora)
+        except (MenteInativa, MentePausada) as e:
             log.info("mente_canal_ciclo_recusado", canal=canal, motivo=type(e).__name__)
             return False
         except ValueError as e:  # modelo da Mente mal configurado
             log.error("mente_canal_ciclo_config_invalida", canal=canal, erro=str(e))
             return False
-        try:
-            self.executar(
-                self.db, settings, canal, sessao_id,
-                workflow_version=self.workflow_version, git_commit=self.git_commit,
-            )
-        except Exception as e:  # noqa: BLE001 - a sessão já foi disparada
-            log.exception("mente_canal_ciclo_erro", canal=canal, tipo_erro=type(e).__name__)
+        log.info("mente_canal_ciclo_enfileirado", canal=canal, sessao_id=sessao_id, tipo=tipo)
+        if self.fila is not None:
+            try:
+                self.fila.acordar(canal)
+            except Exception as e:  # noqa: BLE001 - a sessão já está na fila; a varredura a acha
+                log.exception("mente_canal_ciclo_erro", canal=canal, tipo_erro=type(e).__name__)
         return True
 
     def run(self) -> None:

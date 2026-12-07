@@ -3,24 +3,32 @@ from fastapi import FastAPI
 from forge.api.app import create_app
 from forge.infrastructure.config import get_settings
 from forge.services.agenda_mente_canal import AgendadorMente
+from forge.services.mente_canal_fila import ExecutorFilaMente
 
 
 def criar_app() -> FastAPI:
-    """Fábrica do processo da API: o app primeiro, o agendador da Mente depois.
+    """Fábrica do processo da API: o app primeiro, o executor da fila e o agendador da Mente depois.
 
-    `create_app` libera as sessões órfãs e o `init_db` cria as tabelas; um
-    agendador ligado antes disso teria a sessão viva do primeiro tick marcada
+    `create_app` libera as sessões órfãs e o `init_db` cria as tabelas; uma
+    thread ligada antes disso teria a sessão viva da primeira passada marcada
     `interrompida` pela varredura (soltando o índice de uma sessão por canal)
-    ou acharia as tabelas ainda inexistentes. `create_app` em si não liga o
-    agendador: testes e reloads constroem o app muitas vezes.
+    ou acharia as tabelas ainda inexistentes. `create_app` em si não liga
+    nenhuma das duas: testes e reloads constroem o app muitas vezes.
+
+    O executor da fila liga sempre, mesmo com o agendador desligado: a conversa
+    e o pedido do criador também passam pela fila.
     """
     app = create_app()
     services = app.state.services
+    fila = ExecutorFilaMente(
+        services.settings, db=services.commands.db, modelos=services.modelos,
+        workflow_version=services.workflow_version, git_commit=services.git_commit,
+    )
+    fila.start()  # daemon; a primeira varredura acorda o que ficou na fila
+    app.state.fila_mente = fila
     if services.settings.mente_canal_agendador:
         AgendadorMente(
-            services.settings, db=services.commands.db,
-            workflow_version=services.workflow_version, git_commit=services.git_commit,
-            modelos=services.modelos,
+            services.settings, db=services.commands.db, modelos=services.modelos, fila=fila,
         ).start()  # daemon
     return app
 

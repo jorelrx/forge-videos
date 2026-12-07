@@ -70,6 +70,7 @@ def test_estado_inicial_desligada(client):
     assert corpo["ultimo_relatorio"] is None
     assert corpo["limite_dia_usd"] == 5.0
     assert corpo["modelo"] == "claude-sonnet-5-5"
+    assert corpo["fila"] == {"rodando": None, "na_fila": []}
 
 
 def test_estado_sobrevive_a_falha_do_video_recente(client, monkeypatch):
@@ -157,17 +158,77 @@ def test_pausar_e_retomar_sem_mente_404(client):
     assert client.post(BASE + "/retomar").status_code == 404
 
 
-def test_dois_ciclos_seguidos_um_ocupado(client, services):
+def test_pedidos_com_sessao_em_andamento_entram_na_fila(client, services):
     client.post(BASE + "/ativar")
     repo = MenteRepository(services.commands.db)
     sid = repo.abrir_sessao(CANAL, "ciclo_diario", None, "claude-sonnet-5-5")
+    rodando = {"id": sid, "tipo": "ciclo_diario"}
     r = client.post(BASE + "/ciclos")
-    assert r.status_code == 409
-    assert _codigo(r) == "mente_ocupada"
+    assert r.status_code == 202, r.text
+    ciclo = r.json()["sessao_id"]
+    assert r.json() == {"sessao_id": ciclo, "estado": "na_fila", "posicao": 1, "rodando": rodando}
     r = client.post(BASE + "/conversas", json={"pergunta": "Oi?"})
-    assert r.status_code == 409
-    assert _codigo(r) == "mente_ocupada"
-    assert client.get(BASE).json()["sessao_em_andamento"] == {"id": sid, "tipo": "ciclo_diario"}
+    assert r.status_code == 202, r.text
+    conversa = r.json()["sessao_id"]
+    # A conversa do criador passa à frente do ciclo.
+    assert r.json() == {"sessao_id": conversa, "estado": "na_fila", "posicao": 1, "rodando": rodando}
+    r = client.post(BASE + "/pedidos-video", json={"tema": "Tema"})
+    assert r.status_code == 202, r.text
+    pedido = r.json()["sessao_id"]
+    assert r.json() == {"sessao_id": pedido, "estado": "na_fila", "posicao": 2, "rodando": rodando}
+    estado = client.get(BASE).json()
+    assert estado["sessao_em_andamento"] == rodando
+    assert estado["fila"] == {"rodando": rodando, "na_fila": [
+        {"id": conversa, "tipo": "conversa", "posicao": 1},
+        {"id": pedido, "tipo": "pedido_video", "posicao": 2},
+        {"id": ciclo, "tipo": "ciclo_manual", "posicao": 3},
+    ]}
+
+
+class _FilaFalsa:
+    def __init__(self) -> None:
+        self.acordados: list[str] = []
+
+    def acordar(self, canal: str) -> None:
+        self.acordados.append(canal)
+
+
+def test_rota_acorda_o_executor_quando_existe(client):
+    modelo = _roteirizar(client, [])
+    fila = _FilaFalsa()
+    client.app.state.fila_mente = fila
+    client.post(BASE + "/ativar")
+    ids = []
+    for caminho, corpo in [
+        ("/ciclos", None), ("/pedidos-video", {"tema": None}), ("/conversas", {"pergunta": "Oi?"}),
+    ]:
+        r = client.post(BASE + caminho, json=corpo)
+        assert r.status_code == 202, r.text
+        ids.append(r.json()["sessao_id"])
+    conversa = ids[-1]
+    r = client.post(f"{BASE}/conversas/{conversa}", json={"pergunta": "E mais?"})
+    assert r.status_code == 202, r.text
+    assert r.json()["sessao_id"] == conversa
+    assert fila.acordados == [CANAL] * 4
+    # Ninguém rodou na requisição: quem roda é o executor.
+    assert modelo.recebidas == []
+    for sid in ids:
+        assert client.get(f"{BASE}/sessoes/{sid}").json()["estado"] == "na_fila"
+
+
+def test_detalhe_da_sessao_na_fila_traz_posicao(client, services):
+    client.post(BASE + "/ativar")
+    repo = MenteRepository(services.commands.db)
+    sid = repo.abrir_sessao(CANAL, "conversa", "pessoa", "claude-sonnet-5-5")
+    rodando = {"id": sid, "tipo": "conversa"}
+    ciclo = client.post(BASE + "/ciclos").json()["sessao_id"]
+    conversa = client.post(BASE + "/conversas", json={"pergunta": "Oi?"}).json()["sessao_id"]
+    assert client.get(f"{BASE}/sessoes/{conversa}").json()["fila"] == {"posicao": 1, "rodando": rodando}
+    assert client.get(f"{BASE}/sessoes/{ciclo}").json()["fila"] == {"posicao": 2, "rodando": rodando}
+    assert client.get(f"{BASE}/sessoes/{sid}").json()["fila"] is None
+    # A conversa ainda rodando não recebe outra pergunta: o painel já trava o envio.
+    r = client.post(f"{BASE}/conversas/{sid}", json={"pergunta": "Oi?"})
+    assert r.status_code == 409 and _codigo(r) == "mente_ocupada"
 
 
 def test_conversa_continua_na_mesma_sessao(client):
@@ -368,7 +429,7 @@ def test_pedido_de_video_recusas_409(client, services):
     client.post(BASE + "/retomar")
     MenteRepository(services.commands.db).abrir_sessao(CANAL, "ciclo_diario", None, "claude-sonnet-5-5")
     r = client.post(BASE + "/pedidos-video", json={"tema": None})
-    assert r.status_code == 409 and _codigo(r) == "mente_ocupada"
+    assert r.status_code == 202 and r.json()["estado"] == "na_fila"
 
 
 def test_pedido_de_video_canal_sem_acesso_404(client, services):

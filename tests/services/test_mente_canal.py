@@ -81,6 +81,11 @@ def _linha(repo, sid):
     return repo.sessao(CANAL, sid)
 
 
+def _iniciar(repo, sid):
+    """Promove a sessão da fila, como `executar_sessao` faria antes de rodar."""
+    return repo.iniciar_sessao(CANAL, sid, hoje=_hoje(), fuso=SP, agora=datetime.now(UTC))
+
+
 def test_preparar_ciclo_exige_ativa_e_nao_pausada(repo, settings):
     with pytest.raises(MenteInativa):
         preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
@@ -89,13 +94,17 @@ def test_preparar_ciclo_exige_ativa_e_nao_pausada(repo, settings):
     with pytest.raises(MentePausada):
         preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
     repo.retomar(CANAL, DONO)
-    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", None)
+    agora = datetime(2026, 12, 7, 13, 0, tzinfo=UTC)
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", None, agora=agora)
     linha = _linha(repo, sid)
-    assert linha["estado"] == "em_andamento"
+    assert linha["estado"] == "na_fila"
+    assert linha["enfileirada_em"] == "2026-12-07T13:00:00.000000+00:00"
     assert linha["tipo"] == "ciclo_diario"
     assert linha["modelo"] == "claude-sonnet-5-5"
-    with pytest.raises(MenteOcupada):
-        preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    # Outra sessão já em andamento não recusa mais: a nova entra na fila atrás.
+    assert _iniciar(repo, sid) in ("iniciada", "expirada")
+    outra = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    assert repo.lugar_na_fila(CANAL, outra)["estado"] == "na_fila"
 
 
 def test_conversa_permitida_com_mente_pausada(repo, settings):
@@ -181,6 +190,7 @@ def test_ciclo_sem_relatorio_falha(db, repo, settings, ativa):
 
 def test_teto_diario_gasto_nao_chama_modelo(db, repo, settings, ativa):
     anterior = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    _iniciar(repo, anterior)
     repo.registrar_gasto(anterior, 0, 0, 5.0)
     repo.fechar_sessao(anterior, "concluida", Uso())
 
@@ -304,6 +314,7 @@ def test_executar_sessao_inexistente_nao_levanta(db, settings, ativa):
 
 def test_executar_sessao_ja_fechada_nao_chama_modelo_nem_reescreve(db, repo, settings, ativa):
     sid = preparar_ciclo(repo, settings, CANAL, "ciclo_manual", DONO)
+    _iniciar(repo, sid)
     repo.fechar_sessao(sid, "falhou", Uso(), "interrompida")
     antes = _linha(repo, sid)
     modelo = ModeloRoteirizado(respostas=["nunca"])
@@ -318,7 +329,84 @@ def test_executar_sessao_de_outro_canal_recusada(db, repo, settings, ativa):
     modelo = ModeloRoteirizado(respostas=["nunca"])
     executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
     assert modelo.recebidas == []
-    assert repo.sessao("UC2", sid)["estado"] == "em_andamento"
+    assert repo.sessao("UC2", sid)["estado"] == "na_fila"
+
+
+def test_executar_sessao_na_fila_atras_de_outra_aguarda(db, repo, settings, ativa):
+    from structlog.testing import capture_logs
+
+    outra = repo.abrir_sessao(CANAL, "ciclo_diario", None, "claude-sonnet-5-5")
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    modelo = ModeloRoteirizado(respostas=["nunca"])
+    with capture_logs() as logs:
+        executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert modelo.recebidas == []
+    assert _linha(repo, sid)["estado"] == "na_fila"
+    assert "mente_canal_sessao_aguarda_fila" in [x["event"] for x in logs]
+    repo.fechar_sessao(outra, "concluida", Uso())
+    modelo = ModeloRoteirizado(respostas=["Olá."])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert _linha(repo, sid)["estado"] == "concluida"
+
+
+def test_executar_sessao_promove_com_o_agora_recebido(db, repo, settings, ativa):
+    agora = datetime.now(UTC).replace(microsecond=0)
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None, agora=agora - timedelta(minutes=5))
+    modelo = ModeloRoteirizado(respostas=["Olá."])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores(), agora=lambda: agora)
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "concluida"
+    assert linha["iniciada_em"] == agora.isoformat(timespec="microseconds")
+
+
+def test_agente_de_outro_dia_expira_sem_chamar_o_modelo(db, repo, settings, ativa):
+    ontem = datetime.now(UTC) - timedelta(days=1)
+    sid = preparar_ciclo(repo, settings, CANAL, "ciclo_diario", None, agora=ontem)
+    modelo = ModeloRoteirizado(respostas=["nunca"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert modelo.recebidas == []
+    assert (_linha(repo, sid)["estado"], _linha(repo, sid)["erro_codigo"]) == ("expirada", "dia_vencido")
+
+
+def test_conversa_reaberta_na_fila_so_ganha_mensagem(db, repo, settings, ativa):
+    outra = repo.abrir_sessao(CANAL, "ciclo_diario", None, "claude-sonnet-5-5")
+    sid = preparar_conversa(repo, settings, CANAL, DONO, "Pergunta 1", None)
+    ordem = _linha(repo, sid)["ordem_fila"]
+    assert preparar_conversa(repo, settings, CANAL, DONO, "Pergunta 2", sid) == sid
+    linha = _linha(repo, sid)
+    assert (linha["estado"], linha["ordem_fila"]) == ("na_fila", ordem)
+    assert [m["texto"] for m in linha["mensagens"]] == ["Pergunta 1", "Pergunta 2"]
+    repo.fechar_sessao(outra, "concluida", Uso())
+    modelo = ModeloRoteirizado(respostas=["Resposta"])
+    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert [m.content for m in modelo.recebidas[0][1:]] == ["Pergunta 1", "Pergunta 2"]
+    assert _linha(repo, sid)["estado"] == "concluida"
+
+
+def test_modelo_e_preco_gravados_na_entrada_da_fila(db, repo, ativa, monkeypatch):
+    outra = repo.abrir_sessao(CANAL, "ciclo_diario", None, "claude-sonnet-5-5")
+    sid = preparar_conversa(repo, Settings(_env_file=None), CANAL, DONO, "Oi?", None)
+    linha = _linha(repo, sid)
+    assert linha["estado"] == "na_fila"
+    assert (linha["provider"], linha["modelo"]) == ("claude", "claude-sonnet-5-5")
+    assert (linha["preco_entrada_usd_mtok"], linha["preco_saida_usd_mtok"]) == (2.0, 10.0)
+    repo.fechar_sessao(outra, "concluida", Uso())
+    # O modelo trocou enquanto a sessão esperava: ela roda com o da entrada.
+    de_agora = _settings_openai(
+        mente_canal_preco_entrada_usd_mtok=100.0, mente_canal_preco_saida_usd_mtok=100.0
+    )
+    vistas = []
+
+    def falso(st):
+        vistas.append(st)
+        return ModeloRoteirizado(respostas=[AIMessage(content="Olá", usage_metadata=_uso(1000, 500))])
+
+    monkeypatch.setattr("forge.services.mente_canal.build_mente_canal_model", falso)
+    executar_sessao(db, de_agora, CANAL, sid, leitores=_leitores())
+    assert (vistas[0].mente_canal_provider, vistas[0].resolved_mente_canal_model) == (
+        "claude", "claude-sonnet-5-5",
+    )
+    assert _linha(repo, sid)["custo_usd"] == pytest.approx((1000 * 2.0 + 500 * 10.0) / 1_000_000)
 
 
 def test_sessao_varrida_no_meio_para_sem_nova_chamada(db, repo, settings, ativa):
@@ -409,6 +497,7 @@ def test_execucao_cobra_pelo_preco_da_sessao(db, repo, ativa):
 
 def test_conversa_reaberta_mantem_modelo_sem_preco_atual(repo, settings, ativa):
     sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
+    _iniciar(repo, sid)
     repo.fechar_sessao(sid, "concluida", Uso())
     assert preparar_conversa(repo, _settings_openai(), CANAL, DONO, "De novo?", sid) == sid
     assert _linha(repo, sid)["modelo"] == "claude-sonnet-5-5"
@@ -879,8 +968,10 @@ def test_preparar_pedido_exige_ativa_e_nao_pausada(repo, settings):
     assert linha["tipo"] == "pedido_video" and linha["conta_id"] == DONO
     assert [(m["papel"], m["texto"]) for m in linha["mensagens"]] == [
         ("criador", "Pedido de vídeo: Buracos negros")]
-    with pytest.raises(MenteOcupada):
-        preparar_pedido_video(repo, settings, CANAL, DONO, None)
+    # Com outra sessão em andamento o pedido entra na fila, sem recusa.
+    _iniciar(repo, sid)
+    outro = preparar_pedido_video(repo, settings, CANAL, DONO, None)
+    assert repo.lugar_na_fila(CANAL, outro)["posicao"] == 1
 
 
 def test_pedido_sem_tema_grava_mensagem_de_tema_livre(repo, settings, ativa):

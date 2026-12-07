@@ -1,8 +1,10 @@
 """Mente do canal no Studio: estado, ciclos, conversas, sessões e eventos.
 
-Toda rota passa primeiro por `exigir_canal`. Abrir a sessão (`preparar_*`) roda
-na requisição, para as recusas chegarem a quem pediu; a execução vai para uma
-`BackgroundTask` e sempre fecha a sessão.
+Toda rota passa primeiro por `exigir_canal`. Pôr a sessão na fila
+(`preparar_*`) roda na requisição, para as recusas chegarem a quem pediu; a
+resposta diz o lugar dela na fila. Quem roda é o executor da fila
+(`app.state.fila_mente`), que a rota só acorda; sem ele (testes, `create_app`
+puro) o dreno do canal vai para uma `BackgroundTask`.
 """
 from __future__ import annotations
 
@@ -23,11 +25,11 @@ from forge.services.agenda_mente_canal import proximo_ciclo
 from forge.services.mente_canal import (
     MenteInativa,
     MentePausada,
-    executar_sessao,
     preparar_ciclo,
     preparar_conversa,
     preparar_pedido_video,
 )
+from forge.services.mente_canal_fila import drenar
 from forge.services.mente_canal_porque import (
     MAX_REFERENCIAS,
     porque_da_execucao,
@@ -65,7 +67,7 @@ def _recusa(exc: Exception) -> JSONResponse:
     if isinstance(exc, MentePausada):
         return _erro("mente_pausada", "A Mente está pausada neste canal.")
     if isinstance(exc, MenteOcupada):
-        return _erro("mente_ocupada", "A Mente já tem uma sessão em andamento neste canal.")
+        return _erro("mente_ocupada", "Esta conversa ainda está em andamento.")
     return _erro("configuracao", str(exc))
 
 
@@ -103,6 +105,7 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "decisoes_pendentes": 0,
         "conexao_dono": None,
         "video_recente": None,
+        "fila": repo.fila(canal_id),
     }
     from forge.repositories.mente_canal_plano import PlanoRepository
     from forge.services.mente_canal_plano import PlanoMente
@@ -155,20 +158,31 @@ def _conexao_dono(db, settings, dono: str | None, canal_id: str) -> str | None:
     return "ok" if conectado(row["credencial"], row["escopos"], settings) else "reconectar"
 
 
-def _agendar(request: Request, tarefas: BackgroundTasks, canal_id: str, sessao_id: str) -> None:
+def _acionar_fila(request: Request, tarefas: BackgroundTasks, canal_id: str) -> None:
+    """Acorda o executor da fila; sem ele, drena o canal numa `BackgroundTask`."""
+    fila = getattr(request.app.state, "fila_mente", None)
+    if fila is not None:
+        fila.acordar(canal_id)
+        return
     services = request.app.state.services
     tarefas.add_task(
-        executar_sessao,
+        drenar,
         services.commands.db,
         _settings(request),
         canal_id,
-        sessao_id,
         modelo=getattr(request.app.state, "modelo_mente", None),
         leitores=getattr(request.app.state, "leitores_mente", None),
         executores=getattr(request.app.state, "executores_mente", None),
         workflow_version=services.workflow_version,
         git_commit=services.git_commit,
     )
+
+
+def _enfileirada(request: Request, tarefas: BackgroundTasks, canal_id: str, sessao_id: str) -> dict:
+    """Resposta 202: o lugar na fila é lido antes de acionar, que pode já promover a sessão."""
+    lugar = _repo(request).lugar_na_fila(canal_id, sessao_id)
+    _acionar_fila(request, tarefas, canal_id)
+    return {"sessao_id": sessao_id, **lugar}
 
 
 @mente_canal_router.get("")
@@ -207,8 +221,7 @@ def ciclo(request: Request, canal_id: str, tarefas: BackgroundTasks):
         )
     except (MenteInativa, MentePausada, ValueError) as exc:
         return _recusa(exc)
-    _agendar(request, tarefas, canal_id, sid)
-    return {"sessao_id": sid}
+    return _enfileirada(request, tarefas, canal_id, sid)
 
 
 @mente_canal_router.post("/pedidos-video", status_code=202)
@@ -220,8 +233,7 @@ def pedido_video(request: Request, canal_id: str, corpo: PedidoVideo, tarefas: B
         )
     except (MenteInativa, MentePausada, ValueError) as exc:
         return _recusa(exc)
-    _agendar(request, tarefas, canal_id, sid)
-    return {"sessao_id": sid}
+    return _enfileirada(request, tarefas, canal_id, sid)
 
 
 def _conversar(
@@ -239,8 +251,7 @@ def _conversar(
         )
     except (MenteInativa, ValueError) as exc:
         return _recusa(exc)
-    _agendar(request, tarefas, canal_id, sid)
-    return {"sessao_id": sid}
+    return _enfileirada(request, tarefas, canal_id, sid)
 
 
 @mente_canal_router.post("/conversas", status_code=202)
@@ -301,10 +312,15 @@ def sessoes(request: Request, canal_id: str,
 @mente_canal_router.get("/sessoes/{sessao_id}")
 def sessao(request: Request, canal_id: str, sessao_id: str) -> dict:
     exigir_canal(request, canal_id)
-    encontrada = _repo(request).sessao(canal_id, sessao_id)
+    repo = _repo(request)
+    encontrada = repo.sessao(canal_id, sessao_id)
     if encontrada is None:
         not_found("sessão", sessao_id)
-    return encontrada
+    fila = None
+    if encontrada["estado"] == "na_fila":
+        lugar = repo.lugar_na_fila(canal_id, sessao_id)
+        fila = {"posicao": lugar["posicao"], "rodando": lugar["rodando"]}
+    return {**encontrada, "fila": fila}
 
 
 @mente_canal_router.get("/eventos")

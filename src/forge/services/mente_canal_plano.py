@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -16,6 +16,7 @@ from forge.domain.atividade import marco_agendamento_cancelado
 from forge.domain.embalagem import Embalagem
 from forge.domain.formato import formato_da_run
 from forge.agents.mente_canal_novidade import PautaCandidata, VereditoNovidade
+from forge.domain.mente_canal_agenda import liberada_para_publicar
 from forge.domain.mente_canal_experimentos import EstadoFluxo, TransicaoInvalida
 from forge.domain.mente_canal_indicacoes import (
     ORIGEM_DO_AGENTE,
@@ -1632,15 +1633,27 @@ class PlanoMente:
         return {"decisao_id": decisao["id"]}
 
     # --- publicação ---------------------------------------------------------------
-    def _datas_publicadas(self) -> list[datetime]:
-        """`publicar_em` das publicações da Mente ainda de pé (agendamento cancelado não conta)."""
-        datas = []
+    def publicacoes_de_pe(self, exceto: Collection[str] = ()) -> list[tuple[str, datetime]]:
+        """(run, `publicar_em`) das publicações da Mente ainda de pé.
+
+        Fora: agendamento cancelado, envio que falhou sem `video_id` (nada chegou ao YouTube) e
+        as runs de `exceto` (a linha de uma run que volta a ser candidata é resto de uma tentativa).
+        """
+        saida = []
         for linha in PlanoRepository(self.db).publicacoes(self.canal):
+            if linha["run_id"] in exceto:
+                continue
             estado = self._publicacao(linha["run_id"])
             if estado is not None and estado.agendamento_cancelado_em:
                 continue
-            datas.append(datetime.fromisoformat(linha["publicar_em"]))
-        return datas
+            if estado is not None and estado.etapa == "falhou" and not estado.video_id:
+                continue
+            saida.append((linha["run_id"], datetime.fromisoformat(linha["publicar_em"])))
+        return saida
+
+    def _datas_publicadas(self, exceto: Collection[str] = ()) -> list[datetime]:
+        """`publicar_em` das publicações da Mente ainda de pé (`publicacoes_de_pe`)."""
+        return [quando for _, quando in self.publicacoes_de_pe(exceto)]
 
     def agendar_publicacao(self, e: AgendarPublicacao) -> dict:
         run = self._run_do_canal(e.run_id)
@@ -1660,7 +1673,7 @@ class PlanoMente:
             estado_fluxo = self.estado_fluxo(run.config_snapshot)[2]
         except (ValueError, TypeError, AttributeError):
             estado_fluxo = "experimental"
-        if estado_fluxo != "aprovado" and not (decisao is not None and decisao["estado"] == "aprovada"):
+        if not liberada_para_publicar(estado_fluxo, decisao["estado"] if decisao else None):
             onde = f" Decisão {decisao['id']} na fila." if decisao else ""
             raise RecusaRegra(
                 "requer_aprovacao", f"O fluxo não está aprovado; o criador precisa decidir.{onde}")
@@ -1676,7 +1689,8 @@ class PlanoMente:
                 "o criador o retoma na aba Publicação.")
         with _TRAVA_AGENDA:
             limite = self.settings.mente_canal_max_publicacoes_semana
-            if not cabe_no_limite_semanal(self._datas_publicadas(), e.publicar_em, limite):
+            if not cabe_no_limite_semanal(
+                    self._datas_publicadas(exceto={e.run_id}), e.publicar_em, limite):
                 raise RecusaRegra(
                     "limite_semanal_publicacoes", f"Limite de {limite} publicações da Mente em 7 dias.")
             embalagem = self._embalagem(e.run_id)

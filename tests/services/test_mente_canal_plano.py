@@ -647,6 +647,19 @@ def test_uso_semana_ignora_cancelados(db, settings, falsos):
     assert uso["max_publicacoes"] == settings.mente_canal_max_publicacoes_semana
 
 
+def test_publicacao_que_falhou_sem_video_nao_conta_no_limite(db, settings, falsos):
+    plano = _plano(db, settings, falsos)
+    run_id = _agendada(db, settings, horas=30, etapa="falhou", video_id=None)
+    PlanoRepository(db).registrar_publicacao(
+        C, run_id, sessao_id=None, publicar_em=AGORA + timedelta(hours=30), titulo="t", quando=AGORA)
+    assert plano.uso_semana()["publicacoes_7_dias"] == 0
+    _gravar(Path(settings.studio_runs_dir) / run_id, EstadoPublicacao(
+        etapa="falhou", titulo="t", video_id="v1", canal_id=C,
+        publicar_em=(AGORA + timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+    assert plano.uso_semana()["publicacoes_7_dias"] == 1
+    assert plano._datas_publicadas(exceto={run_id}) == []
+
+
 def test_upload_ja_iniciado_nao_e_reagendado(db, settings, falsos):
     _estado_fluxo(db, "aprovado")
     run_id = _run_pronta(db, settings)

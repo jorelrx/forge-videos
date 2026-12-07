@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 from forge.services.origem_short import LongoVinculado
+from forge.services.publicacao import ler_estado
+
+if TYPE_CHECKING:
+    from forge.repositories.shorts import ShortsRepository
 
 _FORMATO = "%Y-%m-%dT%H:%M:%SZ"
 _ESPACAMENTO = timedelta(days=2)
@@ -34,3 +40,20 @@ def sugerir_data(longo: LongoVinculado, irmaos: list[str], agora: datetime) -> s
             hour=data_longo.hour, minute=data_longo.minute, second=data_longo.second)
         sugestao = com_horario if com_horario >= minimo else minimo
     return sugestao.strftime(_FORMATO)
+
+
+def irmaos_publicados(shorts: ShortsRepository, run_dir: Path, origem_run_id: str) -> list[str]:
+    """`publicar_em` já gravado dos outros Shorts aprovados da mesma origem."""
+    run_dir = Path(run_dir)
+    raiz = run_dir.parent
+    datas: list[str] = []
+    for lote in shorts.listar(origem_run_id):
+        for proposta in lote.propostas:
+            if proposta.status != "aprovada" or not proposta.short_run_id:
+                continue
+            if proposta.short_run_id == run_dir.name:
+                continue
+            irmao = ler_estado(raiz / proposta.short_run_id)
+            if irmao is not None and irmao.video_id and irmao.publicar_em:
+                datas.append(irmao.publicar_em)
+    return datas

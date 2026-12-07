@@ -203,3 +203,15 @@ def test_evento_com_acao_desconhecida_recusado_no_repositorio(repo, db):
         with db.transaction(immediate=True) as conn:
             MenteRepository._evento(conn, "UC1", "p", "apagar_tudo")  # type: ignore[arg-type]
     assert repo.eventos("UC1") == []
+
+
+def test_abrir_sessao_grava_provider_e_preco_e_resumo_devolve(repo):
+    sid = repo.abrir_sessao("UC1", "conversa", "p", "m", provider="openai", preco=(1.5, 6.0))
+    s = repo.sessao_resumo("UC1", sid)
+    assert (s["provider"], s["preco_entrada_usd_mtok"], s["preco_saida_usd_mtok"]) == ("openai", 1.5, 6.0)
+
+
+def test_abrir_sessao_sem_provider_fica_nulo(repo):
+    sid = repo.abrir_sessao("UC1", "conversa", "p", "m")
+    s = repo.sessao_resumo("UC1", sid)
+    assert (s["provider"], s["preco_entrada_usd_mtok"]) == (None, None)

@@ -370,13 +370,49 @@ def test_modelo_sem_preco_recusado_no_preparo(repo, ativa):
     assert repo.sessao_em_andamento(CANAL) is None
 
 
-def test_conversa_reaberta_com_modelo_sem_preco_recusada(repo, settings, ativa):
+def test_preparo_grava_provider_modelo_e_preco(repo, ativa):
+    sid = preparar_ciclo(repo, Settings(_env_file=None), CANAL, "ciclo_manual", DONO)
+    s = repo.sessao_resumo(CANAL, sid)
+    assert (s["provider"], s["modelo"]) == ("claude", "claude-sonnet-5-5")
+    assert s["preco_entrada_usd_mtok"] == 2.0
+    assert s["preco_saida_usd_mtok"] == 10.0
+
+
+def test_execucao_usa_a_sessao_nao_as_settings_de_agora(db, repo, ativa, monkeypatch):
+    sid = preparar_ciclo(repo, Settings(_env_file=None), CANAL, "ciclo_manual", DONO)
+    de_agora = Settings(
+        _env_file=None, mente_canal_provider="anthropic", anthropic_api_key="k",
+        mente_canal_model="claude-opus-5-5",
+    )
+    vistas = []
+
+    def falso(st):
+        vistas.append(st)
+        raise RuntimeError("parou")
+
+    monkeypatch.setattr("forge.services.mente_canal.build_mente_canal_model", falso)
+    executar_sessao(db, de_agora, CANAL, sid, leitores=_leitores())
+    assert vistas[0].mente_canal_provider == "claude"
+    assert vistas[0].resolved_mente_canal_model == "claude-sonnet-5-5"
+    assert vistas[0].mente_canal_preco_usd_mtok == (2.0, 10.0)
+
+
+def test_execucao_cobra_pelo_preco_da_sessao(db, repo, ativa):
+    sid = preparar_conversa(repo, Settings(_env_file=None), CANAL, DONO, "Oi?", None)
+    de_agora = _settings_openai(
+        mente_canal_preco_entrada_usd_mtok=100.0, mente_canal_preco_saida_usd_mtok=100.0
+    )
+    modelo = ModeloRoteirizado(respostas=[AIMessage(content="Olá", usage_metadata=_uso(1000, 500))])
+    executar_sessao(db, de_agora, CANAL, sid, modelo=modelo, leitores=_leitores())
+    assert _linha(repo, sid)["custo_usd"] == pytest.approx((1000 * 2.0 + 500 * 10.0) / 1_000_000)
+
+
+def test_conversa_reaberta_mantem_modelo_sem_preco_atual(repo, settings, ativa):
     sid = preparar_conversa(repo, settings, CANAL, DONO, "Oi?", None)
     repo.fechar_sessao(sid, "concluida", Uso())
-    with pytest.raises(ValueError, match="FORGE_MENTE_CANAL_PRECO"):
-        preparar_conversa(repo, _settings_openai(), CANAL, DONO, "De novo?", sid)
-    assert _linha(repo, sid)["estado"] == "concluida"
-    assert len(_linha(repo, sid)["mensagens"]) == 1
+    assert preparar_conversa(repo, _settings_openai(), CANAL, DONO, "De novo?", sid) == sid
+    assert _linha(repo, sid)["modelo"] == "claude-sonnet-5-5"
+    assert len(_linha(repo, sid)["mensagens"]) == 2
 
 
 def test_preco_sobrescrito_usado_no_custo(db, repo, ativa):

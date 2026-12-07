@@ -19,6 +19,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from forge.agents.mente_canal import executar_loop
+from forge.domain.configuracao_modelos import aplicar_sessao_mente
 from forge.domain.mente_canal import (
     EstadoMente,
     EstadoSessao,
@@ -77,17 +78,23 @@ def _exigir_ativa(repo: MenteRepository, canal: str) -> EstadoMente:
     return estado
 
 
-def _modelo_com_preco(settings) -> str:
-    """Modelo da Mente, recusado se não houver preço: sem ele o teto de custo não vale."""
+def _modelo_com_preco(settings) -> tuple[str, str, tuple[float, float]]:
+    """Provider, modelo e preço da Mente, recusados se não houver preço: sem ele o teto de custo não vale."""
     modelo = settings.resolved_mente_canal_model
-    if preco_usd_por_mtok(modelo, settings.mente_canal_preco_usd_mtok) is None:
+    preco = preco_usd_por_mtok(modelo, settings.mente_canal_preco_usd_mtok)
+    if preco is None:
         raise ValueError(
             f"Sem preço conhecido para o modelo da Mente '{modelo}': defina "
             "FORGE_MENTE_CANAL_PRECO_ENTRADA_USD_MTOK e "
             "FORGE_MENTE_CANAL_PRECO_SAIDA_USD_MTOK (US$ por milhão de tokens) "
             "para que o teto de custo valha."
         )
-    return modelo
+    return settings.mente_canal_provider, modelo, preco
+
+
+def _abrir(repo: MenteRepository, settings, canal, tipo, conta) -> str:
+    provider, modelo, preco = _modelo_com_preco(settings)
+    return repo.abrir_sessao(canal, tipo, conta, modelo, provider=provider, preco=preco)
 
 
 def preparar_ciclo(
@@ -100,7 +107,7 @@ def preparar_ciclo(
     estado = _exigir_ativa(repo, canal)
     if estado.pausada:
         raise MentePausada(canal)
-    return repo.abrir_sessao(canal, tipo, conta, _modelo_com_preco(settings))
+    return _abrir(repo, settings, canal, tipo, conta)
 
 
 def preparar_pedido_video(
@@ -111,7 +118,7 @@ def preparar_pedido_video(
     if estado.pausada:
         raise MentePausada(canal)
     tema = (tema or "").strip()
-    sessao_id = repo.abrir_sessao(canal, "pedido_video", conta, _modelo_com_preco(settings))
+    sessao_id = _abrir(repo, settings, canal, "pedido_video", conta)
     repo.adicionar_mensagem(sessao_id, "criador", PEDIDO_COM_TEMA + tema if tema else PEDIDO_TEMA_LIVRE)
     return sessao_id
 
@@ -135,10 +142,10 @@ def preparar_conversa(
 ) -> str:
     # Conversa com a Mente pausada é permitida: só não grava nota.
     _exigir_ativa(repo, canal)
-    modelo = _modelo_com_preco(settings)
     if sessao_id is None:
-        sessao_id = repo.abrir_sessao(canal, "conversa", conta, modelo)
+        sessao_id = _abrir(repo, settings, canal, "conversa", conta)
     else:
+        # A sessão guarda o próprio modelo e preço: o de agora não a afeta.
         repo.reabrir_conversa(canal, sessao_id)
     repo.adicionar_mensagem(sessao_id, "criador", pergunta)
     return sessao_id
@@ -350,6 +357,14 @@ def _executar(
     execucao.tipo = tipo
     if estado is None or not estado.ativa:
         return _Desfecho("falhou", "inativa")
+
+    # A sessão fica presa ao modelo e preço do preparo: tudo daqui em diante usa estas settings.
+    preco_sessao = (
+        (sessao["preco_entrada_usd_mtok"], sessao["preco_saida_usd_mtok"])
+        if sessao["preco_entrada_usd_mtok"] is not None and sessao["preco_saida_usd_mtok"] is not None
+        else None
+    )
+    settings = aplicar_sessao_mente(settings, sessao["provider"], sessao["modelo"], preco_sessao)
 
     fuso = ZoneInfo(settings.mente_canal_fuso)
     hoje = agora().astimezone(fuso).date()

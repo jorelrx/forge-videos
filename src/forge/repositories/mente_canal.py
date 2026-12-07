@@ -180,16 +180,27 @@ class MenteRepository:
 
     # --- sessões ---------------------------------------------------------
     def abrir_sessao(
-        self, canal: str, tipo: TipoSessao, conta: str | None, modelo: str
+        self,
+        canal: str,
+        tipo: TipoSessao,
+        conta: str | None,
+        modelo: str,
+        *,
+        provider: str | None = None,
+        preco: tuple[float, float] | None = None,
     ) -> str:
         sid = uuid4().hex
         try:
             with self.db.transaction(immediate=True) as conn:
                 conn.execute(
                     "INSERT INTO mente_canal_sessoes "
-                    "(id, canal_id, tipo, estado, conta_id, modelo, custo_usd, iniciada_em) "
-                    "VALUES (?, ?, ?, 'em_andamento', ?, ?, 0.0, ?)",
-                    (sid, canal, tipo, conta, modelo, _agora()),
+                    "(id, canal_id, tipo, estado, conta_id, modelo, custo_usd, iniciada_em, "
+                    "provider, preco_entrada_usd_mtok, preco_saida_usd_mtok) "
+                    "VALUES (?, ?, ?, 'em_andamento', ?, ?, 0.0, ?, ?, ?, ?)",
+                    (
+                        sid, canal, tipo, conta, modelo, _agora(), provider,
+                        preco[0] if preco else None, preco[1] if preco else None,
+                    ),
                 )
         except sqlite3.IntegrityError as exc:
             if not _viola_uma_ativa(exc):
@@ -436,10 +447,11 @@ class MenteRepository:
         return d
 
     def sessao_resumo(self, canal: str, sessao_id: str) -> dict | None:
-        """Só a linha da sessão (`id`, `tipo`, `estado`, `modelo`), sem mensagens nem passos."""
+        """Só a linha da sessão (`id`, `tipo`, `estado`, `modelo`, `provider` e preços), sem mensagens nem passos."""
         with self.db.connection() as conn:
             row = conn.execute(
-                "SELECT id, tipo, estado, modelo FROM mente_canal_sessoes "
+                "SELECT id, tipo, estado, modelo, provider, preco_entrada_usd_mtok, "
+                "preco_saida_usd_mtok FROM mente_canal_sessoes "
                 "WHERE id=? AND canal_id=?",
                 (sessao_id, canal),
             ).fetchone()

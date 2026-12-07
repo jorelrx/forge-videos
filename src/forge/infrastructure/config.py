@@ -160,6 +160,9 @@ class Settings(BaseSettings):
     mente_canal_max_indicacoes_abertas: int = Field(20, ge=0)
     mente_canal_max_shorts_semana: int = Field(7, ge=0)  # Shorts derivados em 7 dias, teto próprio
     mente_canal_max_publicacoes_semana: int = Field(14, ge=0)
+    # Agenda de publicação por código: hora local do longo e espera entre tentativas da mesma run.
+    mente_canal_hora_publicacao: int = Field(18, ge=0, le=23)
+    mente_canal_agenda_espera_min: int = Field(60, ge=1)
     # Coleta aberta (yt-dlp, sem credencial): pausa entre chamadas, tempo de
     # bloqueio após resposta de robô, teto de chamadas por execução e de
     # comentários por vídeo, e a demanda (autocomplete) com validade e locale.

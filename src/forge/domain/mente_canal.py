@@ -37,6 +37,8 @@ AcaoEvento = Literal[
     "agente_ligado",
     "agente_desligado",
     "indicacao_descartada",
+    "agenda_ligada",
+    "agenda_desligada",
 ]
 
 TituloAchado = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -122,3 +124,4 @@ class EstadoMente(BaseModel):
     dono: str
     ativa: bool
     pausada: bool
+    agenda_ligada: bool = False

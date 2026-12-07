@@ -101,12 +101,6 @@ class Settings(BaseSettings):
     fonte_thumbnail: Path = Path(r"C:\Windows\Fonts\georgiab.ttf")
 
     provider: Provider = "anthropic"
-    # Revisor de outro provider. Modelo que revisa o próprio texto tende a
-    # aprová-lo; vazio (ou igual a `provider`) mantém um modelo só.
-    # `review_model` vazio = padrão do provider revisor — `FORGE_MODEL` é do
-    # escritor e não vale para ele.
-    review_provider: Provider | None = None
-    review_model: str | None = None
     # Mente do canal: provider/modelo próprios, nunca os do escritor.
     # `claude` (padrão) roda pela assinatura via `claude -p`, sem chave; o
     # custo em US$ é então uma referência pela tabela de preços da API.
@@ -284,17 +278,6 @@ class Settings(BaseSettings):
     llm_max_tokens: int = Field(default=4000, gt=0)
     llm_max_tokens_ceiling: int = Field(default=16000, gt=0)
     lm_studio_ttl_seconds: int = Field(default=3600, gt=0)
-
-    @model_validator(mode="after")
-    def revisor_nao_pode_ser_local(self) -> "Settings":
-        # Modelo local revisando exigiria carregar e liberar a VRAM no meio da
-        # etapa; broker e LM Studio só tratam o provider principal.
-        if self.review_provider == "lm-studio" and self.provider != "lm-studio":
-            raise ValueError(
-                "review_provider='lm-studio' não é suportado: o revisor precisa ser "
-                "um provider que não ocupa a GPU"
-            )
-        return self
 
     @model_validator(mode="after")
     def preco_mente_canal_completo(self) -> "Settings":

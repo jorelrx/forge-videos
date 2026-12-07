@@ -139,7 +139,7 @@ class ClaudeCLI:
         system_path.write_text('Responda somente: ok', encoding='utf-8')
         modelo = (
             self.settings.resolved_model if self.settings.provider == 'claude'
-            else self.settings.review_model or MODELO_PADRAO['claude']
+            else MODELO_PADRAO['claude']
         )
         argv = self._argv(model=modelo, system_path=system_path, effort='low', schema=None)
         try:

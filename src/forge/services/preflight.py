@@ -236,7 +236,7 @@ def check_preflight(
             )
         )
 
-    if "codex" in (settings.provider, settings.review_provider) or settings.image_provider == "codex":
+    if settings.provider == "codex" or settings.image_provider == "codex":
         if settings.codex_transport == "native":
             from forge.services.codex_auth import OAuthCredentials, CodexAuthError
             try:
@@ -262,7 +262,7 @@ def check_preflight(
             message=message if authenticated else "Sessão ChatGPT indisponível",
             action="" if authenticated else action,
         ))
-    if "claude" in (settings.provider, settings.review_provider):
+    if settings.provider == "claude":
         checks.append(_check_claude(settings, runner=runner))
     return PreflightReport(checks=checks)
 

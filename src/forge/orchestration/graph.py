@@ -174,7 +174,7 @@ def montar_diretrizes(
 
 
 def build_graph(
-    model, settings, inicio: str = "tema", revisor=None, *,
+    model, settings, inicio: str = "tema", *,
     fluxo_geracao: FluxoGeracao | None = None,
     proposta_editorial: PropostaEditorial | None = None,
     tese_editorial: str | None = None,
@@ -183,12 +183,10 @@ def build_graph(
     proposta_short: PropostaShort | None = None,
     origem_tema: str | None = None,
 ):
-    """`revisor`, quando dado, é o modelo do nó `review` — de outro provider."""
     logger.info(
         "Building graph", stages=["tema", "research", "plan", "write", "review"],
         fluxo_geracao=fluxo_geracao.id if fluxo_geracao else FLUXO_PADRAO,
     )
-    modelo_revisao = revisor if revisor is not None else model
     texto_diretrizes = montar_diretrizes(
         fluxo_geracao, proposta_editorial, tese_editorial, pauta_episodio, perfil=perfil,
         proposta_short=proposta_short, origem_tema=origem_tema,
@@ -286,7 +284,7 @@ def build_graph(
     def node_review(state):
         logger.debug("Starting review phase")
         result = review_stage.revisar(
-            modelo_revisao, state["roteiro"], run_dir=state.get("run_dir"),
+            model, state["roteiro"], run_dir=state.get("run_dir"),
             research_notes=state.get("research_notes", ""),
             research_passages=state.get("research_passages", []),
             eixo=state.get("eixo"),
@@ -296,8 +294,8 @@ def build_graph(
         pedido = "\n".join(result.verificar) if result.verificar else None
         logger.info(
             "Review completed", aprovado=result.aprovado, round=rounds,
-            revisor_provider=settings.review_provider if revisor is not None else settings.provider,
-            revisor_model=getattr(modelo_revisao, "model", None),
+            revisor_provider=settings.provider,
+            revisor_model=getattr(model, "model", None),
         )
         return {"review": result, "rounds": rounds, "pedido": pedido}
 

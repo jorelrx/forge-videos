@@ -19,7 +19,7 @@ from forge.executors.base import StageImplementation
 from forge.executors.lm_studio import LMStudioManager
 from forge.gpu.liberadores import montar_broker
 from forge.infrastructure.config import Settings
-from forge.llms.model import build_chat_model, build_review_model
+from forge.llms.model import build_chat_model
 from forge.orchestration.graph import build_graph
 from forge.services.citacoes import derivar_citacoes, gravar_citacoes
 from forge.services.persistencia import carregar_modelo, gravar_modelo
@@ -142,10 +142,6 @@ class ScriptExecutor(StageImplementation):
             "model": self.settings.resolved_model,
             "preset": context.config_snapshot,
         }
-        # Trocar o revisor muda o roteiro aprovado: não pode reaproveitar. Só
-        # entra quando existe de fato, para não mudar o hash das runs antigas.
-        if self.settings.review_provider not in (None, self.settings.provider):
-            payload["revisor"] = [self.settings.review_provider, self.settings.review_model]
         encoded = json.dumps(
             payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")
         ).encode("utf-8")
@@ -235,7 +231,6 @@ class ScriptExecutor(StageImplementation):
                 (self.lm_manager or LMStudioManager(self.settings)).ensure_loaded()
             graph = build_graph(
                 model, self.settings, inicio="review" if resumed else "plan",
-                revisor=build_review_model(self.settings),
                 fluxo_geracao=fluxo,
                 perfil=context.perfil,
                 proposta_short=context.proposta_short,

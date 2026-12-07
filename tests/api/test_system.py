@@ -79,7 +79,7 @@ def test_claude_services_e_config_efetiva():
     from forge.services.saude import HealthProbes, usos_dos_servicos
     from forge.api.routes.system import effective_config
 
-    settings = Settings(_env_file=None, provider='claude', review_provider='codex')
+    settings = Settings(_env_file=None, provider='claude')
     probes = HealthProbes(
         research=lambda: True, lm_studio=lambda: False, comfyui=lambda: True,
         tts=lambda: True, ffmpeg=lambda: True, gpu=lambda: None,
@@ -93,8 +93,7 @@ def test_claude_services_e_config_efetiva():
     config = asyncio.run(effective_config(request))
     assert config['generation']['llm_provider'] == 'claude'
     assert config['generation']['llm_model'] == 'claude-opus-5-5'
-    assert config['generation']['review_provider'] == 'codex'
-    assert config['generation']['review_model'] is None
+    assert 'review_provider' not in config['generation']
     assert config['generation']['claude_effort'] == 'high'
 
 

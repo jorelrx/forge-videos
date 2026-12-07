@@ -47,8 +47,6 @@ async def effective_config(request: Request) -> dict:
         "generation": {
             "llm_provider": settings.provider,
             "llm_model": settings.resolved_model,
-            "review_provider": settings.review_provider,
-            "review_model": settings.review_model,
             "claude_effort": settings.claude_effort,
             "image_provider": settings.image_provider,
             "codex_model": settings.codex_model,

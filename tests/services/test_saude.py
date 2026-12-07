@@ -174,15 +174,15 @@ def test_check_all_lista_todos_os_servicos_mesmo_os_nao_habilitados():
     assert health["lm_studio"].state == ServiceState.AVAILABLE
 
 
-def test_usos_separam_escritor_revisor_e_imagens():
+def test_usos_separam_escritor_e_imagens():
     from forge.infrastructure.config import Settings
     from forge.services.saude import usos_dos_servicos
 
     usos = usos_dos_servicos(Settings(
-        _env_file=None, provider="lm-studio", review_provider="claude", image_provider="codex",
+        _env_file=None, provider="lm-studio", image_provider="codex",
     ))
-    assert usos["lm_studio"] == ("roteiro",)
-    assert usos["claude"] == ("revisão",)
+    assert usos["lm_studio"] == ("roteiro", "revisão")
+    assert "claude" not in usos
     assert usos["codex"] == ("imagens",)
     assert usos["research"] == ("pesquisa",)
     assert usos["tts"] == ("narração",)
@@ -190,6 +190,21 @@ def test_usos_separam_escritor_revisor_e_imagens():
     assert usos["youtube"] == ("publicação",)
     assert "gpu" in usos
     assert "comfyui" not in usos and "anthropic" not in usos and "openai" not in usos
+
+
+def test_revisao_usa_o_servico_do_escritor():
+    from forge.infrastructure.config import Settings
+    from forge.services.saude import usos_dos_servicos
+
+    usos = usos_dos_servicos(Settings(_env_file=None, provider="codex"))
+    assert "revisão" in usos["codex"] and "roteiro" in usos["codex"]
+
+
+def test_review_provider_no_env_e_ignorado(monkeypatch):
+    from forge.infrastructure.config import Settings
+
+    monkeypatch.setenv("FORGE_REVIEW_PROVIDER", "claude")
+    assert not hasattr(Settings(_env_file=None), "review_provider")
 
 
 def test_sondas_rodam_em_paralelo():

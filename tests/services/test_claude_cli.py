@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from forge.infrastructure.config import Settings
+from forge.infrastructure.config import MODELO_PADRAO, Settings
 from forge.services.claude_cli import (
     ClaudeAuthError,
     ClaudeCLI,
@@ -154,13 +154,12 @@ def test_falha_ao_criar_processo_vira_claude_error(tmp_path, monkeypatch):
         cli.run('p', system='s', model='claude-opus-5-5', timeout=30)
 
 
-def test_sondar_de_revisor_usa_o_modelo_do_revisor(tmp_path):
+def test_sondar_fora_do_claude_usa_o_modelo_padrao(tmp_path):
     run, chamadas = _runner_sonda({'loggedIn': True, 'authMethod': 'claude.ai'}, resultado(result='ok'))
-    s = Settings(_env_file=None, provider='codex', review_provider='claude',
-                 review_model='claude-sonnet-5-5', claude_runs_dir=tmp_path / 'c')
+    s = Settings(_env_file=None, provider='codex', claude_runs_dir=tmp_path / 'c')
     ClaudeCLI(s, runner=run).sondar()
     argv = chamadas[-1][0]
-    assert argv[argv.index('--model') + 1] == 'claude-sonnet-5-5'
+    assert argv[argv.index('--model') + 1] == MODELO_PADRAO['claude']
 
 
 def test_system_prompt_vai_por_arquivo(tmp_path, monkeypatch):

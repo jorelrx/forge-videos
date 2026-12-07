@@ -161,15 +161,13 @@ def test_grafo_envia_o_fluxo_ao_plano_escrita_e_revisao(
 
     escritor = scripted(
         invoke_texts=["busca sobre o tema", "notas de pesquisa"],
-        structured=[Plano(tese="tese", esboco="esboço"), *secoes_draft(referencia=CAMINHO)],
+        structured=[Plano(tese="tese", esboco="esboço"), *secoes_draft(referencia=CAMINHO), ReviewResult(aprovado=True)],
     )
-    revisor = scripted(structured=[ReviewResult(aprovado=True)])
     settings = Settings(_env_file=None, juiz_relevancia=False)
-    graph = build_graph(escritor, settings, revisor=revisor, fluxo_geracao=fluxo)
+    graph = build_graph(escritor, settings, fluxo_geracao=fluxo)
     final = graph.invoke({"tema": "tema dado", "rounds": 0, "run_dir": tmp_path, "passos": 0})
     assert final["review"].aprovado is True
     assert escritor.structured == []
-    assert revisor.structured == []
     assert {etapa: len(items) for etapa, items in prompts.items()} == {
         "plan": 1, "write": 9, "review": 1,
     }

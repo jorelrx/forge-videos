@@ -11,7 +11,7 @@ from typing import get_args
 
 from forge.infrastructure.config import Provider, get_settings
 from forge.infrastructure.logging import get_logger, setup_logging
-from forge.llms.model import build_chat_model, build_review_model
+from forge.llms.model import build_chat_model
 from forge.orchestration.graph import build_graph
 from forge.repositories.connection import Database
 from forge.repositories.fluxos_geracao import FluxosGeracaoRepository
@@ -336,8 +336,7 @@ def _cmd_roteiro(args) -> int:
             gravar_modelo(run_dir / ARQUIVO_FLUXO, fluxo)
         conteudo, inicio = {"tema": args.tema}, "tema"
 
-    revisor = build_review_model(settings)
-    extra = {"revisor": revisor} if revisor is not None else {}
+    extra = {}
     if fluxo is not None:
         extra["fluxo_geracao"] = fluxo
     graph = build_graph(model, settings, inicio=inicio, **extra)

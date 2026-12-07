@@ -78,9 +78,8 @@ def usos_dos_servicos(settings: Settings) -> dict[str, tuple[str, ...]]:
         "youtube": ["publicação"],
     }
     escritor = SERVICO_DO_PROVIDER[settings.provider]
-    revisor = SERVICO_DO_PROVIDER[settings.review_provider or settings.provider]
     usos.setdefault(escritor, []).append("roteiro")
-    usos.setdefault(revisor, []).append("revisão")
+    usos.setdefault(escritor, []).append("revisão")
     usos.setdefault(SERVICO_DE_IMAGEM[settings.image_provider], []).append("imagens")
     if any(nome in usos for nome in CONSUMIDORES_GPU):
         usos["gpu"] = ["residente"]

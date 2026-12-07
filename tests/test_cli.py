@@ -443,25 +443,6 @@ def test_cli_temas_sem_sustentacao_sai_1(monkeypatch, tmp_path, capsys):
     assert "Nenhum tema sustentado pelo acervo" in saida.err
 
 
-def test_roteiro_entrega_o_revisor_ao_grafo(monkeypatch, tmp_path):
-    _monta_run(monkeypatch, tmp_path, aprovado=False)
-    revisor = object()
-    recebido = {}
-    monkeypatch.setattr(cli, "build_review_model", lambda s: revisor)
-
-    class FakeGraph:
-        def stream(self, state):
-            yield {"write": {"roteiro": Roteiro(tema="t", tese="t", secoes=[Secao(nome="Hook", conteudo="c")])}}
-
-    def build(model, s, inicio="tema", **kwargs):
-        recebido.update(kwargs)
-        return FakeGraph()
-
-    monkeypatch.setattr(cli, "build_graph", build)
-    cli.main(["roteiro", "--tema", "meu tema"])
-    assert recebido["revisor"] is revisor
-
-
 def test_roteiro_retomado_reusa_o_fluxo_salvo(monkeypatch, tmp_path):
     from forge.domain.fluxo_geracao import FluxoGeracao
     from forge.services import artefatos

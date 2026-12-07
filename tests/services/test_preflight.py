@@ -75,9 +75,9 @@ def test_claude_preflight_reprova_sessao_expirada_mesmo_com_status_logado(tmp_pa
     assert 'claude auth login' in check.action
 
 
-def test_revisor_claude_tambem_e_conferido(tmp_path, monkeypatch):
+def test_provider_claude_e_conferido(tmp_path, monkeypatch):
     monkeypatch.setattr('forge.services.preflight._check_service', lambda name, *a, **kw: PreflightCheck(name, 'passed', '', ''))
-    settings = _settings(tmp_path).model_copy(update={'provider': 'codex', 'review_provider': 'claude',
+    settings = _settings(tmp_path).model_copy(update={'provider': 'claude',
                                                       'codex_transport': 'cli', 'claude_runs_dir': tmp_path / 'c'})
     runner = _runner_claude({'is_error': False, 'result': 'ok'})
     report = check_preflight(settings, runner=runner, which=lambda _: None, path_exists=lambda _: True)

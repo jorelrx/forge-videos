@@ -2634,3 +2634,11 @@ def test_gerar_pela_reserva_com_quadro_cheio(db, settings, falsos):
     _verificar(plano)
     g = plano.gerar_video(_pauta())
     assert g["origem"] == "reserva_acervo" and _obter(db, g["indicacao_id"])["estado"] == "usada"
+
+
+def test_indicacao_do_pedido_de_outra_sessao_recusa(db, settings, falsos):
+    iid = _indicacao(db, origem="criador", pedido="p2", verificada_dias=1, passagens=LIVRES)
+    plano = _plano(db, settings, falsos, verificar=False, tipo_sessao="pedido_video", sessao_id="p1")
+    with pytest.raises(RecusaRegra) as e:
+        plano.gerar_video(_pauta(origem=None, indicacao_id=iid))
+    assert e.value.codigo == "indicacao_do_pedido" and _obter(db, iid)["estado"] == "aberta"

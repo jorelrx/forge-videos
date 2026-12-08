@@ -78,7 +78,9 @@ def agenda_do_canal(request: Request, canal_id: str) -> AgendaMente:
     if estado is None:
         raise KeyError(canal_id)
     publicador = services.publicador or getattr(request.app.state, "publicador_padrao", None)
-    executores = getattr(request.app.state, "executores_mente", None)         or executores_reais(db, settings, canal_id, estado.dono, publicador=publicador)
+    executores = getattr(request.app.state, "executores_mente", None)
+    if executores is None:
+        executores = executores_reais(db, settings, canal_id, estado.dono, publicador=publicador)
     return AgendaMente(db, settings, canal_id, dono=estado.dono, executores=executores,
                        publicador=publicador)
 
@@ -99,11 +101,15 @@ class LigarAgenda(BaseModel):
     ligada: bool
 
 
+def _visao_vazia(settings, *, ligada: bool, suspensa: str | None) -> dict:
+    return {"ligada": ligada, "suspensa": suspensa, "hora_publicacao": settings.mente_canal_hora_publicacao,
+            "fuso": settings.mente_canal_fuso, "itens": [], "pendencias": []}
+
+
 def _visao_da_agenda(request: Request, canal_id: str) -> dict:
     estado = _repo(request).estado(canal_id)
     if estado is None:
-        return {"ligada": False, "suspensa": "inativa", "hora_publicacao": _settings(request).mente_canal_hora_publicacao,
-                "fuso": _settings(request).mente_canal_fuso, "itens": [], "pendencias": []}
+        return _visao_vazia(_settings(request), ligada=False, suspensa="inativa")
     agenda = agenda_do_canal(request, canal_id)
     return agenda.visao(ligada=estado.agenda_ligada, suspensa=suspensa_da_agenda(estado, _settings(request)))
 
@@ -118,15 +124,25 @@ def ler_agenda(request: Request, canal_id: str) -> dict:
 def ligar_agenda(request: Request, canal_id: str, corpo: LigarAgenda) -> dict:
     exigir_canal(request, canal_id)
     conta = conta_atual(request)
-    agenda = agenda_do_canal(request, canal_id)  # KeyError sem Mente: 404
-    previa = [i["run_id"] for i in agenda.plano() if i["publicar_em"]]
-    AgendaRepository(request.app.state.services.commands.db).ligar(
+    # Desligar não depende do plano: o interruptor de quem publica sozinho tem de funcionar
+    # mesmo com a prévia quebrada. A prévia só vai no evento de ligar.
+    previa = None
+    if corpo.ligada:
+        agenda = agenda_do_canal(request, canal_id)  # KeyError sem Mente: 404
+        previa = [i["run_id"] for i in agenda.plano() if i["publicar_em"]]
+    AgendaRepository(request.app.state.services.commands.db).ligar(  # KeyError sem Mente: 404
         canal_id, corpo.ligada, conta, previa=previa)
     if corpo.ligada:
         thread = getattr(request.app.state, "agenda_publicacao", None)
         if thread is not None:
             thread.acordar()
-    return _visao_da_agenda(request, canal_id)
+    try:
+        return _visao_da_agenda(request, canal_id)
+    except Exception:  # noqa: BLE001 — o interruptor já mudou; a tela recebe o valor novo
+        log.warning("mente_canal_agenda_visao_falhou", canal=canal_id, exc_info=True)
+        settings = _settings(request)
+        return _visao_vazia(settings, ligada=corpo.ligada,
+                            suspensa=suspensa_da_agenda(_repo(request).estado(canal_id), settings))
 
 
 @mente_canal_plano_router.get("/decisoes")

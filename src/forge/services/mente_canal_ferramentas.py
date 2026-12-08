@@ -31,7 +31,6 @@ from forge.domain.mente_canal_demanda import ROTULO_DEMANDA, ROTULO_HEATMAP
 from forge.domain.mente_canal_experimentos import NovoFluxoMente
 from forge.domain.metricas_video import taxa_por_mil
 from forge.domain.mente_canal_plano import (
-    AgendarPublicacao,
     EstadoDecisao,
     NovaPautaMente,
     PropostaPromocao,
@@ -518,7 +517,8 @@ _NAO_APROVADO = (
 
 
 def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferramenta]:
-    """Leitura sempre; gerar, aprovar Short, agendar e propor só sem pausa. Nada promove nem cancela."""
+    """Leitura sempre; gerar, aprovar Short e propor só sem pausa. Nada agenda, promove nem cancela:
+    a data de publicação é da Agenda, por código."""
     lista = [
         Ferramenta(
             "listar_decisoes",

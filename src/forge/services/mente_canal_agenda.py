@@ -265,9 +265,11 @@ class AgendaMente:
         return {"run_id": run_id, "publicar_em": quando.isoformat(), "codigo": codigo}
 
     # --- o que precisa do criador ----------------------------------------------------
-    def pendencias(self, *, ligada: bool) -> list[dict]:
+    def pendencias(self, *, ligada: bool, suspensa: str | None = None) -> list[dict]:
         """`retomar_envio` sem publicação concluída, sempre; com a Agenda ligada, os outros códigos
-        do criador cuja run ainda é candidata. Só banco e `publicacao.json`, sem YouTube."""
+        do criador cuja run ainda é candidata. Só banco e `publicacao.json`, sem YouTube.
+
+        Suspensa (pausada, inativa, sem agendador), nenhuma tem `proxima_em`: a Agenda não tenta."""
         linhas = {
             run_id: t for run_id, t in self.repo.tentativas(self.canal).items()
             if t["codigo"] == "retomar_envio" or (ligada and t["codigo"] in CODIGOS_DO_CRIADOR)
@@ -288,7 +290,7 @@ class AgendaMente:
                 run = runs.get(run_id)
                 if run is None or self._candidato(run) is None:
                     continue
-                proxima = t["tentada_em"] + self.espera
+                proxima = None if suspensa else t["tentada_em"] + self.espera
             saida.append({
                 "run_id": run_id, "titulo": t["titulo"], "codigo": t["codigo"], "mensagem": t["mensagem"],
                 "tentada_em": _iso(t["tentada_em"]), "proxima_em": _iso(proxima),
@@ -302,7 +304,7 @@ class AgendaMente:
             "hora_publicacao": self.settings.mente_canal_hora_publicacao,
             "fuso": self.settings.mente_canal_fuso,
             "itens": self.plano(),
-            "pendencias": self.pendencias(ligada=ligada),
+            "pendencias": self.pendencias(ligada=ligada, suspensa=suspensa),
         }
 
 

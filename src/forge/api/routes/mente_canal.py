@@ -211,9 +211,10 @@ def _agenda_do_estado(request: Request, canal_id: str, estado, settings) -> dict
     from forge.api.routes.mente_canal_plano import agenda_do_canal, suspensa_da_agenda
 
     try:
-        pendencias = agenda_do_canal(request, canal_id).pendencias(ligada=estado.agenda_ligada)
-        return {"ligada": estado.agenda_ligada, "suspensa": suspensa_da_agenda(estado, settings),
-                "pendencias": pendencias}
+        suspensa = suspensa_da_agenda(estado, settings)
+        pendencias = agenda_do_canal(request, canal_id).pendencias(
+            ligada=estado.agenda_ligada, suspensa=suspensa)
+        return {"ligada": estado.agenda_ligada, "suspensa": suspensa, "pendencias": pendencias}
     except Exception:  # noqa: BLE001 — a Agenda nunca derruba o estado da Mente
         log.warning("mente_canal_agenda_estado_falhou", canal=canal_id, exc_info=True)
         return None

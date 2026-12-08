@@ -550,6 +550,31 @@ def test_ligar_sem_mente_404(client):
     assert r.status_code == 404
 
 
+def test_desligar_sem_mente_404(client):
+    assert client.put(BASE + "/agenda", json={"ligada": False}).status_code == 404
+
+
+def test_desligar_nao_depende_do_plano(client, services, monkeypatch):
+    from forge.repositories.mente_canal import MenteRepository
+    from forge.services.mente_canal_agenda import AgendaMente
+
+    _ativa(services)
+    _liberada(services, 0)
+    client.app.state.agenda_publicacao = _AgendaFalsa()
+    assert client.put(BASE + "/agenda", json={"ligada": True}).status_code == 200
+
+    def quebrado(self):
+        raise RuntimeError("plano quebrado")
+
+    monkeypatch.setattr(AgendaMente, "plano", quebrado)
+    r = client.put(BASE + "/agenda", json={"ligada": False})
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["ligada"] is False and corpo["itens"] == [] and corpo["pendencias"] == []
+    assert MenteRepository(services.commands.db).estado(CANAL).agenda_ligada is False
+    assert len(_eventos_da_mente(services, "agenda_desligada")) == 1
+
+
 def test_ligar_corpo_invalido_422(client, services):
     _ativa(services)
     assert client.put(BASE + "/agenda", json={"ligada": "sim"}).status_code == 422
@@ -587,6 +612,44 @@ def test_estado_traz_pendencias_da_agenda(client, services):
         etapa="concluida", titulo="x", video_id="v9", canal_id=CANAL,
         publicar_em=(_agora() + timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")))
     assert client.get(BASE).json()["agenda"]["pendencias"] == []
+
+
+def _pendencia_reconectar(services):
+    from forge.repositories.mente_canal_agenda import AgendaRepository
+
+    run_id = _liberada(services, 0)
+    quando = _agora()
+    AgendaRepository(services.commands.db).registrar_tentativa(
+        CANAL, run_id, titulo="Meu título", publicar_em=quando + timedelta(days=1), quando=quando,
+        codigo="reconectar", mensagem="Reconecte o canal.")
+    return run_id
+
+
+def test_suspensa_nao_promete_proxima_tentativa(client, services):
+    from forge.repositories.mente_canal import MenteRepository
+
+    _ativa(services)
+    run_id = _pendencia_reconectar(services)
+    client.app.state.agenda_publicacao = _AgendaFalsa()
+    client.put(BASE + "/agenda", json={"ligada": True})
+    MenteRepository(services.commands.db).pausar(CANAL, "pessoa")
+    for agenda in (client.get(BASE).json()["agenda"], client.get(BASE + "/agenda").json()):
+        assert agenda["suspensa"] == "pausada"
+        [p] = agenda["pendencias"]
+        assert p["run_id"] == run_id and p["codigo"] == "reconectar"
+        assert p["proxima_em"] is None
+
+
+def test_sem_agendador_agenda_suspensa(client, services):
+    _ativa(services)
+    _pendencia_reconectar(services)
+    client.app.state.agenda_publicacao = _AgendaFalsa()
+    client.put(BASE + "/agenda", json={"ligada": True})
+    client.app.state.services.settings.mente_canal_agendador = False
+    for agenda in (client.get(BASE).json()["agenda"], client.get(BASE + "/agenda").json()):
+        assert agenda["suspensa"] == "sem_agendador"
+        assert agenda["ligada"] is True
+        assert [p["proxima_em"] for p in agenda["pendencias"]] == [None]
 
 
 def test_estado_sem_mente_agenda_inativa(client):

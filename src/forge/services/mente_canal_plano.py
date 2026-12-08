@@ -1704,29 +1704,47 @@ class PlanoMente:
             if indice > len(embalagem.titulos):
                 raise RecusaRegra("titulo_invalido", f"A embalagem tem {len(embalagem.titulos)} títulos.")
             titulo = embalagem.titulos[indice - 1].texto
-            try:
-                self.executores.publicar(self._run_dir(e.run_id), titulo, e.publicar_em)
-            except OrdemDoShortRecusada as erro:
-                raise RecusaRegra("ordem_do_short", str(erro)) from None
-            except JaPublicado as erro:
-                raise RecusaRegra("ja_publicado", str(erro)) from None
-            except PublicacaoEmAndamento as erro:
-                raise RecusaRegra("publicacao_em_andamento", str(erro)) from None
-            except PublicacaoRecusada as erro:
-                raise RecusaRegra("publicacao_recusada", str(erro)) from None
-            except (YouTubeAuthError, CanalDesconhecido) as erro:
-                raise RecusaRegra("reconectar", str(erro)) from None
-            except YouTubeQuotaError as erro:
-                raise RecusaRegra("cota_youtube", str(erro)) from None
-            except YouTubeError as erro:
-                raise RecusaRegra("youtube_erro", str(erro)) from None
-            PlanoRepository(self.db).registrar_publicacao(
+            # A linha entra antes do envio: o `Publicador` sobe a thread do upload dentro de
+            # `publicar`, e uma linha gravada depois (banco travado) deixaria um vídeo já a
+            # caminho fora do limite semanal. Se a gravação falha, nada foi enviado.
+            repo = PlanoRepository(self.db)
+            anterior = repo.publicacao(e.run_id)
+            repo.registrar_publicacao(
                 self.canal, e.run_id, sessao_id=self.sessao_id, publicar_em=e.publicar_em,
                 titulo=titulo, quando=self.agora())
+            try:
+                self._enviar(e.run_id, titulo, e.publicar_em)
+            except Exception:
+                # Recusa síncrona: o envio não começou, então a linha sai (ou volta a ser a de antes).
+                try:
+                    repo.desfazer_publicacao(e.run_id, anterior)
+                except Exception as erro:  # noqa: BLE001 — linha a mais só deixa o limite mais estrito
+                    log.warning("mente_canal_publicacao_nao_desfeita", canal=self.canal, run_id=e.run_id,
+                                erro=str(erro))
+                raise
         log.info("mente_canal_publicacao_agendada", canal=self.canal, run_id=e.run_id,
                  publicar_em=e.publicar_em.isoformat())
         return {"run_id": e.run_id, "publicar_em": e.publicar_em.isoformat(), "titulo": titulo,
                 "estado": "enviando"}
+
+    def _enviar(self, run_id: str, titulo: str, publicar_em: datetime) -> None:
+        """Começa o envio; as recusas síncronas do executor viram `RecusaRegra`."""
+        try:
+            self.executores.publicar(self._run_dir(run_id), titulo, publicar_em)
+        except OrdemDoShortRecusada as erro:
+            raise RecusaRegra("ordem_do_short", str(erro)) from None
+        except JaPublicado as erro:
+            raise RecusaRegra("ja_publicado", str(erro)) from None
+        except PublicacaoEmAndamento as erro:
+            raise RecusaRegra("publicacao_em_andamento", str(erro)) from None
+        except PublicacaoRecusada as erro:
+            raise RecusaRegra("publicacao_recusada", str(erro)) from None
+        except (YouTubeAuthError, CanalDesconhecido) as erro:
+            raise RecusaRegra("reconectar", str(erro)) from None
+        except YouTubeQuotaError as erro:
+            raise RecusaRegra("cota_youtube", str(erro)) from None
+        except YouTubeError as erro:
+            raise RecusaRegra("youtube_erro", str(erro)) from None
 
     # --- calendário e cancelamento ---------------------------------------------
     def calendario(self) -> dict:

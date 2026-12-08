@@ -195,6 +195,23 @@ class PlanoRepository:
                 (run_id, canal, sessao_id, _instante(publicar_em), titulo, _instante(quando)),
             )
 
+    def publicacao(self, run_id: str) -> dict | None:
+        with self.db.connection() as conn:
+            row = conn.execute("SELECT * FROM mente_canal_publicacoes WHERE run_id=?", (run_id,)).fetchone()
+        return dict(row) if row is not None else None
+
+    def desfazer_publicacao(self, run_id: str, anterior: dict | None) -> None:
+        """Tira a linha de um envio que não começou; a `anterior` (de outra tentativa) volta como era."""
+        with self.db.transaction(immediate=True) as conn:
+            conn.execute("DELETE FROM mente_canal_publicacoes WHERE run_id=?", (run_id,))
+            if anterior is not None:
+                conn.execute(
+                    "INSERT INTO mente_canal_publicacoes (run_id, canal_id, sessao_id, publicar_em, titulo, "
+                    "criada_em) VALUES (?, ?, ?, ?, ?, ?)",
+                    (anterior["run_id"], anterior["canal_id"], anterior["sessao_id"], anterior["publicar_em"],
+                     anterior["titulo"], anterior["criada_em"]),
+                )
+
     def publicacoes(self, canal: str) -> list[dict]:
         with self.db.connection() as conn:
             rows = conn.execute(

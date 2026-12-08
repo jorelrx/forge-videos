@@ -510,6 +510,100 @@ def test_limite_de_publicacoes_por_semana_de_publicacao(db, settings, falsos):
     assert r["estado"] == "enviando"
 
 
+class _FalsosQueOlhamALinha(Falsos):
+    """`publicar` anota as linhas de `mente_canal_publicacoes` que vê no momento da chamada."""
+
+    def __init__(self, db, **kw) -> None:
+        super().__init__(**kw)
+        self.db = db
+        self.vistas: list[list[tuple[str, str]]] = []
+
+    def _publicar(self, run_dir, titulo, quando) -> None:
+        self.vistas.append([(x["run_id"], x["publicar_em"]) for x in PlanoRepository(self.db).publicacoes(C)])
+        super()._publicar(run_dir, titulo, quando)
+
+
+def test_linha_da_publicacao_e_gravada_antes_do_envio(db, settings):
+    settings = settings.model_copy(update={"mente_canal_max_publicacoes_semana": 1})
+    _estado_fluxo(db, "aprovado")
+    falsos = _FalsosQueOlhamALinha(db)
+    plano = _plano(db, settings, falsos)
+    run_id = _run_pronta(db, settings)
+    _agendar(plano, run_id, horas=30)
+    # O envio começou já contado no limite: uma linha que falhasse depois não deixaria o vídeo de fora.
+    assert [[rid for rid, _ in v] for v in falsos.vistas] == [[run_id]]
+    assert [x["run_id"] for x in PlanoRepository(db).publicacoes(C)] == [run_id]
+    assert plano.uso_semana()["publicacoes_7_dias"] == 1
+    with pytest.raises(RecusaRegra) as e:
+        _agendar(plano, _run_pronta(db, settings), horas=40)
+    assert e.value.codigo == "limite_semanal_publicacoes"
+
+
+def test_registro_que_falha_nao_envia(db, settings, falsos, monkeypatch):
+    import sqlite3
+
+    _estado_fluxo(db, "aprovado")
+
+    def trava(*a, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(PlanoRepository, "registrar_publicacao", trava)
+    with pytest.raises(sqlite3.OperationalError):
+        _agendar(_plano(db, settings, falsos), _run_pronta(db, settings))
+    assert falsos.publicacoes == []
+
+
+@pytest.mark.parametrize("erro", [YouTubeAuthError("x"), PublicacaoEmAndamento("x"), RuntimeError("thread")])
+def test_envio_recusado_na_hora_desfaz_a_linha(db, settings, erro):
+    _estado_fluxo(db, "aprovado")
+    falsos = _FalsosQueOlhamALinha(db, erro_publicar=erro)
+    plano = _plano(db, settings, falsos)
+    run_id = _run_pronta(db, settings)
+    with pytest.raises((RecusaRegra, RuntimeError)):
+        _agendar(plano, run_id, horas=30)
+    assert [[rid for rid, _ in v] for v in falsos.vistas] == [[run_id]]
+    assert PlanoRepository(db).publicacoes(C) == []
+    assert plano.uso_semana()["publicacoes_7_dias"] == 0
+
+
+def test_envio_recusado_na_hora_devolve_a_linha_anterior(db, settings):
+    """Linha de uma tentativa anterior (talvez com envio ainda correndo) volta como estava."""
+    _estado_fluxo(db, "aprovado")
+    falsos = _FalsosQueOlhamALinha(db, erro_publicar=PublicacaoEmAndamento("x"))
+    plano = _plano(db, settings, falsos)
+    run_id = _run_pronta(db, settings)
+    antes = AGORA + timedelta(hours=20)
+    PlanoRepository(db).registrar_publicacao(
+        C, run_id, sessao_id=None, publicar_em=antes, titulo="Antiga", quando=AGORA - timedelta(hours=1))
+    linha_antes = PlanoRepository(db).publicacoes(C)
+    with pytest.raises(RecusaRegra) as e:
+        _agendar(plano, run_id, horas=30)
+    assert e.value.codigo == "publicacao_em_andamento"
+    assert PlanoRepository(db).publicacoes(C) == linha_antes
+
+
+def test_falha_ao_desfazer_a_linha_loga_e_mantem_a_recusa(db, settings, monkeypatch):
+    import sqlite3
+
+    from structlog.testing import capture_logs
+
+    _estado_fluxo(db, "aprovado")
+    falsos = _FalsosQueOlhamALinha(db, erro_publicar=YouTubeQuotaError("x"))
+    plano = _plano(db, settings, falsos)
+    run_id = _run_pronta(db, settings)
+
+    def trava(*a, **kw):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(PlanoRepository, "desfazer_publicacao", trava, raising=False)
+    with capture_logs() as logs, pytest.raises(RecusaRegra) as e:
+        _agendar(plano, run_id, horas=30)
+    assert e.value.codigo == "cota_youtube"
+    assert any(x["event"] == "mente_canal_publicacao_nao_desfeita" and x["run_id"] == run_id for x in logs)
+    # A linha que sobra só deixa o limite mais estrito.
+    assert [x["run_id"] for x in PlanoRepository(db).publicacoes(C)] == [run_id]
+
+
 def test_sincronizar_e_idempotente(db, settings, falsos):
     _run_pronta(db, settings, status="failed")
     _run_pronta(db, settings)  # completed, experimental

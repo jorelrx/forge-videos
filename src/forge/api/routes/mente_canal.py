@@ -174,6 +174,7 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "video_recente": None,
         "fila": repo.fila(canal_id),
         "agentes": agentes,
+        "agenda": {"ligada": False, "suspensa": "inativa", "pendencias": []},
     }
     from forge.repositories.mente_canal_plano import PlanoRepository
     from forge.services.mente_canal_plano import PlanoMente
@@ -187,6 +188,7 @@ def _corpo(request: Request, canal_id: str) -> dict:
         log.warning("mente_canal_video_recente_falhou", canal=canal_id, exc_info=True)
     if estado is None:
         return base
+    base["agenda"] = _agenda_do_estado(request, canal_id, estado, settings)
     fuso = ZoneInfo(settings.mente_canal_fuso)
     # O próximo ciclo é a rodada agendada mais próxima entre os agentes.
     proximos = [datetime.fromisoformat(a["proximo"]) for a in agentes if a["proximo"]]
@@ -202,6 +204,19 @@ def _corpo(request: Request, canal_id: str) -> dict:
         "ultimo_relatorio": repo.ultimo_relatorio(canal_id),
         "conexao_dono": _conexao_dono(db, settings, estado.dono, canal_id),
     }
+
+
+def _agenda_do_estado(request: Request, canal_id: str, estado, settings) -> dict | None:
+    """Interruptor, suspensão e pendências da Agenda (sem o plano: a página relê a cada 5 s)."""
+    from forge.api.routes.mente_canal_plano import agenda_do_canal, suspensa_da_agenda
+
+    try:
+        pendencias = agenda_do_canal(request, canal_id).pendencias(ligada=estado.agenda_ligada)
+        return {"ligada": estado.agenda_ligada, "suspensa": suspensa_da_agenda(estado, settings),
+                "pendencias": pendencias}
+    except Exception:  # noqa: BLE001 — a Agenda nunca derruba o estado da Mente
+        log.warning("mente_canal_agenda_estado_falhou", canal=canal_id, exc_info=True)
+        return None
 
 
 def _conexao_dono(db, settings, dono: str | None, canal_id: str) -> str | None:

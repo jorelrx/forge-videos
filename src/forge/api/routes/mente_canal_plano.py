@@ -18,7 +18,9 @@ from forge.domain.mente_canal_plano import DecisaoInvalida
 from forge.infrastructure.logging import get_logger
 from forge.domain.mente_canal_indicacoes import EstadoIndicacao
 from forge.repositories.mente_canal_indicacoes import IndicacaoNaoAberta, IndicacoesRepository
+from forge.repositories.mente_canal_agenda import AgendaRepository
 from forge.repositories.mente_canal_plano import PlanoRepository
+from forge.services.mente_canal_agenda import AgendaMente
 from forge.services.mente_canal_indicacoes import indicacoes_para_tela
 from forge.services.mente_canal_plano import PlanoMente, executores_reais
 from forge.services.publicacao import CanalDesconhecido
@@ -65,6 +67,66 @@ def plano_do_canal(request: Request, canal_id: str, conta: str) -> PlanoMente:
     return PlanoMente(
         db, settings, canal_id, dono=dono, executores=executores,
         workflow_version=services.workflow_version, git_commit=services.git_commit)
+
+
+def agenda_do_canal(request: Request, canal_id: str) -> AgendaMente:
+    """A Agenda do canal com a credencial do dono da Mente (`KeyError` sem Mente: 404)."""
+    services = request.app.state.services
+    db = services.commands.db
+    settings = _settings(request)
+    estado = _repo(request).estado(canal_id)
+    if estado is None:
+        raise KeyError(canal_id)
+    publicador = services.publicador or getattr(request.app.state, "publicador_padrao", None)
+    executores = getattr(request.app.state, "executores_mente", None)         or executores_reais(db, settings, canal_id, estado.dono, publicador=publicador)
+    return AgendaMente(db, settings, canal_id, dono=estado.dono, executores=executores,
+                       publicador=publicador)
+
+
+def suspensa_da_agenda(estado, settings) -> str | None:
+    """Por que a Agenda não anda, sem mexer no interruptor (`None`: anda)."""
+    if estado is None or not estado.ativa:
+        return "inativa"
+    if estado.pausada:
+        return "pausada"
+    if not settings.mente_canal_agendador:
+        return "sem_agendador"
+    return None
+
+
+class LigarAgenda(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ligada: bool
+
+
+def _visao_da_agenda(request: Request, canal_id: str) -> dict:
+    estado = _repo(request).estado(canal_id)
+    if estado is None:
+        return {"ligada": False, "suspensa": "inativa", "hora_publicacao": _settings(request).mente_canal_hora_publicacao,
+                "fuso": _settings(request).mente_canal_fuso, "itens": [], "pendencias": []}
+    agenda = agenda_do_canal(request, canal_id)
+    return agenda.visao(ligada=estado.agenda_ligada, suspensa=suspensa_da_agenda(estado, _settings(request)))
+
+
+@mente_canal_plano_router.get("/agenda")
+def ler_agenda(request: Request, canal_id: str) -> dict:
+    exigir_canal(request, canal_id)
+    return _visao_da_agenda(request, canal_id)
+
+
+@mente_canal_plano_router.put("/agenda")
+def ligar_agenda(request: Request, canal_id: str, corpo: LigarAgenda) -> dict:
+    exigir_canal(request, canal_id)
+    conta = conta_atual(request)
+    agenda = agenda_do_canal(request, canal_id)  # KeyError sem Mente: 404
+    previa = [i["run_id"] for i in agenda.plano() if i["publicar_em"]]
+    AgendaRepository(request.app.state.services.commands.db).ligar(
+        canal_id, corpo.ligada, conta, previa=previa)
+    if corpo.ligada:
+        thread = getattr(request.app.state, "agenda_publicacao", None)
+        if thread is not None:
+            thread.acordar()
+    return _visao_da_agenda(request, canal_id)
 
 
 @mente_canal_plano_router.get("/decisoes")

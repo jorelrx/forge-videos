@@ -459,3 +459,135 @@ def test_lista_diz_quando_a_reprovada_e_do_mesmo_assunto(client, services):
     itens = _por_id(client.get(BASE + "/indicacoes"))
     assert itens[mesmo]["novidade"]["mesmo_assunto"] is True
     assert itens[novo]["novidade"]["mesmo_assunto"] is False
+
+
+# --- Agenda de publicação ------------------------------------------------------------------
+
+
+class _AgendaFalsa:
+    def __init__(self) -> None:
+        self.acordou = 0
+
+    def acordar(self) -> None:
+        self.acordou += 1
+
+
+def _ativa(services, *, pausada=False):
+    from forge.repositories.mente_canal import MenteRepository
+
+    repo = MenteRepository(services.commands.db)
+    repo.ativar(CANAL, "pessoa")
+    if pausada:
+        repo.pausar(CANAL, "pessoa")
+
+
+def _liberada(services, minutos):
+    """Run da Mente concluída, com embalagem e fluxo aprovado: candidata da Agenda."""
+    import json
+
+    from forge.domain.fluxo_geracao import versao_fluxo
+
+    run_id = _run(services, snapshot={MARCA_MENTE: {"sessao_id": "s1"}})
+    video = services.settings.studio_runs_dir / run_id / "video"
+    video.mkdir(parents=True)
+    (video / "embalagem.json").write_text(json.dumps({
+        "titulos": [{"texto": f"Título {run_id[-4:]}", "angulo": "pergunta"}],
+        "thumbnail": {"texto": "x", "prompt": "y"}, "descricao": "d", "tags": ["a"],
+        "comentario_fixado": "?",
+    }), encoding="utf-8")
+    with services.commands.db.transaction(immediate=True) as conn:
+        conn.execute("UPDATE runs SET created_at=? WHERE id=?",
+                     ((_agora() - timedelta(days=1) + timedelta(minutes=minutos)).isoformat(), run_id))
+        conn.execute(
+            "INSERT OR REPLACE INTO mente_canal_fluxo_versoes (canal_id, fluxo_id, versao, estado, origem, "
+            "criada_em) VALUES (?, 'padrao', ?, 'aprovado', 'embutido', 'x')", (CANAL, versao_fluxo(None)))
+    return run_id
+
+
+def _eventos_da_mente(services, acao):
+    with services.commands.db.connection() as conn:
+        return conn.execute("SELECT * FROM mente_canal_eventos WHERE acao=?", (acao,)).fetchall()
+
+
+def test_agenda_previa_antes_de_ligar(client, services):
+    _ativa(services)
+    ids = [_liberada(services, 0), _liberada(services, 1)]
+    r = client.get(BASE + "/agenda")
+    assert r.status_code == 200, r.text
+    corpo = r.json()
+    assert corpo["ligada"] is False
+    assert [i["run_id"] for i in corpo["itens"]] == ids
+    dias = []
+    for item in corpo["itens"]:
+        local = datetime.fromisoformat(item["publicar_em"]).astimezone(
+            __import__("zoneinfo").ZoneInfo(services.settings.mente_canal_fuso))
+        assert local.hour == 18
+        dias.append(local.date())
+    assert dias[1] - dias[0] == timedelta(days=1)
+    for run_id in ids:  # nada publicado
+        assert not (services.settings.studio_runs_dir / run_id / "video" / "publicacao.json").exists()
+
+
+def test_ligar_grava_evento_e_acorda(client, services):
+    _ativa(services)
+    ids = [_liberada(services, 0), _liberada(services, 1)]
+    falsa = _AgendaFalsa()
+    client.app.state.agenda_publicacao = falsa
+    r = client.put(BASE + "/agenda", json={"ligada": True})
+    assert r.status_code == 200, r.text
+    assert r.json()["ligada"] is True
+    assert falsa.acordou == 1
+    [evento] = _eventos_da_mente(services, "agenda_ligada")
+    assert evento["conta_id"] == "pessoa"
+    import json
+    assert json.loads(evento["detalhe"]) == {"previa": ids}
+    for run_id in ids:
+        assert not (services.settings.studio_runs_dir / run_id / "video" / "publicacao.json").exists()
+
+
+def test_ligar_sem_mente_404(client):
+    r = client.put(BASE + "/agenda", json={"ligada": True})
+    assert r.status_code == 404
+
+
+def test_ligar_corpo_invalido_422(client, services):
+    _ativa(services)
+    assert client.put(BASE + "/agenda", json={"ligada": "sim"}).status_code == 422
+    assert client.put(BASE + "/agenda", json={"ligada": True, "extra": 1}).status_code == 422
+
+
+def test_agenda_pausada_mostra_suspensa(client, services):
+    _ativa(services, pausada=True)
+    client.app.state.agenda_publicacao = _AgendaFalsa()
+    assert client.put(BASE + "/agenda", json={"ligada": True}).status_code == 200
+    corpo = client.get(BASE + "/agenda").json()
+    assert corpo["suspensa"] == "pausada"
+    assert corpo["ligada"] is True
+
+
+def test_estado_traz_pendencias_da_agenda(client, services):
+    from forge.repositories.mente_canal_agenda import AgendaRepository
+
+    _ativa(services)
+    run_id = _liberada(services, 0)
+    quando = _agora()
+    AgendaRepository(services.commands.db).registrar_tentativa(
+        CANAL, run_id, titulo="Meu título", publicar_em=quando + timedelta(days=1), quando=quando,
+        codigo="reconectar", mensagem="Reconecte o canal.")
+    client.app.state.agenda_publicacao = _AgendaFalsa()
+    client.put(BASE + "/agenda", json={"ligada": True})
+    agenda = client.get(BASE).json()["agenda"]
+    assert agenda["ligada"] is True
+    [p] = agenda["pendencias"]
+    assert p["run_id"] == run_id and p["titulo"] == "Meu título"
+    assert p["codigo"] == "reconectar" and p["mensagem"] == "Reconecte o canal."
+    assert p["proxima_em"]
+    # Publicada à mão: a run deixa de ser candidata e a pendência some.
+    gravar_modelo(services.settings.studio_runs_dir / run_id / "video" / "publicacao.json", EstadoPublicacao(
+        etapa="concluida", titulo="x", video_id="v9", canal_id=CANAL,
+        publicar_em=(_agora() + timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%SZ")))
+    assert client.get(BASE).json()["agenda"]["pendencias"] == []
+
+
+def test_estado_sem_mente_agenda_inativa(client):
+    assert client.get(BASE).json()["agenda"] == {"ligada": False, "suspensa": "inativa", "pendencias": []}

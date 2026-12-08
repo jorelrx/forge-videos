@@ -28,7 +28,8 @@ export interface PendenciaAgenda {
 export interface VisaoAgenda {
   ligada: boolean;
   suspensa: Suspensa | null;
-  hora_publicacao: string;
+  /** Hora local (0–23) das publicações dos longos. */
+  hora_publicacao: number;
   fuso: string;
   itens: ItemAgenda[];
   pendencias: PendenciaAgenda[];
@@ -47,11 +48,25 @@ export const TEXTO_SUSPENSA: Record<Suspensa, string> = {
   sem_agendador: "O agendador da API está desligado; nada é agendado.",
 };
 
-export function textoPendencia(p: PendenciaAgenda): string {
+/** Motivo curto da suspensão, para caber num botão. */
+export const MOTIVO_SUSPENSA: Record<Suspensa, string> = {
+  pausada: "Mente pausada",
+  inativa: "Mente inativa",
+  sem_agendador: "agendador da API desligado",
+};
+
+export function rotuloLigar(n: number, suspensa: string | null | undefined): string {
+  if (suspensa) return `Ligar (suspensa: ${MOTIVO_SUSPENSA[suspensa as Suspensa] ?? suspensa})`;
+  return `Ligar e agendar ${n} ${n === 1 ? "vídeo" : "vídeos"}`;
+}
+
+/** Com a Agenda suspensa nada promete nova tentativa: ela não tenta enquanto estiver assim. */
+export function textoPendencia(p: PendenciaAgenda, suspensa?: string | null): string {
   const m = p.mensagem ?? "";
   switch (p.codigo) {
     case "reconectar": return "Reconecte o canal ao YouTube: a Agenda não conseguiu enviar este vídeo.";
-    case "cota_youtube": return "Cota do YouTube esgotada; a Agenda tenta de novo depois.";
+    case "cota_youtube": return suspensa ? "Cota do YouTube esgotada; a Agenda está suspensa."
+      : "Cota do YouTube esgotada; a Agenda tenta de novo depois.";
     case "titulo_invalido":
     case "publicacao_recusada": return `O YouTube ou o forge recusaram o envio: ${m}. Publique pela aba Publicação.`;
     case "ordem_do_short": return `O Short ainda não pode subir: ${m}`;

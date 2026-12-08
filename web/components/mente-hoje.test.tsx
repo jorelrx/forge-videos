@@ -83,6 +83,18 @@ describe("Hoje: Precisa de você", () => {
     expect(within(bloco).getByText(/próxima tentativa \d{2}:\d{2}/)).not.toBeNull();
   });
 
+  it("Agenda suspensa não promete nova tentativa", async () => {
+    instalar();
+    montar({ ...ATIVA, pausada: true, agenda: { ligada: true, suspensa: "pausada", pendencias: [
+      { run_id: "run-9", titulo: "Sem cota", codigo: "cota_youtube", mensagem: "x", proxima_em: "2026-12-10T21:30:00+00:00" },
+    ] } });
+    const secao = await screen.findByRole("region", { name: "Precisa de você" });
+    const bloco = within(secao).getByRole("region", { name: "Agenda de publicação" });
+    expect(within(bloco).getByText(/Cota do YouTube esgotada/)).not.toBeNull();
+    expect(within(bloco).queryByText(/tenta de novo/)).toBeNull();
+    expect(within(bloco).queryByText(/próxima tentativa/)).toBeNull();
+  });
+
   it("sem pendências e sem decisões não há Precisa de você", async () => {
     instalar();
     montar({ ...ATIVA, agenda: { ligada: true, suspensa: null, pendencias: [] } });

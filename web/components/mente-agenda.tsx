@@ -4,7 +4,7 @@ import Link from "next/link";
 import React, { useCallback, useEffect, useState } from "react";
 import { formatarDataHora, mensagemDeErro } from "../lib/mente";
 import {
-  fontesAgenda, TEXTO_SUSPENSA, textoItem, textoPendencia, type Suspensa, type VisaoAgenda,
+  fontesAgenda, rotuloLigar, TEXTO_SUSPENSA, textoItem, textoPendencia, type Suspensa, type VisaoAgenda,
 } from "../lib/mente-agenda";
 import { mensagemPlano, urlRunPlano } from "../lib/mente-plano";
 
@@ -36,6 +36,8 @@ export function MenteAgenda({ canal, fontes = fontesAgenda }: { canal: string; f
     try {
       setDados(normalizar(await fontes.ligar(canal, ligada)));
       setPrevia(false);
+      // Ligada, a thread da Agenda já foi acordada: uma releitura mostra o que ela fez.
+      if (ligada) void carregar();
     } catch (e) {
       setErro(mensagemPlano(e, "Não foi possível mudar a Agenda"));
     } finally {
@@ -57,7 +59,7 @@ export function MenteAgenda({ canal, fontes = fontesAgenda }: { canal: string; f
       <h2>Agenda de publicação</h2>
       <span className="badge" data-estado={dados.ligada ? "ligada" : "desligada"}>{dados.ligada ? "Ligada" : "Desligada"}</span>
     </div>
-    <p><small>Publica sozinha os vídeos prontos da Mente, às {dados.hora_publicacao} ({dados.fuso}). Só muda quando você clica.</small></p>
+    <p><small>Publica sozinha os vídeos prontos da Mente, às {dados.hora_publicacao}h ({dados.fuso}). Só muda quando você clica.</small></p>
     {suspensa && <p role="status"><small>{suspensa}</small></p>}
 
     {dados.ligada ? <>
@@ -74,11 +76,13 @@ export function MenteAgenda({ canal, fontes = fontesAgenda }: { canal: string; f
       </li>)}</ul> : <p className="empty-state">Nada liberado para agendar agora.</p>}
       <div className="mente-exp-acoes">
         <button type="button" className="btn btn-primary btn-sm" disabled={ocupado} onClick={() => void mudar(true)}>
-          {`Ligar e agendar ${comData.length} ${comData.length === 1 ? "vídeo" : "vídeos"}`}</button>
+          {rotuloLigar(comData.length, dados.suspensa)}</button>
         <button type="button" className="btn btn-sm" disabled={ocupado} onClick={() => setPrevia(false)}>Voltar</button>
       </div>
     </div> : <div className="mente-exp-acoes">
-      <button type="button" className="btn btn-sm" disabled={ocupado} onClick={() => { setPrevia(true); setErro(""); }}>Ligar a Agenda</button>
+      {/* A confirmação relê a prévia: com a aba aberta há horas, N e as datas mudam. */}
+      <button type="button" className="btn btn-sm" disabled={ocupado}
+        onClick={() => { void carregar(); setPrevia(true); setErro(""); }}>Ligar a Agenda</button>
     </div>}
     {erro && <div className="insight-alert" role="alert">{erro}</div>}
 
@@ -86,8 +90,8 @@ export function MenteAgenda({ canal, fontes = fontesAgenda }: { canal: string; f
       <h3>Precisam de você</h3>
       <ul className="mente-dec-lista" aria-label="Pendências da Agenda">{dados.pendencias.map((p) => <li key={p.run_id} className="mente-dec-item">
         <Link className="mente-link" href={urlRunPlano(canal, p.run_id)}>{p.titulo ?? SEM_TITULO}</Link>
-        <p>{textoPendencia(p)}</p>
-        {p.proxima_em && <small>Próxima tentativa {formatarDataHora(p.proxima_em)}</small>}
+        <p>{textoPendencia(p, dados.suspensa)}</p>
+        {!dados.suspensa && p.proxima_em && <small>Próxima tentativa {formatarDataHora(p.proxima_em)}</small>}
       </li>)}</ul>
     </>}
   </section>;

@@ -79,6 +79,8 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
   const falha = !erroConexao && ultimaSessao && !andamento ? ROTULO_FALHA[ultimaSessao.estado] : undefined;
   const pendentes = estado.decisoes_pendentes ?? 0;
   const pendenciasAgenda = estado.agenda?.pendencias ?? [];
+  // Suspensa (pausada, inativa, sem agendador), a Agenda não tenta: nada de "próxima tentativa".
+  const agendaSuspensa = estado.agenda?.suspensa ?? null;
   const relatorio = estado.ultimo_relatorio;
   const achados = relatorio?.relatorio.achados ?? [];
   const recomendacoes = relatorio?.relatorio.recomendacoes ?? [];
@@ -169,8 +171,8 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
       {pendenciasAgenda.length > 0 && <section className="mente-aviso" aria-label="Agenda de publicação">
         <ul className="mente-dec-lista">{pendenciasAgenda.map((p) => <li key={p.run_id} className="mente-dec-item">
           <Link className="mente-link" href={urlRunPlano(canal, p.run_id)}>{p.titulo ?? "Vídeo sem título"}</Link>
-          <p>{textoPendencia(p)}</p>
-          {p.proxima_em && <small>próxima tentativa {new Date(p.proxima_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</small>}
+          <p>{textoPendencia(p, agendaSuspensa)}</p>
+          {!agendaSuspensa && p.proxima_em && <small>próxima tentativa {new Date(p.proxima_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</small>}
         </li>)}</ul>
       </section>}
       {erroDecisoes && cartoes.length === 0 && <p>

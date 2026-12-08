@@ -25,7 +25,7 @@ function resposta(corpo: unknown, status = 200) {
   return new Response(JSON.stringify(corpo), { status, headers: { "Content-Type": "application/json" } });
 }
 
-const VISAO = { ligada: false, suspensa: null, hora_publicacao: "18:00", fuso: "America/Sao_Paulo", itens: [], pendencias: [] };
+const VISAO = { ligada: false, suspensa: null, hora_publicacao: 18, fuso: "America/Sao_Paulo", itens: [], pendencias: [] };
 
 type Tratador = (url: URL, init?: RequestInit) => unknown;
 function instalar(cenario: Record<string, Tratador>) {

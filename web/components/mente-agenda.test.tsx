@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MenteAgenda } from "./mente-agenda";
 import type { VisaoAgenda } from "../lib/mente-agenda";
@@ -11,15 +11,19 @@ vi.mock("next/link", () => ({
 afterEach(() => cleanup());
 
 const visao = (extra: Partial<VisaoAgenda> = {}): VisaoAgenda => ({
-  ligada: false, suspensa: null, hora_publicacao: "18:00", fuso: "America/Sao_Paulo", itens: [], pendencias: [], ...extra,
+  ligada: false, suspensa: null, hora_publicacao: 18, fuso: "America/Sao_Paulo", itens: [], pendencias: [], ...extra,
 });
 const item = (n: number, extra: object = {}) => ({
   run_id: `run-${n}`, titulo: `Vídeo ${n}`, formato: "longo", publicar_em: `2026-12-1${n}T21:00:00+00:00`, motivo: null, espera_ate: null, pendencia: null, ...extra,
 });
-const fontes = (v: VisaoAgenda) => ({
-  ler: vi.fn(async () => v),
-  ligar: vi.fn(async (_c: string, ligada: boolean) => ({ ...v, ligada })),
-});
+/** O servidor guarda o interruptor: uma releitura depois de ligar devolve o valor novo. */
+const fontes = (v: VisaoAgenda) => {
+  let atual = v;
+  return {
+    ler: vi.fn(async () => atual),
+    ligar: vi.fn(async (_c: string, ligada: boolean) => (atual = { ...atual, ligada })),
+  };
+};
 
 describe("MenteAgenda", () => {
   it("ligar mostra a prévia e só grava na confirmação", async () => {
@@ -74,6 +78,38 @@ describe("MenteAgenda", () => {
     const lista = await screen.findByRole("list", { name: "Pendências da Agenda" });
     expect(within(lista).getByRole("link", { name: "Preso" }).getAttribute("href")).toContain("run=run-7");
     expect(within(lista).getByText("O envio parou no meio; retome-o na aba Publicação.")).not.toBeNull();
+  });
+
+  it("abrir a confirmação relê a prévia, e ligar relê uma vez", async () => {
+    const f = fontes(visao({ itens: [item(1)] }));
+    f.ler.mockResolvedValueOnce(visao({ itens: [item(1)] }))
+      .mockResolvedValueOnce(visao({ itens: [item(1), item(2)] }));
+    render(<MenteAgenda canal="UC1" fontes={f}/>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Ligar a Agenda" }));
+    expect(f.ler).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("button", { name: "Ligar e agendar 2 vídeos" })).not.toBeNull();
+    await user.click(screen.getByRole("button", { name: "Ligar e agendar 2 vídeos" }));
+    await screen.findByRole("button", { name: "Desligar a Agenda" });
+    await waitFor(() => expect(f.ler).toHaveBeenCalledTimes(3));
+  });
+
+  it("suspensa, o botão de ligar diz por quê e a pendência não promete tentativa", async () => {
+    const f = fontes(visao({ suspensa: "pausada", itens: [item(1)], pendencias: [
+      { run_id: "run-7", titulo: "Sem cota", codigo: "cota_youtube", mensagem: "", proxima_em: "2026-12-10T21:30:00+00:00" },
+    ] }));
+    render(<MenteAgenda canal="UC1" fontes={f}/>);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Ligar a Agenda" }));
+    expect(await screen.findByRole("button", { name: "Ligar (suspensa: Mente pausada)" })).not.toBeNull();
+    const lista = screen.getByRole("list", { name: "Pendências da Agenda" });
+    expect(within(lista).queryByText(/tenta de novo/)).toBeNull();
+    expect(within(lista).queryByText(/Próxima tentativa/)).toBeNull();
+  });
+
+  it("mostra a hora de publicação com h", async () => {
+    render(<MenteAgenda canal="UC1" fontes={fontes(visao())}/>);
+    expect(await screen.findByText(/às 18h \(America\/Sao_Paulo\)/)).not.toBeNull();
   });
 
   it("erro ao ligar mostra alerta e mantém desligada", async () => {

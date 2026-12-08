@@ -3,13 +3,15 @@ from __future__ import annotations
 
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
 from forge.domain.mente_canal_plano import EstadoDecisao, cabe_no_limite_semanal
 
 HORIZONTE_DIAS = 60
+# Distância mínima entre Shorts da mesma origem (e do longo), a mesma de `sugerir_data`.
+ESPACAMENTO_SHORTS = timedelta(days=2)
 
 # Falhas que só o criador resolve: vão para "Precisa de você". As demais esperam em silêncio ou se repetem.
 CODIGOS_DO_CRIADOR: frozenset[str] = frozenset({
@@ -32,6 +34,8 @@ class CandidatoAgenda:
     titulo: str
     derivado: bool = False
     sugestao: datetime | None = None
+    # Longo de origem do Short derivado: irmãos planejados na mesma passada ficam espaçados.
+    origem_run_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -81,9 +85,12 @@ def planejar_agenda(
             itens.append(sem_vaga(c))
             continue
         ocupados.add(escolhida[0])
-        usadas.append(escolhida[1])
+        usadas.append(escolhida[1].astimezone(UTC))
         itens.append(ItemAgenda(c.run_id, c.formato, c.titulo, escolhida[1]))
 
+    # Última data planejada por origem: a sugestão de cada Short só conhece os irmãos já
+    # publicados, então os liberados juntos sairiam todos na mesma hora.
+    irmaos: dict[str, datetime] = {}
     for c in shorts:
         if not c.derivado:
             itens.append(ItemAgenda(c.run_id, c.formato, c.titulo, None, "short_sem_origem"))
@@ -91,7 +98,10 @@ def planejar_agenda(
         if c.sugestao is None:
             itens.append(ItemAgenda(c.run_id, c.formato, c.titulo, None, "video_do_longo"))
             continue
-        inicio = max(c.sugestao, cedo).astimezone(fuso)
+        inicio = max(c.sugestao, cedo)
+        if c.origem_run_id is not None and c.origem_run_id in irmaos:
+            inicio = max(inicio, irmaos[c.origem_run_id] + ESPACAMENTO_SHORTS)
+        inicio = inicio.astimezone(fuso)
         escolhida = None
         for i in range(HORIZONTE_DIAS + 1):
             quando = datetime.combine(inicio.date() + timedelta(days=i), inicio.timetz().replace(tzinfo=None),
@@ -102,7 +112,9 @@ def planejar_agenda(
         if escolhida is None:
             itens.append(sem_vaga(c))
             continue
-        usadas.append(escolhida)
+        usadas.append(escolhida.astimezone(UTC))
+        if c.origem_run_id is not None:
+            irmaos[c.origem_run_id] = max(escolhida, irmaos.get(c.origem_run_id, escolhida))
         itens.append(ItemAgenda(c.run_id, c.formato, c.titulo, escolhida))
     return itens
 

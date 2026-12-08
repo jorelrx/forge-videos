@@ -119,13 +119,13 @@ class AgendaMente:
         if embalagem is None:
             return None  # `agendar_publicacao` a recusaria
         titulo = embalagem.titulos[0].texto if embalagem.titulos else run["tema"]
-        derivado, sugestao = False, None
+        derivado, sugestao, origem_run_id = False, None, None
         if formato != "longo":
             run_dir = self.raiz / run_id
             try:
                 origem = ler_origem(run_dir)
                 if origem is not None:
-                    derivado = True
+                    derivado, origem_run_id = True, origem.origem_run_id
                     longo = resolver_longo(run_dir, self.raiz)
                     if longo is not None:
                         irmaos = irmaos_publicados(ShortsRepository(self.db), run_dir, origem.origem_run_id)
@@ -135,15 +135,17 @@ class AgendaMente:
                 return None
         criada_em = _instante(run.get("criada_em")) or self.agora()
         return CandidatoAgenda(run_id=run_id, formato=formato, criada_em=criada_em, titulo=titulo,
-                               derivado=derivado, sugestao=sugestao)
+                               derivado=derivado, sugestao=sugestao, origem_run_id=origem_run_id)
 
     def candidatos(self) -> list[CandidatoAgenda]:
         return [c for run in self.mente._runs_do_canal() if (c := self._candidato(run)) is not None]
 
     def _dias_com_longo(self, runs: list[dict], exceto: set[str]) -> set[date]:
-        """Dias locais com longo agendado: o critério de `calendario().agendados` mais as linhas
-        de `mente_canal_publicacoes` (gravadas antes de o envio escrever o arquivo)."""
-        agora = self.agora()
+        """Dias locais com longo agendado, de hoje em diante: o critério de `calendario().agendados`
+        mais as linhas de `mente_canal_publicacoes` (gravadas antes do envio).
+
+        Compara pelo dia local, não pelo instante: um longo que saiu hoje cedo ainda ocupa hoje."""
+        hoje = self.agora().astimezone(self.fuso).date()
         longos: set[str] = set()
         dias: set[date] = set()
         for run in runs:
@@ -158,7 +160,7 @@ class AgendaMente:
             if not legivel or estado is None or not estado.publicar_em or _nada_subiu(estado):
                 continue
             quando = _instante(estado.publicar_em)
-            if quando is not None and quando > agora:
+            if quando is not None and quando.astimezone(self.fuso).date() >= hoje:
                 dias.add(quando.astimezone(self.fuso).date())
         for run_id, quando in self.mente.publicacoes_de_pe(exceto):
             if run_id in longos:

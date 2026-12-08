@@ -1,7 +1,7 @@
 """Plano e execução da Mente: fila de decisões, limites semanais e entradas das ferramentas."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, model_validator
@@ -45,6 +45,10 @@ def cabe_no_limite_semanal(datas: list[datetime], nova: datetime, limite: int) -
     """Nenhuma janela de 7 dias que contém `nova` pode passar de `limite` datas, contando-a."""
     if limite <= 0:
         return False
+    # Em instantes UTC: com o mesmo `ZoneInfo` dos dois lados, Python compara e subtrai pelo
+    # relógio de parede, e a janela erraria uma hora na troca de horário.
+    nova = nova.astimezone(UTC)
+    datas = [d.astimezone(UTC) for d in datas]
     inicios = [nova] + [d for d in datas if nova - SEMANA < d <= nova]
     for inicio in inicios:
         fim = inicio + SEMANA

@@ -170,6 +170,17 @@ def test_dia_do_longo_do_criador_e_ocupado(db, settings):
     assert falsos.publicacoes[0][2] == AMANHA_18 + timedelta(days=1)
 
 
+def test_longo_publicado_mais_cedo_hoje_ocupa_o_dia(db, settings):
+    _estado_fluxo(db, "aprovado")
+    do_criador = _run_pronta(db, settings, marca=False)  # sem linha em mente_canal_publicacoes
+    _gravar(_dir(settings, do_criador), EstadoPublicacao(
+        etapa="concluida", titulo="t", video_id="v1", publicar_em=_z(datetime(2026, 11, 27, 4, tzinfo=SP))))
+    _liberadas(db, settings, 1)
+    # 05:00 local: com 12 h de antecedência, hoje às 18 h ainda caberia.
+    agenda = _agenda(db, settings, FalsosAgenda(), relogio=Relogio(datetime(2026, 11, 27, 5, tzinfo=SP)))
+    assert _quando(agenda.plano()[0]["publicar_em"]) == AMANHA_18
+
+
 def test_reconectar_tenta_cada_run_uma_vez_e_espera(db, settings):
     falsos, relogio = FalsosAgenda(erro_publicar=YouTubeAuthError("sem acesso")), Relogio()
     _estado_fluxo(db, "aprovado")
@@ -404,6 +415,23 @@ def test_short_espera_o_longo_e_usa_a_sugestao(db, settings):
     assert item["run_id"] == short and _quando(item["publicar_em"]) == esperado
     r = agenda.passo()
     assert r["run_id"] == short and _quando(r["publicar_em"]) == esperado and r["codigo"] is None
+
+
+def test_shorts_irmaos_liberados_juntos_ficam_dois_dias_separados(db, settings):
+    _estado_fluxo(db, "aprovado")
+    longo = _run_pronta(db, settings, marca=False)
+    _gravar(_dir(settings, longo), EstadoPublicacao(
+        etapa="concluida", titulo="Longo", video_id="vlongo", publicar_em=_z(AMANHA_18)))
+    shorts = []
+    for minutos in (5, 6):
+        short = _run_pronta(db, settings, snapshot={"formato": "short"})
+        _criada(db, short, minutos)
+        gravar_origem(_dir(settings, short), OrigemShort(origem_run_id=longo, origem_tema="t"))
+        shorts.append(short)
+    agenda = _agenda(db, settings, FalsosAgenda())
+    assert {c.origem_run_id for c in agenda.candidatos()} == {longo}
+    itens = {i["run_id"]: _quando(i["publicar_em"]) for i in agenda.plano()}
+    assert itens[shorts[1]] - itens[shorts[0]] >= timedelta(days=2)
 
 
 def test_pendencia_some_quando_a_run_sai_da_lista(db, settings):

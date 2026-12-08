@@ -41,6 +41,17 @@ def test_limite_semanal_por_janela():
     assert cabe_no_limite_semanal([], seg, 0) is False
 
 
+def test_limite_semanal_compara_instantes_na_troca_de_horario():
+    from zoneinfo import ZoneInfo
+
+    ny = ZoneInfo("America/New_York")  # 01/11/2026: os relógios atrasam uma hora
+    antes = datetime(2026, 10, 28, 18, 30, tzinfo=ny)  # 22:30 UTC
+    depois = datetime(2026, 11, 4, 18, tzinfo=ny)  # 23:00 UTC: 7 dias e meia hora depois
+    assert cabe_no_limite_semanal([antes], depois, 1) is True
+    assert cabe_no_limite_semanal([depois], antes, 1) is True
+    assert cabe_no_limite_semanal([antes], depois - timedelta(hours=1), 1) is False
+
+
 def _pauta(**kw):
     base = dict(fluxo_id="padrao", tema="Tema", promessa="Promessa", blocos=["a"], justificativa="porque",
                 origem="criador")

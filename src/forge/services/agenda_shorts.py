@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from forge.domain.mente_canal_agenda import ESPACAMENTO_SHORTS as _ESPACAMENTO
 from forge.services.origem_short import LongoVinculado
 from forge.services.publicacao import ler_estado
 
@@ -13,7 +14,6 @@ if TYPE_CHECKING:
     from forge.repositories.shorts import ShortsRepository
 
 _FORMATO = "%Y-%m-%dT%H:%M:%SZ"
-_ESPACAMENTO = timedelta(days=2)
 
 
 def _utc(texto: str) -> datetime:

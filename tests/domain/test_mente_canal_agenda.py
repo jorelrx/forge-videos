@@ -83,6 +83,34 @@ def test_short_sem_origem_nao_e_agendado_e_sugestao_vencida_parte_da_antecedenci
     assert b.publicar_em == agora + ANT
 
 
+def test_shorts_irmaos_ficam_dois_dias_separados():
+    sug = datetime(2026, 12, 10, 21, 0, tzinfo=UTC)
+    a = CandidatoAgenda("s1", "short", datetime(2026, 12, 2, tzinfo=UTC), "S", derivado=True, sugestao=sug,
+                        origem_run_id="L")
+    b = CandidatoAgenda("s2", "short", datetime(2026, 12, 3, tzinfo=UTC), "S", derivado=True, sugestao=sug,
+                        origem_run_id="L")
+    c = CandidatoAgenda("s3", "short", datetime(2026, 12, 4, tzinfo=UTC), "S", derivado=True, sugestao=sug,
+                        origem_run_id="L")
+    outro = CandidatoAgenda("o1", "short", datetime(2026, 12, 5, tzinfo=UTC), "S", derivado=True, sugestao=sug,
+                            origem_run_id="M")
+    itens = planejar_agenda([c, outro, b, a], dias_com_longo=set(), datas=[],
+                            agora=datetime(2026, 12, 7, tzinfo=FUSO), hora=18, fuso=FUSO, antecedencia=ANT, limite=14)
+    quando = {i.run_id: i.publicar_em for i in itens}
+    assert quando["s1"] == sug
+    assert quando["s2"] == sug + timedelta(days=2)
+    assert quando["s3"] == sug + timedelta(days=4)
+    assert quando["o1"] == sug  # outra origem não espera
+
+
+def test_limite_compara_instantes_na_troca_de_horario():
+    ny = ZoneInfo("America/New_York")  # 01/11/2026: os relógios atrasam uma hora
+    datas = [datetime(2026, 10, 28, 18, 30, tzinfo=ny)]  # limite 1: a próxima só 7 dias depois, em instantes
+    itens = planejar_agenda([_longo(1)], dias_com_longo={date(2026, 10, 28)}, datas=datas,
+                            agora=datetime(2026, 10, 28, 1, tzinfo=ny), hora=18, fuso=ny,
+                            antecedencia=timedelta(hours=1), limite=1)
+    assert itens[0].publicar_em == datetime(2026, 11, 4, 18, tzinfo=ny)
+
+
 def test_horario_local_no_dia_de_troca_de_horario():
     ny = ZoneInfo("America/New_York")  # 14/03/2027: os relógios adiantam às 02:00
     itens = planejar_agenda([_longo(1)], dias_com_longo=set(), datas=[], agora=datetime(2027, 3, 14, 12, tzinfo=ny),

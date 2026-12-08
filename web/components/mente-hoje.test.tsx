@@ -71,6 +71,25 @@ describe("Hoje: Precisa de você", () => {
     expect(screen.queryByRole("region", { name: "Precisa de você" })).toBeNull();
   });
 
+  it("pendência da Agenda abre Precisa de você sem decisões pendentes", async () => {
+    instalar();
+    montar({ ...ATIVA, agenda: { ligada: true, suspensa: null, pendencias: [
+      { run_id: "run-9", titulo: "Vídeo preso", codigo: "reconectar", mensagem: "x", proxima_em: "2026-12-10T21:30:00+00:00" },
+    ] } });
+    const secao = await screen.findByRole("region", { name: "Precisa de você" });
+    const bloco = within(secao).getByRole("region", { name: "Agenda de publicação" });
+    expect(within(bloco).getByRole("link", { name: "Vídeo preso" }).getAttribute("href")).toContain("run=run-9");
+    expect(within(bloco).getByText(/Reconecte o canal ao YouTube/)).not.toBeNull();
+    expect(within(bloco).getByText(/próxima tentativa \d{2}:\d{2}/)).not.toBeNull();
+  });
+
+  it("sem pendências e sem decisões não há Precisa de você", async () => {
+    instalar();
+    montar({ ...ATIVA, agenda: { ligada: true, suspensa: null, pendencias: [] } });
+    await screen.findByRole("region", { name: "Próximos 7 dias" });
+    expect(screen.queryByRole("region", { name: "Precisa de você" })).toBeNull();
+  });
+
   it("com 5 pendentes mostra 3 cartões e Ver todas (5)", async () => {
     instalar({ decisoes: [1, 2, 3, 4, 5].map(decisao) });
     const { onAbrirDecisoes } = montar({ ...ATIVA, decisoes_pendentes: 5 });

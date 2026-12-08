@@ -39,6 +39,7 @@ const ACOES: Record<AcaoMente, string> = {
   referencia_adicionada: "adicionou a referência", referencia_aceita: "aceitou a referência",
   referencia_descartada: "descartou a referência", referencia_removida: "removeu a referência",
   indicacao_descartada: "descartou a pauta indicada",
+  agenda_ligada: "ligou a Agenda de publicação", agenda_desligada: "desligou a Agenda de publicação",
   agente_ligado: "ligou o agente", agente_desligado: "desligou o agente",
 };
 

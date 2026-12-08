@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useState } from "react";
 import { mensagemDeErro } from "../lib/mente";
 import { fontesPlano, mensagemPlano, type AcaoDecisao, type Decisao, type ListaDecisoes } from "../lib/mente-plano";
 import { useAcoesMente } from "./mente-acoes";
+import { MenteAgenda } from "./mente-agenda";
 import { MenteCalendario } from "./mente-calendario";
 import { CartaoDecisao } from "./mente-decisao-cartao";
 
@@ -58,6 +59,7 @@ export function MenteDecisoes({ canal, onMudou }: { canal: string; onMudou?: () 
       </section>}
     <section id="mente-agenda" className="mente-agenda" aria-label="Agenda">
       <div className="insight-section-header"><h2>Agenda</h2></div>
+      <MenteAgenda canal={canal}/>
       <MenteCalendario canal={canal}/>
     </section>
     {resolvidas.length > 0 && <section className="panel" aria-label="Resolvidas">

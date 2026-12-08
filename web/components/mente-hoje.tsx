@@ -6,6 +6,7 @@ import {
   formatarDataHora, formatarUsd, rotuloAmostra, rotuloConfianca,
   fontesMente, type Achado, type Confianca, type EstadoMente, type FontesMente, type SessaoResumo,
 } from "../lib/mente";
+import { textoPendencia } from "../lib/mente-agenda";
 import { rotuloSessao } from "../lib/mente-agentes";
 import {
   fontesExperimentos, ROTULO_FORMATO, type VersaoFluxo,
@@ -77,6 +78,7 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
   // Na fila e expirada não são falha: a primeira ainda vai rodar, a segunda perdeu o dia sem erro.
   const falha = !erroConexao && ultimaSessao && !andamento ? ROTULO_FALHA[ultimaSessao.estado] : undefined;
   const pendentes = estado.decisoes_pendentes ?? 0;
+  const pendenciasAgenda = estado.agenda?.pendencias ?? [];
   const relatorio = estado.ultimo_relatorio;
   const achados = relatorio?.relatorio.achados ?? [];
   const recomendacoes = relatorio?.relatorio.recomendacoes ?? [];
@@ -159,10 +161,17 @@ export function MenteHoje({ canal, estado, ultimaSessao = null, onAbrirSessao, o
   const totalPendentes = pendentes || decisoes?.length || 0;
 
   return <div className="mente-hoje">
-    {(conexao || (pendentes > 0 && (cartoes.length > 0 || erroDecisoes))) && <section className="panel mente-precisa" aria-label="Precisa de você">
+    {(conexao || pendenciasAgenda.length > 0 || (pendentes > 0 && (cartoes.length > 0 || erroDecisoes))) && <section className="panel mente-precisa" aria-label="Precisa de você">
       <h2>Precisa de você</h2>
       {conexao && <section className="mente-aviso" aria-label="Conexão do canal">
         <p>{conexao.texto}</p>
+      </section>}
+      {pendenciasAgenda.length > 0 && <section className="mente-aviso" aria-label="Agenda de publicação">
+        <ul className="mente-dec-lista">{pendenciasAgenda.map((p) => <li key={p.run_id} className="mente-dec-item">
+          <Link className="mente-link" href={urlRunPlano(canal, p.run_id)}>{p.titulo ?? "Vídeo sem título"}</Link>
+          <p>{textoPendencia(p)}</p>
+          {p.proxima_em && <small>próxima tentativa {new Date(p.proxima_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</small>}
+        </li>)}</ul>
       </section>}
       {erroDecisoes && cartoes.length === 0 && <p>
         Não foi possível carregar as decisões.{" "}

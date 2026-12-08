@@ -25,12 +25,14 @@ function resposta(corpo: unknown, status = 200) {
   return new Response(JSON.stringify(corpo), { status, headers: { "Content-Type": "application/json" } });
 }
 
+const VISAO = { ligada: false, suspensa: null, hora_publicacao: "18:00", fuso: "America/Sao_Paulo", itens: [], pendencias: [] };
+
 type Tratador = (url: URL, init?: RequestInit) => unknown;
 function instalar(cenario: Record<string, Tratador>) {
   const f = vi.fn<typeof fetch>(async (entrada, init) => {
     const url = new URL(String(entrada), "http://localhost");
     const chave = `${init?.method ?? "GET"} ${decodeURIComponent(url.pathname.replace(BASE, ""))}`;
-    const t = ({ "GET /calendario": () => ({ agendados: [], em_producao: [], prontos: [], uso_semana: {} }), ...cenario } as Record<string, Tratador>)[chave];
+    const t = ({ "GET /agenda": () => VISAO, "GET /calendario": () => ({ agendados: [], em_producao: [], prontos: [], uso_semana: {} }), ...cenario } as Record<string, Tratador>)[chave];
     if (!t) throw new Error("rota não prevista: " + chave);
     const saida = await t(url, init);
     return saida instanceof Response ? saida : resposta(saida);
@@ -213,5 +215,16 @@ describe("aba Decisões da Mente", () => {
     expect(screen.getAllByRole("button", { name: "Por que este vídeo" })).toHaveLength(3);
     expect(screen.getByText("Vídeo sem título")).not.toBeNull();
     expect(container.textContent).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}/);
+  });
+});
+
+describe("Agenda na aba", () => {
+  it("a seção Agenda traz a Agenda de publicação antes do calendário", async () => {
+    instalar({ "GET /decisoes": () => ({ decisoes: [], pendentes: 0 }) });
+    render(<AcoesMenteContext.Provider value={{ onPorque: vi.fn(), onPerguntar: vi.fn() }}><MenteDecisoes canal="UC1"/></AcoesMenteContext.Provider>);
+    const secao = await screen.findByRole("region", { name: "Agenda" });
+    const agenda = await within(secao).findByRole("region", { name: "Agenda de publicação" });
+    const agendados = await within(secao).findByRole("region", { name: "Agendados" });
+    expect(agenda.compareDocumentPosition(agendados) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

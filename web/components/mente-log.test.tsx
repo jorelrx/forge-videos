@@ -208,6 +208,20 @@ describe("aba Log da Mente", () => {
     expect(screen.getByText(/^ligou o agente$/)).not.toBeNull();
   });
 
+  it("suas ações mostram ligar e desligar a Agenda", async () => {
+    const user = userEvent.setup();
+    const f = fontes({
+      eventos: vi.fn(async () => ({ eventos: [
+        { conta_id: "pessoa", acao: "agenda_desligada" as const, detalhe: null, criado_em: "2026-11-26T10:00:00+00:00" },
+        { conta_id: "pessoa", acao: "agenda_ligada" as const, detalhe: null, criado_em: "2026-11-26T09:00:00+00:00" },
+      ] })),
+    });
+    render(<MenteLog canal="UC1" fontes={f} />);
+    await user.selectOptions(await screen.findByLabelText("Tipo"), "acoes");
+    expect(await screen.findByText(/desligou a Agenda de publicação/)).not.toBeNull();
+    expect(screen.getByText(/^ligou a Agenda de publicação$/)).not.toBeNull();
+  });
+
   it("suas ações mostram o descarte de pauta", async () => {
     const user = userEvent.setup();
     const f = fontes({

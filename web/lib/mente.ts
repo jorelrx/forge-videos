@@ -1,3 +1,4 @@
+import type { PendenciaAgenda } from "./mente-agenda";
 import { ApiError, studioRequest } from "./api";
 
 /**
@@ -14,6 +15,7 @@ export type EstadoSessao =
 export type Confianca = "baixa" | "media" | "alta";
 export type AcaoMente =
   | "ativar" | "pausar" | "retomar" | "agente_ligado" | "agente_desligado"
+  | "agenda_ligada" | "agenda_desligada"
   | "referencia_adicionada" | "referencia_aceita" | "referencia_descartada" | "referencia_removida" | "indicacao_descartada";
 
 export interface Achado {
@@ -88,6 +90,7 @@ export interface EstadoMente {
   ultimo_relatorio: RelatorioGravado | null;
   uso_semana?: UsoSemana | null;
   decisoes_pendentes?: number;
+  agenda?: { ligada: boolean; suspensa: string | null; pendencias: PendenciaAgenda[] } | null;
   /** Vínculo do dono (o que os ciclos usam) agora: "ok" esconde aviso de conexão antigo. */
   conexao_dono?: "ok" | "reconectar" | "sem_vinculo" | null;
   /** Vídeo longo mais recente da Mente nos últimos 7 dias; espelha `video_recente` do backend. */

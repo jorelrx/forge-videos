@@ -1,8 +1,9 @@
 """Agendador dos agentes da Mente do canal.
 
 Cada agente tem o próprio horário e a própria marca diária (`mente_canal_agentes`).
-O tique só enfileira e acorda o executor da fila (`services/mente_canal_fila.py`):
-nenhuma sessão roda na thread do agendador.
+O tique só enfileira e acorda o executor da fila (`services/mente_canal_fila.py`)
+e a thread da Agenda de publicação (`services/mente_canal_agenda.py`): nenhuma
+sessão nem envio ao YouTube roda na thread do agendador.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from forge.services.mente_canal import (
 )
 
 if TYPE_CHECKING:
+    from forge.services.mente_canal_agenda import AgendaPublicacaoMente
     from forge.services.mente_canal_fila import ExecutorFilaMente
 
 log = get_logger(__name__)
@@ -109,6 +111,7 @@ class AgendadorMente(threading.Thread):
         fila: ExecutorFilaMente | None = None,
         db: Database | None = None,
         modelos=None,
+        agenda: AgendaPublicacaoMente | None = None,
     ) -> None:
         super().__init__(name="agendador-mente-canal", daemon=True)
         self.settings = settings
@@ -117,6 +120,8 @@ class AgendadorMente(threading.Thread):
         self.intervalo = intervalo
         # Sem executor (testes) a sessão só fica na fila; a varredura do executor a acharia.
         self.fila = fila
+        # Thread da Agenda de publicação: o tique só a acorda; sem ela (testes, CLI) nada é agendado.
+        self.agenda = agenda
         # Falha alta na subida da API, não dentro da thread.
         self.fuso = ZoneInfo(settings.mente_canal_fuso)
         self.db = db if db is not None else Database(settings.studio_db_path)
@@ -126,6 +131,12 @@ class AgendadorMente(threading.Thread):
         self._parar.set()
 
     def rodar_uma_vez(self, agora: datetime) -> list[tuple[str, Agente]]:
+        # Antes dos devidos (e do retorno sem nenhum): a Agenda tem passada a cada tique.
+        if self.agenda is not None:
+            try:
+                self.agenda.acordar()
+            except Exception as e:  # noqa: BLE001 - os agentes do dia saem do mesmo jeito
+                log.exception("mente_canal_agenda_acordar_falhou", tipo_erro=type(e).__name__)
         repo = MenteRepository(self.db)
         mentes = repo.ativas()
         marcas = {m.canal_id: repo.agentes(m.canal_id) for m in mentes if _elegivel(m)}

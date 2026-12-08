@@ -3,7 +3,9 @@ from fastapi import FastAPI
 from forge.api.app import create_app
 from forge.infrastructure.config import get_settings
 from forge.services.agenda_mente_canal import AgendadorMente
+from forge.services.mente_canal_agenda import AgendaPublicacaoMente
 from forge.services.mente_canal_fila import ExecutorFilaMente
+from forge.services.publicacao import Publicador
 
 
 def criar_app() -> FastAPI:
@@ -16,7 +18,10 @@ def criar_app() -> FastAPI:
     nenhuma das duas: testes e reloads constroem o app muitas vezes.
 
     O executor da fila liga sempre, mesmo com o agendador desligado: a conversa
-    e o pedido do criador também passam pela fila.
+    e o pedido do criador também passam pela fila. A Agenda de publicação é do
+    agendador: liga só com ele, que a acorda a cada tique. Ela recebe o mesmo
+    `Publicador` da rota de publicação (`publication._publicador`), para o criador
+    e a Agenda nunca subirem a mesma run em paralelo.
     """
     app = create_app()
     services = app.state.services
@@ -27,8 +32,19 @@ def criar_app() -> FastAPI:
     fila.start()  # daemon; a primeira varredura acorda o que ficou na fila
     app.state.fila_mente = fila
     if services.settings.mente_canal_agendador:
+        publicador = services.publicador
+        if publicador is None:
+            publicador = getattr(app.state, "publicador_padrao", None)
+            if publicador is None:
+                publicador = Publicador(services.settings)  # como `publication._publicador` o cria
+                app.state.publicador_padrao = publicador
+        agenda = AgendaPublicacaoMente(
+            services.settings, db=services.commands.db, publicador=publicador, modelos=services.modelos,
+        )
+        agenda.start()  # daemon; dorme até o primeiro tique
+        app.state.agenda_publicacao = agenda
         AgendadorMente(
-            services.settings, db=services.commands.db, modelos=services.modelos, fila=fila,
+            services.settings, db=services.commands.db, modelos=services.modelos, fila=fila, agenda=agenda,
         ).start()  # daemon
     return app
 

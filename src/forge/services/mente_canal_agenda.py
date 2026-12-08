@@ -6,6 +6,7 @@ recusa é a de `PlanoMente.agendar_publicacao`: nada aqui reimplementa as travas
 """
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -23,6 +24,8 @@ from forge.domain.mente_canal_agenda import (
 )
 from forge.domain.mente_canal_plano import AgendarPublicacao
 from forge.infrastructure.logging import get_logger
+from forge.repositories.connection import Database
+from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_agenda import AgendaRepository
 from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.repositories.shorts import ShortsRepository
@@ -299,3 +302,77 @@ class AgendaMente:
             "itens": self.plano(),
             "pendencias": self.pendencias(ligada=ligada),
         }
+
+
+class AgendaPublicacaoMente(threading.Thread):
+    """A thread da Agenda: uma passada por canal ligado a cada `acordar`, nunca duas juntas.
+
+    O tique do `AgendadorMente` só a acorda; o envio ao YouTube (o `Publicador`, que sobe a
+    própria thread) parte daqui, nunca da thread do tique nem de uma sessão. O `publicador` é o
+    compartilhado com a rota de publicação: sem ele a trava de envio duplo de `AgendaMente`
+    (`em_andamento`) não vê o envio do criador nem o da passada anterior.
+    """
+
+    def __init__(
+        self,
+        settings,
+        *,
+        db: Database,
+        publicador=None,
+        modelos=None,
+        executores_para: Callable[[str, str], ExecutoresMente] | None = None,
+    ) -> None:
+        super().__init__(name="agenda-publicacao-mente", daemon=True)
+        self.settings = settings
+        self.db = db
+        self.publicador = publicador
+        # `ModelosEfetivos`: cada passada lê as settings da tela; sem ele, as da subida.
+        self.modelos = modelos
+        # Sem ele, `AgendaMente` monta os executores reais com a credencial do dono.
+        self.executores_para = executores_para
+        self._acordar = threading.Event()
+        self._parar = threading.Event()
+
+    def acordar(self) -> None:
+        """Só marca: acordares seguidos (ou durante uma passada) viram uma passada a mais."""
+        self._acordar.set()
+
+    def parar(self) -> None:
+        self._parar.set()
+        self._acordar.set()
+
+    def varrer(self, agora: datetime) -> list[dict]:
+        """Uma passada síncrona: `passo` em cada Mente ativa, não pausada e com a Agenda ligada."""
+        settings = self.modelos.settings() if self.modelos is not None else self.settings
+        feitos: list[dict] = []
+        for estado in MenteRepository(self.db).ativas():
+            if not estado.agenda_ligada or estado.pausada:
+                continue
+            canal = estado.canal_id
+            try:
+                executores = (
+                    self.executores_para(canal, estado.dono) if self.executores_para is not None else None
+                )
+                agenda = AgendaMente(
+                    self.db, settings, canal, dono=estado.dono, executores=executores,
+                    publicador=self.publicador, agora=lambda: agora,
+                )
+                feito = agenda.passo()
+            except Exception as e:  # noqa: BLE001 — um canal não trava os outros
+                log.exception("mente_canal_agenda_canal_falhou", canal=canal, tipo_erro=type(e).__name__)
+                continue
+            if feito is not None:
+                feitos.append({"canal": canal, **feito})
+        return feitos
+
+    def run(self) -> None:
+        while True:
+            self._acordar.wait()
+            if self._parar.is_set():
+                return
+            # Limpa antes da passada: um `acordar` que chega durante ela pede a próxima.
+            self._acordar.clear()
+            try:
+                self.varrer(datetime.now(UTC))
+            except Exception as e:  # noqa: BLE001 — a thread não morre
+                log.exception("mente_canal_agenda_varredura_falhou", tipo_erro=type(e).__name__)

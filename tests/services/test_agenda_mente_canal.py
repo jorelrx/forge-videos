@@ -193,6 +193,59 @@ def test_rodar_uma_vez_enfileira_os_agentes_do_dia_e_acorda_uma_vez(db, settings
     assert fila.acordados == ["UC1", "UC2"]
 
 
+class _AgendaFalsa:
+    """Thread da Agenda falsa: registra os acordares e qualquer passada pedida a ela."""
+
+    def __init__(self, erro: Exception | None = None) -> None:
+        self.acordares = 0
+        self.passadas: list = []
+        self.erro = erro
+
+    def acordar(self) -> None:
+        self.acordares += 1
+        if self.erro is not None:
+            raise self.erro
+
+    def varrer(self, agora):  # pragma: no cover - o tique nunca a chama
+        self.passadas.append(agora)
+        return []
+
+
+def test_tique_acorda_a_agenda_mesmo_sem_agentes_devidos(db, settings):
+    agenda = _AgendaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=_FilaFalsa(), agenda=agenda)
+    assert ag.rodar_uma_vez(AGORA) == []  # nenhuma Mente ativa
+    assert agenda.acordares == 1
+
+
+def test_falha_ao_acordar_a_agenda_nao_aborta_o_tique(db, settings):
+    _dois_canais(db)
+    fila = _FilaFalsa()
+    agenda = _AgendaFalsa(erro=RuntimeError("thread"))
+    ag = AgendadorMente(settings, db=db, fila=fila, agenda=agenda)
+    assert ag.rodar_uma_vez(AGORA)  # os agentes do dia saem do mesmo jeito
+    assert agenda.acordares == 1 and fila.acordados == ["UC1", "UC2"]
+
+
+def test_tique_nao_envia_nada(db, settings, monkeypatch):
+    from forge.repositories.mente_canal_agenda import AgendaRepository
+    from forge.services import mente_canal_agenda, mente_canal_plano
+
+    envios = []
+    monkeypatch.setattr(mente_canal_plano.PlanoMente, "agendar_publicacao",
+                        lambda self, *a, **kw: envios.append(a))
+    monkeypatch.setattr(mente_canal_agenda.AgendaMente, "passo", lambda self: envios.append(self.canal))
+    repo = _dois_canais(db)
+    AgendaRepository(db).ligar("UC1", True, "p")
+    agenda = _AgendaFalsa()
+    ag = AgendadorMente(settings, db=db, fila=_FilaFalsa(), agenda=agenda)
+    ag.rodar_uma_vez(AGORA)
+    ag.rodar_uma_vez(AGORA)
+    assert agenda.acordares == 2  # um por tique, também no tique sem agentes devidos
+    assert agenda.passadas == [] and envios == []  # o envio é da thread da Agenda, nunca do tique
+    assert repo.estado("UC1").agenda_ligada
+
+
 def test_marca_antes_de_preparar(db, settings, monkeypatch):
     repo = _dois_canais(db)
     from forge.services import agenda_mente_canal as mod

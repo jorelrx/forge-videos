@@ -1,9 +1,13 @@
 """Subida da API: executor da fila e agendador da Mente só ligam depois do app (e da varredura de órfãs)."""
 from __future__ import annotations
 
+from dataclasses import replace
+from types import SimpleNamespace
+
 import pytest
 
 from forge.api import __main__ as entrada
+from forge.api.routes import publication
 from forge.repositories.mente_canal import MenteRepository
 
 
@@ -14,6 +18,7 @@ class _AgendadorFalso:
         self.settings = settings
         self.db = db
         self.fila = kw.get("fila")
+        self.agenda = kw.get("agenda")
         self.iniciado = False
         self.estados_na_partida: list[tuple[str, str | None]] | None = None
         _AgendadorFalso.criados.append(self)
@@ -37,12 +42,24 @@ class _ExecutorFalso(_AgendadorFalso):
         _ExecutorFalso.criados.append(self)
 
 
+class _AgendaFalsa(_AgendadorFalso):
+    criados: list["_AgendaFalsa"] = []
+
+    def __init__(self, settings, *, db=None, **kw) -> None:
+        self.kw = kw
+        super().__init__(settings, db=db)
+        _AgendadorFalso.criados.remove(self)
+        _AgendaFalsa.criados.append(self)
+
+
 @pytest.fixture(autouse=True)
 def _limpar(monkeypatch):
     _AgendadorFalso.criados = []
     _ExecutorFalso.criados = []
+    _AgendaFalsa.criados = []
     # Nenhum teste da fábrica sobe uma thread real.
     monkeypatch.setattr(entrada, "ExecutorFilaMente", _ExecutorFalso)
+    monkeypatch.setattr(entrada, "AgendaPublicacaoMente", _AgendaFalsa)
 
 
 def test_main_nao_liga_o_agendador_antes_do_app(monkeypatch, settings):
@@ -117,3 +134,39 @@ def test_fabrica_sem_agendador_nao_o_liga(monkeypatch, services, api_factory):
     monkeypatch.setattr(entrada, "AgendadorMente", _AgendadorFalso)
     entrada.criar_app()
     assert _AgendadorFalso.criados == []
+
+
+def test_fabrica_liga_a_agenda_com_o_agendador(monkeypatch, services, api_factory):
+    monkeypatch.setattr(entrada, "create_app", lambda: api_factory(services))
+    monkeypatch.setattr(entrada, "AgendadorMente", _AgendadorFalso)
+    app = entrada.criar_app()
+
+    [agenda] = _AgendaFalsa.criados
+    [agendador] = _AgendadorFalso.criados
+    assert app.state.agenda_publicacao is agenda and agenda.iniciado
+    assert agendador.agenda is agenda
+    assert agenda.db is services.commands.db and agenda.kw["modelos"] is services.modelos
+    # O publicador da Agenda é o mesmo que a rota de publicação usa para o criador:
+    # `em_andamento` vale para os dois e a mesma run nunca sobe duas vezes em paralelo.
+    assert agenda.kw["publicador"] is app.state.publicador_padrao
+    assert publication._publicador(SimpleNamespace(app=app)) is agenda.kw["publicador"]
+
+
+def test_fabrica_usa_o_publicador_dos_servicos(monkeypatch, services, api_factory):
+    proprio = object()
+    services = replace(services, publicador=proprio)
+    monkeypatch.setattr(entrada, "create_app", lambda: api_factory(services))
+    monkeypatch.setattr(entrada, "AgendadorMente", _AgendadorFalso)
+    app = entrada.criar_app()
+    [agenda] = _AgendaFalsa.criados
+    assert agenda.kw["publicador"] is proprio
+    assert publication._publicador(SimpleNamespace(app=app)) is proprio
+
+
+def test_fabrica_sem_agendador_sem_agenda(monkeypatch, services, api_factory):
+    services.settings.mente_canal_agendador = False
+    monkeypatch.setattr(entrada, "create_app", lambda: api_factory(services))
+    monkeypatch.setattr(entrada, "AgendadorMente", _AgendadorFalso)
+    app = entrada.criar_app()
+    assert _AgendaFalsa.criados == []
+    assert not hasattr(app.state, "agenda_publicacao")

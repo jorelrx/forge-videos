@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+from forge.repositories.mente_canal import MenteRepository
 from forge.repositories.mente_canal_agenda import AgendaRepository
 from forge.repositories.mente_canal_plano import PlanoRepository
 from forge.repositories.shorts import ShortsRepository
 from forge.services.agenda_shorts import irmaos_publicados, sugerir_data
-from forge.services.mente_canal_agenda import AgendaMente
+from forge.services.mente_canal_agenda import AgendaMente, AgendaPublicacaoMente
 from forge.services.origem_short import OrigemShort, gravar_origem, resolver_longo
 from forge.services.publicacao import (
     EstadoPublicacao, OrdemDoShortRecusada, _gravar, marcar_agendamento_cancelado,
@@ -19,7 +22,7 @@ from forge.services.publicacao import (
 from forge.services.youtube import YouTubeAuthError
 
 from .test_mente_canal_plano import (  # noqa: F401 - fixtures e auxiliares da Mente
-    AGORA, C, CONTA, Falsos, _estado_fluxo, _run_pronta, db, settings,
+    AGORA, C, CONTA, OUTRO, Falsos, _estado_fluxo, _run_pronta, db, settings,
 )
 
 SP = ZoneInfo("America/Sao_Paulo")
@@ -483,3 +486,167 @@ def test_visao(db, settings):
     assert visao["hora_publicacao"] == 18 and visao["fuso"] == "America/Sao_Paulo"
     assert [i["run_id"] for i in visao["itens"]] == [r1] and visao["pendencias"] == []
     assert json.dumps(visao)  # pronto para a rota
+
+
+# --- a thread da Agenda (`AgendaPublicacaoMente`) ---------------------------------------------
+
+ANTES = "UC" + "a" * 22  # ordena antes de C em `ativas()`
+DEPOIS = "UC" + "z" * 22
+
+
+def _mente(db, canal, *, ligada=False, pausada=False):
+    repo = MenteRepository(db)
+    repo.ativar(canal, CONTA)
+    if ligada:
+        AgendaRepository(db).ligar(canal, True, "outra")  # quem liga não é o dono
+    if pausada:
+        repo.pausar(canal, "outra")
+    return repo
+
+
+def test_varrer_so_canais_ligados_e_nao_pausados(db, settings):
+    falsos = FalsosAgenda()
+    _estado_fluxo(db, "aprovado")
+    (r1,) = _liberadas(db, settings, 1)
+    _mente(db, C, ligada=True)
+    _mente(db, OUTRO)  # ativa, Agenda desligada
+    repo = _mente(db, DEPOIS, ligada=True, pausada=True)
+    chamados = []
+
+    def executores_para(canal, dono):
+        chamados.append((canal, dono))
+        return falsos.executores()
+
+    thread = AgendaPublicacaoMente(settings, db=db, publicador=PublicadorFalso(), executores_para=executores_para)
+    feitos = thread.varrer(AGORA)
+
+    assert chamados == [(C, CONTA)]  # a credencial do dono, não a de quem ligou
+    assert falsos.tentativas_publicar == [r1]
+    assert feitos == [{"canal": C, "run_id": r1, "publicar_em": AMANHA_18.isoformat(), "codigo": None}]
+
+    repo.retomar(DEPOIS, "outra")
+    chamados.clear()
+    thread.varrer(AGORA + timedelta(minutes=1))
+    assert chamados == [(C, CONTA), (DEPOIS, CONTA)]
+
+
+def test_varrer_segue_quando_um_canal_levanta(db, settings):
+    falsos = FalsosAgenda()
+    _estado_fluxo(db, "aprovado")
+    (r1,) = _liberadas(db, settings, 1)
+    _mente(db, ANTES, ligada=True)
+    _mente(db, C, ligada=True)
+
+    def executores_para(canal, dono):
+        if canal == ANTES:
+            raise RuntimeError("credencial")
+        return falsos.executores()
+
+    thread = AgendaPublicacaoMente(settings, db=db, publicador=PublicadorFalso(), executores_para=executores_para)
+    feitos = thread.varrer(AGORA)
+
+    assert [f["run_id"] for f in feitos] == [r1]
+    assert falsos.tentativas_publicar == [r1]
+
+
+def test_varrer_respeita_o_envio_em_andamento_no_publicador_da_thread(db, settings):
+    """A trava de envio duplo depende do `Publicador` compartilhado chegar à `AgendaMente`."""
+    falsos, publicador = FalsosAgenda(), PublicadorFalso()
+    _estado_fluxo(db, "aprovado")
+    r1, _r2 = _liberadas(db, settings, 2)
+    _mente(db, C, ligada=True)
+    thread = AgendaPublicacaoMente(settings, db=db, publicador=publicador,
+                                   executores_para=lambda canal, dono: falsos.executores())
+    assert [f["run_id"] for f in thread.varrer(AGORA)] == [r1]
+    publicador.ativos.add(r1)  # o envio de r1 ainda corre
+    assert thread.varrer(AGORA + timedelta(minutes=1)) == []
+    assert falsos.tentativas_publicar == [r1]
+
+
+def test_varrer_sem_executores_usa_os_reais_com_o_publicador_compartilhado(db, settings, monkeypatch):
+    import forge.services.mente_canal_agenda as modulo
+
+    falsos, publicador, recebidos = FalsosAgenda(), PublicadorFalso(), []
+
+    def reais(db_, settings_, canal, dono, *, publicador=None):
+        recebidos.append((canal, dono, publicador))
+        return falsos.executores()
+
+    monkeypatch.setattr(modulo, "executores_reais", reais)
+    _mente(db, C, ligada=True)
+    AgendaPublicacaoMente(settings, db=db, publicador=publicador).varrer(AGORA)
+    assert recebidos == [(C, CONTA, publicador)]
+
+
+def test_varrer_usa_as_settings_efetivas(db, settings):
+    falsos = FalsosAgenda()
+    _estado_fluxo(db, "aprovado")
+    (r1,) = _liberadas(db, settings, 1)
+    _mente(db, C, ligada=True)
+    efetivas = settings.model_copy(update={"mente_canal_hora_publicacao": 20})
+    thread = AgendaPublicacaoMente(settings, db=db, publicador=PublicadorFalso(),
+                                   modelos=SimpleNamespace(settings=lambda: efetivas),
+                                   executores_para=lambda canal, dono: falsos.executores())
+    [feito] = thread.varrer(AGORA)
+    assert feito["publicar_em"] == datetime(2026, 11, 28, 20, tzinfo=SP).isoformat()
+
+
+def test_acordares_seguidos_viram_uma_passada(db, settings):
+    thread = AgendaPublicacaoMente(settings, db=db)
+    primeira, soltar, segunda = threading.Event(), threading.Event(), threading.Event()
+    passadas, ao_mesmo_tempo, maximo = [], [0], [0]
+    trava = threading.Lock()
+
+    def varrer(agora):
+        with trava:
+            ao_mesmo_tempo[0] += 1
+            maximo[0] = max(maximo[0], ao_mesmo_tempo[0])
+            passadas.append(agora)
+            n = len(passadas)
+        if n == 1:
+            primeira.set()
+            soltar.wait(2)
+        else:
+            segunda.set()
+        with trava:
+            ao_mesmo_tempo[0] -= 1
+        return []
+
+    thread.varrer = varrer
+    thread.start()
+    thread.acordar()
+    assert primeira.wait(2)
+    thread.acordar()
+    thread.acordar()
+    soltar.set()
+    assert segunda.wait(2)
+    thread.parar()
+    thread.join(2)
+    assert not thread.is_alive()
+    assert len(passadas) == 2 and maximo[0] == 1
+    assert thread.name == "agenda-publicacao-mente" and thread.daemon
+
+
+def test_falha_da_passada_nao_mata_a_thread(db, settings):
+    thread = AgendaPublicacaoMente(settings, db=db)
+    passadas, primeira, soltar, segunda = [], threading.Event(), threading.Event(), threading.Event()
+
+    def varrer(agora):
+        passadas.append(agora)
+        if len(passadas) == 1:
+            primeira.set()
+            soltar.wait(2)
+            raise RuntimeError("banco")
+        segunda.set()
+        return []
+
+    thread.varrer = varrer
+    thread.start()
+    thread.acordar()
+    assert primeira.wait(2)
+    thread.acordar()  # chega durante a passada que vai levantar
+    soltar.set()
+    assert segunda.wait(2)
+    thread.parar()
+    thread.join(2)
+    assert not thread.is_alive()

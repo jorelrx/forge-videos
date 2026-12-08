@@ -8,7 +8,7 @@ Esta é a sessão do agente Shorts da Mente. A tarefa é uma só: o Short deriva
 - `acao: gerar_lote`: o longo `run_id` ainda não tem lote aproveitável. Abra um com `gerar_shorts_derivados`. A geração é assíncrona: não espere por ela nesta sessão; as propostas ficam para a sessão de amanhã.
 - `acao: nada`: não há trabalho hoje; `motivo` diz por quê (`teto_semanal`, `short_de_hoje`, `sem_longo_concluido` ou `sem_origem_aproveitavel`). Não aprove nem gere nada; só termine.
 
-Vídeo longo, estudos, experimentos, agendamento e relatório são de outros agentes: não cuide deles nesta sessão.
+Vídeo longo, estudos, experimentos e relatório são de outros agentes, e o agendamento é da Agenda de publicação (código): não cuide deles nesta sessão.
 
 ## O que o contexto traz
 

@@ -760,7 +760,7 @@ PLANO_LEITURA = {
     "listar_indicacoes",
 }
 PLANO_ESCRITA = {
-    "gerar_video", "gerar_shorts_derivados", "aprovar_short", "agendar_publicacao", "propor_promocao",
+    "gerar_video", "gerar_shorts_derivados", "aprovar_short", "propor_promocao",
     "indicar_pauta",
 }
 
@@ -829,13 +829,11 @@ def test_ferramentas_de_plano_sem_pausa(repo, sid):
     assert plano <= set(_montar_plano(repo, sid, tipo="conversa"))
     for agente, conjunto in FERRAMENTAS_AGENTE.items():
         assert set(_montar_plano(repo, sid, tipo=agente)) & plano == plano & conjunto, agente
-    assert {"gerar_video", "agendar_publicacao"} <= set(_montar_plano(repo, sid, tipo="produtor"))
+    assert "gerar_video" in set(_montar_plano(repo, sid, tipo="produtor"))
     assert {"aprovar_short", "gerar_shorts_derivados", "propostas_short"} <= set(
         _montar_plano(repo, sid, tipo="shorts"))
     assert "propor_promocao" in _montar_plano(repo, sid, tipo="experimentos")
     assert not set(montar_ferramentas(L, repo, "UC1", sid, tipo="conversa", pausada=False)) & plano
-    descricao = _montar_plano(repo, sid)["agendar_publicacao"].descricao
-    assert "requer_aprovacao" in descricao and "fila" in descricao
     assert AVISO_DADOS in _montar_plano(repo, sid)["calendario"].descricao
 
 
@@ -935,10 +933,10 @@ def test_cada_agente_ve_so_o_conjunto_dele(repo, sid, agente):
     assert set(fs) == FERRAMENTAS_AGENTE[agente]
     assert ferramentas_do_tipo(agente) == FERRAMENTAS_AGENTE[agente]
     assert ("emitir_relatorio" in fs) == (agente == "analista")
-    assert ("agendar_publicacao" in fs) == (agente == "produtor")
+    assert "agendar_publicacao" not in fs
     pausada = _montar_tudo(repo, sid, agente, pausada=True)
     assert set(pausada) <= FERRAMENTAS_AGENTE[agente] and not set(pausada) & {
-        "gravar_nota", "gerar_video", "agendar_publicacao", "aprovar_short", "estudar_canal", "criar_fluxo"}
+        "gravar_nota", "gerar_video", "aprovar_short", "estudar_canal", "criar_fluxo"}
 
 
 def test_agendar_publicacao_fora_do_pedido(repo, sid):
@@ -946,7 +944,7 @@ def test_agendar_publicacao_fora_do_pedido(repo, sid):
 
     assert "agendar_publicacao" not in _montar_tudo(repo, sid, "pedido_video")
     assert ferramentas_do_tipo("pedido_video") == PEDIDO_VIDEO
-    assert FERRAMENTAS_AGENTE["produtor"] == PEDIDO_VIDEO | {"agendar_publicacao"}
+    assert FERRAMENTAS_AGENTE["produtor"] == PEDIDO_VIDEO
     # Sem filtro: a conversa e as linhas legadas (que nada mais cria nem roda).
     for tipo in ("conversa", "ciclo_diario", "ciclo_semanal", "ciclo_manual"):
         assert ferramentas_do_tipo(tipo) is None
@@ -954,7 +952,7 @@ def test_agendar_publicacao_fora_do_pedido(repo, sid):
 
 # O conjunto da conversa antes dos agentes: ela não muda de poderes.
 CONVERSA_FERRAMENTAS = {
-    "agendar_publicacao", "analise_fluxos", "aprovar_short", "atualizar_placar", "buscar_canais",
+    "analise_fluxos", "aprovar_short", "atualizar_placar", "buscar_canais",
     "buscar_videos", "calendario", "catalogo_acervo", "criar_fluxo", "detalhe_video", "estado_board",
     "estado_variedade", "estudar_canal", "estudar_video", "gerar_shorts_derivados", "gerar_video",
     "gravar_nota", "ler_comentarios", "ler_notas", "linha_do_tempo", "listar_decisoes", "listar_estudos",
@@ -1591,3 +1589,12 @@ def test_estado_variedade_existe_pausada_e_no_pedido(repo, sid):
     assert "antes de escolher" in fs["estado_variedade"].descricao
     executar_ferramenta(repo, sid, fs, "estado_variedade", {})
     assert _ultimo_passo(repo, sid)["saida"] == {"eixos_travados": []}
+
+
+@pytest.mark.parametrize("tipo", ["conversa", "pedido_video", "produtor", "shorts", "estudos", "experimentos", "analista"])
+def test_agendar_publicacao_nao_e_ferramenta(repo, sid, tipo):
+    from forge.services.mente_canal_ferramentas import ESCRITA
+
+    assert "agendar_publicacao" not in _montar_tudo(repo, sid, tipo)
+    assert "agendar_publicacao" not in _montar_plano(repo, sid, tipo=tipo)
+    assert "agendar_publicacao" not in ESCRITA

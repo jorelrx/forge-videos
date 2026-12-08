@@ -890,26 +890,12 @@ def test_contexto_do_plano_que_falha_nao_derruba_o_ciclo(db, repo, settings, ati
     assert "notas" in contexto
 
 
-def test_agendar_pela_ferramenta_grava_passo_de_recusa(db, repo, settings, ativa):
-    run_id = _run_da_mente(db, status="completed")
-    sid = preparar_agente(repo, settings, CANAL, "produtor", DONO)
-    quando = (datetime.now(UTC) + timedelta(days=3)).isoformat()
-    modelo = ModeloRoteirizado(respostas=[
-        AIMessage("", tool_calls=[_chamada("agendar_publicacao", {"run_id": run_id, "publicar_em": quando})],
-                  usage_metadata=_uso(10, 5)),
-        "fim",
-    ])
-    executar_sessao(db, settings, CANAL, sid, modelo=modelo, leitores=_leitores())
-    passos = [p for p in repo.sessao(CANAL, sid)["passos"] if p["ferramenta"] == "agendar_publicacao"]
-    assert len(passos) == 1
-    assert passos[0]["estado"] == "recusado" and passos[0]["saida"]["recusado"] == "requer_aprovacao"
-
-
 def test_prompts_falam_de_plano_e_execucao():
     sistema = load_prompt("mente_canal_sistema")
-    assert "12 horas" in sistema and "recusou" in sistema and "contorná-la" in sistema
+    assert "recusou" in sistema and "contorná-la" in sistema
+    assert "Agenda de publicação" in sistema
     produtor = load_prompt("mente_canal_agente_produtor")
-    assert "agendar_publicacao" in produtor and "Agende" in produtor
+    assert "agendar_publicacao" not in produtor
     shorts = load_prompt("mente_canal_agente_shorts")
     assert "aprovar_short" in shorts and "gerar_shorts_derivados" in shorts
     assert "propostas_short" in shorts
@@ -1528,7 +1514,7 @@ def test_produtor_sem_video_falha_com_causa(db, repo, settings, ativa, monkeypat
     assert "familia_repetida" in linha["erro"]
     assert modelo.recebidas[0][1].content.startswith(load_prompt("mente_canal_agente_produtor") + "\n\n")
     nomes = {t["function"]["name"] for t in modelo.ferramentas_ligadas}
-    assert "agendar_publicacao" in nomes and "emitir_relatorio" not in nomes
+    assert "agendar_publicacao" not in nomes and "emitir_relatorio" not in nomes
 
 
 @pytest.mark.parametrize("codigo", [

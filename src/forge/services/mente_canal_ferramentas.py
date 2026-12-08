@@ -694,18 +694,6 @@ def _ferramentas_de_plano(plano: PlanoMente, *, pausada: bool) -> list[Ferrament
             lambda e: plano.aprovar_short(e.proposta_id),
         ),
         Ferramenta(
-            "agendar_publicacao",
-            "Agenda a publicação de uma run concluída que a Mente gerou (run_id, publicar_em "
-            "com fuso, titulo opcional de 1 a 10). Publicação é sempre agendada com a "
-            "antecedência mínima da configuração (12 h por padrão), nunca imediata." + _NAO_APROVADO
-            + " Recusas: run_de_outro_autor, run_nao_concluida, antecedencia_minima, "
-            "recusada_pelo_criador, requer_aprovacao, ja_publicado, publicacao_em_andamento, "
-            "limite_semanal_publicacoes, publicacao_recusada, titulo_invalido, ordem_do_short, "
-            "reconectar, cota_youtube, youtube_erro. Não tente contornar uma recusa.",
-            AgendarPublicacao,
-            plano.agendar_publicacao,
-        ),
-        Ferramenta(
             "propor_promocao",
             "Propõe ao criador promover uma versão de fluxo (fluxo_id, versao, argumento); os "
             "números do placar são preenchidos pelo servidor. Quem decide é o criador. Recusas: "
@@ -736,10 +724,10 @@ LEITURAS_CANAL = frozenset({
 # O que o Estudos e o Analista usam para indicar pautas ao quadro (verificar no modo indicar).
 _INDICAR = frozenset({"catalogo_acervo", "verificar_tema", "indicar_pauta", "listar_indicacoes"})
 
-# O que cada agente enxerga. O Produtor agendado é o pedido mais o agendamento; só o Analista
-# emite relatório.
+# O que cada agente enxerga. O Produtor vê o mesmo que o pedido; publicar é da Agenda, por código.
+# Só o Analista emite relatório.
 FERRAMENTAS_AGENTE: dict[Agente, frozenset[str]] = {
-    "produtor": PEDIDO_VIDEO | {"agendar_publicacao"},
+    "produtor": PEDIDO_VIDEO,
     "shorts": LEITURAS_CANAL | {"propostas_short", "aprovar_short", "gerar_shorts_derivados", "gravar_nota"},
     "estudos": LEITURAS_CANAL | _INDICAR | {
         "listar_referencias", "listar_estudos", "estudar_canal", "estudar_video", "buscar_videos",
@@ -770,7 +758,7 @@ def ferramentas_do_tipo(tipo: str) -> frozenset[str] | None:
 ESCRITA = frozenset({
     "gravar_nota", "registrar_analise", "registrar_licao", "estudar_canal", "buscar_canais",
     "estudar_video", "atualizar_placar", "criar_fluxo", "gerar_video", "gerar_shorts_derivados",
-    "aprovar_short", "agendar_publicacao", "propor_promocao",
+    "aprovar_short", "propor_promocao",
     "pesquisar_demanda", "buscar_videos", "ler_comentarios", "indicar_pauta",
 })
 

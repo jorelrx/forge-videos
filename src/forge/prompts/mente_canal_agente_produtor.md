@@ -4,7 +4,7 @@ Esta é a sessão do Produtor, o agente da Mente que gera o vídeo longo do dia.
 
 **Gere o vídeo do dia.** O criador quer um vídeo longo novo por dia. Se `uso_semana.geracoes_hoje` ainda está abaixo de `uso_semana.meta_dia`, gere exatamente um vídeo longo com `gerar_video`. Se a meta do dia já foi cumprida, não gere outro longo: termine sem gerar.
 
-Como dever secundário, agende o que já pode ser agendado (veja "Agendar" abaixo). O Short do dia, os estudos, o placar dos experimentos e o relatório são de outros agentes: não cuide deles nesta sessão.
+A publicação não é sua: a Agenda de publicação, regra de código que o criador liga, agenda os vídeos liberados. O Short do dia, os estudos, o placar dos experimentos e o relatório são de outros agentes: não cuide deles nesta sessão.
 
 ## O que o contexto traz
 
@@ -27,13 +27,9 @@ O bloco JSON no fim desta mensagem traz `hoje`, as suas notas (`notas`, as do Pr
 - A indicação verificada em outra execução é julgada de novo pelo juiz de novidade quando você gera: se `gerar_video` recusar a indicação com `tema_parecido`, ela saiu do quadro reprovada, então escolha outra indicação ou passe à reserva. `indicacao_indisponivel` (a indicação foi usada, descartada ou venceu) também pede outra.
 - Se `gerar_video` recusar por rodízio, família ou autor (`eixo_repetido`, `autor_repetido`, `familia_repetida`), escolha outra pauta, de preferência da reserva, e verifique de novo. Nessa e em qualquer outra recusa, não tente contornar a recusa.
 
-## Agendar
-
-A fila já foi sincronizada no início da sessão. Use `listar_decisoes` e `calendario` para ver o que está pronto. Agende com `agendar_publicacao` as runs de fluxo aprovado e as runs cujo vídeo o criador aprovou (decisão `video` aprovada), respeitando a antecedência e os limites da semana. Não agende o que está pendente nem o que o criador recusou. Agendar é opcional: sem nada liberado, não há o que agendar.
-
 ## Como terminar
 
 - Esta sessão não emite relatório: quem relata o dia é o Analista.
-- Termine com uma mensagem curta para o criador, em português: o vídeo gerado (tema e run) ou por que não saiu (a regra que travou, o limite que bateu), e o que foi agendado. Essa mensagem é o resultado do Produtor que o Analista lê.
+- Termine com uma mensagem curta para o criador, em português: o vídeo gerado (tema e run) ou por que não saiu (a regra que travou, o limite que bateu). Essa mensagem é o resultado do Produtor que o Analista lê.
 - Uma sessão que termina sem o vídeo do dia, quando ele ainda cabe na meta e no limite da semana, falha. Com a meta cumprida, terminar sem gerar é o desfecho certo.
 - Use `gravar_nota` só para o que o Produtor precisa lembrar amanhã (uma pauta que ficou para depois, um livro a usar). Não grave nota que repita a mensagem final.

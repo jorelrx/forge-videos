@@ -254,7 +254,7 @@ def test_prompts_dos_agentes_existem_e_citam_o_termino():
         assert ("emitir_relatorio" in texto) == (agente == "analista"), agente
     produtor = textos["produtor"]
     for termo in ("estado_variedade", "origem", "verificar_tema", "eixo", "gerar_video", "vídeo do dia",
-                  "agendar_publicacao", "sustentado: true", "variedade.liberada: true", "reserva",
+                  "sustentado: true", "variedade.liberada: true", "reserva",
                   "limite_verificacoes", "limite_julgamentos", "200 caracteres", "exatamente o mesmo"):
         assert termo in produtor, termo
     assert "passe à reserva antes de esgotar as verificações" in produtor
